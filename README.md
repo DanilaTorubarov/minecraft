@@ -345,6 +345,15 @@ Each Minecraft UUID owns one persistent wallet shared by the server and website.
 
 Build the plugin with `./scripts/build-plugin.sh`, rebuild the API with `docker compose --env-file .env.docker up --build -d app`, then restart Purpur with `docker compose --env-file .env.docker restart purpur`. The builder renames older LinkBridge jars to `.jar.disabled` so only one version loads. Upgrade both halves together: the new report format requires `report_id`.
 
+## Reports
+
+A player reports a bug, another player, or anything else with `/report bug <text>`, `/report player <name> <text>` or `/report other <text>` after authenticating; the website has a desktop **Reports** window with the same form, the reporter's own list and the moderation status of each report. Both paths land in one queue.
+
+- The plugin pre-validates the typed player name (3–20 chars, ASCII letters/digits/`_`/`.` — Bedrock names keep their leading dot), derives the short subject and caps the body at 4000 characters, posts to the service-token-protected `POST /internal/reports`, and answers on the server thread only while the player is still online and authenticated. Its `report-cooldown-seconds` (60) is independent of the shared 3-second `/website` guard; the panel enforces the authoritative 60-second cooldown per reporter.
+- Operators triage in the admin panel: `GET /api/admin/reports?status=&limit=` and `POST /api/admin/reports/{id}/status` (operator-only). Statuses are `open`/`reviewed`/`resolved`/`dismissed` with a short note the reporter can read.
+- Reports keep working after a reporter deletes their account (reporter user id is nulled, no FKs on UUIDs), and `409` never means anything but "not enough coins".
+- `/report` is deliberately not in AuthMe's pre-login command allowlist and the plugin re-checks authentication fail-closed, like every website command.
+
 ## Minigames
 
 Two games in the desktop's **Minigames** window spend exactly the coins `/bal` reports: **Lucky Chest** (three reels) and **Minesweeper** (a 5×5 field with TNT and ores). A coin is a coin in both directions — a stake leaves the balance the in-game command shows and a win is credited back to it, so a result is visible in game on the next `/bal`.

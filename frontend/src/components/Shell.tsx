@@ -26,6 +26,7 @@ import ChatPage from '../pages/ChatPage'
 import MapPage from '../pages/MapPage'
 import ClanPage from '../pages/ClanPage'
 import LeaderboardsPage from '../pages/LeaderboardsPage'
+import ReportsPage from '../pages/ReportsPage'
 import { getTerritoryAlerts, markTerritoryAlertsRead, type TerritoryAlert } from '../lib/api'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
@@ -57,6 +58,7 @@ function Shell() {
   const [mapOpen, setMapOpen] = useState(false)
   const [clanOpen, setClanOpen] = useState(false)
   const [leaderboardsOpen, setLeaderboardsOpen] = useState(false)
+  const [reportsOpen, setReportsOpen] = useState(false)
   const [active, setActive] = useState('account')
   const [accountActivation, setAccountActivation] = useState(0)
   const [settingsActivation, setSettingsActivation] = useState(0)
@@ -67,6 +69,7 @@ function Shell() {
   const [mapActivation, setMapActivation] = useState(0)
   const [clanActivation, setClanActivation] = useState(0)
   const [leaderboardsActivation, setLeaderboardsActivation] = useState(0)
+  const [reportsActivation, setReportsActivation] = useState(0)
   const [mobileAppsOpen, setMobileAppsOpen] = useState(false)
   const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
@@ -111,6 +114,7 @@ function Shell() {
   const mapDock = useRef<HTMLButtonElement>(null)
   const clanDock = useRef<HTMLButtonElement>(null)
   const leaderboardsDock = useRef<HTMLButtonElement>(null)
+  const reportsDock = useRef<HTMLButtonElement>(null)
   function openPlayer(uuid?: string) {
     if (uuid === 'all') { openStats(); return }
     if (uuid && user) setPlayerSelection({ userId: user.id, uuid })
@@ -138,6 +142,7 @@ function Shell() {
   function openMap() { setMapOpen(true); setActive('map'); setMapActivation((value) => value + 1) }
   function openClan() { setClanOpen(true); setActive('clan'); setClanActivation((value) => value + 1) }
   function openLeaderboards() { setLeaderboardsOpen(true); setActive('leaderboards'); setLeaderboardsActivation((value) => value + 1) }
+  function openReports() { setReportsOpen(true); setActive('reports'); setReportsActivation((value) => value + 1) }
   function hideAccount() {
     if (typeof window !== 'undefined' && window.innerWidth <= 760) {
       setAccountOpen(true)
@@ -156,6 +161,7 @@ function Shell() {
   function hideMap() { setMapOpen(false); setAccountOpen(true); setActive('account'); mapDock.current?.focus() }
   function hideClan() { setClanOpen(false); setAccountOpen(true); setActive('account'); clanDock.current?.focus() }
   function hideLeaderboards() { setLeaderboardsOpen(false); setAccountOpen(true); setActive('account'); leaderboardsDock.current?.focus() }
+  function hideReports() { setReportsOpen(false); setAccountOpen(true); setActive('account'); reportsDock.current?.focus() }
 
   async function handleSignOut() {
     setLeaving(true)
@@ -229,6 +235,14 @@ function Shell() {
       action: openChat,
     },
     {
+      id: 'reports',
+      title: 'Reports',
+      icon: <img src={firewallWarningIcon} alt="" />,
+      isOpen: reportsOpen,
+      windowId: 'reports-window',
+      action: openReports,
+    },
+    {
       id: 'map',
       title: 'Live Map',
       icon: <img src={globeIcon} alt="" />,
@@ -298,6 +312,7 @@ function Shell() {
           <button onClick={openMarket} data-ui-sound={marketOpen ? 'click' : 'open'} aria-controls="marketplace-window">Marketplace</button>
           <button onClick={openClan} data-ui-sound={clanOpen ? 'click' : 'open'} aria-controls="clan-window">Clans & Factions</button>
           <button onClick={openChat} data-ui-sound={chatOpen ? 'click' : 'open'} aria-controls="chat-window">Chat</button>
+          <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">Reports</button>
           <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">Live Map</button>
           <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">Player Controls</button>
           <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">Settings</button>
@@ -543,6 +558,9 @@ function Shell() {
         <DesktopWindow id="chat-window" title="Server Chat" icon={globeIcon} kind="chat" open={chatOpen} activation={chatActivation} active={active === 'chat'} onFocus={() => setActive('chat')} onClose={hideChat} onMinimize={hideChat}>
           <ChatPage visible={chatOpen} onOpenAccount={openAccount} />
         </DesktopWindow>
+        <DesktopWindow id="reports-window" title="Reports" icon={firewallWarningIcon} kind="reports" open={reportsOpen} activation={reportsActivation} active={active === 'reports'} onFocus={() => setActive('reports')} onClose={hideReports} onMinimize={hideReports}>
+          <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} />
+        </DesktopWindow>
         <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={mapActivation} active={active === 'map'} onFocus={() => setActive('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} />
         </DesktopWindow>
@@ -560,6 +578,7 @@ function Shell() {
         <button ref={casinoDock} className="dock-app" data-ui-sound={casinoOpen ? active === 'casino' ? 'close' : 'click' : 'open'} onClick={casinoOpen && active === 'casino' ? hideCasino : openCasino} aria-controls="casino-window" aria-expanded={casinoOpen} data-open={casinoOpen}><img src={minigamesIcon} alt="" /><span>Minigames</span></button>
         <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={globeIcon} alt="" /><span>Marketplace</span></button>
         <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen}><img src={globeIcon} alt="" /><span>Chat</span></button>
+        <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={firewallWarningIcon} alt="" /><span>Reports</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>Live Map</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={firewallOnIcon} alt="" /><span>Clans</span></button>
         <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={perfCenterIcon} alt="" />}<span>Player Controls</span></button>

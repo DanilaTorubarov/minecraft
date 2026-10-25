@@ -927,6 +927,65 @@ export async function markTerritoryAlertsRead(id?: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+// --- Player & Bug Reports ----------------------------------------------------
+
+export type Report = {
+  id: string
+  kind: 'bug' | 'player' | 'other'
+  subject: string
+  body: string
+  status: 'open' | 'reviewed' | 'resolved' | 'dismissed'
+  status_note: string | null
+  target_username: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type AdminReport = Report & {
+  reporter_uuid: string | null
+  reporter_username: string | null
+}
+
+export type ReportDraftInput = {
+  kind: string
+  subject: string
+  body: string
+  target_username?: string
+}
+
+export async function submitReport(input: ReportDraftInput): Promise<Report> {
+  const response = await send('POST', '/api/reports', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as Report
+}
+
+export async function getMyReports(): Promise<Report[]> {
+  const response = await fetch('/api/reports/mine')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as Report[]
+}
+
+export async function getAdminReports(query?: {
+  status?: string
+  limit?: number
+}): Promise<AdminReport[]> {
+  const params = new URLSearchParams()
+  if (query?.status) params.set('status', query.status)
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await fetch(`/api/admin/reports${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminReport[]
+}
+
+export async function setAdminReportStatus(
+  id: string,
+  input: { status: string; note?: string },
+): Promise<void> {
+  const response = await send('POST', `/api/admin/reports/${encodeURIComponent(id)}/status`, input)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 // --- Clan & Factions System -------------------------------------------------
 
 export type PublicClan = {
