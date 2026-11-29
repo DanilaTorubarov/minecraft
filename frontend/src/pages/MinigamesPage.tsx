@@ -37,9 +37,9 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
   return <div className="minigame-workspace">
     <div className="page-head"><h1>Minigames</h1><p className="page-sub">Take a chance with your Web Bank coins.</p></div>
     {rulesNotice}
-    <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '16px' }}>
+    <div className="game-toolbar">
       <div className="chest-balance-pill casino-payer-pill" title="Web Bank Balance">
-        <span style={{ fontSize: '0.85em', opacity: 0.8 }}>Bank:</span>
+        <span className="bank-pill-label">Bank:</span>
         <span className="chest-balance-num">{formatCoins(bankCoins)}</span>
         <span className="chest-balance-label">coins</span>
       </div>

@@ -34,20 +34,19 @@ export default function PerformanceControl() {
 
       {isAutoActive && (
         <div
+          className="note"
+          data-tone="ok"
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 8,
+            margin: 0,
             padding: '8px 12px',
-            borderRadius: 6,
-            background: 'rgba(34, 197, 94, 0.12)',
-            border: '1px solid rgba(34, 197, 94, 0.3)',
-            color: '#16a34a',
             fontSize: 12,
             fontWeight: 600,
           }}
         >
-          <span style={{ fontSize: 14 }}>🎮</span>
+          <img src={perfCenterIcon} alt="" aria-hidden="true" style={{ width: 18, height: 18, objectFit: 'contain' }} />
           <span>In-Game Active: Low performance mode is automatically engaged to maximize Minecraft FPS.</span>
         </div>
       )}

@@ -521,7 +521,7 @@ function Shell() {
         <DesktopWindow id="casino-window" title="Minigames" icon={minigamesIcon} kind="casino" open={casinoOpen} activation={casinoActivation} active={active === 'casino'} onFocus={() => setActive('casino')} onClose={hideCasino} onMinimize={hideCasino}>
           <div className="workspace stats-workspace">
             <main className="main" id="casino-content">
-              <MinigamesPage onGoToAccount={() => { navigate('/login', { replace: true }); openAccount() }} />
+              <MinigamesPage onGoToAccount={() => { navigate(user === null ? '/login' : '/cabinet', { replace: true }); openAccount() }} />
             </main>
           </div>
         </DesktopWindow>

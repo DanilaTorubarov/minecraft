@@ -66,8 +66,8 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
 
   if (accounts.length === 0) {
     return (
-      <div className="panel" style={{ padding: '16px', borderRadius: '8px' }}>
-        <p className="muted" style={{ margin: 0 }}>
+      <div className="aero-card">
+        <p className="muted">
           Link a Minecraft account to deposit or withdraw coins between your player pocket and web bank.
         </p>
       </div>
@@ -75,21 +75,21 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
   }
 
   return (
-    <div className="bank-transfer-card panel" style={{ padding: compact ? '14px' : '20px', borderRadius: '8px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+    <div className={`aero-card bank-transfer-card${compact ? ' bank-transfer-card--compact' : ''}`}>
+      <div className="aero-card-head">
         <div>
-          <span style={{ fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted, #666)' }}>
-            Web Bank Balance
-          </span>
-          <div style={{ fontSize: compact ? '1.5rem' : '2rem', fontWeight: 'bold', color: 'var(--primary, #0066cc)' }}>
-            {formatCoins(bankCoins)} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--fg, inherit)' }}>coins</span>
+          <span className="bank-balance-kicker">Web Bank Balance</span>
+          <div className="bank-balance-value">
+            {formatCoins(bankCoins)} <span className="bank-balance-unit">coins</span>
           </div>
         </div>
 
-        <div className="btn-row" style={{ display: 'flex', gap: 6 }}>
+        <div className="aero-tabs" role="tablist" aria-label="Bank transfer direction">
           <button
             type="button"
-            className={`btn ${mode === 'deposit' ? 'btn-primary' : 'btn-quiet'}`}
+            role="tab"
+            aria-selected={mode === 'deposit'}
+            className="aero-tab"
             onClick={() => { setMode('deposit'); setError(''); setSuccess('') }}
             disabled={busy}
           >
@@ -97,7 +97,9 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
           </button>
           <button
             type="button"
-            className={`btn ${mode === 'withdraw' ? 'btn-primary' : 'btn-quiet'}`}
+            role="tab"
+            aria-selected={mode === 'withdraw'}
+            className="aero-tab"
             onClick={() => { setMode('withdraw'); setError(''); setSuccess('') }}
             disabled={busy}
           >
@@ -106,27 +108,24 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
         </div>
       </div>
 
-      <p className="page-sub" style={{ fontSize: '0.88rem', margin: '0 0 16px 0', opacity: 0.85 }}>
+      <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>
         {mode === 'deposit'
           ? 'Transfer coins from your linked Minecraft player into your Web Bank for Minigames.'
           : 'Transfer your Web Bank winnings back to your linked Minecraft player for in-game spending.'}
       </p>
 
-      {error && <div className="note" data-tone="error" role="alert" style={{ marginBottom: 12 }}><p>{error}</p></div>}
-      {success && <div className="note" style={{ marginBottom: 12, borderColor: 'var(--success, #28a745)' }}><p>{success}</p></div>}
+      {error && <div className="note" data-tone="error" role="alert"><p>{error}</p></div>}
+      {success && <div className="note" data-tone="ok" role="status"><p>{success}</p></div>}
 
-      <form onSubmit={handleTransfer} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 12 }}>
+      <form onSubmit={handleTransfer} className="form">
+        <div className={compact ? 'aero-list' : 'aero-grid-2'}>
           <div className="field">
-            <label htmlFor="bank-player-select" style={{ display: 'block', fontSize: '0.85rem', marginBottom: 4 }}>
-              Minecraft Player
-            </label>
+            <label htmlFor="bank-player-select">Minecraft Player</label>
             <select
               id="bank-player-select"
               value={activeAccount?.uuid ?? ''}
               onChange={(e) => setSelectedUuid(e.target.value)}
               disabled={busy}
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border, #ccc)', background: 'var(--bg, #fff)', color: 'inherit' }}
             >
               {accounts.map((acc) => (
                 <option key={acc.uuid} value={acc.uuid}>
@@ -137,7 +136,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
           </div>
 
           <div className="field">
-            <label htmlFor="bank-amount-input" style={{ display: 'block', fontSize: '0.85rem', marginBottom: 4 }}>
+            <label htmlFor="bank-amount-input">
               Amount <span className="muted">(Max: {formatCoins(maxAvailable)})</span>
             </label>
             <input
@@ -148,13 +147,12 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
               value={amountStr}
               onChange={(e) => setAmountStr(e.target.value)}
               disabled={busy}
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border, #ccc)', background: 'var(--bg, #fff)', color: 'inherit' }}
             />
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div className="quick-amounts" style={{ display: 'flex', gap: 6 }}>
+        <div className="bank-actions-bar">
+          <div className="bank-quick-amounts">
             {[100, 500, 1000].map((amt) => (
               <button
                 key={amt}
@@ -162,7 +160,6 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
                 className="btn btn-quiet"
                 onClick={() => setQuickAmount(amt)}
                 disabled={busy || maxAvailable < amt}
-                style={{ padding: '4px 10px', fontSize: '0.85rem' }}
               >
                 +{amt}
               </button>
@@ -172,7 +169,6 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
               className="btn btn-quiet"
               onClick={() => setQuickAmount(maxAvailable)}
               disabled={busy || maxAvailable <= 0}
-              style={{ padding: '4px 10px', fontSize: '0.85rem' }}
             >
               All ({formatCoins(maxAvailable)})
             </button>
@@ -182,7 +178,6 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
             type="submit"
             className="btn btn-primary"
             disabled={!canSubmit}
-            style={{ minWidth: '140px' }}
           >
             {busy ? 'Processing…' : mode === 'deposit' ? `Deposit ${formatCoins(parsedAmount)} Coins` : `Withdraw ${formatCoins(parsedAmount)} Coins`}
           </button>

@@ -3,7 +3,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from 'react'
@@ -37,24 +36,6 @@ interface Props {
 type Selection = 'realm' | string
 type ComposerState = { kind: 'dm' | 'group'; conversationId?: string }
 
-const surfacePanel: CSSProperties = {
-  background: 'var(--surface)',
-  border: '1px solid var(--frame)',
-  borderRadius: 8,
-}
-
-const quietIconButton: CSSProperties = {
-  minHeight: 26,
-  padding: '2px 9px',
-  borderRadius: 6,
-  border: '1px solid var(--line)',
-  background: 'var(--surface-soft)',
-  color: 'var(--text)',
-  fontSize: 11,
-  fontWeight: 600,
-  cursor: 'pointer',
-}
-
 function formatTime(isoString: string): string {
   try {
     const date = new Date(isoString)
@@ -78,41 +59,18 @@ function dmPartner(conversation: ChatConversation, selfId?: number): ChatPartici
   )
 }
 
-function ChatAvatar({ name, uuid, size = 28 }: { name: string; uuid: string | null; size?: number }) {
+function ChatAvatar({ name, size = 28 }: { name: string; size?: number }) {
   return (
     <span
+      className="aero-avatar-chip"
       aria-hidden="true"
       style={{
-        position: 'relative',
         width: size,
         height: size,
-        flexShrink: 0,
-        borderRadius: 4,
-        overflow: 'hidden',
-        display: 'grid',
-        placeItems: 'center',
-        background: 'linear-gradient(145deg, rgba(56, 189, 248, 0.35), rgba(14, 116, 144, 0.35))',
-        border: '1px solid var(--line)',
-        color: 'var(--text)',
         fontSize: Math.max(10, Math.round(size * 0.38)),
-        fontWeight: 700,
-        letterSpacing: '0.02em',
       }}
     >
-      <span>{initials(name)}</span>
-      {uuid && (
-        <img
-          src={`https://mc-heads.net/avatar/${uuid}/${size}`}
-          alt=""
-          width={size}
-          height={size}
-          referrerPolicy="no-referrer"
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-          onError={(event) => {
-            event.currentTarget.style.display = 'none'
-          }}
-        />
-      )}
+      {initials(name)}
     </span>
   )
 }
@@ -262,8 +220,12 @@ function ChatThread({
         onRefreshList()
       }
       setTimeout(() => scrollToBottom('smooth'), 50)
-    } catch {
-      setError('Could not send message. Please try again.')
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 403) {
+        setError('Your account is currently muted or banned from sending chat messages.')
+      } else {
+        setError('Could not send message. Please try again.')
+      }
     } finally {
       setSending(false)
     }
@@ -271,7 +233,7 @@ function ChatThread({
 
   const title = conversation?.title ?? 'Minecraft Realm'
   const placeholder = isRealm
-    ? 'Type a message to the Minecraft realm… (press Enter)'
+    ? 'Type a message to the Minecraft realm… (Enter)'
     : conversation?.kind === 'group'
       ? `Message ${title}…`
       : `Message ${title} privately…`
@@ -279,49 +241,24 @@ function ChatThread({
   return (
     <>
       {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '8px 14px',
-            borderRadius: 6,
-            background: 'rgba(239, 68, 68, 0.15)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#ef4444',
-            fontSize: 12,
-            fontWeight: 500,
-            flexShrink: 0,
-          }}
-        >
-          {error}
+        <div className="note" data-tone="error" role="alert" style={{ margin: '10px 12px 0' }}>
+          <p>{error}</p>
         </div>
       )}
 
-      <div
-        ref={containerRef}
-        onScroll={handleScroll}
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          padding: '12px 16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          ...surfacePanel,
-        }}
-      >
+      <div ref={containerRef} onScroll={handleScroll} className="chat-messages-pane">
         {loading && messages.length === 0 ? (
-          <p style={{ margin: 'auto', color: 'var(--muted)', fontSize: 13 }}>
+          <p className="loading" style={{ margin: 'auto' }}>
             {isRealm ? 'Loading server messages…' : 'Loading conversation…'}
           </p>
         ) : messages.length === 0 ? (
-          <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--muted)', padding: 20 }}>
-            <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+          <div style={{ margin: 'auto', textAlign: 'center', padding: 20 }}>
+            <p className="row-name" style={{ fontSize: 14 }}>
               {isRealm ? 'No chat messages yet.' : 'No messages in this conversation yet.'}
             </p>
-            <p style={{ margin: '4px 0 0', fontSize: 12 }}>
+            <p className="muted" style={{ fontSize: 12, marginTop: 4 }}>
               {isRealm
-                ? 'Send a message below to broadcast to all players currently on the Minecraft server!'
+                ? 'Send a message below to broadcast to all players currently on the Minecraft server.'
                 : conversation?.kind === 'group'
                   ? 'Start the conversation for everyone in this group.'
                   : 'Say hello — this chat stays between the two of you.'}
@@ -330,60 +267,23 @@ function ChatThread({
         ) : (
           messages.map((message) => {
             const isGame = message.source === 'game'
+            const isMine =
+              !isGame &&
+              userId !== null &&
+              displayPlayerName(message.sender_name).toLowerCase() === displayPlayerName(senderName).toLowerCase()
             return (
-              <div
-                key={message.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '6px 8px',
-                  borderRadius: 6,
-                  background: 'var(--surface-soft)',
-                  border: '1px solid rgba(255, 255, 255, 0.05)',
-                }}
-              >
-                <ChatAvatar name={displayPlayerName(message.sender_name)} uuid={message.sender_uuid} size={28} />
+              <div key={message.id} className="chat-bubble-row" data-mine={isMine ? 'true' : undefined}>
+                <ChatAvatar name={displayPlayerName(message.sender_name)} size={28} />
 
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
-                      {displayPlayerName(message.sender_name)}
-                    </span>
-
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        padding: '1px 5px',
-                        borderRadius: 4,
-                        textTransform: 'uppercase',
-                        background: isGame ? 'rgba(34, 197, 94, 0.15)' : 'rgba(14, 165, 233, 0.15)',
-                        color: isGame ? '#16a34a' : '#0284c7',
-                        border: isGame
-                          ? '1px solid rgba(34, 197, 94, 0.3)'
-                          : '1px solid rgba(14, 165, 233, 0.3)',
-                      }}
-                    >
+                <div className="chat-bubble">
+                  <div className="chat-bubble-meta">
+                    <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
+                    <span className="aero-badge" data-tone={isGame ? 'ok' : 'info'}>
                       {isGame ? 'Minecraft' : isRealm ? 'Web' : 'Private'}
                     </span>
-
-                    <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 'auto' }}>
-                      {formatTime(message.created_at)}
-                    </span>
+                    <span className="chat-bubble-time">{formatTime(message.created_at)}</span>
                   </div>
-
-                  <div
-                    style={{
-                      margin: '4px 0 0',
-                      fontSize: 13,
-                      lineHeight: 1.45,
-                      color: 'var(--text)',
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {message.text}
-                  </div>
+                  <div className="chat-bubble-text">{message.text}</div>
                 </div>
               </div>
             )
@@ -393,8 +293,8 @@ function ChatThread({
       </div>
 
       {userId !== null ? (
-        <form onSubmit={handleSend} style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <form onSubmit={handleSend} className="chat-composer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input
               type="text"
               placeholder={placeholder}
@@ -403,48 +303,13 @@ function ChatThread({
               maxLength={256}
               onChange={(event) => setText(event.target.value)}
               disabled={sending}
-              style={{
-                flex: 1,
-                minHeight: 40,
-                padding: '8px 14px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--field, rgba(0,0,0,0.15))',
-                color: 'var(--text)',
-                fontSize: 13,
-              }}
             />
-
-            <button
-              type="submit"
-              disabled={sending || !text.trim()}
-              className="btn"
-              style={{
-                minHeight: 40,
-                padding: '0 20px',
-                background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                color: 'var(--primary-text, #ffffff)',
-                border: '1px solid var(--primary-edge, #0284c7)',
-                borderRadius: 6,
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: sending || !text.trim() ? 'not-allowed' : 'pointer',
-                opacity: sending || !text.trim() ? 0.6 : 1,
-              }}
-            >
+            <button type="submit" disabled={sending || !text.trim()} className="btn btn-primary" style={{ minWidth: 96 }}>
               {sending ? 'Sending…' : 'Send'}
             </button>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: 11,
-              color: 'var(--muted)',
-              padding: '0 4px',
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }} className="muted">
             <span>
               {isRealm ? 'Broadcasting in-game as ' : 'Sending privately as '}
               <strong>{senderName}</strong>
@@ -453,28 +318,12 @@ function ChatThread({
           </div>
         </form>
       ) : (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 16px',
-            background: 'var(--surface-soft)',
-            border: '1px solid var(--line)',
-            borderRadius: 6,
-            fontSize: 13,
-            color: 'var(--muted)',
-            flexShrink: 0,
-          }}
-        >
-          <span>Log in to your account to send messages, DMs and group chat.</span>
+        <div className="chat-composer" style={{ justifyContent: 'space-between' }}>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Log in to your account to send messages, direct messages and group chat.
+          </span>
           {onOpenAccount && (
-            <button
-              type="button"
-              className="btn btn-quiet"
-              onClick={onOpenAccount}
-              style={{ fontSize: 12, padding: '4px 10px' }}
-            >
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAccount}>
               Log In
             </button>
           )}
@@ -565,11 +414,14 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
   useEffect(() => {
     if (!composer) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setComposer(null)
+      if (event.key === 'Escape' && !composerBusy) {
+        setComposer(null)
+        setComposerError('')
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [composer])
+  }, [composer, composerBusy])
 
   const openComposer = (kind: 'dm' | 'group', conversationId?: string) => {
     playSound('open')
@@ -692,7 +544,6 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
       ? 'New group chat'
       : 'New direct message'
 
-  // Do not offer accounts that are already in the group being extended.
   const composerResultsVisible = composer?.conversationId
     ? composerResults.filter(
         (candidate) =>
@@ -703,49 +554,13 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
     : composerResults
 
   return (
-    <div
-      className="workspace chat-workspace"
-      style={{
-        position: 'relative',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        padding: '16px 20px',
-        gap: 12,
-        minHeight: 0,
-        boxSizing: 'border-box',
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 16px',
-          background: 'var(--surface-soft)',
-          border: '1px solid var(--line)',
-          borderRadius: 8,
-          backdropFilter: 'blur(12px)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+    <div className="chat-workspace-shell">
+      <div className="chat-head-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <img src={globeIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: 15,
-                fontWeight: 700,
-                color: 'var(--text)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {activeConversation ? activeConversation.title : 'Minecraft Realm Chat'}
-            </h1>
-            <p style={{ margin: '2px 0 0', fontSize: 11, color: 'var(--muted)' }}>
+            <h1>{activeConversation ? activeConversation.title : 'Minecraft Realm Chat'}</h1>
+            <p className="chat-thread-sub">
               {isRealm
                 ? 'Live server bridge. Messages broadcast directly to players in-game.'
                 : activeConversation?.kind === 'group'
@@ -755,59 +570,30 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+        <div className="btn-row" style={{ gap: 8 }}>
           {activeConversation?.kind === 'group' && (
             <>
               <button
                 type="button"
-                style={quietIconButton}
+                className="btn btn-quiet btn-sm"
                 onClick={() => openComposer('group', activeConversation.id)}
               >
                 Add members
               </button>
-              <button type="button" style={quietIconButton} onClick={() => void leaveGroup()}>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => void leaveGroup()}>
                 Leave
               </button>
             </>
           )}
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: isRealm ? '#22c55e' : '#38bdf8',
-              boxShadow: isRealm
-                ? '0 0 8px rgba(34, 197, 94, 0.6)'
-                : '0 0 8px rgba(56, 189, 248, 0.6)',
-            }}
-          />
-          <span
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: isRealm ? '#16a34a' : '#0284c7',
-            }}
-          >
+          <span className="aero-badge" data-tone={isRealm ? 'ok' : 'info'}>
             {isRealm ? 'Live Bridge' : 'Private'}
           </span>
         </div>
       </div>
 
       {sidebarError && (
-        <div
-          role="alert"
-          style={{
-            padding: '8px 14px',
-            borderRadius: 6,
-            background: 'rgba(239, 68, 68, 0.15)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#ef4444',
-            fontSize: 12,
-            fontWeight: 500,
-            flexShrink: 0,
-          }}
-        >
-          {sidebarError}
+        <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
+          <p>{sidebarError}</p>
         </div>
       )}
 
@@ -816,7 +602,8 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
           <div style={{ display: 'flex', gap: 6 }}>
             <button
               type="button"
-              style={{ ...quietIconButton, flex: 1 }}
+              className="btn btn-quiet btn-sm"
+              style={{ flex: 1 }}
               onClick={() => openComposer('dm')}
               disabled={!user}
             >
@@ -824,7 +611,8 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
             </button>
             <button
               type="button"
-              style={{ ...quietIconButton, flex: 1 }}
+              className="btn btn-quiet btn-sm"
+              style={{ flex: 1 }}
               onClick={() => openComposer('group')}
               disabled={!user}
             >
@@ -832,45 +620,23 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
             </button>
           </div>
 
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="chat-sidebar-scroll">
             <button
               type="button"
+              className="chat-conv-btn"
+              data-active={isRealm ? 'true' : undefined}
               onClick={() => setSelection('realm')}
               aria-current={isRealm ? 'page' : undefined}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                width: '100%',
-                padding: '7px 8px',
-                borderRadius: 7,
-                border: isRealm ? '1px solid var(--primary-edge, #0284c7)' : '1px solid var(--line)',
-                background: isRealm ? 'rgba(56, 189, 248, 0.16)' : 'var(--surface-soft)',
-                color: 'var(--text)',
-                textAlign: 'left',
-                cursor: 'pointer',
-              }}
             >
               <img src={globeIcon} alt="" style={{ width: 26, height: 26, flexShrink: 0 }} />
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Minecraft Realm</span>
-                <span
-                  style={{
-                    display: 'block',
-                    fontSize: 10,
-                    color: 'var(--muted)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  Global · bridged in-game
-                </span>
+              <span className="chat-conv-meta">
+                <span className="chat-conv-title" style={{ display: 'block' }}>Minecraft Realm</span>
+                <span className="chat-conv-preview" style={{ display: 'block' }}>Global · bridged in-game</span>
               </span>
             </button>
 
             {user && directMessages.length > 0 && (
-              <p style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
+              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
                 Direct messages
               </p>
             )}
@@ -884,14 +650,14 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
                     title={conversation.title}
                     preview={conversationPreview(conversation)}
                     unread={conversation.unread_count}
-                    avatar={<ChatAvatar name={partner?.name ?? conversation.title} uuid={partner?.uuid ?? null} size={26} />}
+                    avatar={<ChatAvatar name={partner?.name ?? conversation.title} size={26} />}
                     onClick={() => setSelection(conversation.id)}
                   />
                 )
               })}
 
             {user && groupChats.length > 0 && (
-              <p style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
+              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
                 Groups
               </p>
             )}
@@ -903,20 +669,20 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
                   title={conversation.title}
                   preview={conversationPreview(conversation)}
                   unread={conversation.unread_count}
-                  avatar={<ChatAvatar name={conversation.title} uuid={null} size={26} />}
+                  avatar={<ChatAvatar name={conversation.title} size={26} />}
                   onClick={() => setSelection(conversation.id)}
                 />
               ))}
 
             {user && conversations.length === 0 && (
-              <p style={{ margin: '10px 4px', fontSize: 11, color: 'var(--muted)', lineHeight: 1.5 }}>
+              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
                 No direct messages or groups yet. Start one with the buttons above.
               </p>
             )}
 
             {!user && (
-              <p style={{ margin: '10px 4px', fontSize: 11, color: 'var(--muted)', lineHeight: 1.5 }}>
-                Log in to use direct messages and group chats.
+              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
+                Log in to use direct messages and group chat.
               </p>
             )}
           </div>
@@ -939,68 +705,38 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
 
       {composer && (
         <div
+          className="aero-modal-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeComposer()
           }}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 20,
-            display: 'grid',
-            placeItems: 'center',
-            padding: 16,
-            background: 'rgba(6, 24, 36, 0.45)',
-            backdropFilter: 'blur(4px)',
-          }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={composerTitle}
-            style={{
-              width: 'min(430px, 100%)',
-              maxHeight: '100%',
-              overflowY: 'auto',
-              padding: 16,
-              borderRadius: 10,
-              border: '1px solid var(--frame)',
-              background: 'var(--surface)',
-              boxShadow: '0 18px 48px rgba(0, 0, 0, 0.35)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>{composerTitle}</h2>
-              <button type="button" style={quietIconButton} onClick={closeComposer} disabled={composerBusy}>
+          <div className="aero-modal" role="dialog" aria-modal="true" aria-label={composerTitle}>
+            <div className="aero-modal-head">
+              <h2>{composerTitle}</h2>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={closeComposer} disabled={composerBusy}>
                 Close
               </button>
             </div>
 
-            <form onSubmit={submitComposer} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
+            <form onSubmit={submitComposer} className="form" style={{ gap: 12 }}>
               {composer.kind === 'group' && !composer.conversationId && (
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
-                  Group name
+                <div className="field">
+                  <label htmlFor="chat-group-name">Group name</label>
                   <input
+                    id="chat-group-name"
                     type="text"
                     value={groupName}
                     maxLength={48}
                     onChange={(event) => setGroupName(event.target.value)}
                     placeholder="Weekend explorers"
-                    style={{
-                      minHeight: 36,
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--frame)',
-                      background: 'var(--field, rgba(0,0,0,0.15))',
-                      color: 'var(--text)',
-                      fontSize: 13,
-                    }}
                   />
-                </label>
+                </div>
               )}
 
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
-                Find accounts
+              <div className="field">
+                <label htmlFor="chat-find-users">Find accounts</label>
                 <input
+                  id="chat-find-users"
                   type="search"
                   value={composerQuery}
                   onChange={(event) => {
@@ -1009,62 +745,30 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
                   }}
                   placeholder="Type a login, name or Minecraft username…"
                   autoFocus
-                  style={{
-                    minHeight: 36,
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--field, rgba(0,0,0,0.15))',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                  }}
                 />
-              </label>
+              </div>
 
               {composerSelected.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <div className="chat-member-chip-list">
                   {composerSelected.map((selected) => (
-                    <button
-                      key={selected.user_id}
-                      type="button"
-                      onClick={() => pickComposerUser(selected)}
-                      title={`Remove ${selected.name}`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '3px 8px',
-                        borderRadius: 999,
-                        border: '1px solid var(--line)',
-                        background: 'rgba(56, 189, 248, 0.14)',
-                        color: 'var(--text)',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {selected.name}
-                      <span aria-hidden="true">×</span>
-                    </button>
+                    <span key={selected.user_id} className="chat-member-chip">
+                      <span>{selected.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => pickComposerUser(selected)}
+                        title={`Remove ${selected.name}`}
+                        aria-label={`Remove ${selected.name}`}
+                      >
+                        ×
+                      </button>
+                    </span>
                   ))}
                 </div>
               )}
 
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  maxHeight: 210,
-                  overflowY: 'auto',
-                  padding: 4,
-                  borderRadius: 7,
-                  border: '1px solid var(--line)',
-                  background: 'var(--surface-soft)',
-                }}
-              >
+              <div className="chat-search-results">
                 {composerResultsVisible.length === 0 ? (
-                  <p style={{ margin: 6, fontSize: 11, color: 'var(--muted)' }}>
+                  <p className="muted" style={{ margin: 10, fontSize: 12 }}>
                     {composerQuery.trim().length < 2
                       ? 'Type at least two characters to search.'
                       : 'No matching accounts.'}
@@ -1076,30 +780,19 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
                       <button
                         key={candidate.user_id}
                         type="button"
+                        className="chat-search-result-btn"
                         onClick={() => pickComposerUser(candidate)}
                         disabled={composerBusy}
                         aria-pressed={composer.kind === 'dm' ? undefined : isSelected}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '6px 8px',
-                          borderRadius: 6,
-                          border: isSelected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid transparent',
-                          background: isSelected ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-                          color: 'var(--text)',
-                          textAlign: 'left',
-                          cursor: composerBusy ? 'wait' : 'pointer',
-                        }}
                       >
-                        <ChatAvatar name={candidate.name} uuid={candidate.uuid} size={26} />
+                        <ChatAvatar name={candidate.name} size={26} />
                         <span style={{ minWidth: 0, flex: 1 }}>
                           <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>{candidate.name}</span>
-                          <span style={{ display: 'block', fontSize: 10, color: 'var(--muted)' }}>
+                          <span className="muted" style={{ display: 'block', fontSize: 10 }}>
                             {candidate.uuid ? 'Linked Minecraft account' : 'Website account'}
                           </span>
                         </span>
-                        {isSelected && <span aria-hidden="true">✓</span>}
+                        {isSelected && <span className="aero-badge" data-tone="info">Selected</span>}
                       </button>
                     )
                   })
@@ -1107,37 +800,18 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
               </div>
 
               {composerError && (
-                <p role="alert" style={{ margin: 0, fontSize: 11, color: '#ef4444', fontWeight: 600 }}>
-                  {composerError}
-                </p>
+                <p className="field-error" role="alert">{composerError}</p>
               )}
 
               {composer.kind !== 'dm' && (
                 <button
                   type="submit"
-                  className="btn"
+                  className="btn btn-primary"
                   disabled={
                     composerBusy ||
                     composerSelected.length === 0 ||
                     (!composer.conversationId && groupName.trim().length === 0)
                   }
-                  style={{
-                    minHeight: 38,
-                    padding: '0 18px',
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: 'var(--primary-text, #ffffff)',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    borderRadius: 6,
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: composerBusy ? 'wait' : 'pointer',
-                    opacity:
-                      composerBusy ||
-                      composerSelected.length === 0 ||
-                      (!composer.conversationId && groupName.trim().length === 0)
-                        ? 0.6
-                        : 1,
-                  }}
                 >
                   {composerBusy
                     ? 'Working…'
@@ -1172,63 +846,18 @@ function ConversationButton({
   return (
     <button
       type="button"
+      className="chat-conv-btn"
+      data-active={active ? 'true' : undefined}
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        width: '100%',
-        padding: '7px 8px',
-        borderRadius: 7,
-        border: active ? '1px solid var(--primary-edge, #0284c7)' : '1px solid var(--line)',
-        background: active ? 'rgba(56, 189, 248, 0.16)' : 'var(--surface-soft)',
-        color: 'var(--text)',
-        textAlign: 'left',
-        cursor: 'pointer',
-      }}
     >
       {avatar}
-      <span style={{ minWidth: 0, flex: 1 }}>
-        <span
-          style={{
-            display: 'block',
-            fontSize: 12,
-            fontWeight: 700,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {title}
-        </span>
-        <span
-          style={{
-            display: 'block',
-            fontSize: 10,
-            color: 'var(--muted)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {preview}
-        </span>
+      <span className="chat-conv-meta">
+        <span className="chat-conv-title" style={{ display: 'block' }}>{title}</span>
+        <span className="chat-conv-preview" style={{ display: 'block' }}>{preview}</span>
       </span>
       {unread > 0 && (
-        <span
-          aria-label={`${unread} unread`}
-          style={{
-            minWidth: 18,
-            padding: '1px 5px',
-            borderRadius: 999,
-            background: '#0ea5e9',
-            color: '#ffffff',
-            fontSize: 10,
-            fontWeight: 700,
-            textAlign: 'center',
-          }}
-        >
+        <span className="chat-unread-badge" aria-label={`${unread} unread`}>
           {unread > 99 ? '99+' : unread}
         </span>
       )}

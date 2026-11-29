@@ -150,7 +150,7 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
     <div className="game-toolbar">
       <button className="btn btn-quiet" onClick={onBack} disabled={busy}>All games</button>
       <div className="chest-balance-pill casino-payer-pill" title="Web Bank Balance">
-        <span style={{ fontSize: '0.85em', opacity: 0.8 }}>Bank:</span>
+        <span className="bank-pill-label">Bank:</span>
         <span className="chest-balance-num">{formatCoins(balance)}</span>
         <span className="chest-balance-label">coins</span>
       </div>

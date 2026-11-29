@@ -145,11 +145,28 @@ export type MinefallRound = {
   rtp_x10000: number
 }
 
+export type MinefallPickaxeRule = {
+  id: PickaxeTier
+  name: string
+  durability: number
+  ore_bonus_x100: number
+  description: string
+}
+
 export type MinefallRules = {
   grid_cols: number
   grid_rows: number
-  pickaxes: Record<PickaxeTier, { durability: number; ore_bonus_x100: number }>
+  pickaxes: MinefallPickaxeRule[]
   rtp_x10000: number
+}
+
+/** Exact per-ore multiplier increment in hundredths (`25` = `+0.25x`), matching backend formula. */
+export function oreMultiplierX100(block: BlockType, pickaxe: PickaxeTier, rtpX10000 = 9200): number {
+  const b = getBlockConfig(block)
+  const p = getPickaxeConfig(pickaxe)
+  if (!b.isOre || b.multiplierX100 <= 0) return 0
+  const bonusMult = Math.round(p.oreBonus * 100)
+  return Math.floor((b.multiplierX100 * bonusMult * p.scaleX1000 * rtpX10000 + 4_600_000) / 9_200_000)
 }
 
 export function isValidPickaxe(value: unknown): value is PickaxeTier {

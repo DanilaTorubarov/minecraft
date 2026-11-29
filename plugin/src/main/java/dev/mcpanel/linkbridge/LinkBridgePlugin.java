@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Color;
 import org.bukkit.Sound;
 import org.bukkit.Chunk;
@@ -82,9 +83,12 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
 import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerBedLeaveEvent;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerItemBreakEvent;
@@ -1186,7 +1190,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public ActiveBreach(String coreKey, long expiresAtMs, List<BreachedBlock> restoredBlocks) {
             this.coreKey = coreKey;
             this.expiresAtMs = expiresAtMs;
-            this.restoredBlocks = restoredBlocks;
+            this.restoredBlocks = restoredBlocks == null ? new CopyOnWriteArrayList<>() : new CopyOnWriteArrayList<>(restoredBlocks);
         }
     }
 
@@ -1222,6 +1226,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public long tier2Seconds;
         public long tier3Seconds;
         public long tier4Seconds;
+        public volatile long lastSyncedDbFuel;
         public List<UUID> members = new CopyOnWriteArrayList<>();
 
         public PlacedPrivateBlock(String id, UUID ownerUuid, String ownerName, int blockIndex,
@@ -1254,6 +1259,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             this.fuelTier = activeTier();
             this.radius = FuelRules.fuelRadius(this.fuelTier);
             this.fuelSeconds = totalFuelSeconds();
+            this.lastSyncedDbFuel = this.fuelSeconds;
             if (members != null) this.members.addAll(members);
         }
 
@@ -2020,9 +2026,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     // --- Telling unlinked players where to go ---------------------------------
 
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPreLoginBanCheck(AsyncPlayerPreLoginEvent event) {
+        String name = event.getName();
+        if (name != null && syncedBanNames.contains(name.toLowerCase(Locale.ROOT))) {
+            event.disallow(
+                AsyncPlayerPreLoginEvent.Result.KICK_BANNED,
+                Component.text("You are banned from this server.")
+            );
+        }
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerJoin(PlayerJoinEvent event) {
         setupAnticheatPermissions(event.getPlayer());
+        updateBlueMapPlayerVisibility(event.getPlayer(), isAuthenticated(event.getPlayer()));
     }
 
     /**
@@ -2033,6 +2051,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.MONITOR)
     public void onLogin(LoginEvent event) {
         setupAnticheatPermissions(event.getPlayer());
+        updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
@@ -2041,9 +2060,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRegister(RegisterEvent event) {
         setupAnticheatPermissions(event.getPlayer());
+        updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
+    }
+
+    private void updateBlueMapPlayerVisibility(Player player, boolean visible) {
+        if (player == null) return;
+        try {
+            de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(api ->
+                api.getWebApp().setPlayerVisibility(player.getUniqueId(), visible)
+            );
+        } catch (Throwable ignored) {}
+    }
+
+    private static long parseBalanceCoins(String body) {
+        if (body == null) return 0L;
+        String trimmed = body.trim();
+        if (trimmed.isEmpty()) return 0L;
+        try {
+            return Long.parseLong(trimmed);
+        } catch (NumberFormatException ignored) {}
+        try {
+            var el = com.google.gson.JsonParser.parseString(trimmed);
+            if (el.isJsonObject() && el.getAsJsonObject().has("coins")) {
+                return el.getAsJsonObject().get("coins").getAsLong();
+            }
+        } catch (Exception ignored) {}
+        return 0L;
     }
 
     private void setupAnticheatPermissions(Player player) {
@@ -3721,6 +3766,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             display = display.length() > 128 ? display.substring(0, 128) : display;
         }
         slot.append(",\"display_name\":").append(display == null ? "null" : "\"" + jsonEscape(display) + "\"");
+        int verifiedFuelTier = getFuelCrystalTier(item);
+        slot.append(",\"fuel_tier\":").append(verifiedFuelTier);
         slot.append(",\"enchantments\":{");
         int enchantIndex = 0;
         for (Map.Entry<Enchantment, Integer> entry : item.getEnchantments().entrySet()) {
@@ -3766,10 +3813,81 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!inventoryFlushRunning.compareAndSet(false, true)) return;
         try {
             syncInventoryDeletions();
+            syncFuelDeliveries();
             syncMarketplace();
             loadAllPlacedPrivateBlocks();
             sendInventories();
         } finally { inventoryFlushRunning.set(false); }
+    }
+
+    private void syncFuelDeliveries() {
+        if (internalBase == null || internalBase.isBlank() || serviceToken == null || serviceToken.isBlank()) return;
+        try {
+            List<String> onlineUuids = getServer().getScheduler().callSyncMethod(this, () -> {
+                List<String> list = new ArrayList<>();
+                for (Player p : getServer().getOnlinePlayers()) {
+                    if (p.isOnline() && isAuthenticated(p)) {
+                        list.add(p.getUniqueId().toString());
+                    }
+                }
+                return list;
+            }).get();
+            if (onlineUuids.isEmpty()) return;
+
+            var reqBody = new com.google.gson.JsonObject();
+            var uuidArr = new com.google.gson.JsonArray();
+            for (String u : onlineUuids) uuidArr.add(u);
+            reqBody.add("uuids", uuidArr);
+
+            var resp = post(internalBase + "/private/fuel-deliveries", reqBody.toString(), requestTimeout);
+            if (resp == null || resp.statusCode() != 200) return;
+            var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
+            if (arr.isEmpty()) return;
+
+            List<String> ackIds = getServer().getScheduler().callSyncMethod(this, () -> {
+                List<String> delivered = new ArrayList<>();
+                for (var el : arr) {
+                    var obj = el.getAsJsonObject();
+                    String id = obj.get("id").getAsString();
+                    UUID uuid = UUID.fromString(obj.get("uuid").getAsString());
+                    int tier = obj.get("tier").getAsInt();
+                    int amount = obj.get("amount").getAsInt();
+                    if (tier < 1 || tier > 4 || amount < 1 || amount > 64) continue;
+                    Player player = getServer().getPlayer(uuid);
+                    if (player == null || !player.isOnline() || !isAuthenticated(player)) continue;
+
+                    ItemStack proto = createFuelCrystalItem(tier);
+                    int maxStack = Math.max(1, proto.getMaxStackSize());
+                    int remaining = amount;
+                    while (remaining > 0) {
+                        ItemStack chunk = proto.clone();
+                        int take = Math.min(maxStack, remaining);
+                        chunk.setAmount(take);
+                        remaining -= take;
+                        var leftovers = player.getInventory().addItem(chunk);
+                        for (ItemStack drop : leftovers.values()) {
+                            player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                        }
+                    }
+                    player.saveData();
+                    player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 1.0f, 1.2f);
+                    player.sendMessage(String.format(Locale.ROOT,
+                        "§a[Private] Received %dx Tier %d Fuel Crystal(s) withdrawn from the web panel!", amount, tier));
+                    delivered.add(id);
+                }
+                return delivered;
+            }).get();
+
+            if (!ackIds.isEmpty()) {
+                var ackBody = new com.google.gson.JsonObject();
+                var idArr = new com.google.gson.JsonArray();
+                for (String id : ackIds) idArr.add(id);
+                ackBody.add("ids", idArr);
+                post(internalBase + "/private/fuel-deliveries/ack", ackBody.toString(), requestTimeout);
+            }
+        } catch (Exception error) {
+            getLogger().warning("Fuel delivery sync failed: " + error.getClass().getSimpleName());
+        }
     }
 
     /** HTTP stays off-thread; live and offline changes run on the server thread,
@@ -3803,29 +3921,49 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String id = refresh ? "" : task.get("request_id").getAsString();
         int index = refresh ? -1 : task.get("slot").getAsInt();
         String expected = refresh ? "" : task.get("fingerprint").getAsString();
+        int qty = refresh || !task.has("quantity") || task.get("quantity").isJsonNull()
+            ? 1 : Math.max(1, task.get("quantity").getAsInt());
         if(!refresh && (index < 0 || index > 40 || !id.matches("[0-9a-f]{64}"))) throw new IOException("Invalid deletion task");
         Player player = getServer().getPlayer(uuid);
         boolean deleted;
+        String itemBytesB64 = null;
         String snapshot;
         if(player != null) {
             if(!player.isOnline() || !isAuthenticated(player)) return null;
             var key = new NamespacedKey(this,"inventory_delete");
             var data = player.getPersistentDataContainer();
             String receipt = data.get(key,org.bukkit.persistence.PersistentDataType.STRING);
-            boolean replay = (id + ":deleted").equals(receipt) || (id + ":conflict").equals(receipt);
-            deleted = !refresh && (id + ":deleted").equals(receipt);
+            boolean replayDeleted = receipt != null && ((id + ":deleted").equals(receipt) || receipt.startsWith(id + ":deleted:"));
+            boolean replayConflict = (id + ":conflict").equals(receipt);
+            boolean replay = replayDeleted || replayConflict;
+            deleted = !refresh && replayDeleted;
+            if (replayDeleted && receipt.startsWith(id + ":deleted:")) {
+                itemBytesB64 = receipt.substring((id + ":deleted:").length());
+            }
             if(!refresh && !replay) {
                 ItemStack current = player.getInventory().getItem(index);
                 deleted = current != null && !current.isEmpty()
+                    && current.getAmount() >= qty
                     && expected.equals(InventoryNbt.fingerprint(current.serializeAsBytes()));
                 if(deleted) {
-                    if (current.getAmount() > 1) {
-                        current.setAmount(current.getAmount() - 1);
+                    ItemStack sentStack = current.clone();
+                    sentStack.setAmount(qty);
+                    String encoded = java.util.Base64.getEncoder().encodeToString(sentStack.serializeAsBytes());
+                    if (encoded.length() > 60_000) {
+                        deleted = false;
                     } else {
-                        player.getInventory().setItem(index, null);
+                        itemBytesB64 = encoded;
+                        if (current.getAmount() > qty) {
+                            current.setAmount(current.getAmount() - qty);
+                        } else {
+                            player.getInventory().setItem(index, null);
+                        }
                     }
                 }
-                data.set(key,org.bukkit.persistence.PersistentDataType.STRING,id + (deleted ? ":deleted" : ":conflict"));
+                String newReceipt = deleted
+                    ? (itemBytesB64 != null ? id + ":deleted:" + itemBytesB64 : id + ":deleted")
+                    : (id + ":conflict");
+                data.set(key, org.bukkit.persistence.PersistentDataType.STRING, newReceipt);
             }
             // Item and receipt are saved together. A retry after a lost response
             // sees the receipt and never removes a replacement stack.
@@ -3835,7 +3973,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 // Verify the receipt on disk before telling the panel it saved.
                 Path saved = getServer().getLevelDirectory()
                     .resolve("players/data").resolve(uuid + ".dat");
-                if(!(id + (deleted ? ":deleted" : ":conflict")).equals(InventoryNbt.read(Files.readAllBytes(saved)).receipt())) throw new IOException("Inventory was not saved");
+                String savedReceipt = InventoryNbt.read(Files.readAllBytes(saved)).receipt();
+                boolean savedMatches = deleted
+                    ? ((id + ":deleted").equals(savedReceipt) || (savedReceipt != null && savedReceipt.startsWith(id + ":deleted:")))
+                    : (id + ":conflict").equals(savedReceipt);
+                if(!savedMatches) throw new IOException("Inventory was not saved");
             }
             snapshot = inventorySnapshot(player);
         } else {
@@ -3849,21 +3991,41 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             for(var entry:nbt.slots().entrySet()) {
                 items.put(entry.getKey(),ItemStack.deserializeBytes(nbt.itemBytes(entry.getValue())));
             }
-            boolean replay = (id + ":deleted").equals(nbt.receipt()) || (id + ":conflict").equals(nbt.receipt());
-            deleted = !refresh;
+            String receipt = nbt.receipt();
+            boolean replayDeleted = receipt != null && ((id + ":deleted").equals(receipt) || receipt.startsWith(id + ":deleted:"));
+            boolean replayConflict = (id + ":conflict").equals(receipt);
+            boolean replay = replayDeleted || replayConflict;
+            deleted = !refresh && replayDeleted;
+            if (replayDeleted && receipt.startsWith(id + ":deleted:")) {
+                itemBytesB64 = receipt.substring((id + ":deleted:").length());
+            }
             if(!refresh && !replay) {
                 ItemStack it = items.get(index);
-                if (it != null && expected.equals(InventoryNbt.fingerprint(it.serializeAsBytes()))) {
-                    if (it.getAmount() > 1) {
-                        it.setAmount(it.getAmount() - 1);
-                        nbt.replaceMarketItem(index, InventoryNbt.read(it.serializeAsBytes()).root);
-                        deleted = true;
+                if (it != null && it.getAmount() >= qty && expected.equals(InventoryNbt.fingerprint(it.serializeAsBytes()))) {
+                    ItemStack sentStack = it.clone();
+                    sentStack.setAmount(qty);
+                    String encoded = java.util.Base64.getEncoder().encodeToString(sentStack.serializeAsBytes());
+                    if (encoded.length() > 60_000) {
+                        deleted = false;
+                        nbt.receipt(id + ":conflict");
                     } else {
-                        deleted = nbt.delete(index, expected, id);
-                        if (deleted) items.remove(index);
+                        itemBytesB64 = encoded;
+                        if (it.getAmount() > qty) {
+                            it.setAmount(it.getAmount() - qty);
+                            nbt.replaceMarketItem(index, InventoryNbt.read(it.serializeAsBytes()).root);
+                            nbt.receipt(id + ":deleted:" + encoded);
+                            deleted = true;
+                        } else {
+                            deleted = nbt.delete(index, expected, id);
+                            if (deleted) {
+                                items.remove(index);
+                                nbt.receipt(id + ":deleted:" + encoded);
+                            }
+                        }
                     }
                 } else {
                     deleted = false;
+                    nbt.receipt(id + ":conflict");
                 }
             }
             if(!refresh && !replay) nbt.save(file);
@@ -3881,6 +4043,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         result.addProperty("uuid",uuid.toString()); result.addProperty("request_id",id);
         result.addProperty("username",task.get("username").getAsString());
         result.addProperty("status",deleted ? "deleted" : "conflict");
+        if (deleted && itemBytesB64 != null && !itemBytesB64.isEmpty()) {
+            result.addProperty("item_bytes", itemBytesB64);
+        }
         return result.toString();
     }
 
@@ -4415,6 +4580,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
 
             // 3. Fuel burn
+            boolean periodicSync = ((now / 1000L) % 30L) == 0L;
             for (var pb : placedPrivateBlocks.values()) {
                 if (pb.placed && pb.totalFuelSeconds() > 0) {
                     int prevTier = pb.fuelTier;
@@ -4427,6 +4593,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 "§e[Private] Protection core #%d transitioned to Tier %d (%dx%d chunks)!",
                                 pb.blockIndex, pb.fuelTier, PrivateRules.radiusToChunks(pb.radius), PrivateRules.radiusToChunks(pb.radius)));
                         }
+                    } else if (periodicSync) {
+                        syncPrivateBlockAsync(pb);
                     }
                 }
             }
@@ -4511,6 +4679,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void syncPrivateBlockAsync(PlacedPrivateBlock pb) {
+        pb.lastSyncedDbFuel = pb.fuelSeconds;
         var body = new com.google.gson.JsonObject();
         body.addProperty("uuid", pb.ownerUuid.toString());
         body.addProperty("block_index", pb.blockIndex);
@@ -4576,68 +4745,72 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (response != null && response.statusCode() == 200) {
                 try {
                     var array = com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray();
-                    int loaded = 0;
-                    for (var elem : array) {
-                        var obj = elem.getAsJsonObject();
-                        boolean placed = obj.get("placed").getAsBoolean();
-                        if (!placed) continue;
-                        String id = obj.get("id").getAsString();
-                        UUID ownerUuid = UUID.fromString(obj.get("uuid").getAsString());
-                        String ownerName = obj.has("username") && !obj.get("username").isJsonNull() ? obj.get("username").getAsString() : ownerUuid.toString();
-                        int blockIndex = obj.get("block_index").getAsInt();
-                        String world = obj.get("world").getAsString();
-                        int x = obj.get("x").getAsInt();
-                        int y = obj.get("y").getAsInt();
-                        int z = obj.get("z").getAsInt();
-                        int radius = obj.get("radius").getAsInt();
-                        long fuelSeconds = obj.get("fuel_seconds").getAsLong();
-                        int fuelTier = obj.get("fuel_tier").getAsInt();
-                        long t1 = obj.has("tier_1_seconds") ? obj.get("tier_1_seconds").getAsLong() : 0L;
-                        long t2 = obj.has("tier_2_seconds") ? obj.get("tier_2_seconds").getAsLong() : 0L;
-                        long t3 = obj.has("tier_3_seconds") ? obj.get("tier_3_seconds").getAsLong() : 0L;
-                        long t4 = obj.has("tier_4_seconds") ? obj.get("tier_4_seconds").getAsLong() : 0L;
-                        if (t1 == 0 && t2 == 0 && t3 == 0 && t4 == 0 && fuelSeconds > 0) {
-                            switch (fuelTier) {
-                                case 1 -> t1 = fuelSeconds;
-                                case 2 -> t2 = fuelSeconds;
-                                case 3 -> t3 = fuelSeconds;
-                                case 4 -> t4 = fuelSeconds;
-                                default -> t1 = fuelSeconds;
+                    getServer().getScheduler().runTask(this, () -> {
+                        int loaded = 0;
+                        for (var elem : array) {
+                            var obj = elem.getAsJsonObject();
+                            boolean placed = obj.get("placed").getAsBoolean();
+                            if (!placed) continue;
+                            String id = obj.get("id").getAsString();
+                            UUID ownerUuid = UUID.fromString(obj.get("uuid").getAsString());
+                            String ownerName = obj.has("username") && !obj.get("username").isJsonNull() ? obj.get("username").getAsString() : ownerUuid.toString();
+                            int blockIndex = obj.get("block_index").getAsInt();
+                            String world = obj.get("world").getAsString();
+                            int x = obj.get("x").getAsInt();
+                            int y = obj.get("y").getAsInt();
+                            int z = obj.get("z").getAsInt();
+                            int radius = obj.get("radius").getAsInt();
+                            long fuelSeconds = obj.get("fuel_seconds").getAsLong();
+                            int fuelTier = obj.get("fuel_tier").getAsInt();
+                            long t1 = obj.has("tier_1_seconds") ? obj.get("tier_1_seconds").getAsLong() : 0L;
+                            long t2 = obj.has("tier_2_seconds") ? obj.get("tier_2_seconds").getAsLong() : 0L;
+                            long t3 = obj.has("tier_3_seconds") ? obj.get("tier_3_seconds").getAsLong() : 0L;
+                            long t4 = obj.has("tier_4_seconds") ? obj.get("tier_4_seconds").getAsLong() : 0L;
+                            if (t1 == 0 && t2 == 0 && t3 == 0 && t4 == 0 && fuelSeconds > 0) {
+                                switch (fuelTier) {
+                                    case 1 -> t1 = fuelSeconds;
+                                    case 2 -> t2 = fuelSeconds;
+                                    case 3 -> t3 = fuelSeconds;
+                                    case 4 -> t4 = fuelSeconds;
+                                    default -> t1 = fuelSeconds;
+                                }
                             }
-                        }
-                        List<UUID> members = new ArrayList<>();
-                        if (obj.has("members") && obj.get("members").isJsonArray()) {
-                            for (var m : obj.get("members").getAsJsonArray()) {
-                                try {
-                                    members.add(UUID.fromString(m.getAsString()));
-                                } catch (Exception ignored) {}
+                            List<UUID> members = new ArrayList<>();
+                            if (obj.has("members") && obj.get("members").isJsonArray()) {
+                                for (var m : obj.get("members").getAsJsonArray()) {
+                                    try {
+                                        members.add(UUID.fromString(m.getAsString()));
+                                    } catch (Exception ignored) {}
+                                }
                             }
-                        }
-                        String key = world + ":" + x + ":" + y + ":" + z;
-                        PlacedPrivateBlock existing = placedPrivateBlocks.get(key);
-                        if (existing != null) {
-                            long totalLoaded = t1 + t2 + t3 + t4;
-                            if (totalLoaded > existing.totalFuelSeconds()) {
-                                existing.tier1Seconds = t1;
-                                existing.tier2Seconds = t2;
-                                existing.tier3Seconds = t3;
-                                existing.tier4Seconds = t4;
-                                existing.fuelSeconds = existing.totalFuelSeconds();
-                                existing.fuelTier = existing.activeTier();
-                                existing.radius = FuelRules.fuelRadius(existing.fuelTier);
+                            String key = world + ":" + x + ":" + y + ":" + z;
+                            PlacedPrivateBlock existing = placedPrivateBlocks.get(key);
+                            if (existing != null) {
+                                long totalLoaded = t1 + t2 + t3 + t4;
+                                if (totalLoaded != existing.lastSyncedDbFuel) {
+                                    existing.tier1Seconds = t1;
+                                    existing.tier2Seconds = t2;
+                                    existing.tier3Seconds = t3;
+                                    existing.tier4Seconds = t4;
+                                    existing.fuelSeconds = existing.totalFuelSeconds();
+                                    existing.fuelTier = existing.activeTier();
+                                    existing.radius = FuelRules.fuelRadius(existing.fuelTier);
+                                    existing.lastSyncedDbFuel = totalLoaded;
+                                }
+                                existing.members.clear();
+                                existing.members.addAll(members);
+                            } else {
+                                PlacedPrivateBlock pb = new PlacedPrivateBlock(
+                                    id, ownerUuid, ownerName, blockIndex, world, x, y, z, true, radius,
+                                    fuelSeconds, fuelTier, t1, t2, t3, t4, members
+                                );
+                                placedPrivateBlocks.put(key, pb);
                             }
-                            existing.members = members;
-                        } else {
-                            PlacedPrivateBlock pb = new PlacedPrivateBlock(
-                                id, ownerUuid, ownerName, blockIndex, world, x, y, z, true, radius,
-                                fuelSeconds, fuelTier, t1, t2, t3, t4, members
-                            );
-                            placedPrivateBlocks.put(key, pb);
+                            loaded++;
                         }
-                        loaded++;
-                    }
-                    getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
-                    updateBlueMapMarkers();
+                        getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
+                        updateBlueMapMarkers();
+                    });
                 } catch (Exception e) {
                     getLogger().warning("[Private] Could not parse placed private blocks: " + e.getMessage());
                 }
@@ -4687,15 +4860,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                     int size = PrivateRules.radiusToSize(pb.radius);
                     int chunks = PrivateRules.radiusToChunks(pb.radius);
-                    long hours = pb.fuelSeconds / 3600;
-                    long mins = (pb.fuelSeconds % 3600) / 60;
-                    String fuelText = pb.fuelSeconds > 0 ? (hours + "h " + mins + "m") : "<span style='color:#ef4444'>DEPLETED</span>";
+                    String fuelText = pb.fuelSeconds > 0 ? "<span style='color:#16a34a'>ACTIVE</span>" : "<span style='color:#ef4444'>DEPLETED</span>";
 
                     String detail = "<div style='font-family:sans-serif;padding:6px;min-width:180px;'>"
                             + "<b style='color:#0284c7;font-size:1.1em;'>Protection Core #" + pb.blockIndex + "</b><br>"
                             + "<b>Owner:</b> " + pb.ownerName + "<br>"
                             + "<b>Shield Area:</b> " + size + "×" + size + " (" + chunks + "×" + chunks + " chunks, Full Height)<br>"
-                            + "<b>Fuel Remaining:</b> " + fuelText + "<br>"
+                            + "<b>Shield Status:</b> " + fuelText + "<br>"
                             + "<b>Coordinates:</b> " + pb.x + ", " + pb.y + ", " + pb.z
                             + "</div>";
 
@@ -4920,6 +5091,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         }
                     }
                     if (reclaimed > 0) {
+                        player.saveData();
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                     }
                 } catch (Exception e) {
@@ -4937,9 +5109,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long coins = 0L;
             var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
             if (balResp != null && balResp.statusCode() == 200) {
-                try {
-                    coins = com.google.gson.JsonParser.parseString(balResp.body()).getAsJsonObject().get("coins").getAsLong();
-                } catch (Exception ignored) {}
+                coins = parseBalanceCoins(balResp.body());
             }
             long finalCoins = coins;
             com.google.gson.JsonArray array = new com.google.gson.JsonArray();
@@ -5192,7 +5362,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 int idx = obj.get("block_index").getAsInt();
                                 boolean placed = obj.get("placed").getAsBoolean();
                                 if (!placed && !hasCoreItemInInventory(player, idx)) {
-                                    player.getInventory().addItem(createProtectionCoreItem(idx));
+                                    var leftovers = player.getInventory().addItem(createProtectionCoreItem(idx));
+                                    for (ItemStack leftover : leftovers.values()) {
+                                        player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+                                    }
+                                    player.saveData();
                                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                                     player.sendMessage(String.format(Locale.ROOT,
                                         "§a[Private] You already own Protection Core #%d! Recovered it for free into your inventory.", idx));
@@ -5220,7 +5394,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     int blockIndex = json.get("block_index").getAsInt();
                                     long price = json.get("price").getAsLong();
                                     ItemStack core = createProtectionCoreItem(blockIndex);
-                                    player.getInventory().addItem(core);
+                                    var leftovers = player.getInventory().addItem(core);
+                                    for (ItemStack leftover : leftovers.values()) {
+                                        player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+                                    }
+                                    player.saveData();
                                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                                     player.sendMessage(String.format(Locale.ROOT,
                                         "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone.",
@@ -5669,9 +5847,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long coins = 0L;
             var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
             if (balResp != null && balResp.statusCode() == 200) {
-                try {
-                    coins = com.google.gson.JsonParser.parseString(balResp.body()).getAsJsonObject().get("coins").getAsLong();
-                } catch (Exception ignored) {}
+                coins = parseBalanceCoins(balResp.body());
             }
             long finalCoins = coins;
 
@@ -5879,6 +6055,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
                             }
                         }
+                        player.saveData();
                         player.playSound(player.getLocation(), Sound.ENTITY_TNT_PRIMED, 1.0f, 1.2f);
                         player.sendMessage(String.format(Locale.ROOT,
                             "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!",
@@ -5914,6 +6091,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
                             }
                         }
+                        player.saveData();
                         player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.0f);
                         player.sendMessage(String.format(Locale.ROOT,
                             "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm.",
@@ -6047,9 +6225,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long coins = 0L;
             var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
             if (balResp != null && balResp.statusCode() == 200) {
-                try {
-                    coins = com.google.gson.JsonParser.parseString(balResp.body()).getAsJsonObject().get("coins").getAsLong();
-                } catch (Exception ignored) {}
+                coins = parseBalanceCoins(balResp.body());
             }
             long finalCoins = coins;
 
@@ -6171,7 +6347,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
                             long price = json.get("price").getAsLong();
                             ItemStack pickaxe = createProspectorPickaxeItem(tier);
-                            player.getInventory().addItem(pickaxe);
+                            var leftovers = player.getInventory().addItem(pickaxe);
+                            for (ItemStack leftover : leftovers.values()) {
+                                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+                            }
+                            player.saveData();
                             player.playSound(player.getLocation(), org.bukkit.Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.0f);
                             player.sendMessage(String.format(Locale.ROOT,
                                 "[Miners] Purchased %s for %,d coins!",
@@ -6519,10 +6699,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
         Block block = event.getBlock();
+        if (!isAuthenticated(player)) {
+            event.setCancelled(true);
+            resyncBlockForClient(player, block);
+            return;
+        }
         String worldName = block.getWorld().getName();
 
         if (worldName.equals("mine_world")) {
@@ -6601,10 +6786,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateBlockPlace(BlockPlaceEvent event) {
         Player player = event.getPlayer();
         Block block = event.getBlockPlaced();
+        if (!isAuthenticated(player)) {
+            event.setCancelled(true);
+            resyncBlockNextTick(player, block);
+            return;
+        }
         String worldName = block.getWorld().getName();
 
         if (worldName.equals("mine_world")) {
@@ -6691,13 +6881,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateInteract(PlayerInteractEvent event) {
         if (event.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) return;
         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
         Block block = event.getClickedBlock();
         if (block == null) return;
         Player player = event.getPlayer();
+        if (!isAuthenticated(player)) {
+            event.setCancelled(true);
+            return;
+        }
 
         if (block.getType() == Material.TNT && activeRaidTntBlocks.containsKey(blockKey(block.getLocation()))) {
             ItemStack tool = player.getInventory().getItem(event.getHand());
@@ -6930,11 +7124,39 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onMineBucketEmpty(org.bukkit.event.player.PlayerBucketEmptyEvent event) {
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onMineBucketEmpty(PlayerBucketEmptyEvent event) {
+        Player player = event.getPlayer();
+        if (!isAuthenticated(player)) {
+            event.setCancelled(true);
+            return;
+        }
         if (event.getBlock().getWorld().getName().equals("mine_world")) {
             event.setCancelled(true);
-            event.getPlayer().sendActionBar(Component.text("§c[Mine] You cannot place liquids in the Mining Dimension!"));
+            player.sendActionBar(Component.text("§c[Mine] You cannot place liquids in the Mining Dimension!"));
+            return;
+        }
+        PlacedPrivateBlock pb = getProtectingBlock(event.getBlock().getLocation());
+        if (pb == null) {
+            pb = getProtectingBlock(event.getBlockClicked().getLocation());
+        }
+        if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c[Protected] Zone owned by " + pb.ownerName + "!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onPrivateBucketFill(PlayerBucketFillEvent event) {
+        Player player = event.getPlayer();
+        if (!isAuthenticated(player)) {
+            event.setCancelled(true);
+            return;
+        }
+        PlacedPrivateBlock pb = getProtectingBlock(event.getBlock().getLocation());
+        if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c[Protected] Zone owned by " + pb.ownerName + "!"));
         }
     }
 
@@ -7085,11 +7307,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         event.blockList().removeIf(b -> getPlacedCoreAt(b.getLocation()) != null || getProtectingBlock(b.getLocation()) != null);
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateHangingBreakByEntity(HangingBreakByEntityEvent event) {
         PlacedPrivateBlock pb = getProtectingBlock(event.getEntity().getLocation());
         if (pb == null) return;
 
+        Player actor = null;
+        if (event.getRemover() instanceof Player p) {
+            actor = p;
+        } else if (event.getRemover() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+            actor = p;
+        }
+        if (actor != null) {
+            if (!isAuthenticated(actor) || !canAccessZone(actor.getUniqueId(), pb)) {
+                event.setCancelled(true);
+            }
+            return;
+        }
         if (event.getRemover() instanceof Creeper creeper) {
             UUID trigger = resolveCreeperTrigger(creeper);
             if (!PrivateRules.canExplosionDamageZone(trigger, pb.ownerUuid, pb.members)) {
@@ -7103,12 +7337,24 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateArmorStandDamage(EntityDamageByEntityEvent event) {
         if (event.getEntity() instanceof ArmorStand || event.getEntity() instanceof ItemFrame) {
             PlacedPrivateBlock pb = getProtectingBlock(event.getEntity().getLocation());
             if (pb == null) return;
 
+            Player actor = null;
+            if (event.getDamager() instanceof Player p) {
+                actor = p;
+            } else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+                actor = p;
+            }
+            if (actor != null) {
+                if (!isAuthenticated(actor) || !canAccessZone(actor.getUniqueId(), pb)) {
+                    event.setCancelled(true);
+                }
+                return;
+            }
             if (event.getDamager() instanceof Creeper creeper) {
                 UUID trigger = resolveCreeperTrigger(creeper);
                 if (!PrivateRules.canExplosionDamageZone(trigger, pb.ownerUuid, pb.members)) {
@@ -7123,20 +7369,40 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivatePistonExtend(org.bukkit.event.block.BlockPistonExtendEvent event) {
+        PlacedPrivateBlock originPb = getProtectingBlock(event.getBlock().getLocation());
         for (Block b : event.getBlocks()) {
             if (getPlacedCoreAt(b.getLocation()) != null) {
                 event.setCancelled(true);
                 return;
             }
+            PlacedPrivateBlock srcPb = getProtectingBlock(b.getLocation());
+            PlacedPrivateBlock dstPb = getProtectingBlock(b.getRelative(event.getDirection()).getLocation());
+            if ((dstPb != null && (originPb == null || !dstPb.id.equals(originPb.id)))
+                || (srcPb != null && (originPb == null || !srcPb.id.equals(originPb.id)))) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+        PlacedPrivateBlock headDst = getProtectingBlock(event.getBlock().getRelative(event.getDirection()).getLocation());
+        if (headDst != null && (originPb == null || !headDst.id.equals(originPb.id))) {
+            event.setCancelled(true);
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivatePistonRetract(org.bukkit.event.block.BlockPistonRetractEvent event) {
+        PlacedPrivateBlock originPb = getProtectingBlock(event.getBlock().getLocation());
         for (Block b : event.getBlocks()) {
             if (getPlacedCoreAt(b.getLocation()) != null) {
+                event.setCancelled(true);
+                return;
+            }
+            PlacedPrivateBlock srcPb = getProtectingBlock(b.getLocation());
+            PlacedPrivateBlock dstPb = getProtectingBlock(b.getRelative(event.getDirection()).getLocation());
+            if ((dstPb != null && (originPb == null || !dstPb.id.equals(originPb.id)))
+                || (srcPb != null && (originPb == null || !srcPb.id.equals(originPb.id)))) {
                 event.setCancelled(true);
                 return;
             }
@@ -7210,9 +7476,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         getServer().getScheduler().runTask(this, () -> {
                             for (com.google.gson.JsonElement el : outgoingArr) {
                                 com.google.gson.JsonObject m = el.getAsJsonObject();
-                                String senderName = m.get("sender_name").getAsString();
-                                String text = m.get("text").getAsString();
-                                Component comp = Component.text("§8[§bWeb§8] §f" + senderName + "§7: §f" + text);
+                                String senderName = m.get("sender_name").getAsString().replace("§", "");
+                                String text = m.get("text").getAsString().replace("§", "");
+                                Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
+                                    .append(Component.text("Web", NamedTextColor.AQUA))
+                                    .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                                    .append(Component.text(senderName, NamedTextColor.WHITE))
+                                    .append(Component.text(": ", NamedTextColor.GRAY))
+                                    .append(Component.text(text, NamedTextColor.WHITE));
                                 getServer().broadcast(comp);
                             }
                         });
@@ -7250,6 +7521,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final ConcurrentLinkedQueue<String> adminConsoleLogQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<CommandResult> completedCommandsQueue = new ConcurrentLinkedQueue<>();
     private final Map<String, MuteInfo> activeMutes = new ConcurrentHashMap<>();
+    private final Set<String> syncedMuteNames = ConcurrentHashMap.newKeySet();
+    private final Set<String> syncedBanNames = ConcurrentHashMap.newKeySet();
     private Handler adminLogHandler;
     private org.apache.logging.log4j.core.Appender adminLog4jAppender;
     private final List<String> commandOutputStream = new ArrayList<>();
@@ -7393,7 +7666,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 event.setCancelled(true);
                 String timeLeft = mute.expiresAt() > 0 ? formatMuteDuration(mute.expiresAt() - System.currentTimeMillis()) : "Permanent";
                 player.sendMessage(Component.text("§c[Moderation] You are muted (" + timeLeft + "). Reason: §f" + mute.reason()));
+                return;
             }
+        }
+        if (syncedMuteNames.contains(nameKey)) {
+            event.setCancelled(true);
+            player.sendMessage(Component.text("§c[Moderation] You are currently muted."));
         }
     }
 
@@ -7446,7 +7724,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             pObj.addProperty("y", loc.getBlockY());
             pObj.addProperty("z", loc.getBlockZ());
             pObj.addProperty("health", Math.round(p.getHealth() * 10.0) / 10.0);
-            pObj.addProperty("is_muted", activeMutes.containsKey(p.getName().toLowerCase(Locale.ROOT)));
+            String pLower = p.getName().toLowerCase(Locale.ROOT);
+            pObj.addProperty("is_muted", activeMutes.containsKey(pLower) || syncedMuteNames.contains(pLower));
             boolean isSleeping = p.isSleeping();
             pObj.addProperty("is_sleeping", isSleeping);
             String playerStatus = isSleeping ? "sleeping" : (p.isDead() || p.getHealth() <= 0.0 ? "dead" : "in_game");
@@ -7498,6 +7777,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             HttpResponse<String> response = post(internalBase + "/admin/sync", root.toString(), requestTimeout);
             if (response != null && response.statusCode() == 200) {
                 com.google.gson.JsonObject resObj = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+                if (resObj.has("active_mutes") && resObj.get("active_mutes").isJsonArray()) {
+                    Set<String> nextMutes = new HashSet<>();
+                    for (com.google.gson.JsonElement el : resObj.getAsJsonArray("active_mutes")) {
+                        nextMutes.add(el.getAsString().toLowerCase(Locale.ROOT));
+                    }
+                    syncedMuteNames.retainAll(nextMutes);
+                    syncedMuteNames.addAll(nextMutes);
+                }
+                if (resObj.has("active_bans") && resObj.get("active_bans").isJsonArray()) {
+                    Set<String> nextBans = new HashSet<>();
+                    for (com.google.gson.JsonElement el : resObj.getAsJsonArray("active_bans")) {
+                        nextBans.add(el.getAsString().toLowerCase(Locale.ROOT));
+                    }
+                    syncedBanNames.retainAll(nextBans);
+                    syncedBanNames.addAll(nextBans);
+                }
                 if (resObj.has("pending_commands") || resObj.has("pending_moderations")) {
                     com.google.gson.JsonArray commandsArr = resObj.has("pending_commands") ? resObj.getAsJsonArray("pending_commands") : new com.google.gson.JsonArray();
                     com.google.gson.JsonArray moderationsArr = resObj.has("pending_moderations") ? resObj.getAsJsonArray("pending_moderations") : new com.google.gson.JsonArray();
@@ -7805,16 +8100,27 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     var resp = post(internalBase + "/clans/action", body.toString(), requestTimeout);
                     handleClanActionResponse(player, resp);
 
-                    Player targetPlayer = getServer().getPlayerExact(target);
-                    if (targetPlayer != null && targetPlayer.isOnline()) {
-                        UUID clanId = playerToClanId.get(playerUuid);
-                        ClanCacheEntry c = clanId != null ? clansById.get(clanId) : null;
-                        String tag = c != null ? c.tag : "clan";
-                        targetPlayer.sendMessage(Component.text(
-                            String.format(Locale.ROOT, "§6[Clan] §eYou were invited to join §b[%s]§e! Type §a/clan join %s§e or accept on the website.", tag, tag)
-                        ));
-                        targetPlayer.playSound(targetPlayer.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
+                    boolean ok = false;
+                    if (resp != null && resp.statusCode() == 200) {
+                        try {
+                            var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                            ok = json.has("success") && json.get("success").getAsBoolean();
+                        } catch (Exception ignored) {}
                     }
+                    if (!ok) return;
+
+                    getServer().getScheduler().runTask(this, () -> {
+                        Player targetPlayer = getServer().getPlayerExact(target);
+                        if (targetPlayer != null && targetPlayer.isOnline()) {
+                            UUID clanId = playerToClanId.get(playerUuid);
+                            ClanCacheEntry c = clanId != null ? clansById.get(clanId) : null;
+                            String tag = c != null ? c.tag : "clan";
+                            targetPlayer.sendMessage(Component.text(
+                                String.format(Locale.ROOT, "§6[Clan] §eYou were invited to join §b[%s]§e! Type §a/clan join %s§e or accept on the website.", tag, tag)
+                            ));
+                            targetPlayer.playSound(targetPlayer.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
+                        }
+                    });
                 });
             }
 
@@ -7852,6 +8158,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
             case "sethome" -> {
                 Location loc = player.getLocation();
+                if ("mine_world".equals(loc.getWorld().getName())) {
+                    player.sendMessage("§c[Clan] You cannot set a clan home inside the Mining Dimension.");
+                    return;
+                }
                 var body = new com.google.gson.JsonObject();
                 body.addProperty("action", "sethome");
                 body.addProperty("player_uuid", playerUuid.toString());
@@ -7871,6 +8181,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
 
             case "home" -> {
+                if ("mine_world".equals(player.getWorld().getName())) {
+                    player.sendMessage("§c[Clan] You cannot use /clan home inside the Mining Dimension. Leave first or use /mine leave.");
+                    return;
+                }
+                long lastCombat = lastCombatMillis.getOrDefault(playerUuid, 0L);
+                long now = System.currentTimeMillis();
+                if (now - lastCombat < 10_000L) {
+                    long waitSec = (10_000L - (now - lastCombat) + 999) / 1000;
+                    player.sendMessage("§c[Clan] You cannot teleport to clan home while in combat! Wait " + waitSec + "s.");
+                    return;
+                }
+                if (activeTeleportWarmups.containsKey(playerUuid)) {
+                    player.sendMessage("§e[Clan] You already have an active teleport warmup in progress.");
+                    return;
+                }
                 UUID clanId = playerToClanId.get(playerUuid);
                 if (clanId == null) {
                     player.sendMessage("§c[Clan] You are not in a clan.");
@@ -7882,6 +8207,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     return;
                 }
                 ClanHome h = clan.home;
+                if ("mine_world".equals(h.world)) {
+                    player.sendMessage("§c[Clan] Invalid clan home world.");
+                    return;
+                }
                 World w = getServer().getWorld(h.world);
                 if (w == null) {
                     player.sendMessage("§c[Clan] Home world is currently unavailable.");
@@ -8267,11 +8596,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                         ? net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(stack.getItemMeta().displayName())
                                         : stack.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
 
-                                    var leftovers = player.getInventory().addItem(stack);
-                                    if (!leftovers.isEmpty()) {
-                                        for (ItemStack drop : leftovers.values()) {
-                                            player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                                    int maxStack = Math.max(1, stack.getMaxStackSize());
+                                    int remaining = qty;
+                                    boolean droppedAny = false;
+                                    while (remaining > 0) {
+                                        ItemStack chunk = stack.clone();
+                                        int take = Math.min(maxStack, remaining);
+                                        chunk.setAmount(take);
+                                        remaining -= take;
+                                        var leftovers = player.getInventory().addItem(chunk);
+                                        if (!leftovers.isEmpty()) {
+                                            droppedAny = true;
+                                            for (ItemStack drop : leftovers.values()) {
+                                                player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                                            }
                                         }
+                                    }
+                                    if (droppedAny) {
                                         player.sendMessage("§e[Mail] Inventory full! Leftover items dropped safely at your feet.");
                                     }
                                     player.sendMessage(String.format(Locale.ROOT,
@@ -8285,6 +8626,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             claimedCount++;
                         }
 
+                        player.saveData();
                         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
                         player.sendMessage(String.format(Locale.ROOT,
                             "§a§l[Mail] §fSuccessfully collected %d delivery(ies)!", claimedCount));

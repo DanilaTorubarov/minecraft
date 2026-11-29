@@ -194,30 +194,40 @@ export default function ReportsPage({ onOpenAccount }: Props) {
             <p className="muted">Nothing reported yet. If something breaks, this is the fastest way to be heard.</p>
           )}
           {reports !== null && reports.length > 0 && (
-            <ul className="report-list" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
+            <ul className="aero-list">
               {reports.map((report) => (
-                <li key={report.id} className="report-entry" style={{
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  background: 'var(--surface-soft)',
-                }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline', justifyContent: 'space-between' }}>
-                    <strong style={{ wordBreak: 'break-word' }}>{report.subject}</strong>
-                    <span className="field-hint" data-status={report.status}>{reportStatusLabel(report.status)}</span>
+                <li key={report.id} className="aero-item-row">
+                  <div className="aero-item-main">
+                    <div className="aero-item-title">
+                      <strong>{report.subject}</strong>
+                      <span
+                        className="aero-badge"
+                        data-tone={
+                          report.status === 'resolved'
+                            ? 'ok'
+                            : report.status === 'dismissed'
+                              ? 'danger'
+                              : report.status === 'reviewed'
+                                ? 'info'
+                                : 'warn'
+                        }
+                      >
+                        {reportStatusLabel(report.status)}
+                      </span>
+                    </div>
+                    <div className="aero-item-meta">
+                      {reportKindLabel(report.kind)}
+                      {report.target_username ? ` · reported player: ${report.target_username}` : ''}
+                      {` · ${new Date(report.created_at).toLocaleString()}`}
+                    </div>
+                    <details style={{ marginTop: 8 }}>
+                      <summary className="btn btn-quiet">What you wrote</summary>
+                      <p className="aero-item-body" style={{ marginTop: 6 }}>{report.body}</p>
+                    </details>
+                    {report.status_note && (
+                      <p className="aero-item-meta" style={{ marginTop: 6 }}>Operators: {report.status_note}</p>
+                    )}
                   </div>
-                  <div className="field-hint" style={{ marginTop: 2 }}>
-                    {reportKindLabel(report.kind)}
-                    {report.target_username ? ` · reported player: ${report.target_username}` : ''}
-                    {` · ${new Date(report.created_at).toLocaleString()}`}
-                  </div>
-                  <details style={{ marginTop: 6 }}>
-                    <summary className="btn btn-quiet">What you wrote</summary>
-                    <p style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{report.body}</p>
-                  </details>
-                  {report.status_note && (
-                    <p className="field-hint" style={{ marginTop: 6 }}>Operators: {report.status_note}</p>
-                  )}
                 </li>
               ))}
             </ul>
