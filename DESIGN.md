@@ -90,15 +90,25 @@ typography:
 rounded:
   field: "5px"
   control: "5px"
+  avatar: "6px"
   note: "6px"
   claim: "7px"
+  table: "7px"
   entry: "8px"
-  dock: "15px"
+  card: "8px"
+  tabs: "8px"
+  modal: "10px"
+  badge: "12px"
   window: "12px"
+  dock: "15px"
 spacing:
   button: "8px 17px"
+  tab: "5px 14px"
   field: "9px 11px"
+  table-cell: "9px 12px"
   note: "13px 16px"
+  card: "16px 18px"
+  modal: "18px 20px"
   claim: "21px"
   entry: "23px"
   main: "28px 32px 32px"
@@ -116,6 +126,7 @@ components:
   button-danger:
     textColor: "{colors.danger}"
     rounded: "{rounded.control}"
+    padding: "{spacing.button}"
   field:
     backgroundColor: "{colors.field}"
     textColor: "{colors.text}"
@@ -134,10 +145,33 @@ components:
     rounded: "{rounded.note}"
     padding: "{spacing.note}"
   aero-card:
-    backgroundColor: "linear-gradient(135deg, var(--reflection), transparent 55%), var(--panel-glass)"
+    backgroundColor: "linear-gradient(120deg, var(--reflection), transparent 55%), var(--panel-glass)"
     textColor: "{colors.text}"
-    rounded: "{rounded.window}"
-    padding: "22px"
+    rounded: "{rounded.card}"
+    padding: "{spacing.card}"
+  aero-tabs:
+    backgroundColor: "linear-gradient(var(--chrome-top), var(--chrome-bottom)), var(--panel-glass)"
+    rounded: "{rounded.tabs}"
+    padding: "4px"
+  aero-tab:
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.tab}"
+  aero-tab-active:
+    backgroundColor: "linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99)"
+    textColor: "{colors.primary-text}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.tab}"
+  aero-badge:
+    backgroundColor: "{colors.surface-soft}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.badge}"
+    padding: "2px 8px"
+  aero-modal:
+    backgroundColor: "linear-gradient(130deg, var(--reflection), transparent 45%), var(--content-glass)"
+    textColor: "{colors.text}"
+    rounded: "{rounded.modal}"
+    padding: "{spacing.modal}"
 ---
 # Design System: Oasis Aero
 
@@ -145,114 +179,151 @@ components:
 
 **Creative North Star: "Old Mac desktop / Frutiger Aero"**
 
-The website name is **Oasis Aero**. The menu pairs the sourced Search Globe with an Open Sans wordmark, with Aero in the semantic link blue. The welcome panel, browser title and Account footer use the same name. Minecraft remains the term for game accounts and activity. Bubble rim colors use soft radial patches instead of conic gradients to avoid axis seams when the pointer animates the wallpaper underneath.
+The website name is **Oasis Aero**. The menu pairs the sourced Search Globe with an Open Sans wordmark, with Aero in semantic link blue. The welcome panel, browser title, and Account footer share the same identity, while Minecraft remains the term for game accounts, inventories, clans, territories, and server telemetry. Bubble rim colors use soft radial patches instead of conic gradients so pointer-driven wallpaper animation never exposes hard axis seams.
 
-Account linking lives in a small desktop: a pearl menu bar, a bottom dock, independent glass windows for Account, Global Statistics, Minigames, Marketplace, Player Controls and Settings, and a quiet animated music player beside the dock. Aqua traffic lights and glossy blue controls bring the old Mac silhouette into the user-approved Frutiger Aero world. Light is the fresh-browser default and carries the supplied Asadal landscape; optional Dark uses smoked blue over a user-supplied night park scene.
+The portal operates as a translucent desktop environment: a pearl menu bar, a bottom dock, twelve independent glass windows (**Account**, **Global Statistics**, **Player Controls**, **Minigames**, **Marketplace**, **Chat**, **Live Map**, **Leaderboards**, **Clans**, **Reports**, **Admin**, and **Settings**), and a dock-side animated music player. Aqua traffic lights and reflective blue controls ground the old Mac window silhouette inside the user-approved Frutiger Aero aesthetic. Light is the default fresh-browser appearance over the supplied Asadal landscape; optional Dark uses smoked deep blue over the user-supplied night park scene.
 
-The supplied Asadal landscape is decorative, never a depiction of the real server. The portal still has one practical job: register, sign in, and link an in-game identity. Window controls support that work without changing authentication state.
+The supplied scenery is strictly decorative, never a depiction of the live Minecraft server. Every interactive app stays practical and honest: account registration and sign-in, in-game identity linking, real database-backed inventory/skin/economy/clan/private-block management, server-settled minigames, escrow marketplace trading, unified web-to-game messaging, moderation, and player reporting.
 
 **Key Characteristics:**
 
-- A menu bar and dock launch Account, Global Statistics, Minigames, Settings, and each linked player app; an animated dock-side music player supplies quiet background music.
-- Readable pearl or smoked glass, reflective edges, sourced Vista artwork.
-- Truthful account status, explicit controls, keyboard access, and responsive windows.
+- A pearl menu bar and bottom dock orchestrate independent, draggable, resizable glass windows across twelve desktop utilities alongside a synchronized music transport.
+- Layered translucent glass wells, diagonal specular reflections, Aqua window lights, and sourced Vista status artwork across both Light and Dark themes.
+- Shared `.aero-tabs`, `.aero-card`, `.aero-badge`, `.aero-table`, `.aero-modal`, and `.aero-avatar-chip` primitives keep every app consistent without hardcoded one-off colors.
+- Truthful server-reported states, explicit error/retry paths, keyboard navigation, and full reduced-motion support.
 
 ## Colors
 
-The frontmatter records actual semantic CSS values: unprefixed entries are Light; `dark-` entries are Dark counterparts. `frontend/src/index.css` overrides the same roles under `data-theme='dark'`.
+The frontmatter records the canonical CSS values: unprefixed keys belong to Light mode and `dark-` keys belong to Dark mode. `frontend/src/index.css` overrides the same semantic variables under `:root[data-theme='dark']`.
 
-- **Primary:** `primary-top`, `primary-bottom`, `primary-edge`, and `primary-text` create reflective blue actions; `link` colors text links.
-- **Neutral:** `text` and `muted` separate facts and supporting copy. `surface`, `surface-soft`, and `field` provide readable grounds. `line` and `frame` define boundaries. `glass`, `content-glass`, `panel-glass`, `chrome-top`, `chrome-bottom`, `reflection`, and `glass-edge` build the desktop materials; `backdrop` is the wallpaper fallback.
-- **Semantic:** success marks confirmed links; danger marks errors and destructive actions. Sourced Firewall On/Off/Warning artwork accompanies explicit state text. These symbols describe account states, never actual firewall monitoring. `focus` identifies keyboard focus.
+### Primary
+- **Reflective Cerulean Gradient** (`primary-top`, `primary-bottom`, `primary-edge`, `primary-text`): Builds glossy primary actions, active `.aero-tab` pills, and `.aero-avatar-chip` monograms with crisp white label contrast.
+- **Cerulean Link** (`link`, `dark-link`): Colors inline hyperlinks, navigation links, and `.aero-badge[data-tone='info']` chips.
+
+### Neutral
+- **Ink & Slate Hierarchy** (`text`, `muted`, `dark-text`, `dark-muted`): Separates primary facts and headings from supporting metadata in both Light and Dark themes.
+- **Readable Grounds & Hairlines** (`surface`, `surface-soft`, `field`, `line`, `frame` and their `dark-` counterparts): Provides opaque fallback grounds, form inputs, table separators, and 1px component frames.
+- **Aero Glass Materials** (`glass`, `workspace-glass`, `content-glass`, `panel-glass`, `chrome-top`, `chrome-bottom`, `glass-edge`, `reflection`, `backdrop` and their `dark-` counterparts): Constructs layered window chrome, diagonal specular highlights, and solid fallback tints when backdrop filtering is unavailable.
+
+### Semantic & Named Rules
+- **Status Tones** (`success`, `success-bg`, `danger`, `danger-bg`, `focus` and Dark overrides): Marks linked accounts, confirmed actions, destructive buttons, errors, keyboard focus outlines, and warning/info tones on `.note` and `.aero-badge`. Original Vista Firewall On/Off/Warning shields accompany explicit state copy.
+
+**The Semantic Theme Parity Rule.** Every component references semantic CSS custom properties from `frontend/src/index.css` or shared helpers in `frontend/src/assets/App.css`, never un-themed light-only hex colors that break contrast or legibility in Dark Aero.
 
 ## Typography
 
-Open Sans is self-hosted from `frontend/src/assets/fonts/open-sans.ttf`, with Segoe UI and sans-serif fallbacks, weights 300–800, and `font-display: swap`. Preserve its SIL Open Font License. Body copy uses 14px/1.6, labels and actions 600 weight, and the neutral Minecraft menu label 700. Page headings use 29px/1.25 at weight 400; the welcome heading uses 24px/1.25. Window titles are 13px/600; menu controls 12px; dock labels 11px; window footer text 10px.
+**Display & Body Font:** `Open Sans` (self-hosted from `frontend/src/assets/fonts/open-sans.ttf`, with `Segoe UI` and sans-serif fallbacks, weights 300–800, `font-display: swap`). Preserve its SIL Open Font License.
+**Label & Mono Font:** `Consolas` and `ui-monospace` fallbacks (`SFMono-Regular`, `Menlo`, `Monaco`) for link codes, dark console streams, coordinates, and command hints.
 
-Code uses Consolas and monospace fallbacks, spaced characters and tabular expiry numerals. Mobile inputs use 16px, page headings 26px, and code 24px with 1px tracking. Long usernames and UUIDs wrap.
+Typography balances clean utilitarian legibility on dense tables and forms with glossy compact controls.
+
+### Hierarchy
+- **Display** (`24px`, weight `400`, line-height `1.25`, `-0.5px` tracking): Welcome and authentication sidebar headings.
+- **Headline** (`29px` desktop / `26px` mobile, weight `400`, line-height `1.25`, `-0.7px` tracking): Primary window page titles.
+- **Title** (`16px`, weight `600`, `-0.2px` tracking): Section headers inside `.aero-card` and `.aero-modal-head`; window title bars use `13px` weight `600`.
+- **Body** (`14px`, weight `400`, line-height `1.6`): General copy, notices, and form helpers; table cells and compact cards step down cleanly to `12px–13px`.
+- **Label** (`13px` controls / `12px` `.aero-tab` and menu / `11px` `.aero-badge` and dock / `10px` footers, weight `600–700`): Buttons, form labels, tab pills, badges, and status chips.
+- **Code** (`clamp(25px, 3vw, 34px)` / `24px` mobile, weight `600`, `2px` tracking): Display link codes and tabular expiry countdowns; `.console-terminal` logs use `12px` at `1.5` line-height.
+
+**The Tabular Telemetry Rule.** Live coin balances, TPS metrics, ping counters, Minefall multipliers, coordinates, countdown timers, and leaderboard values use `font-variant-numeric: tabular-nums` or monospace stacks so periodic refreshes never cause horizontal jitter.
 
 ## Layout
 
-The desktop has a 40px menu bar and a stage `calc(100dvh - 148px)` high, with a 280px minimum. The dock is fixed bottom-center, 16px above the viewport edge. A single full-viewport wallpaper uses cover sizing: the Asadal scene in Light sits 130px below center, while the user-supplied night park in Dark stays centered in both WebGL and the static fallback to avoid stretching its top edge. There is no floating tagline or second wallpaper in the authentication sidebar.
+The desktop reserves a `40px` fixed pearl menu bar and a stage of `calc(100dvh - 148px)` (minimum `280px`). The dock is centered `16px` above the bottom edge. A single full-viewport wallpaper covers the canvas: Light offsets the Asadal scene `130px` below center, while Dark keeps the night park scene centered in both WebGL and static CSS fallback.
 
-Account initially opens centered horizontally at y=20px, up to 1000×650px, constrained by the available stage. Global Statistics, Player Controls and Marketplace initially open centered at y=42px, up to 900×560px. Minigames initially opens centered at y=36px, up to 880×580px. Settings initially opens at 440×410px, offset toward the right at y=62px. Desktop windows have minimum widths of 520px (Account, Global Statistics, Minigames, Player Controls and Marketplace) and 380px (Settings), a 240px minimum height, and fit within 12px horizontal / 8px vertical stage gutters. Small stages take precedence over minimum sizes. The active window sits above the other. Contents scroll within each window between title bar and footer. The music player is fixed to the bottom-right at 360px wide and exactly the dock's height: both share a 94px desktop / 84px mobile token. It stays aligned with the dock on wide screens and lifts above it at ≤1100px to prevent overlap. At ≤760px it fits within 8px viewport gutters, with transport, volume, and seeking always visible.
+Initial window rectangles in `frontend/src/lib/windowGeometry.ts` clamp to `12px` horizontal and `8px` vertical stage gutters with a `240px` minimum height:
+- **Account**: up to `1000×650px` (`520px` min width) centered at `y=20px`.
+- **Live Map**: up to `1080×680px` (`600px` min width) centered at `y=28px`.
+- **Leaderboards**: up to `920×620px` (`520px` min width) centered at `y=32px`.
+- **Reports**: up to `760×620px` (`520px` min width) offset right centered at `y=30px`.
+- **Global Statistics**, **Player Controls**, **Marketplace**, **Clans**, and **Admin**: up to `900×560px` (`520px` min width) centered at `y=42px`.
+- **Minigames**: up to `880×580px` (`520px` min width) offset right centered at `y=36px`.
+- **Chat**: up to `680×540px` (`480px` min width) offset right centered at `y=45px`.
+- **Settings**: `440×410px` (`380px` min width) aligned toward the right at `y=62px`.
 
-Motion is the old window manager filtered through early-2000s desktop effects: windows flex on opening, deform subtly from drag velocity, and settle through a damped wobbly-glass oscillation when released. Maximize, restore, and Reset use a fast decelerating glide without positional overshoot. Drags follow the pointer 1:1 with no geometry transition; hover and content changes ease in softly. Small concentric click waves expand around pointer clicks (or the activated control for keyboard clicks), above the UI without intercepting input. They are bounded to eight transient elements and cleaned up on completion, hidden tabs, or preference changes. All spatial motion is disabled by `prefers-reduced-motion`.
-
-The active scene is also the live wallpaper. A small dependency-free WebGL shader preserves the sourced image while adding layered ambient movement in the water, autonomous ripple rings, brighter caustic light, cursor parallax, localized RGB refraction, Vista-like lens bloom, and expanding pointer/touch ripples. Large translucent bubbles rise at varied depths with refracted rims, curved highlights, internal reflections, and soft colored shadows, while sunbeams and traveling glints shimmer above the image. The shader's ambient stem and every decorative CSS layer return to their starting state on exact seamless loops, so there is no visible hard cut. It pauses while the page is hidden, caps its pixel budget for stable frame times, swaps its texture between the Light and Dark scenes with the theme, dims and desaturates only the daylight scene in Dark, and falls back to the unmodified static CSS wallpaper if WebGL is unavailable. Reduced Motion always receives the static wallpaper.
-
-Bubble optics use CSS approximations of Fresnel reflection (a bright grazing-angle rim fading into a clear center), thin-film interference (cyan/magenta/gold bands that shift as the film rotates), and sharp white specular reflections. Visual references: [UNSW Physclips soap bubbles](https://animations.physics.unsw.edu.au/jw/light/soap-bubbles.htm) and [Pksois23's macro photograph](https://commons.wikimedia.org/wiki/File:Thin_Film_Interference_Soap_Bubble.jpg). These are references only; no bubble photographs, generated images, or other raster assets are embedded.
-
-Background and inventory bubbles share one CSS glass material: clear centers, cyan lower caustics, restrained thin-film rims and small, softly fading upper-rim glints. Omit closed inner oval outlines that read as a second bubble inside the sphere. Background bubbles retain their existing rise, drift, depth blur and rotating rim film; both themes use the same material roles as inventory.
-
-Account contains a route toolbar and workspace. Authentication uses a 32% welcome sidebar and remaining form column; the sidebar contains sourced icons and explanatory copy. The cabinet places status first across both columns, then linking beside a 285px account-details column with a 28px gap. Registration places name/surname side by side. Main padding is 28px 32px 32px.
-
-At window container widths ≤740px, cabinet content stacks in DOM order, the authentication sidebar hides, and main padding becomes 25px 22px. At viewport widths ≤760px, the menu bar sticks to the top, windows stack at full available width with 10px gutters, and page content scrolls naturally above the fixed dock. Dragging/resizing and maximize/reset controls are disabled or hidden there. Each menu/dock activation focuses its title bar and scrolls the selected mobile window into view, including repeated activation. At ≤380px, registration fields also stack. The HTML minimum width is 320px.
+Container and viewport breakpoints adapt cleanly without clipping controls:
+- **Account container (`<= 740px`)**: Authentication sidebar hides, cabinet columns stack in DOM order, and main padding compacts from `28px 32px 32px` to `25px 22px`.
+- **Shared Aero grids (`<= 720px` container)**: `.aero-grid-2` and `.aero-grid-3` collapse to single-column layout.
+- **Chat window (`#chat-window .window-body <= 620px`)**: `.chat-body` switches from its two-column split (`220px` sidebar + stream) to a stacked column with `160px` sidebar max-height.
+- **Music player**: Matches dock height (`94px` desktop / `84px` mobile) at `360px` width bottom-right; lifts above the dock at `<= 1100px` and fits within `8px` gutters at `<= 760px`.
+- **Mobile desktop (`<= 760px`) and tight auth (`<= 380px`)**: Menu bar sticks top, windows stack full-width with `10px` gutters, drag/resize chrome hides, registration name/surname stack at `<= 380px`, and HTML minimum width stays `320px`.
 
 ## Elevation & Depth
 
-Window glass is 75% in Light and 78% in Dark; content glass is 88%/90%, and panel glass 70%/54%. Readable content wells sit inside diagonal reflection gradients and bright edges. Window, dock and menu materials use 24px backdrop blur with 145% saturation. Light and Dark window shadows are recorded in the sidecar from `--shadow`. Unsupported backdrop filtering uses solid theme surfaces.
+Oasis Aero combines translucent backdrop blur (`24px` blur, `145%` saturation on windows, dock, and menu) with specular inner bevels and soft ambient shadows. Window glass sits at `75%` Light / `78%` Dark, content glass at `88%` Light / `90%` Dark, and panel glass at `70%` Light / `54%` Dark. Unsupported backdrop filtering falls back cleanly to solid surface colors. Motion uses the old Mac wobble on drag release, decelerating glide (`cubic-bezier(.16, 1, .3, 1)`) on maximize/restore/reset, docked lift transitions (`180ms` on hover), button brightness/press feedback (`140ms`), expanding bounded click ripples (`<= 8` nodes), and the subtle WebGL live wallpaper water/bubble shader (disabled under `prefers-reduced-motion`).
 
-Buttons carry inset highlights and small external shadows; active controls press inward. The dock rises 5px on hover over 180ms; buttons brighten over 140ms. Reduced motion removes transitions, animation, and smooth scrolling.
+### Shadow Vocabulary
+- **Light Window Shadow** (`box-shadow: 0 16px 48px rgb(13 49 67 / 24%), 0 2px 6px rgb(13 49 67 / 15%)`): Ambient window lift over daylight scenery.
+- **Dark Window Shadow** (`box-shadow: 0 18px 60px rgb(0 8 18 / 55%), 0 2px 8px rgb(0 8 18 / 35%)`): Deep separation over night scenery.
+- **Aero Card Lift** (`box-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 6px rgba(13, 49, 67, 0.08)`): Tactile glass cards (`.aero-card`) inside scrolling windows.
+- **Button Bevel & Press** (`inset 0 1px 0 rgb(255 255 255 / 65%), 0 1px 2px rgb(0 40 60 / 10%)` resting; `inset 0 2px 4px rgb(0 30 50 / 25%)` active): Glossy upper edge highlight with inward active depression.
+
+**The Readable Glass Rule.** Interactive forms, tabular logs, modals (`.aero-modal`), chat feeds, and cards sit inside high-opacity `content-glass` or `panel-glass` wells with `glass-edge` borders rather than low-opacity wallpaper glass so contrast stays crisp over moving bubbles.
 
 ## Shapes
 
-Windows use 12px corners, the dock 15px, status entries 8px, linking containers 7px, and panels/notices 6px. Buttons and fields use 5px corners. Borders are generally 1px. Traffic-light buttons have 24×28px targets with 14px circular CSS lights; they are native labeled buttons, not raster icons. The supplied status shields render at 48px.
+Corners graduate deliberately from small inputs and buttons up to desktop shells: buttons, `.aero-tab` controls, and form fields use `5px`; notices (`.note`) and `.aero-avatar-chip` monograms use `6px`; linking containers and `.aero-table-wrap` use `7px`; status entries, `.aero-card`, and `.aero-tabs` trays use `8px`; `.aero-modal` dialogs use `10px`; windows and `.aero-badge` pills use `12px`; and the bottom dock uses `15px`. Frames and dividers use crisp `1px` borders (`--line`, `--frame`, or `--glass-edge`). Aqua traffic-light buttons reserve `24×28px` hit targets around `14px` circular CSS lights, and supplied Vista status shields render at `48px`.
 
 ## Components
 
-- **Desktop navigation:** menu and dock launch Account, Global Statistics, Minigames, Marketplace, Player Controls and Settings. Player Controls has a single launcher; its centered native title-bar select chooses among linked accounts, showing the selected nickname and skin head. The Globe is the Account icon; Performance Center marks Global Statistics; the sourced Vista console icon marks Minigames; Personalization marks Settings; a server-reported skin head marks the current Player Controls selection, with Performance Center as its fallback. The six menu and dock launchers scroll horizontally when they exceed the available width. Dock dots indicate open windows. Dock buttons hide their app only when it is open and focused; an open app behind another is raised and focused, and a hidden app reopens. Menu entries continue to raise and focus their app. Closing or minimizing shrinks and fades the glass over 180ms before hiding it, with immediate focus return and inert contents during the exit. Reopening interrupts the exit; Reduced Motion hides immediately. Closing or minimizing hides a window, retains its mounted contents and geometry, and returns focus to its dock control; reopening raises and focuses it. Closing Account never logs out. Logout remains a separate menu action with failure feedback in Account.
-- **Music player:** a horizontal transport beside the bottom dock, matching its height. Track selection, previous / play-pause / stop / next, mute, volume (default 30%), looping, and seek with time readout remain visible. Stop pauses and rewinds to zero. Skipping preserves playback intent. Small level bars animate only during playback while the page is visible; controls press gently on activation. No decorative disc or new image assets are used. It starts paused and remembers track/volume/mute. On mobile (≤760px), a centered 44px Music button above the dock reveals or hides the centered transport; controls start collapsed, playback stays mounted, and Escape closes the transport with focus returned to the button. A labeled Credits button opens the full track, artist, and Creative Commons attribution above the strip, dismissible outside or with Escape.
-- **Window controls:** drag a title bar or focus it and use arrow keys to move in 10px increments, Shift for 40px. The lower-right grip supports pointer or arrow-key resizing with the same steps. Double-click the title bar or use the green control to maximize/restore; Reset restores initial geometry. Bounds are clamped after changes and viewport resizing. Close, minimize, maximize/restore and Reset have explicit accessible names.
-- **Account navigation:** React Router links in `.account-toolbar` use compact `.btn-quiet` chrome and a focus-colored current-route border. A skip link opens Account and focuses main content.
-- **Settings:** Appearance contains the visible Color theme label and native Light / Dark / System select. `minecraft-theme` persists explicit preferences. New, invalid, missing or unavailable storage defaults to System; existing Light/Dark/System choices remain valid. System follows OS changes, and storage events synchronize tabs. The early HTML script and `lib/theme.ts` must agree to avoid a theme flash. Storage failure still permits a current-page selection.
-- **Player Controls:** one window contains all linked players’ features, with a centered, keyboard-accessible native account selector labeled Player account. Selecting a nickname never drags, moves or maximizes the window. The dock and menu use the fixed name Player Controls; the title-bar picker and dock head reflect the selected account. Statistics, Inventory and Skin toolbar buttons use `aria-current="page"`. Each user/UUID’s selected page, mounted contents, inventory inspection and skin preview survive switching and hiding/reopening; only the selected account refreshes player-specific data. Shared geometry belongs to the window. Empty, loading, sign-in and retry states stay explicit. Skin retains the existing front-facing texture canvas, upload/preview flow and server-acknowledged progress. Account shows the linked count out of four and suppresses further code creation at the limit.
-- **Interface sounds:** one delegated system provides a quiet click for buttons and links (including keyboard activation) and for discrete selection changes. Opening/closing use their own lower gains; successful copy uses the short click rather than the download chime. Completion cues follow confirmed success. Only one effect may play at once; typing, focus, dragging, and continuous sliders remain silent. The Sound setting immediately stops effects when disabled and synchronizes playback across tabs. Music keeps its independent volume. Sources and gain details are recorded in `frontend/src/assets/sounds/SOURCES.md`.
-- **Minigames:** one desktop window (the sourced Vista console icon) holding both games as cards — Lucky Chest and Minesweeper. A coin pill names the paying linked account and shows that account's server-reported balance, never a sum, with a native select when several accounts are linked. The payer choice is remembered per browser. The window displays the paytable the server publishes — return rate, stake limits and table presets — and draws each round purely from the server's answer: reels, multiplier and payout for the chest; opened cells, current multiplier and cash-out value for the field. Idle, in-flight, refused (not enough coins) and connection-failure states are explicit text with a real retry, a stake is validated before the control enables, an unopened field is never drawn, and a settled round shows the whole field. Reels and ores are named in plain language beside their sourced item rendering; no payout or balance is computed in the browser.
-- **Buttons and fields:** reflective 38px-minimum buttons, 33px compact actions, and 42px-minimum fields keep visible labels and semantic error text. Primary buttons use blue chrome and white text; destructive controls use danger roles. Disabled controls reduce opacity/saturation and retain a semantic cursor. Focus is a 3px outline with 3px offset; the title bar draws it inside its frame.
-- **Status and linking:** original Vista shields accompany explicit linked/not-linked text. Failed loading offers retry rather than inventing an unlinked state. Code issuance, selectable code, expiry, link polling, account details and Unlink retain their real server-backed states. **Copy command** copies the full `/website link <displayed-code>` command, confirms success accessibly, and leaves a selectable command with manual-copy instructions when clipboard access fails. Panels use ruled rows and definition lists.
-- **Notices:** semantic error/success surfaces pair sourced shields with text. Validation, loading failures and logout errors stay readable; failed logout keeps the session state visible.
-- **Sourced artwork and audio:** preserve `frontend/src/assets/icons/SOURCES.md`, `cursors/SOURCES.md`, `sounds/SOURCES.md`, `music/SOURCES.md`, font licensing, `ARTWORK.md`, and the wallpaper `.webp.json` provenance/rights sidecar. The original Search Globe, Performance Center, Personalization and Firewall PNGs remain sourced, never generated or redrawn; the music and interface sounds are original archive files, byte-for-byte as served, with the Kevin MacLeod tracks licensed Creative Commons Attribution 3.0 and credited in the player. Green Aero CUR files retain native hotspots and semantic fallbacks, apply only to hover/fine pointers outside forced colors, and leave touch native. Both themes keep a `.webp.json` provenance/rights sidecar. Light uses the sourced `asadal-stock-18.webp`; Dark uses the user-supplied `night-park.webp` at `brightness(.94) saturate(.95)`. No raster or audio was generated for the desktop by this project. Previous generated scenery is removed; unused Minecraft font, dirt and wood assets have been removed.
+### Desktop Navigation & Window Chrome
+Menu and dock launchers open and focus **Account**, **Global Statistics**, **Minigames**, **Marketplace**, **Chat**, **Live Map**, **Leaderboards**, **Clans**, **Reports**, **Admin** (administrators), **Player Controls**, and **Settings**. Traffic lights support close, minimize, maximize/restore, and Reset with pointer dragging, arrow-key movement (`10px` / `40px` Shift), lower-right resize grips, focus restoration on hide/minimize, and inert transitions during exit.
+
+### Music Player & Interface Sounds
+The horizontal dock-side transport controls track selection, playback, mute, `30%` default volume, looping, seeking, live level bars (active only while visible and playing), mobile overlay collapse (`Escape` dismisses), and track credits. A delegated sound engine plays soft interface clicks, open/close cues, and completion chimes strictly after confirmed actions, stopping immediately when muted and respecting across tabs.
+
+### Buttons and Fields
+- **Shape:** `5px` radius, `38px` minimum height (`33px` compact `.btn-sm`, `44px` `.btn-large`) for buttons; `42px` minimum height for `.field` inputs, selects, and textareas.
+- **Primary:** Glossy vertical blue split gradient with white label and subtle text shadow.
+- **Secondary / Quiet / Danger:** Secondary (`btn-secondary`) uses frosted pearl/smoked chrome; quiet (`btn-quiet`) keeps lightweight ghost chrome; danger uses semantic `--danger` text and subtle tinting.
+- **Focus & Disabled:** `3px` `--focus` outline at `3px` offset (`-4px` inside title bars); disabled controls reduce opacity/saturation without hover lift.
+
+### Aero Segmented Tabs (`.aero-tabs` / `.aero-tab`)
+Shared pill-bar navigation used in Clans, Admin (Metrics, Console, Moderation, Chat Logs, **Player Reports**, Economy), Chat threads, Reports, and Mail. Unselected tabs rest transparently inside a chrome-tinted tray (`8px` radius, `4px` padding); `[aria-selected='true']` applies the reflective primary blue gradient and crisp specular inset highlight.
+
+### Aero Cards, Tables, and Modals (`.aero-card`, `.aero-table`, `.aero-modal`)
+- **Cards:** `8px` radius, `16px 18px` padding, diagonal `--reflection` overlay on `--panel-glass`, `--frame` border, and `.aero-card-head` flex header.
+- **Tables:** Wrapped in `.aero-table-wrap` (`7px` radius, horizontal overflow safe) on `--content-glass` with chrome-gradient `th` headers and ruled rows.
+- **Modals:** `.aero-modal-backdrop` dims and blurs (`8px`) behind a centered `.aero-modal` card (`10px` radius, `18px 20px` padding, `440px` max width). **Chat** modal actions also guard against `Escape` dismissal while a submission is in flight.
+
+### Badges and Identity Chips (`.aero-badge`, `StatusBadge`, `.aero-avatar-chip`)
+- **Badges:** `12px` radius pills (`info`, `ok`/`success`, `warn`, `danger`, and neutral default) supporting semantic light/dark color-mixing and high-contrast warning tones.
+- **StatusBadge:** Reuses `.aero-badge` with glowing status dots for `in_game`, `sleeping`, `online_web`, and `offline`.
+- **Identity Chips:** `.aero-avatar-chip` renders glossy cerulean rounded-square (`6px`) player initials cleanly when server texture hashes are unavailable, avoiding external avatar requests by username/UUID.
+
+**The Sourced Icon & Privacy Avatar Rule.** Desktop and status icons use only sourced Vista and archive artwork; player heads use server-reported texture hashes via `PlayerHead` or glossy `.aero-avatar-chip` monogram pills—never generated icons or raw username avatar URLs.
+
+### Settings, Linking, and Notices
+- **Settings:** Appearance stores explicit Light, Dark, or System preference under `minecraft-theme`, defaults missing/invalid/unavailable storage to System, syncs tabs via `storage` events, and keeps early boot aligned with `frontend/src/lib/theme.ts`. Low performance mode toggles 3D shader reduction automatically when in game.
+- **Account Linking & Auth:** Two-step registration validates email confirmation before creating an account; sign-in accepts email or login with generic errors; linking shows sourced Vista Firewall shields, selectable `Consolas` code, `/website link <code>` copy button with manual fallback, up to four linked accounts, and unlink confirmation.
+
+### Statistics, Inventory, Skin & Marketplace
+- **Statistics & Player Controls:** Shares one user-scoped snapshot polling every 5s while visible (`Global Statistics` totals linked accounts; `Player Controls` switches linked accounts via title-bar selector, persisting Statistics/Inventory/Skin subpage state per window). Skin renders server-reported Classic/Slim textures with `referrerPolicy="no-referrer"` and Performance Center fallback.
+- **Inventory & Marketplace:** Inventory renders real 41-slot server snapshots inside gently bobbing Fresnel glass bubbles with packaged version-matched textures, amount pills, `remaining / max` durability pills (`1171 / 1561`, green → amber → red), violet enchantment glow, and viewport-bounded portal tooltips. Marketplace reuses `ItemBubble` for search, cursor pagination, buyer/gift parcel dispatch (`/mail claim`), fee quotes, and delivery tracking.
+
+### Minigames & Economy Disclosures
+Minigames groups **Lucky Chest**, **Minesweeper**, and **Minefall** under a single window with an explicit linked-account payer selector (`PayerSelect`), live server balance pill, recent history cards (`.aero-card`), and bank transfer (`BankTransferCard`). Lucky Chest animates three glass bubble reels to the server's result and supports recovering unresolved spins; Minesweeper preserves the `288px` classic beveled 5×5 cabinet (`258px` field, arrow-key cell navigation); Minefall renders a `10×120` column-selectable ore shaft (`408px` column selector grid) with server-published pickaxe durabilities, dynamic `oreMultiplierX100` paytable, TNT blasts, crafting-table repairs, and clean `requestAnimationFrame` unmount cleanup. All odds, stakes, payouts, and quotes are server-authoritative.
+
+### Social & Operations Windows (Chat, Mail, Privates, Clans, Reports, Admin)
+- **Chat:** Sidebar threads (public realm channel + private DMs/groups) with member invitations, active chat restriction feedback, unified Aero cards/inputs, and `@container` responsive collapse.
+- **Mail & Privates:** Parcel inbox/send tabs (`.aero-tabs`) invalidating stats on dispatch/claim, plus 3-slot Protection Core dashboards showing sequential fuel queues (Tier 1–4 crystals), fast-travel command pills, critical low-fuel alerts, and `409` full-tank feedback.
+- **Clans & Reports:** Clan Roster, Treasury, Diplomacy, Territories, and Settings tabs with treasury audit logs and stats invalidation; Reports lets players file typed bug/player/feedback reports with cooldown clarity.
+- **Admin:** Live TPS/RAM telemetry, dark monospace `.console-terminal`, Ban/Mute management, Chat log filters, Coin adjustments, and a **Player Reports** triage tab (`open`, `reviewed`, `resolved`, `dismissed` + moderator notes).
+
+### Sourced Artwork and Audio
+Preserve `frontend/src/assets/icons/SOURCES.md`, `frontend/src/assets/cursors/SOURCES.md`, `frontend/src/assets/sounds/SOURCES.md`, `frontend/src/assets/music/SOURCES.md`, `frontend/src/assets/fonts/open-sans.ttf` licensing, `frontend/src/assets/ARTWORK.md`, and wallpaper `.webp.json` provenance sidecars. Green Aero CUR assets apply only to fine hover pointers outside forced colors while retaining native hotspots.
 
 ## Do's and Don'ts
 
-- Do use semantic tokens in both themes and preserve the readable glass opacity hierarchy.
-- Do keep window gestures, keyboard alternatives, bounds, focus return and mobile activation together.
-- Do preserve theme persistence, early-boot parity, cross-tab updates and OS-following System.
-- Do keep labels, semantic states, reduced motion, clipboard fallback, polling and error feedback.
-- Do keep live-wallpaper effects subtle enough that the readable glass windows remain the focus, and retain the static-image fallback.
-- Don't present wallpaper as a real server view or introduce fake counts, balances, activity or unimplemented features. Marketplace uses real confirmed escrow and existing coin balances.
-- Don't roll a die, compute a payout, or keep a balance in the browser: Minigames renders the server's round and the server's balance, and a stake is only ever placed through the API.
-- Don't reintroduce pixel-font, dirt, wood or Minecraft sprite chrome, duplicate the wallpaper in Account, or generate replacement artwork.
+### Do:
+- **Do** use semantic CSS variables in both Light and Dark themes and preserve the `75%/78%` window glass, `88%/90%` content glass, and `70%/54%` panel glass hierarchy.
+- **Do** keep shared primitives (`.aero-tabs`, `.aero-card`, `.aero-badge`, `.aero-table`, `.aero-modal`, `.aero-avatar-chip`, `.note`, `.field`, `.btn`) consistent across all twelve desktop windows.
+- **Do** keep window gestures, keyboard alternatives, bounds clamping, focus restoration, reduced-motion fallbacks, clipboard fallbacks, polling, and server-error retries intact.
+- **Do** preserve theme persistence, early-boot parity with `frontend/src/lib/theme.ts`, cross-tab storage synchronization, and OS-following System defaults.
+- **Do** keep the `MinesweeperGame` cabinet capped at `288px` max width (`258px` field) with classic beveled cells even when maximized.
 
-Statistics includes the database-backed coin balance for each linked Minecraft account and their combined total, plus the full activity set the game server reports: play time, distance traveled, logins, blocks placed/broken, items crafted and picked up, mobs killed, deaths, damage dealt/taken, fish caught, animals bred, items enchanted, tools broken, times slept and advancements. Global Statistics combines only the current user’s linked accounts, never the whole server. Player Controls shows only the selected account’s details, with its nickname and skin head in the title-bar picker and heading. One close/minimize/reopen state and geometry belong to the app; player contents and page choices stay isolated and mounted while linked. Its title-bar account selector changes the controlled player, and statistics share one server snapshot refreshed every five seconds while visible. Metrics render in grouped stat grids (Play & travel, Building, Combat, The wild) reusing the section heading, count, and tabular stat cards; the per-account list keeps its compact cells, and an account's name selects it in Player Controls. Player Controls can also raise Global Statistics. Skin heads use the server-reported texture hash through [MCHeads](https://mc-heads.net/). Missing textures and image failures use original Performance Center artwork. The Skin page draws the actual texture locally with the reported Classic/Slim model; selected uploads have a separate local preview. Appearance never verifies ownership. Requests use `referrerPolicy="no-referrer"`. Distance displays as blocks under 1 km and kilometres beyond; damage as hearts. Earnings copy explains hunting contracts through `/quests start` and names `/bal` / `/balance`.
-
-Inventory shows what one player is carrying — armor, off hand, hotbar and main inventory — exactly as the game server last reported it, and invents nothing: until a snapshot arrives the page says so instead of drawing an empty bag. Every slot is a gently bobbing bubble: the same clear glass, grazing rim, diagonal highlight and thin-film rim bands as the wallpaper bubbles, held in a compact grid. Inside sits the item's official Minecraft texture packaged for the server version, so a picture always matches the version that reported it; a light pill carries the amount, a second pill carries a damaged item's wear as remaining/maximum uses (`1171/1561`, coloured green → amber → red by how much is left), and an enchanted item's bubble takes a soft violet aura. Empty slots stay as dimmer, quieter bubbles, so the grid still reads as an inventory rather than a scatter of objects. Bubbles are inspectable surfaces: hovering, keyboard focus or touch reveals an immediate, opaque, theme-aware tooltip with the name, amount, durability and enchantments; Escape dismisses it, and screen readers receive the same description, and sections keep the game's own layout (Equipment with Helmet / Chestplate / Leggings / Boots / Off hand labels, Hotbar, Main inventory) in nine-column grids that shrink with the window. An unknown item texture falls back to the sourced Performance Center artwork with the item name; no icon is generated. The page refreshes every five seconds while visible, shows real loading, empty and error-with-retry states, and all bubble motion is removed under reduced motion.
-
-Inventory bubbles use a clear center, a crisp Fresnel rim, restrained thin-film color, small soft upper-rim glints and a cyan lower caustic. Empty slots retain quieter reflections. Tooltips render in a viewport-bounded portal so window scrolling cannot clip names. Armor maps Bukkit slots 39 → helmet, 38 → chestplate, 37 → leggings, 36 → boots.
-
-Bubble highlights must fade directly into the sphere: no broad filled oval or sharply bounded reflection patch across the upper hemisphere.
-
-Inventory bubbles bob by just 3px vertically and 1px horizontally on staggered 5–6.4 second loops, pausing on cell hover or keyboard focus. Nine-column grids cap at 568px and equipment at 312px, with 8px gaps (6px in narrow windows), so wide windows do not spread bubbles apart.
-
-Registration uses the existing form/notice styles in two steps: account details and then mailbox confirmation. The confirmation step shows the destination email, one labeled six-digit code field with one-time-code autocomplete, a server-derived expiry countdown, confirm/create and resend actions, and a way to change details. Failed/expired codes and delivery failures remain explicit. Mailpit preview mode explains local delivery and links to its inbox; real SMTP mode omits that notice. Passwords/challenges remain in memory for this flow, and account creation is followed by sign-in or a clear login fallback.
-
-The sign-in form labels its identity field “Email or login,” accepts plain text with username autocomplete, and uses the same generic credential error for either identifier.
-
-Filled inventory bubbles are native buttons: click, touch or keyboard activation opens inline inspection with **Send to Marketplace** and **Cancel**. The form names the stack, lets its owner choose a quantity and independent per-item / whole-lot prices in coins, and explains server-confirmed removal and unsold-item returns. At least one price is required. Dismissal restores focus to the bubble. Pending, confirmed transfer, changed-stack and request-error feedback stays explicit; old snapshots without fingerprints explain that the player must close details and reselect after the server refresh.
-
-**Marketplace** is an Operate surface inside the existing desktop: independent menu/dock launcher, sourced Search Globe artwork, statistics-sized draggable/resizable window, focus return, retained mounted content and responsive stacking. No new visual identity or assets. Browse and My listings use reflective native buttons; search and cursor pagination stay labeled. Listings sit in ruled rows with the very same ItemBubble component as inventory (official texture, count, wear, enchantment glow, portal tooltip and reduced motion), plus item name, seller, real remaining quantity and both offered prices. Clicking the name or bubble opens inline details. Buyers choose their linked player, quantity or whole lot, review the total and confirm. Pending and unsuccessful transfers remain private to the seller. Successful purchase/cancellation shows delivery feedback; Deliveries & returns distinguishes queued from server-acknowledged completion and explains storage-space waits. Selling fields stack in narrow windows and both themes use the existing semantic tokens.
-
-Item inspection and Marketplace details unfold down from their top edge over 240ms using a clipped glass reveal and a small vertical expansion. Selecting another item restarts the reveal; controls and focus are immediately usable. Reduced Motion shows the panel immediately.
-
-
-Minigames uses English throughout, including its menu, dock, payer labels, errors and paytables. Both games share the desktop’s native blue primary buttons, labeled fields and pearl/smoked glass wells. The chooser uses ruled game entries rather than nested promotional cards. Lucky Chest’s three clipped reel lanes move entire inventory-material bubbles and their item textures; each reel decelerates onto the server’s result in sequence. Reduced Motion places the results directly. Hidden documents/windows pause reel motion. Unresolved chest stakes retain their exact request in tab storage scoped to the website user and expose Recover spin before any new stake. Minesweeper uses classic raised square buttons, an inset 5×5 field and a compact TNT/multiplier/payout header, themed with existing semantic roles. Arrow keys move between cells, and no field is shown until it has been dealt. Restored rounds identify their original payer even if another account was selected; loading failures must be recovered before starting. Expiry is enforced on every server action, not only reload.
-
-The Minesweeper cabinet is capped at 288px even in maximized windows. Its roughly 258px field uses tightly joined square cells with classic gray faces, white/high and gray/low bevels, inset revealed cells and a recessed scoreboard with dark numeric wells. Dark mode adapts the same bevel geometry to charcoal. Stake and difficulty controls retain the desktop Aero styling beside the compact cabinet; the cabinet and controls are centered together horizontally, with the heading and history aligned to the same 736px content width. Narrow layouts stack and center the cabinet without enlarging the field.
-
-
-Economy disclosures use existing note, form and game-rules styles. Selling shows
-server-calculated net proceeds and the accepted commission before submission;
-quotes that changed require review. Listings retain their accepted rate. Game
-paytables show current published probabilities; paid fields retain their original
-return rate. Rule refresh failure never substitutes a locally invented rule.
+### Don't:
+- **Don't** present wallpaper scenery as a live server preview or invent fake counts, balances, odds, payouts, or unimplemented controls in the browser.
+- **Don't** reintroduce pixel-font, dirt, wood, or Minecraft sprite chrome, raw un-themed Tailwind hex colors, emojis as UI chrome icons, or external username-based avatar URLs.
+- **Don't** invalidate UI guarantees by mutating coin balances client-side without `invalidateServerData('stats')` and server confirmation.
+- **Don't** generate replacement raster icons or audio assets instead of using the sourced Vista, Green Aero, and archive assets.
