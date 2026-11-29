@@ -218,20 +218,21 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                         ) : (
                           entries.map((entry) => {
                             const isMe = isUserAccount(entry.uuid)
+                            const canOpen = Boolean(isMe && onOpenPlayer)
                             return (
                               <tr
                                 key={entry.uuid}
-                                className={`lb-row ${isMe ? 'lb-row-me' : ''}`}
-                                onClick={() => onOpenPlayer?.(entry.uuid)}
-                                role={onOpenPlayer ? 'button' : undefined}
-                                tabIndex={onOpenPlayer ? 0 : undefined}
-                                onKeyDown={(e) => {
+                                className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
+                                onClick={canOpen ? () => onOpenPlayer?.(entry.uuid) : undefined}
+                                role={canOpen ? 'button' : undefined}
+                                tabIndex={canOpen ? 0 : undefined}
+                                onKeyDown={canOpen ? (e) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault()
                                     onOpenPlayer?.(entry.uuid)
                                   }
-                                }}
-                                title={onOpenPlayer ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
+                                } : undefined}
+                                title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
                               >
                                 <td className="td-rank">{renderRankBadge(entry.rank)}</td>
                                 <td className="td-player">
@@ -337,20 +338,21 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                   <tbody>
                     {filteredEntries.map((entry) => {
                       const isMe = isUserAccount(entry.uuid)
+                      const canOpen = Boolean(isMe && onOpenPlayer)
                       return (
                         <tr
                           key={entry.uuid}
-                          className={`lb-row ${isMe ? 'lb-row-me' : ''}`}
-                          onClick={() => onOpenPlayer?.(entry.uuid)}
-                          role={onOpenPlayer ? 'button' : undefined}
-                          tabIndex={onOpenPlayer ? 0 : undefined}
-                          onKeyDown={(e) => {
+                          className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
+                          onClick={canOpen ? () => onOpenPlayer?.(entry.uuid) : undefined}
+                          role={canOpen ? 'button' : undefined}
+                          tabIndex={canOpen ? 0 : undefined}
+                          onKeyDown={canOpen ? (e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault()
                               onOpenPlayer?.(entry.uuid)
                             }
-                          }}
-                          title={onOpenPlayer ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
+                          } : undefined}
+                          title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
                         >
                           <td className="td-rank">{renderRankBadge(entry.rank)}</td>
                           <td className="td-player">

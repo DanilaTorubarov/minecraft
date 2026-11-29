@@ -17,6 +17,7 @@ import {
   type PublicClan,
 } from '../lib/api'
 import { displayPlayerName } from '../lib/playerName'
+import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import coinIcon from '../assets/icons/coin.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
@@ -219,6 +220,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
       await leaveClan()
       playSound('done')
       setSuccessMsg('You have left the clan.')
+      invalidateServerData('stats')
       await refreshData()
     } catch {
       setError('Leaders must transfer leadership or disband the clan before leaving.')
@@ -232,6 +234,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
       await disbandClan()
       playSound('done')
       setSuccessMsg('Clan has been disbanded.')
+      invalidateServerData('stats')
       await refreshData()
     } catch {
       setError('Failed to disband clan.')
@@ -261,6 +264,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
       playSound('done')
       setBankAmountInput('')
       setBankModalOpen(false)
+      invalidateServerData('stats')
       await refreshData()
     } catch {
       setError(`Insufficient ${bankOp === 'deposit' ? 'player' : 'clan treasury'} balance.`)
@@ -402,59 +406,26 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
 
       {/* Global Alerts */}
       {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 6,
-            background: 'rgba(239, 68, 68, 0.15)',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            color: '#ef4444',
-            fontSize: 13,
-            fontWeight: 500,
-          }}
-        >
+        <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
           {error}
         </div>
       )}
 
       {successMsg && (
-        <div
-          role="status"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 6,
-            background: 'rgba(34, 197, 94, 0.15)',
-            border: '1px solid rgba(34, 197, 94, 0.4)',
-            color: '#16a34a',
-            fontSize: 13,
-            fontWeight: 500,
-          }}
-        >
+        <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
           ✓ {successMsg}
         </div>
       )}
 
       {loading ? (
-        <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>Loading clan telemetry…</p>
+        <p className="muted" style={{ textAlign: 'center', padding: 32 }}>Loading clan telemetry…</p>
       ) : clanData?.in_clan && clan ? (
         /* ================================================================== */
         /* IN-CLAN DASHBOARD VIEW                                             */
         /* ================================================================== */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Tabs Navigation */}
-          <nav
-            role="tablist"
-            style={{
-              display: 'flex',
-              gap: 6,
-              background: 'var(--surface-soft)',
-              padding: 4,
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-              flexWrap: 'wrap',
-            }}
-          >
+          <nav role="tablist" className="aero-tabs">
             {(
               [
                 { id: 'roster', label: `Roster (${clanData.members.length})`, icon: '👥' },
@@ -471,28 +442,12 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                   role="tab"
                   aria-selected={isSelected}
                   type="button"
+                  className="aero-tab"
                   onClick={() => {
                     playSound('click')
                     setActiveTab(tab.id)
                     setError('')
                     setSuccessMsg('')
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '8px 16px',
-                    borderRadius: 6,
-                    border: isSelected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid transparent',
-                    background: isSelected
-                      ? 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))'
-                      : 'transparent',
-                    color: isSelected ? '#ffffff' : 'var(--text)',
-                    fontSize: 13,
-                    fontWeight: isSelected ? 600 : 500,
-                    cursor: 'pointer',
-                    transition: 'all 120ms ease',
-                    textShadow: isSelected ? '0 1px 2px rgba(0,0,0,0.4)' : 'none',
                   }}
                 >
                   <span>{tab.icon}</span>
@@ -505,11 +460,9 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
           {/* TAB: ROSTER */}
           {activeTab === 'roster' && (
             <section
+              className="aero-card"
               style={{
                 padding: '18px 20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 14,
@@ -520,7 +473,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                     Clan Members Roster
                   </h2>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+                  <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
                     All members share full access to each other’s private protection blocks.
                   </p>
                 </div>
@@ -528,19 +481,10 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                 {isOfficerOrLeader && (
                   <button
                     type="button"
+                    className="btn btn-primary btn-sm"
                     onClick={() => {
                       playSound('click')
                       setInviteModalOpen(true)
-                    }}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 6,
-                      background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                      color: '#ffffff',
-                      border: '1px solid var(--primary-edge, #0284c7)',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
                     }}
                   >
                     + Invite Player
@@ -549,34 +493,29 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
               </div>
 
               {/* Roster Table */}
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <div className="aero-table-wrap">
+                <table className="aero-table">
                   <thead>
-                    <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '8px 10px' }}>Member</th>
-                      <th style={{ padding: '8px 10px' }}>Rank</th>
-                      <th style={{ padding: '8px 10px' }}>Joined Date</th>
-                      <th style={{ padding: '8px 10px' }}>Status</th>
-                      {isOfficerOrLeader && <th style={{ padding: '8px 10px', textAlign: 'right' }}>Actions</th>}
+                    <tr>
+                      <th>Member</th>
+                      <th>Rank</th>
+                      <th>Joined Date</th>
+                      <th>Status</th>
+                      {isOfficerOrLeader && <th style={{ textAlign: 'right' }}>Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {clanData.members.map((m) => (
-                      <tr key={m.uuid} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '10px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <img
-                            src={`https://mc-heads.net/avatar/${m.username}/24`}
-                            alt=""
-                            style={{ width: 24, height: 24, borderRadius: 3 }}
-                            onError={(e) => {
-                              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                            }}
-                          />
+                      <tr key={m.uuid}>
+                        <td style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="aero-avatar-chip" aria-hidden="true">
+                            {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
+                          </span>
                           <div>
                             <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
                             {m.uuid === clanData.my_uuid && (
-                              <span style={{ fontSize: 10, color: 'var(--primary-bottom, #0284c7)', marginLeft: 6, fontWeight: 700 }}>
-                                (YOU)
+                              <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
+                                YOU
                               </span>
                             )}
                           </div>
@@ -705,18 +644,18 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {/* Treasury Balance Banner */}
               <div
+                className="aero-card"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
                   padding: '20px 24px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
+                  <div className="muted" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>
                     Clan Treasury Balance
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
@@ -724,27 +663,18 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                     <span style={{ fontSize: 28, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
                       {clan.coins.toLocaleString()}
                     </span>
-                    <span style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 600 }}>coins</span>
+                    <span className="muted" style={{ fontSize: 14, fontWeight: 600 }}>coins</span>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button
                     type="button"
+                    className="btn btn-primary"
                     onClick={() => {
                       playSound('click')
                       setBankOp('deposit')
                       setBankModalOpen(true)
-                    }}
-                    style={{
-                      padding: '8px 18px',
-                      borderRadius: 6,
-                      background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                      color: '#ffffff',
-                      border: '1px solid var(--primary-edge, #0284c7)',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: 'pointer',
                     }}
                   >
                     + Deposit Coins
@@ -752,20 +682,11 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                   {isOfficerOrLeader && (
                     <button
                       type="button"
+                      className="btn btn-secondary"
                       onClick={() => {
                         playSound('click')
                         setBankOp('withdraw')
                         setBankModalOpen(true)
-                      }}
-                      style={{
-                        padding: '8px 18px',
-                        borderRadius: 6,
-                        background: 'var(--surface-soft)',
-                        border: '1px solid var(--frame)',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                        fontWeight: 600,
-                        cursor: 'pointer',
                       }}
                     >
                       Withdraw Coins
@@ -776,11 +697,9 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
 
               {/* Treasury Audit Log */}
               <section
+                className="aero-card"
                 style={{
                   padding: '16px 20px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 12,
@@ -1215,17 +1134,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
         /* ================================================================== */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Navigation for Clanless Players */}
-          <nav
-            role="tablist"
-            style={{
-              display: 'flex',
-              gap: 6,
-              background: 'var(--surface-soft)',
-              padding: 4,
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-            }}
-          >
+          <nav role="tablist" className="aero-tabs">
             {(
               [
                 { id: 'create', label: 'Create a Clan', icon: '⚔️' },
@@ -1240,26 +1149,12 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                   role="tab"
                   aria-selected={isSelected}
                   type="button"
+                  className="aero-tab"
                   onClick={() => {
                     playSound('click')
                     setNoClanTab(tab.id)
                     setError('')
                     setSuccessMsg('')
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '8px 16px',
-                    borderRadius: 6,
-                    border: isSelected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid transparent',
-                    background: isSelected
-                      ? 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))'
-                      : 'transparent',
-                    color: isSelected ? '#ffffff' : 'var(--text)',
-                    fontSize: 13,
-                    fontWeight: isSelected ? 600 : 500,
-                    cursor: 'pointer',
                   }}
                 >
                   <span>{tab.icon}</span>

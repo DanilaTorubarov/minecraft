@@ -21,6 +21,7 @@ import {
   type FuelCrystalInfo,
 } from '../lib/fuel'
 import { isFuelCriticallyLow } from '../lib/parcels'
+import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIcons'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
@@ -119,13 +120,16 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     try {
       const result = await depositPrivateFuel(uuid, blockIndex, slotIndex)
       playSound('done')
+      invalidateServerData('stats')
       setActionMessage(
         `Successfully deposited ${crystalName} into Protection Core #${blockIndex}! Added ${hours} hours of fuel (+${Math.round(result.added_seconds / 3600)}h). Active size: ${result.size}×${result.size}.`
       )
       await refreshData()
     } catch (err) {
       playSound('click')
-      if (err instanceof ApiError && err.status === 400) {
+      if (err instanceof ApiError && err.status === 409) {
+        setActionError('This Protection Core tier tank is already at maximum capacity.')
+      } else if (err instanceof ApiError && err.status === 400) {
         setActionError('The selected slot no longer contains a valid fuel crystal or the core is not placed.')
       } else {
         setActionError('Failed to deposit fuel. Please try again.')
@@ -144,8 +148,9 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     try {
       await withdrawPrivateFuel(uuid, blockIndex, tier, 1)
       playSound('done')
+      invalidateServerData('stats')
       setActionMessage(
-        `Successfully withdrew 1 ${crystalName} (-${hours}h) back to your inventory!`
+        `Queued delivery of 1 ${crystalName} (-${hours}h) to your inventory! Join in game to receive it automatically.`
       )
       await refreshData()
     } catch (err) {
@@ -250,16 +255,16 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         </div>
 
         {fuelCrystals.length === 0 ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', padding: '14px', background: 'var(--surface-soft)', borderRadius: '6px', border: '1px solid var(--line)' }}>
+          <div className="aero-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', padding: '14px' }}>
             <img src={firewallWarningIcon} alt="" style={{ width: '36px', height: '36px', flexShrink: 0, objectFit: 'contain' }} />
             <div style={{ flex: '1 1 240px' }}>
               <p style={{ margin: '0 0 4px', fontWeight: 600, fontSize: '13px' }}>No fuel crystals in inventory</p>
-              <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                Fuel crystals power your Protection Cores and expand your territory from 3×3 up to 15×15. Mine them in the Mining Dimension (<strong>/mine</strong>) or purchase them from players on the Marketplace.
+              <p style={{ margin: 0, fontSize: 12 }} className="muted">
+                Fuel crystals power your Protection Cores and expand your territory from 32×32 (2×2 chunks) up to 256×256 (16×16 chunks). Mine them in the Mining Dimension (<strong>/mine</strong>) or purchase them from players on the Marketplace.
               </p>
             </div>
             {onOpenMarketplace && (
-              <button className="btn" onClick={onOpenMarketplace} style={{ flexShrink: 0, fontWeight: 600 }}>
+              <button className="btn btn-secondary" onClick={onOpenMarketplace} style={{ flexShrink: 0 }}>
                 Buy Fuel on Marketplace
               </button>
             )}
@@ -267,13 +272,13 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '10px' }}>
             {fuelCrystals.map(({ slot, item, info }) => (
-              <div key={slot} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: '6px' }}>
+              <div key={slot} className="aero-card" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px' }}>
                 <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '28px', height: '28px', objectFit: 'contain' }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {info.name} <span style={{ color: 'var(--muted)', fontSize: '12px' }}>×{item.amount || 1}</span>
+                    {info.name} <span className="muted" style={{ fontSize: '12px' }}>×{item.amount || 1}</span>
                   </div>
-                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                  <div className="muted" style={{ fontSize: '11px' }}>
                     Tier {info.tier} (+{info.hours}h · {info.footprint})
                   </div>
                 </div>
@@ -293,15 +298,12 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             return (
               <article
                 key={index}
+                className="aero-card"
                 style={{
-                  background: 'var(--content-glass)',
-                  border: '1px solid var(--line)',
-                  borderRadius: '8px',
                   padding: '16px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '14px',
-                  boxShadow: 'var(--shadow)',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--line)', paddingBottom: '10px' }}>
@@ -320,15 +322,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     />
                   </div>
                   <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      padding: '2px 8px',
-                      borderRadius: '10px',
-                      background: isActive ? 'var(--success-bg)' : isPlaced ? 'var(--danger-bg)' : 'var(--surface-soft)',
-                      color: isActive ? 'var(--success)' : isPlaced ? 'var(--danger)' : 'var(--muted)',
-                      border: '1px solid currentColor',
-                    }}
+                    className="aero-badge"
+                    data-tone={isActive ? 'ok' : isPlaced ? 'danger' : undefined}
                   >
                     {isActive ? 'Active' : isPlaced ? 'Dormant (No Fuel)' : 'Not Placed'}
                   </span>
@@ -359,10 +354,10 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                       <dd style={{ margin: 0 }}>
                         {isActive ? (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '12px' }}>
-                            <code style={{ fontWeight: 600, color: 'var(--accent)', background: 'var(--surface-soft)', padding: '1px 5px', borderRadius: '4px' }}>/ps tp {block.block_index}</code>
-                            <span style={{ color: 'var(--muted)' }}>or</span>
-                            <code style={{ fontWeight: 600, color: 'var(--accent)', background: 'var(--surface-soft)', padding: '1px 5px', borderRadius: '4px' }}>/home {block.block_index}</code>
-                            <span style={{ color: 'var(--muted)', fontSize: '11px' }}>(25 coins · 3s warmup)</span>
+                            <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/ps tp {block.block_index}</code>
+                            <span className="muted">or</span>
+                            <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/home {block.block_index}</code>
+                            <span className="muted" style={{ fontSize: '11px' }}>(25 coins · 3s warmup)</span>
                           </div>
                         ) : (
                           <span style={{ fontSize: '12px', color: 'var(--danger)' }}>
@@ -450,8 +445,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 )}
 
                 {isPlaced && isFuelCriticallyLow(block.fuel_seconds) && (
-                  <div style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '6px', padding: '6px 10px', fontSize: '12px', color: '#ef4444', fontWeight: 600 }}>
-                    ⚠️ Critical Fuel: Under 2 hours remaining! Deposit crystals to prevent deactivation.
+                  <div className="note" data-tone="error" style={{ margin: 0, padding: '8px 12px', fontSize: 12 }}>
+                    Critical Fuel: Under 2 hours remaining. Deposit crystals to prevent deactivation.
                   </div>
                 )}
 
@@ -513,23 +508,22 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           return (
             <article
               key={index}
+              className="aero-card"
               style={{
-                background: 'var(--surface-soft)',
-                border: '1px dashed var(--line)',
-                borderRadius: '8px',
+                borderStyle: 'dashed',
                 padding: '16px',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '12px',
-                opacity: 0.88,
+                opacity: 0.9,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <img src={PROTECTION_CORE_ICON} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain', opacity: 0.6 }} />
+                  <img src={PROTECTION_CORE_ICON} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain', opacity: 0.65 }} />
                   <strong style={{ fontSize: '15px', color: 'var(--muted)' }}>Protection Core #{index}</strong>
                 </div>
-                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '10px', background: 'var(--line)', color: 'var(--muted)' }}>
+                <span className="aero-badge">
                   Unpurchased
                 </span>
               </div>

@@ -118,12 +118,14 @@ export function sharedMessage(status: number): string | null {
   return null
 }
 
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+async function send(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<Response> {
   try {
+    const headers: Record<string, string> = { ...(extraHeaders ?? {}) }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
     return await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -618,7 +620,7 @@ export type AdminModerationList = {
 }
 
 export async function getAdminAccounts(): Promise<AdminAccount[]> {
-  const response = await fetch('/api/admin/accounts')
+  const response = await send('GET', '/api/admin/accounts')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminAccount[]
 }
@@ -634,14 +636,14 @@ export async function adjustAdminBalance(input: {
 }
 
 export async function getAdminMetrics(): Promise<AdminMetrics> {
-  const response = await fetch('/api/admin/metrics')
+  const response = await send('GET', '/api/admin/metrics')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminMetrics
 }
 
 export async function getAdminConsoleLogs(sinceId?: number): Promise<ConsoleLogEntry[]> {
   const url = sinceId !== undefined ? `/api/admin/console/logs?since_id=${sinceId}` : '/api/admin/console/logs'
-  const response = await fetch(url)
+  const response = await send('GET', url)
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as ConsoleLogEntry[]
 }
@@ -688,7 +690,7 @@ export async function adminUnmutePlayer(username: string): Promise<void> {
 }
 
 export async function getAdminModerationList(): Promise<AdminModerationList> {
-  const response = await fetch('/api/admin/moderation/list')
+  const response = await send('GET', '/api/admin/moderation/list')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminModerationList
 }
@@ -703,7 +705,7 @@ export async function getAdminChatLogs(query?: {
   if (query?.username) params.set('username', query.username)
   if (query?.limit) params.set('limit', String(query.limit))
   const qs = params.toString()
-  const response = await fetch(`/api/admin/chat/logs${qs ? `?${qs}` : ''}`)
+  const response = await send('GET', `/api/admin/chat/logs${qs ? `?${qs}` : ''}`)
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as ChatMessage[]
 }
@@ -724,7 +726,7 @@ export async function getChatMessages(sinceId?: number, limit = 50): Promise<Cha
   if (sinceId !== undefined) params.set('since_id', String(sinceId))
   if (limit !== 50) params.set('limit', String(limit))
   const url = `/api/chat/messages${params.toString() ? '?' + params.toString() : ''}`
-  const response = await fetch(url)
+  const response = await send('GET', url)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as ChatMessage[]
 }
@@ -788,36 +790,36 @@ export async function getConversationMessages(
   if (sinceId !== undefined) params.set('since_id', String(sinceId))
   if (limit !== 50) params.set('limit', String(limit))
   const qs = params.toString()
-  const response = await fetch(`/api/chat/conversations/${id}/messages${qs ? `?${qs}` : ''}`)
+  const response = await send('GET', `/api/chat/conversations/${encodeURIComponent(id)}/messages${qs ? `?${qs}` : ''}`)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as ChatMessage[]
 }
 
 export async function sendConversationMessage(id: string, text: string): Promise<ChatMessage> {
-  const response = await send('POST', `/api/chat/conversations/${id}/messages`, { text })
+  const response = await send('POST', `/api/chat/conversations/${encodeURIComponent(id)}/messages`, { text })
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as ChatMessage
 }
 
 export async function markConversationRead(id: string, messageId: number): Promise<void> {
-  const response = await send('POST', `/api/chat/conversations/${id}/read`, { message_id: messageId })
+  const response = await send('POST', `/api/chat/conversations/${encodeURIComponent(id)}/read`, { message_id: messageId })
   if (!response.ok) throw new ApiError(response.status)
 }
 
 export async function addConversationMembers(id: string, userIds: number[]): Promise<ChatConversation> {
-  const response = await send('POST', `/api/chat/conversations/${id}/members`, { user_ids: userIds })
+  const response = await send('POST', `/api/chat/conversations/${encodeURIComponent(id)}/members`, { user_ids: userIds })
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as ChatConversation
 }
 
 export async function leaveConversation(id: string): Promise<void> {
-  const response = await send('DELETE', `/api/chat/conversations/${id}/members/me`)
+  const response = await send('DELETE', `/api/chat/conversations/${encodeURIComponent(id)}/members/me`)
   if (!response.ok) throw new ApiError(response.status)
 }
 
 export async function searchChatUsers(query: string): Promise<ChatUserSearchResult[]> {
   const params = new URLSearchParams({ query })
-  const response = await fetch(`/api/chat/users?${params.toString()}`)
+  const response = await send('GET', `/api/chat/users?${params.toString()}`)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as ChatUserSearchResult[]
 }
@@ -844,7 +846,7 @@ export async function getLeaderboards(category = 'balance', limit = 50): Promise
   if (category) params.set('category', category)
   if (limit !== 50) params.set('limit', String(limit))
   const url = `/api/leaderboards${params.toString() ? '?' + params.toString() : ''}`
-  const response = await fetch(url)
+  const response = await send('GET', url)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as LeaderboardResponse
 }
@@ -895,16 +897,14 @@ export async function sendParcel(input: SendParcelInput): Promise<Parcel> {
 }
 
 export async function getParcels(): Promise<{ received: Parcel[]; sent: Parcel[] }> {
-  const response = await fetch('/api/parcels')
+  const response = await send('GET', '/api/parcels')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as { received: Parcel[]; sent: Parcel[] }
 }
 
 export async function giftMarketListing(id: string, input: MarketGiftInput): Promise<void> {
-  const response = await fetch(`/api/marketplace/${encodeURIComponent(id)}/gift`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-marketplace': 'trade' },
-    body: JSON.stringify(input),
+  const response = await send('POST', `/api/marketplace/${encodeURIComponent(id)}/gift`, input, {
+    'x-marketplace': 'trade',
   })
   if (!response.ok) throw new ApiError(response.status)
 }
@@ -928,7 +928,7 @@ export type TerritoryAlert = {
 }
 
 export async function getTerritoryAlerts(): Promise<TerritoryAlert[]> {
-  const response = await fetch('/api/territory/alerts')
+  const response = await send('GET', '/api/territory/alerts')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as TerritoryAlert[]
 }
@@ -973,7 +973,7 @@ export async function submitReport(input: ReportDraftInput): Promise<Report> {
 }
 
 export async function getMyReports(): Promise<Report[]> {
-  const response = await fetch('/api/reports/mine')
+  const response = await send('GET', '/api/reports/mine')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as Report[]
 }
@@ -986,7 +986,7 @@ export async function getAdminReports(query?: {
   if (query?.status) params.set('status', query.status)
   if (query?.limit) params.set('limit', String(query.limit))
   const qs = params.toString()
-  const response = await fetch(`/api/admin/reports${qs ? `?${qs}` : ''}`)
+  const response = await send('GET', `/api/admin/reports${qs ? `?${qs}` : ''}`)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as AdminReport[]
 }
@@ -1089,13 +1089,13 @@ export type MyClanData = {
 }
 
 export async function getPublicClans(): Promise<PublicClan[]> {
-  const response = await fetch('/api/clans')
+  const response = await send('GET', '/api/clans')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as PublicClan[]
 }
 
 export async function getMyClan(): Promise<MyClanData> {
-  const response = await fetch('/api/clans/my')
+  const response = await send('GET', '/api/clans/my')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as MyClanData
 }
@@ -1115,12 +1115,12 @@ export async function inviteClanMember(username: string): Promise<void> {
 }
 
 export async function acceptClanInvite(inviteId: string): Promise<void> {
-  const response = await send('POST', `/api/clans/invites/${inviteId}/accept`, {})
+  const response = await send('POST', `/api/clans/invites/${encodeURIComponent(inviteId)}/accept`, {})
   if (!response.ok) throw new ApiError(response.status)
 }
 
 export async function declineClanInvite(inviteId: string): Promise<void> {
-  const response = await send('POST', `/api/clans/invites/${inviteId}/decline`, {})
+  const response = await send('POST', `/api/clans/invites/${encodeURIComponent(inviteId)}/decline`, {})
   if (!response.ok) throw new ApiError(response.status)
 }
 

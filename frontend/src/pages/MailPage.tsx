@@ -7,9 +7,11 @@ import {
 } from '../lib/api'
 import { parcelSummary } from '../lib/parcels'
 import { displayPlayerName } from '../lib/playerName'
+import { invalidateServerData } from '../lib/serverData'
 import ItemBubble from '../components/ItemBubble'
 import { playSound } from '../lib/sounds'
 import globeIcon from '../assets/icons/vista-search-globe.png'
+import coinIcon from '../assets/icons/coin.png'
 
 interface Props {
   uuid: string
@@ -80,7 +82,10 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
         message: message.trim() || undefined,
       })
       playSound('done')
-      setActionSuccess(`Parcel sent to ${displayPlayerName(recipient.trim())} with ${coinsNum.toLocaleString()} coins! When they log into Minecraft, they will see: You received a delivery from ${username}! Type /mail claim.`)
+      invalidateServerData('stats')
+      setActionSuccess(
+        `Parcel sent to ${displayPlayerName(recipient.trim())} with ${coinsNum.toLocaleString()} coins! In game as ${username}, they can type /mail claim.`,
+      )
       setRecipient('')
       setCoins('')
       setMessage('')
@@ -106,24 +111,24 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
   const pendingReceived = myReceived.filter((p) => p.status === 'pending')
 
   return (
-    <div className="mail-page" style={{ display: 'grid', gap: '20px', paddingBottom: '24px' }}>
-      <header className="mail-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+    <div className="aero-list" style={{ gap: 18 }}>
+      <header className="aero-card-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <img src={globeIcon} alt="" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0, fontSize: 18, fontWeight: 600 }}>
+            <img src={globeIcon} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
             Offline Mail & Delivery Parcels
           </h2>
-          <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13px' }}>
+          <p className="page-sub" style={{ marginTop: 4 }}>
             Send items or currency to players even when they are offline. Deliveries are collected in game with <code>/mail claim</code>.
           </p>
         </div>
-        <div style={{ padding: '6px 14px', background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '20px', fontWeight: 600, fontSize: '13px' }}>
+        <span className="aero-badge" data-tone={pendingReceived.length > 0 ? 'info' : undefined}>
           Pending Deliveries: {pendingReceived.length}
-        </div>
+        </span>
       </header>
 
       {actionSuccess && (
-        <div className="note" data-tone="success" role="status" style={{ margin: 0 }}>
+        <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
           <p>{actionSuccess}</p>
         </div>
       )}
@@ -141,144 +146,134 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
         </div>
       )}
 
-      {/* Incoming Parcels Section */}
-      <section style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '12px', padding: '16px' }}>
-        <h3 style={{ margin: '0 0 10px', fontSize: '15px', fontWeight: 700 }}>
-          Incoming Deliveries ({pendingReceived.length} Pending)
-        </h3>
+      <section className="aero-card">
+        <div className="aero-card-head">
+          <h3>Incoming Deliveries ({pendingReceived.length} Pending)</h3>
+        </div>
         {pendingReceived.length > 0 ? (
           <>
-            <div className="note" style={{ margin: '0 0 12px', background: 'rgba(56, 189, 248, 0.1)', borderColor: 'rgba(56, 189, 248, 0.3)' }}>
-              <p style={{ margin: 0 }}>
-                💡 <strong>How to claim:</strong> Log into Minecraft as <strong>{username}</strong> and type <code>/mail claim</code> in chat to collect your items and coins!
-              </p>
-            </div>
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '10px' }}>
+            <p className="note" style={{ marginBottom: 12 }}>
+              <strong>How to claim:</strong> Log into Minecraft as <strong>{username}</strong> and type <code>/mail claim</code> in chat to collect your items and coins.
+            </p>
+            <ul className="aero-list">
               {pendingReceived.map((p) => (
-                <li key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid var(--line)', borderRadius: '8px' }}>
-                  {p.item ? <ItemBubble slot={p.item} onSelect={() => {}} /> : <div style={{ fontSize: '24px' }}>🪙</div>}
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 600 }}>{parcelSummary(p)}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                <li key={p.id} className="aero-item-row" style={{ alignItems: 'center' }}>
+                  {p.item ? (
+                    <ItemBubble slot={p.item} onSelect={() => {}} />
+                  ) : (
+                    <img src={coinIcon} alt="" style={{ width: 32, height: 32, objectFit: 'contain' }} />
+                  )}
+                  <div className="aero-item-main">
+                    <div className="aero-item-title">
+                      <strong>{parcelSummary(p)}</strong>
+                      <span className="aero-badge" data-tone="warn">Ready to claim in-game</span>
+                    </div>
+                    <div className="aero-item-meta">
                       From <strong>{displayPlayerName(p.sender_username)}</strong> · Sent {new Date(p.created_at).toLocaleString()}
-                      {p.message && <span> — <em>"{p.message}"</em></span>}
+                      {p.message && <span> — "{p.message}"</span>}
                     </div>
                   </div>
-                  <span style={{ fontSize: '12px', background: '#eab308', color: '#000', fontWeight: 700, padding: '3px 8px', borderRadius: '4px' }}>
-                    Ready to claim in-game
-                  </span>
                 </li>
               ))}
             </ul>
           </>
         ) : (
-          <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13px' }}>
+          <p className="muted" style={{ fontSize: 13 }}>
             No pending deliveries awaiting collection. Deliveries sent to you from the web or other players will appear here.
           </p>
         )}
       </section>
 
-      {/* Send Coin Parcel Section */}
-      <section style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '12px', padding: '16px' }}>
-        <h3 style={{ margin: '0 0 8px', fontSize: '15px', fontWeight: 700 }}>
-          Send Currency Parcel
-        </h3>
-        <p style={{ margin: '0 0 14px', fontSize: '13px', color: 'var(--muted)' }}>
-          Directly wire coins to any player on the server. If they are offline, they will receive a notification the moment they join.
+      <section className="aero-card">
+        <div className="aero-card-head">
+          <h3>Send Currency Parcel</h3>
+        </div>
+        <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>
+          Directly wire coins to any player on the server. If they are offline, they will receive a notification when they join.
         </p>
 
-        <form onSubmit={(e) => void handleSendCoinParcel(e)} style={{ display: 'grid', gap: '12px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
-              Recipient Minecraft Username:
+        <form onSubmit={(e) => void handleSendCoinParcel(e)} className="form">
+          <div className="aero-grid-2">
+            <div className="field">
+              <label htmlFor="mail-recipient">Recipient Minecraft Username</label>
               <input
+                id="mail-recipient"
                 type="text"
                 placeholder="e.g. Danila"
                 required
                 maxLength={32}
                 value={recipient}
                 onChange={(e) => setRecipient(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--well)' }}
               />
-            </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
-              Coins to Send:
+            </div>
+            <div className="field">
+              <label htmlFor="mail-coins">Coins to Send</label>
               <input
+                id="mail-coins"
                 type="number"
                 min="1"
                 placeholder="Amount in coins"
                 required
                 value={coins}
                 onChange={(e) => setCoins(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--well)' }}
               />
-            </label>
+            </div>
           </div>
-          <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
-            Letter Message / Note (Optional):
+
+          <div className="field">
+            <label htmlFor="mail-message">Letter Message / Note (Optional)</label>
             <input
+              id="mail-message"
               type="text"
               placeholder="e.g. Thanks for the help building the fort!"
               maxLength={256}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--well)' }}
             />
-          </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={submitting}
-            >
+          </div>
+
+          <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
               {submitting ? 'Dispatching…' : 'Dispatch Coin Parcel'}
             </button>
             {onOpenInventory && (
-              <button
-                type="button"
-                className="btn"
-                onClick={onOpenInventory}
-                style={{ fontSize: '12px' }}
-              >
-                🎒 Send Items from Inventory →
+              <button type="button" className="btn btn-quiet" onClick={onOpenInventory}>
+                Send Items from Inventory →
               </button>
             )}
           </div>
         </form>
       </section>
 
-      {/* Sent History Section */}
-      <section style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '12px', padding: '16px' }}>
-        <h3 style={{ margin: '0 0 10px', fontSize: '15px', fontWeight: 700 }}>
-          Sent Parcels ({mySent.length})
-        </h3>
+      <section className="aero-card">
+        <div className="aero-card-head">
+          <h3>Sent Parcels ({mySent.length})</h3>
+        </div>
         {mySent.length > 0 ? (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
+          <ul className="aero-list">
             {mySent.slice(0, 10).map((p) => (
-              <li key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid var(--line)', borderRadius: '6px', fontSize: '13px' }}>
-                <div>
-                  <strong>{parcelSummary(p)}</strong> to <strong>{displayPlayerName(p.recipient_username)}</strong>
-                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+              <li key={p.id} className="aero-item-row" style={{ alignItems: 'center' }}>
+                <div className="aero-item-main">
+                  <div className="aero-item-title">
+                    <strong>{parcelSummary(p)}</strong>
+                    <span className="muted" style={{ fontSize: 12 }}>to {displayPlayerName(p.recipient_username)}</span>
+                  </div>
+                  <div className="aero-item-meta">
                     Sent {new Date(p.created_at).toLocaleString()}
                     {p.message && <span> · "{p.message}"</span>}
                   </div>
                 </div>
-                <div>
-                  {p.status === 'claimed' ? (
-                    <span style={{ color: '#22c55e', fontWeight: 600, fontSize: '12px' }}>
-                      ✔ Claimed
-                    </span>
-                  ) : (
-                    <span style={{ color: '#eab308', fontWeight: 600, fontSize: '12px' }}>
-                      ⏳ Waiting for recipient (/mail claim)
-                    </span>
-                  )}
-                </div>
+                <span
+                  className="aero-badge"
+                  data-tone={p.status === 'claimed' ? 'ok' : p.status === 'cancelled' ? 'danger' : 'warn'}
+                >
+                  {p.status === 'claimed' ? 'Claimed' : p.status === 'cancelled' ? 'Cancelled' : 'Waiting (/mail claim)'}
+                </span>
               </li>
             ))}
           </ul>
         ) : (
-          <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13px' }}>
+          <p className="muted" style={{ fontSize: 13 }}>
             You haven't sent any parcels from this player yet.
           </p>
         )}

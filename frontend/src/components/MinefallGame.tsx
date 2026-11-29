@@ -45,6 +45,8 @@ import {
   BLOCK_CONFIGS,
   MINEFALL_COLS,
   MINEFALL_ROWS,
+  CRAFTING_TABLE_REPAIR,
+  oreMultiplierX100,
   type PickaxeTier,
   type BlockType,
   type MinefallRound,
@@ -279,8 +281,21 @@ export default function MinefallGame({
     }
   }, [drawPreview, isAnimating, round, texturesLoaded])
 
+  useEffect(() => {
+    return () => {
+      if (animFrameRef.current !== null) {
+        cancelAnimationFrame(animFrameRef.current)
+        animFrameRef.current = null
+      }
+    }
+  }, [])
+
   // Play animation sequence with real 2D bouncing physics
   const runAnimation = (playRound: MinefallRound) => {
+    if (animFrameRef.current !== null) {
+      cancelAnimationFrame(animFrameRef.current)
+      animFrameRef.current = null
+    }
     skipAnimRef.current = false
     setIsAnimating(true)
     const canvas = canvasRef.current
@@ -291,7 +306,7 @@ export default function MinefallGame({
     const wallW = 34
     const cellW = 34
     const cellH = 34
-    const totalW = wallW + MINEFALL_COLS * cellW + wallW // 374
+    const totalW = wallW + MINEFALL_COLS * cellW + wallW // 408
     const totalH = 460
     canvas.width = totalW
     canvas.height = totalH
@@ -900,7 +915,7 @@ export default function MinefallGame({
         {/* Side control panel */}
         <aside className="game-options">
           {/* Pickaxe Selection */}
-          <div className="card-glass">
+          <div className="aero-card">
             <h3 className="section-title">Select Pickaxe</h3>
             <div className="minefall-pickaxe-grid">
               {(Object.keys(PICKAXE_CONFIGS) as PickaxeTier[]).map((tier) => {
@@ -954,28 +969,25 @@ export default function MinefallGame({
           </button>
 
           {showTable ? (
-            <div className="card-glass text-sm">
-              <h4>Ore Multipliers</h4>
+            <div className="aero-card text-sm">
+              <h4 className="section-title">Ore Multipliers ({selectedConfig.name})</h4>
               <ul className="minefall-paytable-list">
-                <li><strong>Coal Ore:</strong> +0.05x</li>
-                <li><strong>Copper Ore:</strong> +0.08x</li>
-                <li><strong>Iron Ore:</strong> +0.15x</li>
-                <li><strong>Gold Ore:</strong> +0.30x</li>
-                <li><strong>Redstone Ore:</strong> +0.20x</li>
-                <li><strong>Lapis Ore:</strong> +0.25x</li>
-                <li><strong>Diamond Ore:</strong> +0.60x</li>
-                <li><strong>Emerald Ore:</strong> +1.00x</li>
-                <li><strong>Ancient Debris:</strong> +2.00x</li>
+                {(['coal_ore', 'copper_ore', 'iron_ore', 'redstone_ore', 'lapis_ore', 'gold_ore', 'diamond_ore', 'emerald_ore', 'ancient_debris'] as const).map((oreId) => (
+                  <li key={oreId}>
+                    <strong>{BLOCK_CONFIGS[oreId].name}:</strong>
+                    <span>+{(oreMultiplierX100(oreId, pickaxe, rules.minefall.rtp_x10000) / 100).toFixed(2)}x</span>
+                  </li>
+                ))}
               </ul>
-              <h4>Special Blocks</h4>
-              <p><strong>TNT:</strong> Detonates in a 3×3 radius, harvesting all caught ores without costing tool durability!</p>
-              <p><strong>Crafting Table:</strong> Repairs tool for +3 durability!</p>
-              <p className="muted">Expected Return: {formatReturn(rules.minefall.rtp_x10000)}</p>
+              <h4 className="section-title" style={{ marginTop: 12 }}>Special Blocks</h4>
+              <p className="subtext"><strong>TNT:</strong> Detonates in a 3×3 radius, harvesting all caught ores without costing tool durability.</p>
+              <p className="subtext" style={{ marginTop: 4 }}><strong>Crafting Table:</strong> Repairs tool for +{CRAFTING_TABLE_REPAIR} durability.</p>
+              <p className="muted" style={{ marginTop: 8 }}>Expected Return: {formatReturn(rules.minefall.rtp_x10000)}</p>
             </div>
           ) : null}
 
           {history.length > 0 ? (
-            <div className="card-glass">
+            <div className="aero-card">
               <h4 className="section-title">Recent Plunges</h4>
               <ul className="minefall-history-list">
                 {history.map((h) => (

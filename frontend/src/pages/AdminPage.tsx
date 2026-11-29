@@ -12,9 +12,12 @@ import {
   getAdminConsoleLogs,
   getAdminMetrics,
   getAdminModerationList,
+  getAdminReports,
+  setAdminReportStatus,
   type AdminAccount,
   type AdminMetrics,
   type AdminModerationList,
+  type AdminReport,
   type ChatMessage,
   type ConsoleLogEntry,
 } from '../lib/api'
@@ -36,7 +39,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -82,6 +85,13 @@ export default function AdminPage({ visible }: Props) {
   const [chatQuery, setChatQuery] = useState('')
   const [chatUserFilter, setChatUserFilter] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
+
+  // --- Player Reports State ---
+  const [reports, setReports] = useState<AdminReport[]>([])
+  const [reportsFilter, setReportsFilter] = useState<'open' | 'reviewed' | 'resolved' | 'dismissed' | 'all'>('open')
+  const [reportsLoading, setReportsLoading] = useState(false)
+  const [updatingReportId, setUpdatingReportId] = useState<string | null>(null)
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({})
 
   // --- Economy State ---
   const [accounts, setAccounts] = useState<AdminAccount[]>([])
@@ -230,6 +240,69 @@ export default function AdminPage({ visible }: Props) {
       active = false
     }
   }, [visible, activeTab])
+
+  // --- Player Reports Fetch & Status Mutation ---
+  const reloadReports = async (statusFilter = reportsFilter) => {
+    setReportsLoading(true)
+    try {
+      const data = await getAdminReports({
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        limit: 100,
+      })
+      setReports(data)
+    } catch {
+      setError('Could not load player reports.')
+    } finally {
+      setReportsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'reports') return
+    let active = true
+    const load = async () => {
+      setReportsLoading(true)
+      try {
+        const data = await getAdminReports({
+          status: reportsFilter === 'all' ? undefined : reportsFilter,
+          limit: 100,
+        })
+        if (active) setReports(data)
+      } catch {
+        if (active) setError('Could not load player reports.')
+      } finally {
+        if (active) setReportsLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [visible, activeTab, reportsFilter])
+
+  const handleUpdateReportStatus = async (
+    reportId: string,
+    status: 'open' | 'reviewed' | 'resolved' | 'dismissed',
+  ) => {
+    setUpdatingReportId(reportId)
+    setError('')
+    setSuccessMessage('')
+    try {
+      playSound('click')
+      const note = reportNotes[reportId]?.trim()
+      await setAdminReportStatus(reportId, {
+        status,
+        note: note ? note : undefined,
+      })
+      playSound('done')
+      setSuccessMessage(`Report status updated to ${status}.`)
+      await reloadReports(reportsFilter)
+    } catch {
+      setError('Failed to update report status.')
+    } finally {
+      setUpdatingReportId(null)
+    }
+  }
 
   // --- Economy Accounts Fetch ---
   useEffect(() => {
@@ -553,24 +626,14 @@ export default function AdminPage({ visible }: Props) {
       </div>
 
       {/* Tabs Navigation */}
-      <nav
-        role="tablist"
-        style={{
-          display: 'flex',
-          gap: 6,
-          background: 'var(--surface-soft)',
-          padding: 4,
-          borderRadius: 8,
-          border: '1px solid var(--line)',
-          flexWrap: 'wrap',
-        }}
-      >
+      <nav role="tablist" className="aero-tabs">
         {(
           [
             { id: 'metrics', label: 'Server Metrics & Players', icon: '📊' },
             { id: 'console', label: 'Console Terminal', icon: '💻' },
             { id: 'moderation', label: 'Moderation & Bans', icon: '🛡️' },
             { id: 'chat', label: 'Player Chat Logs', icon: '💬' },
+            { id: 'reports', label: 'Player Reports', icon: '📋' },
             { id: 'economy', label: 'Economy & Coins', icon: '💰' },
           ] as const
         ).map((tab) => {
@@ -581,44 +644,24 @@ export default function AdminPage({ visible }: Props) {
               role="tab"
               aria-selected={isSelected}
               type="button"
+              className="aero-tab"
               onClick={() => {
                 playSound('click')
                 setActiveTab(tab.id)
                 setError('')
                 setSuccessMessage('')
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 16px',
-                borderRadius: 6,
-                border: isSelected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid transparent',
-                background: isSelected
-                  ? 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))'
-                  : 'transparent',
-                color: isSelected ? '#ffffff' : 'var(--text)',
-                fontSize: 13,
-                fontWeight: isSelected ? 600 : 500,
-                cursor: 'pointer',
-                transition: 'all 120ms ease',
-                textShadow: isSelected ? '0 1px 2px rgba(0,0,0,0.4)' : 'none',
-              }}
             >
               <span>{tab.icon}</span>
               <span>{tab.label}</span>
               {tab.id === 'metrics' && metrics && (
-                <span
-                  style={{
-                    fontSize: 10,
-                    padding: '1px 6px',
-                    borderRadius: 10,
-                    background: isSelected ? 'rgba(255,255,255,0.25)' : 'var(--surface)',
-                    color: isSelected ? '#ffffff' : 'var(--muted)',
-                    marginLeft: 2,
-                  }}
-                >
+                <span className="aero-badge" style={{ marginLeft: 2, fontSize: 10 }}>
                   {metrics.online_count}
+                </span>
+              )}
+              {tab.id === 'reports' && reportsFilter === 'open' && reports.length > 0 && (
+                <span className="aero-badge" data-tone="warn" style={{ marginLeft: 2, fontSize: 10 }}>
+                  {reports.length}
                 </span>
               )}
             </button>
@@ -628,35 +671,13 @@ export default function AdminPage({ visible }: Props) {
 
       {/* Global Alerts */}
       {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 6,
-            background: 'rgba(239, 68, 68, 0.15)',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            color: '#ef4444',
-            fontSize: 13,
-            fontWeight: 500,
-          }}
-        >
+        <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
           {error}
         </div>
       )}
 
       {successMessage && (
-        <div
-          role="status"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 6,
-            background: 'rgba(34, 197, 94, 0.15)',
-            border: '1px solid rgba(34, 197, 94, 0.4)',
-            color: '#16a34a',
-            fontSize: 13,
-            fontWeight: 500,
-          }}
-        >
+        <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
           ✓ {successMessage}
         </div>
       )}
@@ -871,14 +892,9 @@ export default function AdminPage({ visible }: Props) {
                     {filteredPlayers.map((p) => (
                       <tr key={p.uuid} style={{ borderBottom: '1px solid var(--line)' }}>
                         <td style={{ padding: '10px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <img
-                            src={`https://mc-heads.net/avatar/${p.username}/24`}
-                            alt=""
-                            style={{ width: 24, height: 24, borderRadius: 3 }}
-                            onError={(e) => {
-                              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                            }}
-                          />
+                          <span className="aero-avatar-chip" aria-hidden="true">
+                            {displayPlayerName(p.username).slice(0, 2).toUpperCase()}
+                          </span>
                           <div>
                             <div style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(p.username)}</div>
                             <code style={{ fontSize: 10, color: 'var(--muted)' }}>{p.uuid.slice(0, 8)}…</code>
@@ -1032,26 +1048,7 @@ export default function AdminPage({ visible }: Props) {
           </div>
 
           {/* Terminal Screen */}
-          <div
-            style={{
-              flex: 1,
-              minHeight: 380,
-              maxHeight: 460,
-              padding: '14px 16px',
-              borderRadius: 8,
-              background: '#090d16',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              boxShadow: 'inset 0 2px 8px rgba(0, 0, 0, 0.6)',
-              overflowY: 'auto',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-              fontSize: 12,
-              lineHeight: 1.5,
-              color: '#d1d5db',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
-            }}
-          >
+          <div className="console-terminal">
             {consoleLogs.length === 0 ? (
               <div style={{ color: '#6b7280', textAlign: 'center', padding: '60px 0' }}>
                 Connecting to server terminal stream...
@@ -1484,6 +1481,110 @@ export default function AdminPage({ visible }: Props) {
       )}
 
       {/* ==================================================================== */}
+      {/* TAB 4B: PLAYER REPORTS TRIAGE                                        */}
+      {/* ==================================================================== */}
+      {activeTab === 'reports' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="aero-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Player Reports & Complaints</h2>
+              <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
+                Review bug reports, abuse complaints, and player feedback submitted from web or /report.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                value={reportsFilter}
+                onChange={(e) => setReportsFilter(e.target.value as typeof reportsFilter)}
+                aria-label="Filter reports by status"
+                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--field)', color: 'var(--text)', fontSize: 12 }}
+              >
+                <option value="open">Open</option>
+                <option value="reviewed">Reviewed</option>
+                <option value="resolved">Resolved</option>
+                <option value="dismissed">Dismissed</option>
+                <option value="all">All statuses</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={reportsLoading}
+                onClick={() => void reloadReports(reportsFilter)}
+              >
+                {reportsLoading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+
+          {reportsLoading && reports.length === 0 ? (
+            <p className="muted" style={{ textAlign: 'center', padding: 24 }}>Loading reports…</p>
+          ) : reports.length === 0 ? (
+            <div className="aero-card" style={{ textAlign: 'center', padding: 28 }}>
+              <p className="muted" style={{ margin: 0 }}>No {reportsFilter === 'all' ? '' : `${reportsFilter} `}reports found.</p>
+            </div>
+          ) : (
+            <div className="aero-list">
+              {reports.map((rep) => {
+                const badgeTone =
+                  rep.status === 'resolved'
+                    ? 'ok'
+                    : rep.status === 'open'
+                    ? 'warn'
+                    : rep.status === 'reviewed'
+                    ? 'info'
+                    : undefined
+                const noteVal = reportNotes[rep.id] ?? rep.status_note ?? ''
+                const busyThis = updatingReportId === rep.id
+                return (
+                  <article key={rep.id} className="aero-card" style={{ display: 'grid', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'grid', gap: 3 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="aero-badge" data-tone={badgeTone}>{rep.status}</span>
+                          <span className="aero-badge" data-tone="info">{rep.kind}</span>
+                          <strong style={{ fontSize: 14 }}>{rep.subject}</strong>
+                        </div>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          Reporter: {rep.reporter_username ? displayPlayerName(rep.reporter_username) : 'Web User'}
+                          {rep.target_username ? ` · Target: ${displayPlayerName(rep.target_username)}` : ''}
+                          {' · '}
+                          {new Date(rep.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                    <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>{rep.body}</p>
+                    <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        placeholder="Moderator resolution note (optional)..."
+                        value={noteVal}
+                        onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
+                        style={{ flex: '1 1 220px' }}
+                      />
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {(['reviewed', 'resolved', 'dismissed', 'open'] as const).map((nextStatus) => (
+                          <button
+                            key={nextStatus}
+                            type="button"
+                            className={`btn btn-sm ${nextStatus === 'resolved' ? 'btn-primary' : 'btn-secondary'}`}
+                            disabled={busyThis || rep.status === nextStatus}
+                            onClick={() => void handleUpdateReportStatus(rep.id, nextStatus)}
+                          >
+                            {nextStatus}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
       {/* TAB 5: ECONOMY & COINS                                               */}
       {/* ==================================================================== */}
       {activeTab === 'economy' && (
@@ -1546,14 +1647,9 @@ export default function AdminPage({ visible }: Props) {
                           transition: 'all 150ms ease',
                         }}
                       >
-                        <img
-                          src={`https://mc-heads.net/avatar/${acc.username}/24`}
-                          alt=""
-                          style={{ width: 22, height: 22, borderRadius: 3 }}
-                          onError={(e) => {
-                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                          }}
-                        />
+                        <span className="aero-avatar-chip" aria-hidden="true">
+                          {displayPlayerName(acc.username).slice(0, 2).toUpperCase()}
+                        </span>
                         <span>{displayPlayerName(acc.username)}</span>
                         {acc.is_self && (
                           <span
@@ -1814,35 +1910,8 @@ export default function AdminPage({ visible }: Props) {
       {/* MODAL: PLAYER MODERATION ACTION (Kick / Ban / Mute)                  */}
       {/* ==================================================================== */}
       {modModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 100,
-            padding: 20,
-          }}
-        >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: 440,
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 10,
-              boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
-              padding: 24,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-            }}
-          >
+        <div role="dialog" aria-modal="true" className="aero-modal-backdrop">
+          <div className="aero-modal">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
                 {modAction === 'kick' ? 'Kick Player' : modAction === 'ban' ? 'Ban Player' : 'Mute Player'}

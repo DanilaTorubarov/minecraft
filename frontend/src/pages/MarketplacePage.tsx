@@ -145,32 +145,32 @@ export default function MarketplacePage({ visible, accounts, onOpenInventory }: 
               </select></label>
               {pricing === 'unit' && <label>Quantity<input type="number" min="1" max={selected.remaining} step="1" required value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>}
             </div>
-            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
-                <input type="checkbox" checked={isGift} onChange={(e) => setIsGift(e.target.checked)} />
-                📬 Deliver as Parcel to another player (/mail claim)
+            <div className="field" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' }}>
+              <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
+                <input type="checkbox" checked={isGift} onChange={(e) => setIsGift(e.target.checked)} style={{ width: 'auto' }} />
+                <span>Deliver as Parcel to another player (/mail claim)</span>
               </label>
               {isGift && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginTop: '8px' }}>
-                  <label style={{ fontSize: '12px' }}>
+                  <label className="field" style={{ fontSize: '12px' }}>
                     Recipient Player Username
-                    <input type="text" required placeholder="e.g. Danila" value={giftRecipient} onChange={(e) => setGiftRecipient(e.target.value)} style={{ padding: '6px 8px', borderRadius: '4px', border: '1px solid var(--line)', width: '100%' }} />
+                    <input type="text" required placeholder="e.g. Danila" value={giftRecipient} onChange={(e) => setGiftRecipient(e.target.value)} />
                   </label>
-                  <label style={{ fontSize: '12px' }}>
+                  <label className="field" style={{ fontSize: '12px' }}>
                     Gift Note / Message (optional)
-                    <input type="text" maxLength={256} placeholder="e.g. Enjoy this item!" value={giftMessage} onChange={(e) => setGiftMessage(e.target.value)} style={{ padding: '6px 8px', borderRadius: '4px', border: '1px solid var(--line)', width: '100%' }} />
+                    <input type="text" maxLength={256} placeholder="e.g. Enjoy this item!" value={giftMessage} onChange={(e) => setGiftMessage(e.target.value)} />
                   </label>
                 </div>
               )}
             </div>
           </fieldset>
           <p className="market-total">{purchase ? `Retrying the same purchase: ${purchase.body.quantity} items for ${purchase.body.expected_total.toLocaleString()} coins.` : valid ? `${amount} ${amount === 1 ? 'item' : 'items'} · ${total?.toLocaleString()} coins total` : 'Choose a valid quantity.'}</p>
-          <p>{isGift ? `Coins debit from ${displayPlayerName(buyerAccount?.username) || 'your account'}. The recipient will receive an alert in Minecraft: "You received a delivery from ${displayPlayerName(buyerAccount?.username) || 'you'}! Type /mail claim."` : `Coins transfer immediately after purchase. Items arrive in ${displayPlayerName(buyerAccount?.username) || 'your player'}’s inventory once a storage slot is free, online or offline.`}</p>
+          <p className="muted">{isGift ? `Coins debit from ${displayPlayerName(buyerAccount?.username) || 'your account'}. The recipient will receive an alert in Minecraft: "You received a delivery from ${displayPlayerName(buyerAccount?.username) || 'you'}! Type /mail claim."` : `Coins transfer immediately after purchase. Items arrive in ${displayPlayerName(buyerAccount?.username) || 'your player'}’s inventory once a storage slot is free, online or offline.`}</p>
           {buyerQueueFull && <p className="note" data-tone="error" role="alert">{displayPlayerName(buyerAccount?.username)} already has 5 items queued for delivery. Free inventory space in-game before buying more.</p>}
           <button className="btn btn-primary" type="submit" disabled={busy || buyerQueueFull || (!purchase && (!valid || !buyerAccount || (isGift && !giftRecipient.trim())))}>{busy ? 'Confirming…' : isGift ? 'Dispatch Parcel Gift' : purchase ? 'Retry purchase' : 'Confirm purchase'}</button>
         </form>}
-      <button className="btn market-dismiss" disabled={busy} onClick={dismiss}>Close details</button>
-      {error && <p role="alert">{error}</p>}
+      <button className="btn btn-secondary market-dismiss" disabled={busy} onClick={dismiss}>Close details</button>
+      {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     </section>}
     {market === null && !loadError && <p className="loading">Loading Marketplace…</p>}
     {market && listings.length === 0 && <p className="note">{search ? 'No listings match your search.' : mine ? 'You have no listings yet. Send items from a player’s Inventory to start selling.' : 'No items are for sale yet. Send items from your Inventory to make the first listing.'}</p>}

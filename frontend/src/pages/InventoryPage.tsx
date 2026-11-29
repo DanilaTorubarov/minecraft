@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiError, getMarketQuote, type MarketQuote, sendInventoryToMarket, getPlayerInventory, type InventorySlot, type InventoryView, sendParcel } from '../lib/api'
 import ItemBubble from '../components/ItemBubble'
 import { itemName, slotDescription } from '../lib/inventory'
+import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 
 const ARMOR_LABELS = ['Helmet', 'Chestplate', 'Leggings', 'Boots'] as const
@@ -65,6 +66,7 @@ export default function InventoryPage({ uuid, username, visible }: { uuid: strin
         message: parcelMessage.trim() || undefined,
       })
       playSound('done')
+      invalidateServerData('stats')
       setActionMessage(`Parcel sent to ${parcelRecipient.trim()}! When they log into Minecraft, they will see: You received a delivery from ${username}! Type /mail claim.`)
       dismiss()
     } catch (error) {
@@ -136,9 +138,9 @@ export default function InventoryPage({ uuid, username, visible }: { uuid: strin
       <h2 id={selectionId} ref={selectionHeading} tabIndex={-1}>{itemName(selected.item)}</h2>
       <p>{slotDescription(selected.item)}</p>
 
-      <div className="inv-actions" style={{ marginBottom: '14px' }}>
-        <button type="button" className="btn" aria-pressed={actionType === 'market'} onClick={() => { setActionType('market'); setActionError('') }}>Sell on Marketplace</button>
-        <button type="button" className="btn" aria-pressed={actionType === 'parcel'} onClick={() => { setActionType('parcel'); setActionError('') }}>📬 Send as Mail Parcel</button>
+      <div className="aero-tabs" role="tablist" aria-label="Item action">
+        <button type="button" role="tab" aria-selected={actionType === 'market'} className="aero-tab" onClick={() => { setActionType('market'); setActionError('') }}>Sell on Marketplace</button>
+        <button type="button" role="tab" aria-selected={actionType === 'parcel'} className="aero-tab" onClick={() => { setActionType('parcel'); setActionError('') }}>Send as Mail Parcel</button>
       </div>
 
       {actionType === 'market' ? (
