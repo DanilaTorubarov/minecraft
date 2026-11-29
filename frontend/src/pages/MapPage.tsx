@@ -150,24 +150,28 @@ export default function MapPage({ visible }: Props) {
       <div className="map-hud-bar">
         <div className="map-hud-group" role="group" aria-label="Map view">
           <span className="map-hud-label">View:</span>
-          <button
-            type="button"
-            className={`map-hud-btn ${view === '3d' ? 'active' : ''}`}
-            aria-pressed={view === '3d'}
-            onClick={() => applyView('3d')}
-            title="3D map with terrain relief and a horizon"
-          >
-            3D
-          </button>
-          <button
-            type="button"
-            className={`map-hud-btn ${view === '2d' ? 'active' : ''}`}
-            aria-pressed={view === '2d'}
-            onClick={() => applyView('2d')}
-            title="2D map, a flat top-down plan of the same world"
-          >
-            2D
-          </button>
+          <div className="aero-tabs" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              className="aero-tab"
+              aria-selected={view === '3d'}
+              aria-pressed={view === '3d'}
+              onClick={() => applyView('3d')}
+              title="3D map with terrain relief and a horizon"
+            >
+              3D
+            </button>
+            <button
+              type="button"
+              className="aero-tab"
+              aria-selected={view === '2d'}
+              aria-pressed={view === '2d'}
+              onClick={() => applyView('2d')}
+              title="2D map, a flat top-down plan of the same world"
+            >
+              2D
+            </button>
+          </div>
         </div>
 
         {view === '3d' && (
@@ -175,24 +179,28 @@ export default function MapPage({ visible }: Props) {
             <div className="map-hud-divider" />
             <div className="map-hud-group" role="group" aria-label="3D camera">
               <span className="map-hud-label">Camera:</span>
-              <button
-                type="button"
-                className={`map-hud-btn ${camera === 'perspective' ? 'active' : ''}`}
-                aria-pressed={camera === 'perspective'}
-                onClick={() => applyView('3d', 'perspective')}
-                title="3D perspective view with a horizon"
-              >
-                Perspective
-              </button>
-              <button
-                type="button"
-                className={`map-hud-btn ${camera === 'free' ? 'active' : ''}`}
-                aria-pressed={camera === 'free'}
-                onClick={() => applyView('3d', 'free')}
-                title="Fly the camera freely around the world"
-              >
-                Free-Flight
-              </button>
+              <div className="aero-tabs" style={{ marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="aero-tab"
+                  aria-selected={camera === 'perspective'}
+                  aria-pressed={camera === 'perspective'}
+                  onClick={() => applyView('3d', 'perspective')}
+                  title="3D perspective view with a horizon"
+                >
+                  Perspective
+                </button>
+                <button
+                  type="button"
+                  className="aero-tab"
+                  aria-selected={camera === 'free'}
+                  aria-pressed={camera === 'free'}
+                  onClick={() => applyView('3d', 'free')}
+                  title="Fly the camera freely around the world"
+                >
+                  Free-Flight
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -202,7 +210,7 @@ export default function MapPage({ visible }: Props) {
         <div className="map-hud-group">
           <button
             type="button"
-            className="map-hud-btn"
+            className="btn btn-secondary btn-sm"
             onClick={handleCenter}
             title="Reset camera to world spawn (0, 0)"
           >
@@ -210,7 +218,7 @@ export default function MapPage({ visible }: Props) {
           </button>
           <button
             type="button"
-            className="map-hud-btn"
+            className="btn btn-secondary btn-sm"
             onClick={handleRefresh}
             title="Reload live map tiles and player markers"
           >
@@ -218,7 +226,7 @@ export default function MapPage({ visible }: Props) {
           </button>
           <button
             type="button"
-            className="map-hud-btn popout"
+            className="btn btn-quiet btn-sm"
             onClick={handlePopout}
             title="Open the current map view in a full browser window"
           >
@@ -227,10 +235,10 @@ export default function MapPage({ visible }: Props) {
         </div>
 
         <div className="map-hud-badges">
-          <span className="map-badge" title="BlueMap renders the central 2000x2000 blocks">
-            <span className="badge-dot" /> {view === '2d' ? '2D' : '3D'} Area: 2000×2000
+          <span className="aero-badge" data-tone="info" title="BlueMap renders the central 2000x2000 blocks">
+            {view === '2d' ? '2D' : '3D'} Area: 2000×2000
           </span>
-          <span className="map-badge secondary" title="Server world border limit">
+          <span className="aero-badge" title="Server world border limit">
             World: 5000×5000
           </span>
         </div>

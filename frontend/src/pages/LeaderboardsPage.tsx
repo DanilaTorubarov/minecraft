@@ -107,9 +107,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
   }, [singleData, search])
 
   const renderRankBadge = (rank: number) => {
-    if (rank === 1) return <span className="rank-badge rank-gold" title="Rank 1">🥇 #1</span>
-    if (rank === 2) return <span className="rank-badge rank-silver" title="Rank 2">🥈 #2</span>
-    if (rank === 3) return <span className="rank-badge rank-bronze" title="Rank 3">🥉 #3</span>
+    if (rank === 1) return <span className="rank-badge rank-gold" title="Rank 1">#1</span>
+    if (rank === 2) return <span className="rank-badge rank-silver" title="Rank 2">#2</span>
+    if (rank === 3) return <span className="rank-badge rank-bronze" title="Rank 3">#3</span>
     return <span className="rank-num">#{rank}</span>
   }
 
@@ -121,31 +121,33 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
   }
 
   return (
-    <div className="leaderboards-container">
-      <div className="leaderboards-header">
-        <div className="leaderboards-intro">
-          <img src={perfCenterIcon} alt="" className="leaderboards-icon" />
+    <div className="workspace stats-workspace">
+      <main className="main">
+        <header className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <img src={perfCenterIcon} alt="" style={{ width: 36, height: 36, objectFit: 'contain', flexShrink: 0 }} />
           <div>
-            <h1 className="leaderboards-title">Leaderboard Tables</h1>
-            <p className="leaderboards-sub">
+            <h1>Leaderboard Tables</h1>
+            <p className="page-sub">
               {activeCategory === 'all'
-                ? 'Server-wide rankings across wealth, activity, combat, and milestones'
+                ? 'Server-wide rankings across wealth, activity, combat, and milestones.'
                 : activeCategoryMeta?.description}
             </p>
           </div>
-        </div>
+        </header>
 
         {/* Category Navigation Tabs */}
-        <nav className="leaderboards-nav" aria-label="Leaderboard categories">
+        <nav role="tablist" className="aero-tabs" aria-label="Leaderboard categories">
           <button
             type="button"
-            className={`leaderboard-tab ${activeCategory === 'all' ? 'active' : ''}`}
+            role="tab"
+            aria-selected={activeCategory === 'all'}
+            className="aero-tab"
             onClick={() => selectCategory('all')}
             data-ui-sound="click"
             aria-current={activeCategory === 'all' ? 'page' : undefined}
           >
-            <span className="tab-label">All Tables</span>
-            <span className="tab-badge">Overview</span>
+            <span>All Tables</span>
+            <span className="aero-badge">Overview</span>
           </button>
           {CATEGORIES.map((cat) => {
             const isActive = cat.id === activeCategory
@@ -153,31 +155,28 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
               <button
                 key={cat.id}
                 type="button"
-                className={`leaderboard-tab ${isActive ? 'active' : ''}`}
+                role="tab"
+                aria-selected={isActive}
+                className="aero-tab"
                 onClick={() => selectCategory(cat.id)}
                 data-ui-sound="click"
                 aria-current={isActive ? 'page' : undefined}
               >
-                <span className="tab-label">{cat.label}</span>
-                <span className="tab-badge">{cat.badge}</span>
+                <span>{cat.label}</span>
+                <span className="aero-badge">{cat.badge}</span>
               </button>
             )
           })}
         </nav>
-      </div>
 
-      <div className="leaderboards-body">
         {loading && (activeCategory === 'all' ? Object.keys(allData).length === 0 : singleData === null) ? (
-          <div className="leaderboards-status">
-            <div className="leaderboards-spinner" />
-            <p>Loading leaderboard tables…</p>
-          </div>
+          <p className="loading">Loading leaderboard tables…</p>
         ) : error ? (
-          <div className="leaderboards-error" role="alert">
-            <p>{error}</p>
+          <div className="note" data-tone="error" role="alert">
+            <p style={{ margin: '0 0 10px' }}>{error}</p>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary btn-sm"
               onClick={handleRetry}
             >
               Retry loading
@@ -190,21 +189,21 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
               const catData = allData[cat.id]
               const entries = catData?.entries ?? []
               return (
-                <section key={cat.id} className="category-table-card" aria-label={`${cat.label} leaderboard`}>
-                  <div className="category-card-header">
-                    <div className="category-card-title-wrap">
-                      <h2 className="category-card-title">{cat.label}</h2>
-                      <span className="category-card-badge">{cat.badge}</span>
-                    </div>
-                    <p className="category-card-desc">{cat.description}</p>
+                <section key={cat.id} className="aero-card" aria-label={`${cat.label} leaderboard`}>
+                  <div className="aero-card-head">
+                    <h2>{cat.label}</h2>
+                    <span className="aero-badge" data-tone="info">{cat.badge}</span>
                   </div>
+                  <p className="muted" style={{ margin: '0 0 12px', fontSize: 12 }}>
+                    {cat.description}
+                  </p>
 
-                  <div className="table-wrapper">
-                    <table className="leaderboards-table compact-table">
+                  <div className="aero-table-wrap">
+                    <table className="aero-table">
                       <thead>
                         <tr>
                           <th className="th-rank">Rank</th>
-                          <th className="th-player">Player</th>
+                          <th>Player</th>
                           <th className="th-score">{cat.label}</th>
                         </tr>
                       </thead>
@@ -235,13 +234,13 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                                 title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
                               >
                                 <td className="td-rank">{renderRankBadge(entry.rank)}</td>
-                                <td className="td-player">
+                                <td>
                                   <div className="player-meta">
                                     <span className={`table-avatar ${getAvatarRankClass(entry.rank)}`}>
                                       <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                                     </span>
                                     <span className="player-name">{displayPlayerName(entry.username)}</span>
-                                    {isMe && <span className="you-badge">You</span>}
+                                    {isMe && <span className="aero-badge" data-tone="info">You</span>}
                                   </div>
                                 </td>
                                 <td className="td-score">
@@ -255,14 +254,14 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                     </table>
                   </div>
 
-                  <div className="category-card-footer">
+                  <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
-                      className="btn-view-all"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => selectCategory(cat.id)}
                       data-ui-sound="click"
                     >
-                      View full {cat.label} table (50) →
+                      View top 50 →
                     </button>
                   </div>
                 </section>
@@ -271,67 +270,70 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
           </div>
         ) : (
           /* Single Category Full Table (Top 50) */
-          <section className="leaderboards-table-section" aria-label={`${activeCategoryMeta?.label} leaderboard table`}>
-            <div className="table-controls-bar">
-              <div className="table-meta-info">
+          <section aria-label={`${activeCategoryMeta?.label} leaderboard table`} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="aero-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <button
                   type="button"
-                  className="btn-back-overview"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => selectCategory('all')}
                   data-ui-sound="click"
                 >
                   ← All Tables
                 </button>
-                <span className="table-count-badge">
+                <span className="aero-badge" data-tone="info">
                   {filteredEntries.length} {filteredEntries.length === 1 ? 'player' : 'players'}
                 </span>
               </div>
-              <div className="table-search-box">
+              <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
                 <input
                   type="search"
-                  className="leaderboard-search-input"
                   placeholder={`Search in ${activeCategoryMeta?.label}…`}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   aria-label={`Search players in ${activeCategoryMeta?.label} table`}
+                  style={{ width: 210, minHeight: 33, padding: '6px 10px' }}
                 />
                 {search && (
                   <button
                     type="button"
-                    className="search-clear-btn"
+                    className="btn btn-quiet btn-sm"
                     onClick={() => setSearch('')}
                     aria-label="Clear search"
                   >
-                    ✕
+                    Clear
                   </button>
                 )}
               </div>
             </div>
 
             {singleData?.entries.length === 0 ? (
-              <div className="leaderboards-empty">
-                <p>No player records yet in this category.</p>
-                <p className="empty-sub">Play on the realm to climb the leaderboard tables!</p>
+              <div className="aero-card" style={{ textAlign: 'center', padding: 32 }}>
+                <p style={{ margin: '0 0 4px', fontWeight: 600 }}>No player records yet in this category.</p>
+                <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                  Play on the realm to climb the leaderboard tables!
+                </p>
               </div>
             ) : filteredEntries.length === 0 ? (
-              <div className="leaderboards-empty">
-                <p>No players matching &ldquo;{search}&rdquo; in {activeCategoryMeta?.label}.</p>
+              <div className="aero-card" style={{ textAlign: 'center', padding: 32 }}>
+                <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
+                  No players matching &ldquo;{search}&rdquo; in {activeCategoryMeta?.label}.
+                </p>
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => setSearch('')}
-                  style={{ marginTop: '8px' }}
                 >
                   Clear search
                 </button>
               </div>
             ) : (
-              <div className="table-wrapper">
-                <table className="leaderboards-table">
+              <div className="aero-table-wrap">
+                <table className="aero-table">
                   <thead>
                     <tr>
                       <th className="th-rank">Rank</th>
-                      <th className="th-player">Player</th>
+                      <th>Player</th>
                       <th className="th-score">{activeCategoryMeta?.label}</th>
                     </tr>
                   </thead>
@@ -355,13 +357,13 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                           title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
                         >
                           <td className="td-rank">{renderRankBadge(entry.rank)}</td>
-                          <td className="td-player">
+                          <td>
                             <div className="player-meta">
                               <span className={`table-avatar ${getAvatarRankClass(entry.rank)}`}>
                                 <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                               </span>
                               <span className="player-name">{displayPlayerName(entry.username)}</span>
-                              {isMe && <span className="you-badge">Your Account</span>}
+                              {isMe && <span className="aero-badge" data-tone="info">You</span>}
                             </div>
                           </td>
                           <td className="td-score">
@@ -376,7 +378,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
             )}
           </section>
         )}
-      </div>
+      </main>
     </div>
   )
 }
