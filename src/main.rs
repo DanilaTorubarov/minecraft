@@ -598,8 +598,24 @@ async fn register_user(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    send_account_mail(&email, "Confirm your registration",
-        format!("Your website registration code is:\n\n{code}\n\nEnter this six-digit code in the registration window. It expires in 15 minutes and works once. Only the newest code is valid. If you did not request this, ignore this email.")).await?;
+    let text_body = format!(
+        "Your Oasis Aero registration verification code is: {code}\n\n\
+         Enter this six-digit code in the registration window on {}. \
+         It expires in 15 minutes and can be used once.\n\n\
+         If you did not request a registration on Oasis Aero, you can safely ignore this message.",
+        site_origin()
+    );
+    let html_body = wrap_account_html(
+        "Registration verification code",
+        &[
+            "Enter the six-digit code below in the Oasis Aero registration window to confirm your email address.".to_owned(),
+            "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+            "If you did not request this registration, you can safely ignore this message.".to_owned(),
+        ],
+        Some(&code),
+        None,
+    );
+    send_account_mail(&email, "Oasis Aero - Registration verification code", text_body, html_body).await?;
     let expires_in: i64 = sqlx::query_scalar("SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint FROM pending_registrations WHERE email = $1")
         .bind(&email).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -950,8 +966,112 @@ fn password_matches(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash).is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
-async fn send_account_mail(to: &str, subject: &str, body: String) -> Result<(), StatusCode> {
-    use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn site_origin() -> String {
+    if let Ok(url) = std::env::var("PUBLIC_SITE_URL") {
+        let trimmed = url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() && !trimmed.contains("localhost") {
+            return trimmed.to_owned();
+        }
+    }
+    if let Ok(host) = std::env::var("SITE_ADDRESS") {
+        let host = host.trim();
+        if !host.is_empty() && host != "localhost" && host != "127.0.0.1" {
+            return format!("https://{}", host.trim_end_matches('/'));
+        }
+    }
+    "https://oasisaero.ru".to_owned()
+}
+
+fn parse_sender_mailbox(raw: &str) -> Result<lettre::message::Mailbox, StatusCode> {
+    let mut mailbox: lettre::message::Mailbox = raw.trim().parse().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if mailbox.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
+        mailbox.name = Some("Oasis Aero".to_owned());
+    }
+    Ok(mailbox)
+}
+
+fn wrap_account_html(
+    heading: &str,
+    paragraphs: &[String],
+    highlight: Option<&str>,
+    action: Option<(&str, &str)>,
+) -> String {
+    let origin = escape_html(&site_origin());
+    let heading_esc = escape_html(heading);
+    let mut body_parts = String::new();
+    for p in paragraphs {
+        body_parts.push_str(&format!(
+            "<p style=\"margin:0 0 12px;font-size:14px;line-height:1.55;color:#173c50;\">{}</p>",
+            escape_html(p)
+        ));
+    }
+    if let Some(code) = highlight {
+        body_parts.push_str(&format!(
+            "<div style=\"margin:16px 0;padding:14px 18px;border:1px solid #b5d3df;border-radius:6px;background:#eaf3f8;text-align:center;\">\
+             <span style=\"font-family:Consolas,Menlo,monospace;font-size:28px;font-weight:700;letter-spacing:4px;color:#086699;\">{}</span>\
+             </div>",
+            escape_html(code)
+        ));
+    }
+    if let Some((label, url)) = action {
+        let url_esc = escape_html(url);
+        let label_esc = escape_html(label);
+        body_parts.push_str(&format!(
+            "<div style=\"margin:16px 0;\">\
+             <a href=\"{url_esc}\" style=\"display:inline-block;padding:10px 18px;border-radius:5px;background:#086699;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;\">{label_esc}</a>\
+             <p style=\"margin:10px 0 0;font-size:12px;word-break:break-all;color:#355467;\">{url_esc}</p>\
+             </div>"
+        ));
+    }
+    format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
+         <body style=\"margin:0;padding:24px 16px;background:#eaf3f8;font-family:'Open Sans','Segoe UI',Arial,sans-serif;color:#173c50;\">\
+         <div style=\"max-width:520px;margin:0 auto;padding:24px 26px;background:#ffffff;border:1px solid #b5d3df;border-radius:8px;\">\
+         <div style=\"margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #bfd2df;font-size:16px;font-weight:700;color:#086699;\">Oasis Aero</div>\
+         <h1 style=\"margin:0 0 14px;font-size:19px;font-weight:600;color:#173c50;\">{heading_esc}</h1>\
+         {body_parts}\
+         <div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #bfd2df;font-size:12px;color:#355467;\">Oasis Aero · {origin}</div>\
+         </div></body></html>"
+    )
+}
+
+fn build_account_mail(
+    from_raw: &str,
+    to: &str,
+    subject: &str,
+    text_body: String,
+    html_body: String,
+) -> Result<lettre::Message, StatusCode> {
+    use lettre::Message;
+    use lettre::message::MultiPart;
+    let unavailable = || StatusCode::SERVICE_UNAVAILABLE;
+    let sender = parse_sender_mailbox(from_raw)?;
+    Message::builder()
+        .from(sender.clone())
+        .reply_to(sender)
+        .to(to.parse().map_err(|_| StatusCode::BAD_REQUEST)?)
+        .subject(subject)
+        .multipart(MultiPart::alternative_plain_html(text_body, html_body))
+        .map_err(|_| unavailable())
+}
+
+async fn send_account_mail(to: &str, subject: &str, text_body: String, html_body: String) -> Result<(), StatusCode> {
+    use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
     use lettre::transport::smtp::authentication::Credentials;
     let unavailable = || StatusCode::SERVICE_UNAVAILABLE;
     let host = std::env::var("SMTP_HOST").ok().filter(|value| !value.trim().is_empty()).ok_or_else(unavailable)?;
@@ -976,10 +1096,7 @@ async fn send_account_mail(to: &str, subject: &str, body: String) -> Result<(), 
         let password = std::env::var("SMTP_PASSWORD").map_err(|_| unavailable())?;
         builder = builder.credentials(Credentials::new(username, password));
     }
-    let message = Message::builder()
-        .from(from.parse().map_err(|_| unavailable())?)
-        .to(to.parse().map_err(|_| StatusCode::BAD_REQUEST)?)
-        .subject(subject).body(body).map_err(|_| unavailable())?;
+    let message = build_account_mail(&from, to, subject, text_body, html_body)?;
     builder.build().send(message).await.map_err(|_| unavailable())?;
     Ok(())
 }
@@ -1023,8 +1140,16 @@ async fn change_password(
     let _ = audit(&pool, "password_changed", Some(user_id), None, None).await;
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if smtp_mode() != "unavailable" {
-        let _ = send_account_mail(&email, "Your website password changed",
-            "Your website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned()).await;
+        let pw_text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
+        let pw_html = wrap_account_html(
+            "Website password changed",
+            &[
+                pw_text.clone(),
+            ],
+            None,
+            None,
+        );
+        let _ = send_account_mail(&email, "Oasis Aero - Your website password was changed", pw_text, pw_html).await;
     }
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }
@@ -1078,11 +1203,29 @@ async fn request_email_confirmation(
         .bind(user_id).bind(hash_token(&token)).bind(&old_email).bind(&target)
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let link = format!("{}/account/confirm-email#token={}", base.trim_end_matches('/'), token);
-    send_account_mail(&target, "Confirm your website email",
-        format!("Confirm this address for your website account:\n\n{link}\n\nThis link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore it.")).await?;
+    let confirm_text = format!(
+        "Confirm this email address for your Oasis Aero website account:\n\n{link}\n\n\
+         This link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore this message."
+    );
+    let confirm_html = wrap_account_html(
+        "Confirm your email address",
+        &[
+            "Confirm this address for your Oasis Aero website account using the button or link below.".to_owned(),
+            "This link expires in 15 minutes and can be used once. If you did not request this, you can safely ignore this message.".to_owned(),
+        ],
+        None,
+        Some(("Confirm email address", &link)),
+    );
+    send_account_mail(&target, "Oasis Aero - Confirm your email address", confirm_text, confirm_html).await?;
     if old_email != target {
-        send_account_mail(&old_email, "Website email change requested",
-            "Someone who entered your current website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned()).await?;
+        let notice_text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
+        let notice_html = wrap_account_html(
+            "Email change requested",
+            &[notice_text.clone()],
+            None,
+            None,
+        );
+        send_account_mail(&old_email, "Oasis Aero - Email change requested", notice_text, notice_html).await?;
     }
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "email_confirmation_requested", Some(user_id), None, None).await;
@@ -18395,6 +18538,42 @@ mod test {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn account_mail_builds_branded_multipart_message_and_sender_name() {
+        let bare = parse_sender_mailbox("accounts@oasisaero.ru").unwrap();
+        assert_eq!(bare.name.as_deref(), Some("Oasis Aero"));
+        assert_eq!(bare.email.to_string(), "accounts@oasisaero.ru");
+
+        let named = parse_sender_mailbox("Oasis Aero Support <accounts@oasisaero.ru>").unwrap();
+        assert_eq!(named.name.as_deref(), Some("Oasis Aero Support"));
+
+        let html = wrap_account_html(
+            "Registration <Check>",
+            &["Use code & verify <now>.".to_owned()],
+            Some("123456"),
+            Some(("Confirm", "https://oasisaero.ru/account?a=1&b=2")),
+        );
+        assert!(html.contains("&lt;Check&gt;"));
+        assert!(html.contains("&amp; verify &lt;now&gt;"));
+        assert!(html.contains("123456"));
+        assert!(html.contains("https://oasisaero.ru/account?a=1&amp;b=2"));
+
+        let msg = build_account_mail(
+            "accounts@oasisaero.ru",
+            "player@example.com",
+            "Oasis Aero - Registration verification code",
+            "Code: 123456".to_owned(),
+            html,
+        )
+        .unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        assert!(raw.contains("From: Oasis Aero <accounts@oasisaero.ru>") || raw.contains("From: \"Oasis Aero\" <accounts@oasisaero.ru>"));
+        assert!(raw.contains("Reply-To:"));
+        assert!(raw.contains("multipart/alternative"));
+        assert!(raw.contains("text/plain"));
+        assert!(raw.contains("text/html"));
     }
 
     #[test]
