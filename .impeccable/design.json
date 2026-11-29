@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-29T18:08:35Z",
+  "generatedAt": "2026-11-29T18:11:20Z",
   "title": "Design System: Oasis Aero",
   "extensions": {
     "shadows": [
@@ -1036,7 +1036,7 @@
       }
     ],
     "dos": [
-      "Do use semantic CSS variables in both Light and Dark themes and preserve the 75%/78% window glass, 88%/90% content glass, and 70%/54% panel glass hierarchy.",
+      "Do use semantic CSS variables in both Light and Dark themes and preserve the 75% / 78% window glass, 88% / 90% content glass, and 70% / 54% panel glass hierarchy.",
       "Do keep shared primitives (.aero-tabs, .aero-card, .aero-badge, .aero-table, .aero-modal, .aero-avatar-chip, .note, .field, .btn) consistent across all twelve desktop windows.",
       "Do keep window gestures, keyboard alternatives, bounds clamping, focus restoration, reduced-motion fallbacks, clipboard fallbacks, polling, and server-error retries intact.",
       "Do preserve theme persistence, early-boot parity with frontend/src/lib/theme.ts, cross-tab storage synchronization, and OS-following System defaults.",
