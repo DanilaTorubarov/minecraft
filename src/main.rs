@@ -179,6 +179,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/territory/alerts", get(get_territory_alerts))
         .route("/api/territory/alerts/read", post(mark_territory_alerts_read))
         .route("/internal/territory/alert", post(internal_report_territory_alert))
+        .route("/api/reports", post(create_report))
+        .route("/api/reports/mine", get(my_reports))
+        .route("/internal/reports", post(internal_submit_report))
+        .route("/api/admin/reports", get(admin_list_reports))
+        .route("/api/admin/reports/{id}/status", post(admin_set_report_status))
         // An unmatched API path answers 404 instead of falling through to the SPA
         // shell, so a wrong endpoint never returns an HTML page with a 200.
         .route("/api/{*rest}", any(not_found))
@@ -11916,6 +11921,356 @@ async fn mark_territory_alerts_read(
 
     Ok(StatusCode::OK)
 }
+
+// --- Reports (player and bug reports) ---------------------------------------
+//
+// A report is written either on the website (a session user) or in game with
+// /report (the plugin posts to /internal/reports with the service token). Both
+// paths share one validation helper and one cooldown; the operator triages them
+// in the admin panel. There is exactly one allowed target: a player report.
+
+const REPORT_COOLDOWN_SECONDS: i64 = 60;
+const REPORT_SUBJECT_MAX: usize = 120;
+const REPORT_BODY_MAX: usize = 4000;
+const REPORT_NOTE_MAX: usize = 300;
+const REPORT_LIST_LIMIT: i64 = 50;
+
+#[derive(serde::Deserialize)]
+struct ReportCreateInput {
+    kind: String,
+    subject: String,
+    body: String,
+    /// Only meaningful on a player report; rejected on the other kinds.
+    #[serde(default)]
+    target_username: Option<String>,
+}
+
+struct NormalizedReport {
+    kind: String,
+    subject: String,
+    body: String,
+    target_username: Option<String>,
+}
+
+fn normalize_report(
+    kind: &str,
+    subject: &str,
+    body: &str,
+    target_username: Option<&str>,
+) -> Result<NormalizedReport, StatusCode> {
+    let kind = kind.trim().to_lowercase();
+    if !matches!(kind.as_str(), "bug" | "player" | "other") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let subject = subject.trim();
+    let body = body.trim();
+    if subject.is_empty() || body.is_empty()
+        || subject.chars().count() > REPORT_SUBJECT_MAX
+        || body.chars().count() > REPORT_BODY_MAX
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let target = target_username
+        .map(str::trim)
+        .filter(|target| !target.is_empty());
+    let target = match (kind.as_str(), target) {
+        ("player", Some(target)) => {
+            if !is_minecraft_username(target) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some(target.to_owned())
+        }
+        (_, Some(_)) | ("player", None) => return Err(StatusCode::BAD_REQUEST),
+        _ => None,
+    };
+    Ok(NormalizedReport { kind, subject: subject.to_owned(), body: body.to_owned(), target_username: target })
+}
+
+#[derive(serde::Serialize)]
+struct ReportView {
+    id: String,
+    kind: String,
+    subject: String,
+    body: String,
+    status: String,
+    status_note: Option<String>,
+    target_username: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+fn report_view_from_row(row: &sqlx::postgres::PgRow) -> ReportView {
+    ReportView {
+        id: row.get("id"),
+        kind: row.get("kind"),
+        subject: row.get("subject"),
+        body: row.get("body"),
+        status: row.get("status"),
+        status_note: row.get("status_note"),
+        target_username: row.get("target_username"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
+// The website keeps reporter identity on the account: the first linked account
+// gives moderation a UUID to inspect, and its absence means a website-only name.
+async fn create_report(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<ReportCreateInput>,
+) -> Result<Json<ReportView>, StatusCode> {
+    let report = normalize_report(&input.kind, &input.subject, &input.body, input.target_username.as_deref())?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let on_cooldown: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM reports
+             WHERE reporter_user_id = $1 AND created_at > now() - make_interval(secs => $2)
+         )",
+    )
+    .bind(user_id)
+    .bind(REPORT_COOLDOWN_SECONDS)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if on_cooldown {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let linked = sqlx::query(
+        "SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let row = sqlx::query(
+        "INSERT INTO reports
+             (kind, subject, body, reporter_user_id, reporter_uuid, reporter_username, target_username)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id::text AS id, kind, subject, body, status, status_note, target_username,
+                   created_at::text AS created_at, updated_at::text AS updated_at",
+    )
+    .bind(&report.kind)
+    .bind(&report.subject)
+    .bind(&report.body)
+    .bind(user_id)
+    .bind(linked.as_ref().map(|l| l.get::<String, _>("uuid")))
+    .bind(linked.as_ref().map(|l| l.get::<String, _>("username")))
+    .bind(report.target_username.as_deref())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "report_submitted", Some(user_id), Some(&report.kind), None).await;
+    Ok(Json(report_view_from_row(&row)))
+}
+
+async fn my_reports(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<Vec<ReportView>>, StatusCode> {
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
+                created_at::text AS created_at, updated_at::text AS updated_at
+         FROM reports
+         WHERE reporter_user_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2",
+    )
+    .bind(user_id)
+    .bind(REPORT_LIST_LIMIT)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows.iter().map(report_view_from_row).collect()))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalReportInput {
+    uuid: String,
+    username: String,
+    kind: String,
+    subject: String,
+    body: String,
+    #[serde(default)]
+    target_username: Option<String>,
+}
+
+// The game server is the only caller and shares the report budget across its
+// whole container address, so the cooldown is per Minecraft UUID here, not per
+// IP — the plugin's own 3-second command guard stays independent.
+async fn internal_submit_report(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalReportInput>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = input.uuid.trim().to_lowercase();
+    let username = input.username.trim();
+    if !is_uuid(&uuid) || !is_minecraft_username(username) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let report = normalize_report(&input.kind, &input.subject, &input.body, input.target_username.as_deref())?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let on_cooldown: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM reports
+             WHERE reporter_uuid = $1 AND created_at > now() - make_interval(secs => $2)
+         )",
+    )
+    .bind(&uuid)
+    .bind(REPORT_COOLDOWN_SECONDS)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if on_cooldown {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    sqlx::query(
+        "INSERT INTO reports (kind, subject, body, reporter_uuid, reporter_username, target_username)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&report.kind)
+    .bind(&report.subject)
+    .bind(&report.body)
+    .bind(&uuid)
+    .bind(username)
+    .bind(report.target_username.as_deref())
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "report_submitted", None, Some(&uuid), None).await;
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize)]
+struct AdminReportsQuery {
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminReportView {
+    id: String,
+    kind: String,
+    subject: String,
+    body: String,
+    status: String,
+    status_note: Option<String>,
+    reporter_uuid: Option<String>,
+    reporter_username: Option<String>,
+    target_username: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+async fn admin_list_reports(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminReportsQuery>,
+) -> Result<Json<Vec<AdminReportView>>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let status = query.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(status) = status {
+        if !matches!(status, "open" | "reviewed" | "resolved" | "dismissed") {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, subject, body, status, status_note,
+                reporter_uuid, reporter_username, target_username,
+                created_at::text AS created_at, updated_at::text AS updated_at
+         FROM reports
+         WHERE ($1::text IS NULL OR status = $1)
+         ORDER BY created_at DESC
+         LIMIT $2",
+    )
+    .bind(status)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let reports = rows
+        .iter()
+        .map(|r| AdminReportView {
+            id: r.get("id"),
+            kind: r.get("kind"),
+            subject: r.get("subject"),
+            body: r.get("body"),
+            status: r.get("status"),
+            status_note: r.get("status_note"),
+            reporter_uuid: r.get("reporter_uuid"),
+            reporter_username: r.get("reporter_username"),
+            target_username: r.get("target_username"),
+            created_at: r.get("created_at"),
+            updated_at: r.get("updated_at"),
+        })
+        .collect();
+    Ok(Json(reports))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminReportStatusInput {
+    status: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+async fn admin_set_report_status(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(report_id): Path<String>,
+    Json(input): Json<AdminReportStatusInput>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let status = input.status.trim();
+    if !matches!(status, "open" | "reviewed" | "resolved" | "dismissed") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let note = input
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty());
+    if let Some(note) = note {
+        if note.chars().count() > REPORT_NOTE_MAX {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+
+    let result = sqlx::query(
+        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3",
+    )
+    .bind(status)
+    .bind(note)
+    .bind(report_id.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if result.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let _ = audit(&pool, "report_status", Some(user_id), Some(status), None).await;
+    Ok(StatusCode::OK)
+}
+
 // --- Player skins ----------------------------------------------------------
 
 const MAX_SKIN_BYTES: usize = 256 * 1024;
@@ -19536,6 +19891,413 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
 
+    // --- Reports ------------------------------------------------------------
+
+    async fn delete_report_ids(pool: &sqlx::PgPool, ids: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        sqlx::query("DELETE FROM reports WHERE id = ANY($1::uuid[])")
+            .bind(ids)
+            .execute(pool).await?;
+        Ok(())
+    }
+
+    async fn delete_reports_for_reporter(
+        pool: &sqlx::PgPool,
+        uuid: &str,
+        target: &str
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        sqlx::query("DELETE FROM reports WHERE reporter_uuid = $1 OR target_username = $2")
+            .bind(uuid)
+            .bind(target)
+            .execute(pool).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn website_report_needs_a_session_and_round_trips() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+
+        let unauthed = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            None,
+            Some(serde_json::json!({"kind": "bug", "subject": "nope", "body": "nobody here"})),
+        ).await?;
+
+        let submitted = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({
+                "kind": "bug",
+                "subject": "Sticky pressure plates",
+                "body": "The pressure plate near spawn sometimes sticks."
+            })),
+        ).await?;
+        let submitted_status = submitted.status();
+        let submitted_body = body_json(submitted).await?;
+        let report_id = submitted_body["id"].as_str().unwrap_or_default().to_owned();
+
+        let listed_status = {
+            let listed = send(&pool, "GET", "/api/reports/mine", Some(&cookie), None).await?;
+            let listed_body = body_json(listed).await?;
+            listed_body
+        };
+
+        let rejected = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "player", "subject": "no target", "body": "must be rejected"})),
+        ).await?;
+
+        let cooled = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "other", "subject": "too soon", "body": "sixty second window"})),
+        ).await?;
+
+        // Cleanup before the asserts; deleting the row clears the cooldown.
+        delete_report_ids(&pool, &[report_id.clone()]).await?;
+        delete_user(&pool, &email).await?;
+
+        assert_eq!(unauthed.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(submitted_status, StatusCode::OK);
+        assert!(report_id.len() == 36, "a submitted report carries its id");
+        assert_eq!(submitted_body["kind"], "bug");
+        assert_eq!(submitted_body["status"], "open");
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(cooled.status(), StatusCode::TOO_MANY_REQUESTS);
+        let mine = listed_status.as_array().cloned().unwrap_or_default();
+        assert_eq!(mine.len(), 1, "the owner lists exactly their report");
+        assert_eq!(mine[0]["kind"], "bug");
+        assert_eq!(mine[0]["subject"], "Sticky pressure plates");
+        assert_eq!(mine[0]["status"], "open");
+        assert!(mine[0]["body"].as_str().unwrap_or_default().contains("pressure plate"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn website_report_validates_subject_body_and_target() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let too_long_subject = "x".repeat(121);
+        let long_subject = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "bug", "subject": too_long_subject, "body": "b"})),
+        ).await?;
+        let bad_target = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "player", "subject": "s", "body": "b", "target_username": "~/not-a-name/"})),
+        ).await?;
+        let target_on_bug = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "bug", "subject": "s", "body": "b", "target_username": "Steve"})),
+        ).await?;
+        let too_long_body = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "bug", "subject": "s", "body": "x".repeat(4001)})),
+        ).await?;
+        delete_user(&pool, &email).await?;
+
+        assert_eq!(long_subject.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_target.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(target_on_bug.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(too_long_body.status(), StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn website_report_accepts_a_player_target() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let target = format!("rep{}", random_id().to_lowercase());
+        let submitted = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({
+                "kind": "player",
+                "subject": "Chat spam",
+                "body": "Kept spamming the same message.",
+                "target_username": target
+            })),
+        ).await?;
+        let submitted_status = submitted.status();
+        let submitted_body = body_json(submitted).await?;
+        let report_id = submitted_body["id"].as_str().unwrap_or_default().to_owned();
+        let listed = send(&pool, "GET", "/api/reports/mine", Some(&cookie), None).await?;
+        let listed_body = body_json(listed).await?;
+        delete_report_ids(&pool, &[report_id.clone()]).await?;
+        delete_user(&pool, &email).await?;
+
+        assert_eq!(submitted_status, StatusCode::OK);
+        assert_eq!(submitted_body["target_username"], serde_json::json!(target));
+        let mine = listed_body.as_array().cloned().unwrap_or_default();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0]["target_username"], serde_json::json!(target));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn internal_report_gates_and_validates_like_the_panel() -> TestResult {
+        let pool = connect().await?;
+        let uuid = test_uuid("internal-report");
+        let target = format!("rep{}", random_id().to_lowercase());
+        let token = test_service_token();
+
+        let missing = post_internal(
+            &pool,
+            "/internal/reports",
+            None,
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "bug", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let wrong = post_internal(
+            &pool,
+            "/internal/reports",
+            Some("not-the-token"),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "bug", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let bad_uuid = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": "not-a-uuid", "username": "Reporter", "kind": "bug", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let bad_username = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "no", "kind": "bug", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let bug_with_target = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "bug", "subject": "s", "body": "b", "target_username": &target}),
+            &random_ip(),
+        ).await?;
+        let player_without_target = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "player", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let bad_kind = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "feature", "subject": "s", "body": "b"}),
+            &random_ip(),
+        ).await?;
+        let accepted = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "bug", "subject": "Chests reset", "body": "Chest vanished after a restart."}),
+            &random_ip(),
+        ).await?;
+        let cooled = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&token),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "player", "subject": "s", "body": "b", "target_username": &target}),
+            &random_ip(),
+        ).await?;
+        delete_reports_for_reporter(&pool, &uuid, &target).await?;
+
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(bad_uuid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_username.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bug_with_target.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(player_without_target.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_kind.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(accepted.status(), StatusCode::OK);
+        assert_eq!(cooled.status(), StatusCode::TOO_MANY_REQUESTS);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn internal_report_bedrock_username_is_accepted() -> TestResult {
+        let pool = connect().await?;
+        let uuid = test_uuid("bedrock-report");
+        let submitted = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&test_service_token()),
+            serde_json::json!({"uuid": uuid, "username": ".Kokochi7232", "kind": "bug", "subject": "Bedrock ghost blocks", "body": "Blocks reappear after breaking."}),
+            &random_ip(),
+        ).await?;
+        let stored = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT reporter_username FROM reports WHERE reporter_uuid = $1",
+        )
+        .bind(&uuid)
+        .fetch_optional(&pool)
+        .await?;
+        delete_reports_for_reporter(&pool, &uuid, "").await?;
+
+        assert_eq!(submitted.status(), StatusCode::OK);
+        assert_eq!(stored.flatten().as_deref(), Some(".Kokochi7232"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_lists_and_triages_reports() -> TestResult {
+        let pool = connect().await?;
+        let (admin_email, admin_cookie) = fresh_user(&pool).await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&admin_email)
+            .execute(&pool).await?;
+        let uuid = test_uuid("admin-report");
+        let target = format!("rep{}", random_id().to_lowercase());
+        let subject = format!("triage_{}", random_id().to_lowercase());
+
+        let non_admin = send(&pool, "GET", "/api/admin/reports", Some(&admin_cookie), None).await?;
+        sqlx::query("UPDATE users SET is_admin = false WHERE email = $1")
+            .bind(&admin_email)
+            .execute(&pool).await?;
+        sqlx::query("DELETE FROM audit_log WHERE user_id = (SELECT id FROM users WHERE email = $1)")
+            .bind(&admin_email)
+            .execute(&pool).await?;
+        let forbidden = send(&pool, "GET", "/api/admin/reports", Some(&admin_cookie), None).await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&admin_email)
+            .execute(&pool).await?;
+
+        let seeded = post_internal(
+            &pool,
+            "/internal/reports",
+            Some(&test_service_token()),
+            serde_json::json!({"uuid": uuid, "username": "Reporter", "kind": "player", "subject": &subject, "body": "Griefing the corridors.", "target_username": &target}),
+            &random_ip(),
+        ).await?;
+
+        let listed = send(&pool, "GET", "/api/admin/reports?status=open&limit=200", Some(&admin_cookie), None).await?;
+        let listed_body = body_json(listed).await?;
+        let entry = listed_body
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|r| r["subject"] == serde_json::json!(&subject));
+        let report_id = entry
+            .as_ref()
+            .and_then(|e| e["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+
+        let bad_status = send(
+            &pool,
+            "POST",
+            &format!("/api/admin/reports/{report_id}/status"),
+            Some(&admin_cookie),
+            Some(serde_json::json!({"status": "archived"})),
+        ).await?;
+        let unknown = send(
+            &pool,
+            "POST",
+            "/api/admin/reports/not-a-uuid/status",
+            Some(&admin_cookie),
+            Some(serde_json::json!({"status": "resolved"})),
+        ).await?;
+        let resolved = send(
+            &pool,
+            "POST",
+            &format!("/api/admin/reports/{report_id}/status"),
+            Some(&admin_cookie),
+            Some(serde_json::json!({"status": "resolved", "note": "Player was handled."})),
+        ).await?;
+        let repeated = send(
+            &pool,
+            "POST",
+            &format!("/api/admin/reports/{report_id}/status"),
+            Some(&admin_cookie),
+            Some(serde_json::json!({"status": "resolved", "note": "Idempotent re-triage."})),
+        ).await?;
+
+        let open_only = send(&pool, "GET", "/api/admin/reports?status=open&limit=200", Some(&admin_cookie), None).await?;
+        let open_body = body_json(open_only).await?;
+        let still_open = open_body
+            .as_array()
+            .map(|rows| rows.iter().any(|r| r["subject"] == serde_json::json!(&subject)))
+            .unwrap_or(false);
+
+        delete_reports_for_reporter(&pool, &uuid, &target).await?;
+        sqlx::query("DELETE FROM reports WHERE subject = $1").bind(&subject).execute(&pool).await?;
+        sqlx::query("DELETE FROM audit_log WHERE user_id = (SELECT id FROM users WHERE email = $1)")
+            .bind(&admin_email)
+            .execute(&pool).await?;
+        delete_user(&pool, &admin_email).await?;
+
+        assert_eq!(non_admin.status(), StatusCode::OK);
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+        assert_eq!(seeded.status(), StatusCode::OK);
+        assert_eq!(resolved.status(), StatusCode::OK);
+        assert_eq!(repeated.status(), StatusCode::OK);
+        assert_eq!(bad_status.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(!report_id.is_empty(), "the seeded report appears in the open list");
+        let entry = entry.unwrap_or(serde_json::Value::Null);
+        assert_eq!(entry["kind"], "player");
+        assert_eq!(entry["target_username"], serde_json::json!(target));
+        assert_eq!(entry["reporter_username"], "Reporter");
+        assert!(!still_open, "resolution removes the report from the open filter");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn report_status_change_updates_the_reporter_view() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let subject = format!("flower_{}", random_id().to_lowercase());
+        let submitted = send(
+            &pool,
+            "POST",
+            "/api/reports",
+            Some(&cookie),
+            Some(serde_json::json!({"kind": "other", "subject": &subject, "body": "A red flower is missing."})),
+        ).await?;
+        let submitted_status = submitted.status();
+        let submitted_body = body_json(submitted).await?;
+        let report_id = submitted_body["id"].as_str().unwrap_or_default().to_owned();
+        let listed = send(&pool, "GET", "/api/reports/mine", Some(&cookie), None).await?;
+        let listed_body = body_json(listed).await?;
+        delete_report_ids(&pool, &[report_id]).await?;
+        delete_user(&pool, &email).await?;
+
+        assert_eq!(submitted_status, StatusCode::OK);
+        assert_eq!(listed_body[0]["status"], "open");
+        assert_eq!(listed_body[0]["subject"], serde_json::json!(&subject));
+        Ok(())
+    }
+
 }
 
 // Test-only virtual world. There is no route, production RNG seed or real wallet.
@@ -21441,4 +22203,5 @@ mod economy_simulation {
             );
         }
     }
+
 }

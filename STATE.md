@@ -1,6 +1,43 @@
 # Project checkpoint — 2026-10-21
 
 
+## Reports: `/report` in game and a Reports window on the website — 2026-10-25
+
+- New reporting system: a player reports a bug, another player, or anything else from Minecraft
+  with `/report bug <text>` / `/report player <name> <text>` / `/report other <text>`, and the
+  same reports can be written on the website in the new Reports window.
+- Database: migration `0032_reports.sql` adds `reports` (kind `bug`/`player`/`other`, subject
+  1–120, body 1–4000, status `open`/`reviewed`/`resolved`/`dismissed` with a ≤300 char
+  `status_note`, reporter identity, player target only on player reports). `reporter_user_id` is
+  SET NULL and `reporter_uuid`/`target_uuid` carry no FK, so a report outlives accounts, like
+  `audit_log` and `player_stats`.
+- Routes in `src/main.rs`: `POST /api/reports` (session), `GET /api/reports/mine` (session),
+  `POST /internal/reports` (service token; cooldown is per Minecraft UUID), `GET
+  /api/admin/reports?status=&limit=` (operator-only, default 100 clamped 1..200) and `POST
+  /api/admin/reports/{id}/status`. A per-reporter 60-second cooldown (`REPORT_COOLDOWN_SECONDS`)
+  is enforced inside the INSERT transaction → `429`; `409` stays free for "not enough coins".
+  The panel never exposes admin triage state through a reporter's view.
+- Plugin: LinkBridge 1.15.0 adds `/report` (executor + tab completer, AuthMe-gated
+  fail-closed like every other command, never added to AuthMe's pre-login allowlist). It
+  pre-validates the player name (3–20 chars, ASCII + `_`/`.` — the Bedrock leading dot passes
+  through), derives the subject from the first 120 characters and caps body 4000, posts to
+  `/internal/reports` off-thread and answers on the server thread only if the player is still
+  online and authenticated. Plugin-side `report-cooldown-seconds: 60` (both config templates)
+  is independent of the shared 3-second `/website` guard.
+- Website: a new **Reports** desktop window (dock + menu bar, `vista-firewall-warning` icon,
+  min 760px) holds the form and the reporter's own list; asset-free `lib/reports.ts` mirrors the
+  server validation for `node --test` (`tests/reports.test.ts`). `api.ts` carries
+  `submitReport`/`getMyReports`/`getAdminReports`/`setAdminReportStatus`; an admin-panel tab
+  consuming the last two is deliberately deferred until needed.
+- Tests: 15 `cargo test report` cases pass through the Compose `tests` service (session gating,
+  validation and target shape, internal token gating, Bedrock username, admin triage incl. the
+  idempotent status re-write, cooldown). `cargo check --tests` clean; `npm run build`, `npm run
+  lint` and `npm test` (107 tests) pass.
+- Deployment note: purpur boot still flap-loops on `api.purpurmc.org` reachability on this host
+  (pre-existing; the `compose.override.yaml` pin remains, do not commit it). The plugin jar
+  `LinkBridge-1.15.0.jar` is installed from `mc/purpur/plugins/`; old jars are `.disabled`.
+
+
 ## Dismissed territory alerts stay dismissed; Bedrock names lose the Floodgate dot — 2026-10-24
 
 - Reported: the "base breached by polka920" alert on `Danila_Teenager` reappeared after every

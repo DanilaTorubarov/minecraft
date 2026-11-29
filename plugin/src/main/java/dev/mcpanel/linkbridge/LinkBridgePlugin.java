@@ -134,6 +134,9 @@ import org.bukkit.scheduler.BukkitRunnable;
 public final class LinkBridgePlugin extends JavaPlugin implements CommandExecutor, Listener {
 
     private static final String PREFIX = "[Link] ";
+    private static final String REPORT_PREFIX = "[Reports] ";
+    private static final int REPORT_SUBJECT_MAX = 120;
+    private static final int REPORT_BODY_MAX = 4000;
 
     /** Ten server ticks: how often play time is sampled into the counters. */
     private static final long PLAY_TICK_TICKS = 200L;
@@ -219,6 +222,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private long inventoryReportSeconds;
     private Duration requestTimeout = Duration.ofSeconds(10);
     private long lastTickAt = 0;
+    private String reportsUrl = "";
+    /** Player UUID to the epoch millisecond of their last /report send. */
+    private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
+    private long reportCooldownMillis;
 
     @Override
     public void onEnable() {
@@ -283,6 +290,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         .stream().filter(s -> s.startsWith(prefix)).toList();
                 }
                 return List.of();
+            });
+        }
+        if (getCommand("report") != null) {
+            getCommand("report").setExecutor(this);
+            getCommand("report").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return List.of("bug", "player", "other").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
         getServer().getPluginManager().registerEvents(this, this);
@@ -401,6 +417,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         iconsUrl = base + "/internal/items/icons";
         bankStatusUrl = base + "/internal/bank/status";
         bankActionUrl = base + "/internal/bank/action";
+        reportsUrl = base + "/internal/reports";
 
         String panel = getConfig().getString("panel-url", "");
         panelUrl = panel == null ? "" : panel.trim();
@@ -411,6 +428,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         cooldownMillis = Math.max(0, getConfig().getInt("cooldown-seconds", 3)) * 1000L;
         statsReportSeconds = Math.max(1, getConfig().getInt("stats-report-seconds", 5));
         inventoryReportSeconds = Math.max(5, getConfig().getInt("inventory-report-seconds", 60));
+        reportCooldownMillis = Math.max(0, getConfig().getInt("report-cooldown-seconds", 60)) * 1000L;
         requestTimeout = Duration.ofSeconds(Math.max(1, getConfig().getInt("timeout-seconds", 10)));
     }
 
@@ -456,6 +474,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             showBalance(player);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("report")) {
+            reportCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("sell")) {
@@ -626,6 +648,129 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 });
             } catch (Exception ignored) { }
         });
+    }
+
+    /**
+     * One report per player per cooldown window, measured on this side so a
+     * mistyped command never reaches the panel at all. The panel runs a second,
+     * authoritative 60-second cooldown per Minecraft UUID; this map only keeps
+     * rejected spam off the wire and stays independent of the shared three-second
+     * /website guard.
+     */
+    private boolean allowReport(UUID uuid) {
+        if (reportCooldownMillis <= 0) {
+            return true;
+        }
+        long now = System.currentTimeMillis();
+        lastReport.entrySet().removeIf(entry -> now - entry.getValue() >= reportCooldownMillis);
+        return lastReport.putIfAbsent(uuid, now) == null;
+    }
+
+    private void reportCommand(Player player, String[] args) {
+        if (serviceToken.isBlank() || serviceToken.contains("${")) {
+            player.sendMessage(REPORT_PREFIX + "Reports are not configured on this server.");
+            return;
+        }
+        if (args.length == 0) {
+            player.sendMessage(REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>");
+            return;
+        }
+
+        String kind = args[0].toLowerCase(Locale.ROOT);
+        if (!List.of("bug", "player", "other").contains(kind)) {
+            player.sendMessage(REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>");
+            return;
+        }
+
+        // Everything after the kind (and the target name) is the report text.
+        String text = String.join(" ",
+            java.util.Arrays.asList(args).subList(kind.equals("player") ? 2 : 1, args.length)
+        ).trim();
+        String target = kind.equals("player") ? args[1].trim() : "";
+        if (kind.equals("player") ? (text.isEmpty() || !isMinecraftStyleName(target)) : text.isEmpty()) {
+            player.sendMessage(REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>");
+            return;
+        }
+
+        String subject = text.length() > REPORT_SUBJECT_MAX ? text.substring(0, REPORT_SUBJECT_MAX) : text;
+        String body = text.length() > REPORT_BODY_MAX ? text.substring(0, REPORT_BODY_MAX) : text;
+        String uuidText = player.getUniqueId().toString();
+        String username = player.getName();
+
+        StringBuilder json = new StringBuilder();
+        json.append("{\"uuid\":\"").append(jsonEscape(uuidText)).append("\"");
+        json.append(",\"username\":\"").append(jsonEscape(username)).append("\"");
+        json.append(",\"kind\":\"").append(jsonEscape(kind)).append("\"");
+        json.append(",\"subject\":\"").append(jsonEscape(subject)).append("\"");
+        json.append(",\"body\":\"").append(jsonEscape(body)).append("\"");
+        if (!target.isEmpty()) {
+            json.append(",\"target_username\":\"").append(jsonEscape(target)).append("\"");
+        }
+        json.append("}");
+
+        if (!allowReport(player.getUniqueId())) {
+            player.sendMessage(REPORT_PREFIX + "You already sent a report a moment ago. Wait a bit and try again.");
+            return;
+        }
+
+        player.sendMessage(REPORT_PREFIX + "Sending your report...");
+        String payload = json.toString();
+
+        // Network I/O must never run on the server thread.
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = post(reportsUrl, payload, requestTimeout);
+            int status = response == null ? -1 : response.statusCode();
+            try {
+                if (!isEnabled()) {
+                    return;
+                }
+                getServer().getScheduler().runTask(this, () -> {
+                    // The report carries the reporter's identity; never deliver a
+                    // receipt after logout or disconnect.
+                    if (!player.isOnline() || !isAuthenticated(player)) return;
+                    respondReport(player, status);
+                });
+            } catch (Exception ignored) {
+                // The plugin is shutting down; the player keeps the "sending" line.
+            }
+        });
+    }
+
+    private void respondReport(Player player, int status) {
+        if (!isEnabled()) {
+            return;
+        }
+        String message = switch (status) {
+            case 200 -> "Report sent. The operators will look at it here or on the website.";
+            case 400 -> "The panel rejected that report.";
+            case 401 -> "The panel refused this server's credentials. Tell an administrator.";
+            case 429 -> "You already sent a report in the last minute. Wait a bit and try again.";
+            case 503 -> "Reports are switched off on this server. Tell an administrator.";
+            case -1 -> "Could not reach the panel. Your report was not sent; try again in a moment.";
+            default -> "Unexpected answer from the panel (" + status + ").";
+        };
+        player.sendMessage(REPORT_PREFIX + message);
+    }
+
+    /**
+     * Mirrors the panel's username check: three to twenty characters from the
+     * ASCII letters, digits, underscores and dots — the leading dot of a Bedrock
+     * name travels intact, so reports reach the right player.
+     */
+    private static boolean isMinecraftStyleName(String value) {
+        int length = value.length();
+        if (length < 3 || length > 20) {
+            return false;
+        }
+        for (int index = 0; index < length; index++) {
+            char ch = value.charAt(index);
+            boolean ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static final class SellRules {

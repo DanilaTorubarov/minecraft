@@ -23,6 +23,7 @@ const FOOTER: Record<WindowKind, [string, string]> = {
   map: ['Live World Map', '2000×2000 Core Terrain Radar'],
   clan: ['Clans & Factions', 'Alliances, treasury & joint private defense'],
   leaderboards: ['Leaderboard Tables', 'Top server player rankings & statistics'],
+  reports: ['Player & Bug Reports', '/report in game, this window on the web'],
 }
 
 type Gesture = {

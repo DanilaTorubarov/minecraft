@@ -19,6 +19,11 @@ service-token: "${CFG_LINK_SERVICE_TOKEN}"
 # panel's per-IP claim budget from being spent by one person.
 cooldown-seconds: 3
 
+# Minimum seconds between two /report sends by the same player. The panel
+# enforces its own 60-second per-UUID cooldown on accepted reports; this one
+# keeps rejected spam off the wire and is independent of cooldown-seconds.
+report-cooldown-seconds: 60
+
 # How often the measured activity (play time, blocks placed and broken) is
 # reported to the panel. Activity is also reported when a player quits and on
 # server shutdown.

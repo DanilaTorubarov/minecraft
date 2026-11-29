@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.14.1'
+version: '1.15.0'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -68,7 +68,14 @@ commands:
         usage: /bank [gui|deposit <amount>|withdraw <amount>|bal]
         aliases: [ebank, webbank]
         permission: linkbridge.bank
+    report:
+        description: Report a bug, a player, or anything else to the operators.
+        usage: /report bug <text>, /report player <name> <text>, /report other <text>
+        permission: linkbridge.report
 permissions:
+    linkbridge.report:
+        description: Use /report to send a bug or player report after authentication.
+        default: true
     linkbridge.bank:
         description: Use bank commands and access the bank GUI after authentication.
         default: true
