@@ -1389,11 +1389,19 @@ html[data-low-performance='true'] .entry:hover {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--frame);
-  background: #0d121d;
-  box-shadow: inset 0 1px 0 var(--glass-edge), 0 10px 28px rgba(10, 26, 40, 0.34);
+  background: var(--glass);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .minefall-cabinet {
+    background: var(--surface);
+  }
 }
 
 .minefall-canvas {
@@ -1415,44 +1423,45 @@ html[data-low-performance='true'] .entry:hover {
   top: 42%;
   left: 50%;
   transform: translate(-50%, -50%);
-  min-width: 240px;
-  max-width: 340px;
-  padding: 16px 20px;
-  border-radius: 9px;
-  border: 2px solid #5e6678;
-  background: linear-gradient(180deg, rgba(35, 39, 52, 0.94), rgba(20, 23, 33, 0.96));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  color: #f8fafc;
+  min-width: 248px;
+  max-width: 348px;
+  padding: 18px 22px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-edge);
+  background: linear-gradient(125deg, var(--reflection), transparent 58%), var(--content-glass);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
+  color: var(--text);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 5px;
   pointer-events: none;
-  animation: fadeIn 0.2s ease-out;
+  animation: fadeIn 0.2s var(--motion-glide);
 }
 
 .minefall-plaque-title {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #cbd5e1;
+  color: var(--muted);
 }
 
 .minefall-plaque-amount {
   font-size: 24px;
   line-height: 1.15;
-  color: #e2e8f0;
+  color: var(--text);
 }
 
 .minefall-plaque-amount.is-win {
-  color: #fde047;
-  text-shadow: 0 2px 8px rgba(250, 204, 21, 0.38);
+  color: var(--success);
 }
 
 .minefall-plaque-sub {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .minefall-plaque-ores {
@@ -1466,11 +1475,11 @@ html[data-low-performance='true'] .entry:hover {
 .minefall-ore-pill {
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #f1f5f9;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  color: var(--text);
 }
 
 .minefall-hud-bar {
@@ -1479,10 +1488,15 @@ html[data-low-performance='true'] .entry:hover {
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
-  padding: 10px 14px;
-  background: linear-gradient(180deg, rgba(22, 27, 38, 0.94), rgba(14, 18, 26, 0.98));
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  color: #f1f5f9;
+  padding: 11px 16px;
+  background:
+    linear-gradient(115deg, var(--reflection), transparent 52%),
+    linear-gradient(180deg, var(--chrome-top) 0%, var(--panel-glass) 49%, var(--chrome-bottom) 51%, var(--panel-glass) 100%);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border-top: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+  color: var(--text);
 }
 
 .minefall-hud-left,
@@ -1494,49 +1508,51 @@ html[data-low-performance='true'] .entry:hover {
 
 .minefall-bonus-btn {
   min-height: 36px;
-  padding: 0 14px;
-  border-radius: 7px;
-  border: 2px solid #f59e0b;
-  background: linear-gradient(180deg, #b45309, #78350f);
-  color: #fef3c7;
+  padding: 0 15px;
+  border-radius: 18px;
+  border: 1px solid #c77b06;
+  background: linear-gradient(180deg, #ffe285 0%, #f5a623 49%, #d97c04 51%, #f09e18 100%);
+  color: #3d2100;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 2px 6px rgba(13, 49, 67, 0.22);
   transition: filter 140ms ease, transform 100ms ease;
 }
 
 .minefall-bonus-btn.is-armed {
-  border-color: #f87171;
-  background: linear-gradient(180deg, #b91c1c, #7f1d1d);
-  color: #fee2e2;
+  border-color: #9e261f;
+  background: linear-gradient(180deg, #ff998f 0%, #dc4a3d 49%, #b1271c 51%, #cf3b2e 100%);
+  color: #ffffff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.28);
 }
 
 .minefall-bonus-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+  filter: brightness(1.06);
 }
 
 .minefall-bonus-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.52;
   cursor: not-allowed;
 }
 
 .minefall-icon-btn,
 .minefall-chip-btn {
   min-height: 34px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
+  border: 1px solid var(--frame);
+  background: linear-gradient(180deg, var(--chrome-top) 0%, var(--surface-soft) 50%, var(--chrome-bottom) 52%, var(--surface-soft) 100%);
+  color: var(--text);
   font-size: 12px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 1px 3px rgba(13, 49, 67, 0.12);
+  transition: filter 140ms ease, border-color 140ms ease, background 140ms ease;
 }
 
 .minefall-icon-btn {
@@ -1545,54 +1561,61 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 .minefall-icon-btn.is-muted {
-  color: #94a3b8;
+  color: var(--muted);
   opacity: 0.72;
 }
 
 .minefall-chip-btn.is-active {
-  border-color: #38bdf8;
-  background: rgba(14, 116, 144, 0.55);
-  color: #e0f2fe;
+  border-color: var(--primary-edge);
+  background: linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99);
+  color: var(--primary-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 6px rgba(7, 92, 139, 0.3);
 }
 
 .minefall-chip-btn.is-stop {
-  border-color: #f87171;
-  background: rgba(185, 28, 28, 0.65);
-  color: #fee2e2;
+  border-color: #9e261f;
+  background: linear-gradient(180deg, #ff998f 0%, #dc4a3d 49%, #b1271c 51%, #cf3b2e 100%);
+  color: #ffffff;
 }
 
 .minefall-icon-btn:hover:not(:disabled),
 .minefall-chip-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--focus);
+  filter: brightness(1.05);
 }
 
 .minefall-hud-center {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 10px;
 }
 
 .minefall-stat-cell {
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-width: 72px;
+  min-width: 78px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: linear-gradient(125deg, var(--reflection), transparent 60%), var(--content-glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
 }
 
 .minefall-stat-cell span {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .minefall-stat-cell strong {
-  font-size: 15px;
-  color: #f8fafc;
+  font-size: 14px;
+  color: var(--text);
 }
 
 .minefall-stat-cell strong.win-accent {
-  color: #fde047;
+  color: var(--success);
 }
 
 .minefall-auto-wrap {
@@ -1608,19 +1631,21 @@ html[data-low-performance='true'] .entry:hover {
   flex-direction: column;
   gap: 3px;
   padding: 6px;
-  min-width: 74px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(15, 23, 42, 0.96);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
+  min-width: 78px;
+  border-radius: 8px;
+  border: 1px solid var(--frame);
+  background: var(--content-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
 }
 
 .minefall-auto-opt {
   padding: 6px 10px;
   border: none;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
-  color: #f1f5f9;
+  color: var(--text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -1628,7 +1653,8 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 .minefall-auto-opt:hover {
-  background: rgba(56, 189, 248, 0.25);
+  background: linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99);
+  color: var(--primary-text);
 }
 
 .minefall-spin-group {
@@ -1641,9 +1667,10 @@ html[data-low-performance='true'] .entry:hover {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.1);
-  color: #f8fafc;
+  border: 1px solid var(--frame);
+  background: linear-gradient(180deg, var(--chrome-top) 0%, var(--surface-soft) 50%, var(--chrome-bottom) 52%, var(--surface-soft) 100%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 1px 3px rgba(13, 49, 67, 0.14);
+  color: var(--text);
   font-size: 16px;
   font-weight: 700;
   line-height: 1;
@@ -1651,38 +1678,41 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 .minefall-step-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.2);
+  border-color: var(--focus);
+  filter: brightness(1.06);
 }
 
 .minefall-step-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .minefall-spin-btn {
-  min-width: 68px;
+  min-width: 76px;
   height: 44px;
-  padding: 0 14px;
+  padding: 0 16px;
   border-radius: 22px;
-  border: 2px solid #86efac;
-  background: linear-gradient(180deg, #22c55e, #15803d);
+  border: 1px solid #167a3e;
+  background: linear-gradient(180deg, #7df2a5 0%, #27c75d 49%, #149642 51%, #33d66d 100%);
   color: #ffffff;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.05em;
+  text-shadow: 0 -1px 0 rgba(9, 64, 30, 0.48);
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 12px rgba(21, 128, 61, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 4px 12px rgba(18, 128, 61, 0.34);
   transition: transform 100ms ease, filter 140ms ease;
 }
 
 .minefall-spin-btn.is-skip {
-  border-color: #93c5fd;
-  background: linear-gradient(180deg, #3b82f6, #1d4ed8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 4px 12px rgba(29, 78, 216, 0.45);
+  border-color: var(--primary-edge);
+  background: linear-gradient(180deg, #74c9f5 0%, var(--primary-top) 49%, var(--primary-bottom) 51%, #1b87bc 100%);
+  text-shadow: 0 -1px 0 rgba(7, 50, 77, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 4px 12px rgba(7, 92, 139, 0.34);
 }
 
 .minefall-spin-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
 }
 
 .minefall-spin-btn:active:not(:disabled) {

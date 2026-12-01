@@ -797,33 +797,74 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           ctx.save()
           ctx.translate(shakeX, shakeY)
 
-          // 1. Sky + underground backdrop with depth transition
+          // 1. Frutiger Aero luminous sky + deep ocean cavern backdrop
           const depthRatio = Math.min(1, camY / 900)
           const skyGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_H)
           if (depthRatio < 0.7) {
-            skyGrad.addColorStop(0, '#59b2ff')
-            skyGrad.addColorStop(0.58, '#a6ddff')
-            skyGrad.addColorStop(0.85, '#4f8f44')
-            skyGrad.addColorStop(1, '#202636')
+            skyGrad.addColorStop(0, '#1689e6')
+            skyGrad.addColorStop(0.5, '#59c7ff')
+            skyGrad.addColorStop(0.76, '#bceeff')
+            skyGrad.addColorStop(0.88, '#4fa96a')
+            skyGrad.addColorStop(1, '#123047')
           } else {
-            skyGrad.addColorStop(0, '#121824')
-            skyGrad.addColorStop(1, '#090c14')
+            skyGrad.addColorStop(0, '#102a40')
+            skyGrad.addColorStop(1, '#081826')
           }
           ctx.fillStyle = skyGrad
           ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
 
-          // Scenery: clouds, distant mountains & pine trees (parallaxes off above ground)
+          // Scenery: diagonal Aero sunbeams, drifting glossy bubbles & floating alpine islands
           if (camY < 560) {
             ctx.save()
             const parallax = -camY * 0.35
             ctx.translate(0, parallax)
 
-            // Pixel clouds
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
+            // Diagonal Aero light beams
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.14)'
+            ctx.beginPath()
+            ctx.moveTo(640, -40)
+            ctx.lineTo(760, -40)
+            ctx.lineTo(540, 280)
+            ctx.lineTo(440, 280)
+            ctx.closePath()
+            ctx.fill()
+
+            ctx.beginPath()
+            ctx.moveTo(520, -40)
+            ctx.lineTo(580, -40)
+            ctx.lineTo(390, 260)
+            ctx.lineTo(340, 260)
+            ctx.closePath()
+            ctx.fill()
+
+            // Crisp Aero clouds
+            ctx.fillStyle = 'rgba(248, 254, 255, 0.88)'
             ctx.fillRect(46, 52, 86, 18)
             ctx.fillRect(66, 40, 48, 14)
             ctx.fillRect(710, 68, 102, 20)
             ctx.fillRect(732, 54, 58, 14)
+
+            // Floating glossy Frutiger Aero bubbles
+            const bubbleSeeds = [
+              { bx: 175, by: 72, r: 16, spd: 0.0014 },
+              { bx: 215, by: 162, r: 10, spd: 0.0019 },
+              { bx: 682, by: 146, r: 14, spd: 0.0016 },
+              { bx: 790, by: 46, r: 9, spd: 0.0021 },
+            ]
+            for (const b of bubbleSeeds) {
+              const driftY = b.by + Math.sin(now * b.spd + b.bx) * 6
+              const grad = ctx.createRadialGradient(b.bx - b.r * 0.3, driftY - b.r * 0.35, b.r * 0.1, b.bx, driftY, b.r)
+              grad.addColorStop(0, 'rgba(255, 255, 255, 0.72)')
+              grad.addColorStop(0.55, 'rgba(130, 232, 255, 0.25)')
+              grad.addColorStop(1, 'rgba(255, 255, 255, 0.65)')
+              ctx.beginPath()
+              ctx.arc(b.bx, driftY, b.r, 0, Math.PI * 2)
+              ctx.fillStyle = grad
+              ctx.fill()
+              ctx.lineWidth = 1.2
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+              ctx.stroke()
+            }
 
             // Floating mini-island on left & right
             ctx.fillStyle = '#6f4c31'
@@ -845,7 +886,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.fillRect(750, 88, 34, 18)
 
             // Distant pine hill ridges behind shaft sides
-            ctx.fillStyle = '#407e6c'
+            ctx.fillStyle = '#34897c'
             ctx.beginPath()
             ctx.moveTo(0, 290)
             ctx.lineTo(130, 195)
@@ -859,13 +900,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.fill()
 
             // Side alpine grass banks extending outside the brick walls
-            ctx.fillStyle = '#489333'
+            ctx.fillStyle = '#489d3b'
             ctx.fillRect(0, SURFACE_Y, CANVAS_W, 380)
-            ctx.fillStyle = '#2b241d'
+            ctx.fillStyle = '#1e2c3a'
             ctx.fillRect(0, SURFACE_Y + 26, CANVAS_W, 420)
             ctx.restore()
           } else {
-            ctx.fillStyle = '#0d111a'
+            ctx.fillStyle = '#091826'
             ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
           }
 
@@ -897,27 +938,32 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             }
           }
 
-          // 3. Circular mossy reel above row 0 when idle / spinning / miss
+          // 3. Crystal Aero circular reel above row 0 when idle / spinning / miss
           const reelY = SURFACE_Y - 102 - camY + (curPhase === 'idle' ? Math.sin(now * 0.003) * 3 : 0)
           if (reelY > -90 && (curPhase === 'idle' || curPhase === 'spinning' || curPhase === 'miss')) {
             const cx = CANVAS_W / 2
             const cy = reelY
             const radius = 58
 
-            // Outer mossy stone rim
+            // Outer translucent Aqua/Moss crystal rim
             ctx.save()
             ctx.beginPath()
             ctx.arc(cx, cy, radius + 9, 0, Math.PI * 2)
-            ctx.fillStyle = '#2d3b2d'
+            const bezelGrad = ctx.createLinearGradient(cx, cy - radius - 9, cx, cy + radius + 9)
+            bezelGrad.addColorStop(0, '#9cf0ff')
+            bezelGrad.addColorStop(0.48, '#2898c8')
+            bezelGrad.addColorStop(0.52, '#135f86')
+            bezelGrad.addColorStop(1, '#36b5d8')
+            ctx.fillStyle = bezelGrad
             ctx.fill()
-            ctx.lineWidth = 4
-            ctx.strokeStyle = '#62a44c'
+            ctx.lineWidth = 2.5
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
             ctx.stroke()
 
-            // Dark inner drum
+            // Deep Aero ocean glass drum interior
             ctx.beginPath()
             ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-            ctx.fillStyle = curPhase === 'miss' ? '#3a1317' : '#131720'
+            ctx.fillStyle = curPhase === 'miss' ? '#4a141d' : '#0c273c'
             ctx.fill()
             ctx.clip()
 
@@ -955,6 +1001,15 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 if (pImg.complete) ctx.drawImage(pImg, cx - 28, cy - 28, 56, 56)
               }
             }
+
+            // Glossy Aero upper glass dome specular highlight
+            const glossGrad = ctx.createLinearGradient(cx, cy - radius, cx, cy + 4)
+            glossGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)')
+            glossGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)')
+            ctx.beginPath()
+            ctx.ellipse(cx, cy - radius * 0.42, radius * 0.82, radius * 0.45, 0, 0, Math.PI * 2)
+            ctx.fillStyle = glossGrad
+            ctx.fill()
             ctx.restore()
 
             // Side green triangles & top/bottom red chevrons (signature reel framing)
@@ -986,11 +1041,16 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
             if (curPhase === 'idle' && pityStreakRef.current >= MINEFALL_PITY_LIMIT && !bonusTierRef.current) {
               ctx.fillStyle = '#22c55e'
-              ctx.fillRect(cx - 56, cy + radius + 12, 112, 20)
-              ctx.fillStyle = '#052e16'
+              ctx.beginPath()
+              ctx.roundRect(cx - 64, cy + radius + 12, 128, 22, 11)
+              ctx.fill()
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
+              ctx.lineWidth = 1.5
+              ctx.stroke()
+              ctx.fillStyle = '#ffffff'
               ctx.font = 'bold 11px sans-serif'
               ctx.textAlign = 'center'
-              ctx.fillText('NEXT PICK GUARANTEED!', cx, cy + radius + 26)
+              ctx.fillText('NEXT PICK GUARANTEED!', cx, cy + radius + 27)
               ctx.textAlign = 'start'
             }
           }
