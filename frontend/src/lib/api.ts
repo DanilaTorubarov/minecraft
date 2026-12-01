@@ -1,4 +1,4 @@
-import type { ChestSpin, MinesRound, MinigameRules, MinefallRound, PickaxeTier } from './minigames'
+import type { ChestSpin, MinesRound, MinigameRules, MinefallMode, MinefallRound, PickaxeTier } from './minigames'
 
 export type Me = {
   id: number
@@ -455,12 +455,21 @@ export async function getMinigameRules(): Promise<MinigameRules> {
   return await response.json() as MinigameRules
 }
 
-/** The Minesweeper round this user already paid for, so a reload resumes it. */
-export async function getMinigameState(): Promise<MinesRound | null> {
+/** The full minigame state (active Minesweeper round + Falling Pickaxe pity streak). */
+export async function getMinigameFullState(): Promise<{ active: MinesRound | null; minefall_miss_streak: number }> {
   const response = await send('GET', '/api/minigames/state')
   if (!response.ok) throw new ApiError(response.status)
-  const body = await response.json() as { active: MinesRound | null }
-  return body.active
+  const body = await response.json() as { active: MinesRound | null; minefall_miss_streak?: number }
+  return {
+    active: body.active ?? null,
+    minefall_miss_streak: typeof body.minefall_miss_streak === 'number' ? body.minefall_miss_streak : 0,
+  }
+}
+
+/** The Minesweeper round this user already paid for, so a reload resumes it. */
+export async function getMinigameState(): Promise<MinesRound | null> {
+  const full = await getMinigameFullState()
+  return full.active
 }
 
 /**
@@ -541,8 +550,8 @@ export async function adjustAdminBankBalance(input: {
 export async function playMinefall(input: {
   uuid: string
   bet: number
-  pickaxe: PickaxeTier
-  column: number
+  mode: MinefallMode
+  bonus_pickaxe?: PickaxeTier
   client_id: string
   economy_level?: number
 }): Promise<MinefallRound> {

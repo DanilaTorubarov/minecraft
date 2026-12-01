@@ -1367,74 +1367,42 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 /* --- Minefall (Falling Pickaxe Minigame) --- */
-.minefall-stage-wrapper {
+.minefall-workspace {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-.minefall-hud {
+.minefall-top-right {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 14px;
-  background: linear-gradient(120deg, var(--reflection), transparent 55%), var(--panel-glass);
-  border: 1px solid var(--frame);
-  border-radius: 7px;
-  box-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 6px rgba(13, 49, 67, 0.12);
-}
-
-.minefall-durability-meter {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  font-size: 13px;
 }
 
-.minefall-durability-bar {
-  width: 120px;
-  height: 10px;
-  background: var(--field);
-  border: 1px solid var(--frame);
-  border-radius: 5px;
+.minefall-pity-ready {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.minefall-cabinet {
+  position: relative;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  border-radius: 10px;
   overflow: hidden;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--frame);
+  background: #0d121d;
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 10px 28px rgba(10, 26, 40, 0.34);
 }
 
-.minefall-durability-fill {
-  height: 100%;
-  transition: width 0.25s ease, background-color 0.25s ease;
-}
-
-.minefall-live-stats {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.minefall-boost-tag {
-  font-size: 14px;
-  color: var(--link);
-  font-weight: 700;
-}
-
-.minefall-hud-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.minefall-speed-btn,
-.minefall-skip-btn {
-  font-size: 11px;
-  font-weight: 600;
-  min-height: 28px;
-  padding: 4px 10px;
-  border-radius: 5px;
-  line-height: 1.2;
+.minefall-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 880 / 560;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .pixelated {
@@ -1442,213 +1410,366 @@ html[data-low-performance='true'] .entry:hover {
   image-rendering: pixelated;
 }
 
-.minefall-column-selector {
-  display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 2px;
-  padding: 0 34px;
-  width: 100%;
-  max-width: 408px;
-  margin: 0 auto;
-  box-sizing: border-box;
+.minefall-win-plaque {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 240px;
+  max-width: 340px;
+  padding: 16px 20px;
+  border-radius: 9px;
+  border: 2px solid #5e6678;
+  background: linear-gradient(180deg, rgba(35, 39, 52, 0.94), rgba(20, 23, 33, 0.96));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  animation: fadeIn 0.2s ease-out;
 }
 
-.minefall-col-btn {
-  height: 28px;
+.minefall-plaque-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #cbd5e1;
+}
+
+.minefall-plaque-amount {
+  font-size: 24px;
+  line-height: 1.15;
+  color: #e2e8f0;
+}
+
+.minefall-plaque-amount.is-win {
+  color: #fde047;
+  text-shadow: 0 2px 8px rgba(250, 204, 21, 0.38);
+}
+
+.minefall-plaque-sub {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.minefall-plaque-ores {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.minefall-ore-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+}
+
+.minefall-hud-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, rgba(22, 27, 38, 0.94), rgba(14, 18, 26, 0.98));
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f1f5f9;
+}
+
+.minefall-hud-left,
+.minefall-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.minefall-bonus-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 2px solid #f59e0b;
+  background: linear-gradient(180deg, #b45309, #78350f);
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: filter 140ms ease, transform 100ms ease;
+}
+
+.minefall-bonus-btn.is-armed {
+  border-color: #f87171;
+  background: linear-gradient(180deg, #b91c1c, #7f1d1d);
+  color: #fee2e2;
+}
+
+.minefall-bonus-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.minefall-bonus-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.minefall-icon-btn,
+.minefall-chip-btn {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 5px;
-  border: 1px solid var(--frame);
-  background: linear-gradient(var(--chrome-top) 0%, var(--surface-soft) 50%, var(--chrome-bottom) 52%, var(--surface-soft));
-  box-shadow: inset 0 1px 0 var(--glass-edge);
-  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: filter 0.14s ease, border-color 0.14s ease;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
-.minefall-col-btn:hover:not(:disabled) {
-  border-color: var(--focus);
+.minefall-icon-btn {
+  width: 34px;
+  padding: 0;
+}
+
+.minefall-icon-btn.is-muted {
+  color: #94a3b8;
+  opacity: 0.72;
+}
+
+.minefall-chip-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.55);
+  color: #e0f2fe;
+}
+
+.minefall-chip-btn.is-stop {
+  border-color: #f87171;
+  background: rgba(185, 28, 28, 0.65);
+  color: #fee2e2;
+}
+
+.minefall-icon-btn:hover:not(:disabled),
+.minefall-chip-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.minefall-hud-center {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.minefall-stat-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 72px;
+}
+
+.minefall-stat-cell span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+}
+
+.minefall-stat-cell strong {
+  font-size: 15px;
+  color: #f8fafc;
+}
+
+.minefall-stat-cell strong.win-accent {
+  color: #fde047;
+}
+
+.minefall-auto-wrap {
+  position: relative;
+}
+
+.minefall-auto-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  min-width: 74px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.96);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
+}
+
+.minefall-auto-opt {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.minefall-auto-opt:hover {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.minefall-spin-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.minefall-step-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.minefall-step-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.minefall-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.minefall-spin-btn {
+  min-width: 68px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 22px;
+  border: 2px solid #86efac;
+  background: linear-gradient(180deg, #22c55e, #15803d);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 12px rgba(21, 128, 61, 0.45);
+  transition: transform 100ms ease, filter 140ms ease;
+}
+
+.minefall-spin-btn.is-skip {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #3b82f6, #1d4ed8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 4px 12px rgba(29, 78, 216, 0.45);
+}
+
+.minefall-spin-btn:hover:not(:disabled) {
   filter: brightness(1.08);
 }
 
-.minefall-col-btn.selected {
-  background: linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99);
-  color: var(--primary-text);
-  border-color: var(--primary-edge);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 8px rgba(24, 117, 164, 0.4);
+.minefall-spin-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
-.minefall-canvas-container {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  background: #11161f;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--frame);
-  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.45), 0 6px 18px rgba(13, 49, 67, 0.2);
-  width: 100%;
-  max-width: 408px;
-  margin: 0 auto;
+.minefall-spin-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-.minefall-canvas {
-  width: 100%;
-  max-width: 408px;
-  height: auto;
-  aspect-ratio: 408 / 460;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  display: block;
+.minefall-modal {
+  max-width: 560px;
+  width: calc(100% - 24px);
 }
 
-.minefall-result-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(8, 22, 34, 0.68);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  animation: fadeIn 0.25s ease-out;
-}
-
-.minefall-result-card {
-  background: linear-gradient(125deg, var(--reflection), transparent 55%), var(--content-glass);
-  border: 1px solid var(--glass-edge);
-  color: var(--text);
-  border-radius: 10px;
-  padding: 20px;
-  text-align: center;
-  max-width: 310px;
-  width: 100%;
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
-}
-
-.minefall-result-card h2 {
-  margin: 0 0 6px;
-  font-size: 18px;
-  color: var(--text);
-}
-
-.minefall-result-payout {
-  margin: 14px 0;
-  font-size: 15px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-}
-
-.minefall-result-payout strong {
-  font-size: 20px;
-}
-
-.win-text { color: var(--success); }
-.loss-text { color: var(--danger); }
-
-.minefall-ores-summary {
-  margin-bottom: 16px;
-}
-
-.minefall-ores-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-  margin-top: 6px;
-}
-
-.minefall-ore-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  background: var(--surface-soft);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.minefall-ore-chip img {
-  width: 14px;
-  height: 14px;
-  image-rendering: pixelated;
-}
-
-.minefall-pickaxe-grid {
+.minefall-bonus-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 10px;
 }
 
-.minefall-pick-card {
+@media (max-width: 620px) {
+  .minefall-bonus-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .minefall-hud-bar {
+    justify-content: center;
+  }
+}
+
+.minefall-bonus-card {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
   border: 1px solid var(--frame);
   background: linear-gradient(var(--chrome-top) 0%, var(--surface-soft) 50%, var(--chrome-bottom) 52%, var(--surface-soft));
   box-shadow: inset 0 1px 0 var(--glass-edge);
   color: var(--text);
   cursor: pointer;
   text-align: left;
-  transition: filter 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.minefall-pick-card:hover:not(:disabled) {
-  border-color: var(--focus);
-  filter: brightness(1.06);
+.minefall-bonus-card img {
+  width: 32px;
+  height: 32px;
 }
 
-.minefall-pick-card.active {
-  border-color: var(--primary-edge);
-  background: linear-gradient(125deg, var(--reflection), transparent 60%), var(--content-glass);
-  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 2px color-mix(in srgb, var(--focus) 42%, transparent);
+.minefall-bonus-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
 }
 
-.minefall-pick-card img {
-  width: 24px;
-  height: 24px;
-  image-rendering: pixelated;
+.minefall-bonus-meta strong {
+  font-size: 13px;
 }
 
-.minefall-pick-card strong {
-  display: block;
+.minefall-bonus-meta span {
+  font-size: 11px;
+}
+
+.minefall-bonus-price {
   font-size: 12px;
-  line-height: 1.2;
-}
-
-.minefall-pick-card span.muted {
-  font-size: 10px;
-}
-
-.badge-gold {
-  display: inline-block;
-  font-size: 10px;
   font-weight: 700;
-  color: #7c3f00;
-  background: linear-gradient(#fef3c7, #fde68a);
-  border: 1px solid #f59e0b;
-  padding: 1px 5px;
-  border-radius: 4px;
-  margin-top: 2px;
+  color: var(--link);
+  white-space: nowrap;
 }
 
-:root[data-theme='dark'] .badge-gold {
-  color: #fde047;
-  background: rgba(180, 83, 9, 0.35);
-  border-color: rgba(245, 158, 11, 0.5);
+.minefall-bonus-card.active {
+  border-color: var(--primary-edge);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
-.minefall-paytable-list,
-.minefall-history-list {
+.minefall-bonus-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.win-text { color: var(--success); }
+.loss-text { color: var(--danger); }
+
+.minefall-paytable-list {
   list-style: none;
   padding: 0;
   margin: 8px 0;
@@ -1658,8 +1779,7 @@ html[data-low-performance='true'] .entry:hover {
   font-size: 12px;
 }
 
-.minefall-paytable-list li,
-.minefall-history-list li {
+.minefall-paytable-list li {
   display: flex;
   justify-content: space-between;
   align-items: center;
