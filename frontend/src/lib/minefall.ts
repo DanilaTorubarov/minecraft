@@ -193,62 +193,62 @@ export function generateMinefallGrid(seed: number, level = 0): BlockType[][] {
       if (grid[r][c] !== 'stone') continue
       const roll = minefallRngBelow(rng, 1000)
       if (r < 18) {
-        if (roll < 46) grid[r][c] = 'tnt'
-        else if (roll < 70) grid[r][c] = 'upgrade_arrow'
-        else if (roll < 86) grid[r][c] = 'workbench'
-        else if (roll < 105) grid[r][c] = 'slime'
-        else if (roll < 205 + rtpAdj * 6) grid[r][c] = 'copper_ore'
-        else if (roll < 285 + rtpAdj * 5) grid[r][c] = 'redstone_ore'
-        else if (roll < 335 + rtpAdj * 3) grid[r][c] = 'gold_ore'
-        else if (roll < 354 + rtpAdj * 2) grid[r][c] = 'diamond_ore'
-        else if (r < 7 && roll < 550) grid[r][c] = 'dirt'
+        if (roll < 31) grid[r][c] = 'tnt'
+        else if (roll < 49) grid[r][c] = 'upgrade_arrow'
+        else if (roll < 59) grid[r][c] = 'workbench'
+        else if (roll < 77) grid[r][c] = 'slime'
+        else if (roll < 145 + rtpAdj * 4) grid[r][c] = 'copper_ore'
+        else if (roll < 192 + rtpAdj * 3) grid[r][c] = 'redstone_ore'
+        else if (roll < 224 + rtpAdj * 2) grid[r][c] = 'gold_ore'
+        else if (roll < 236 + rtpAdj) grid[r][c] = 'diamond_ore'
+        else if (r < 7 && roll < 520) grid[r][c] = 'dirt'
         else grid[r][c] = 'stone'
       } else if (r < 46) {
-        if (roll < 23 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
+        if (roll < 10 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
           grid[r][c] = 'diamond_ore'
           grid[r][c + 1] = 'diamond_ore'
           grid[r + 1][c] = 'diamond_ore'
           grid[r + 1][c + 1] = 'diamond_ore'
-        } else if (roll < 74) grid[r][c] = 'tnt'
-        else if (roll < 98) grid[r][c] = 'upgrade_arrow'
-        else if (roll < 112) grid[r][c] = 'workbench'
-        else if (roll < 131) grid[r][c] = 'slime'
-        else if (roll < 180) grid[r][c] = 'copper_ore'
-        else if (roll < 254 + rtpAdj * 5) grid[r][c] = 'redstone_ore'
-        else if (roll < 338 + rtpAdj * 5) grid[r][c] = 'gold_ore'
-        else if (roll < 388 + rtpAdj * 4) grid[r][c] = 'diamond_ore'
-        else if (r >= 26 && roll < 406 + rtpAdj * 2) grid[r][c] = 'emerald_ore'
-        else if (roll < 680) grid[r][c] = 'stone'
+        } else if (roll < 46) grid[r][c] = 'tnt'
+        else if (roll < 64) grid[r][c] = 'upgrade_arrow'
+        else if (roll < 73) grid[r][c] = 'workbench'
+        else if (roll < 90) grid[r][c] = 'slime'
+        else if (roll < 118) grid[r][c] = 'copper_ore'
+        else if (roll < 156 + rtpAdj * 3) grid[r][c] = 'redstone_ore'
+        else if (roll < 204 + rtpAdj * 3) grid[r][c] = 'gold_ore'
+        else if (roll < 230 + rtpAdj * 2) grid[r][c] = 'diamond_ore'
+        else if (r >= 26 && roll < 239 + rtpAdj) grid[r][c] = 'emerald_ore'
+        else if (roll < 660) grid[r][c] = 'stone'
         else grid[r][c] = 'deepslate'
       } else if (r < 95) {
-        if (roll < 21 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
+        if (roll < 8 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
           grid[r][c] = 'diamond_ore'
           grid[r][c + 1] = 'diamond_ore'
           grid[r + 1][c] = 'diamond_ore'
           grid[r + 1][c + 1] = 'diamond_ore'
-        } else if (roll < 72) grid[r][c] = 'tnt'
-        else if (roll < 94) grid[r][c] = 'upgrade_arrow'
-        else if (roll < 105) grid[r][c] = 'workbench'
-        else if (roll < 124) grid[r][c] = 'slime'
-        else if (roll < 160) grid[r][c] = 'redstone_ore'
-        else if (roll < 235 + rtpAdj * 5) grid[r][c] = 'gold_ore'
-        else if (roll < 292 + rtpAdj * 5) grid[r][c] = 'diamond_ore'
-        else if (roll < 322 + rtpAdj * 3) grid[r][c] = 'emerald_ore'
+        } else if (roll < 42) grid[r][c] = 'tnt'
+        else if (roll < 58) grid[r][c] = 'upgrade_arrow'
+        else if (roll < 64) grid[r][c] = 'workbench'
+        else if (roll < 80) grid[r][c] = 'slime'
+        else if (roll < 100) grid[r][c] = 'redstone_ore'
+        else if (roll < 138 + rtpAdj * 3) grid[r][c] = 'gold_ore'
+        else if (roll < 163 + rtpAdj * 2) grid[r][c] = 'diamond_ore'
+        else if (roll < 174 + rtpAdj * 2) grid[r][c] = 'emerald_ore'
         else grid[r][c] = 'deepslate'
       } else {
-        if (roll < 16 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
+        if (roll < 6 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS) {
           grid[r][c] = 'diamond_ore'
           grid[r][c + 1] = 'diamond_ore'
           grid[r + 1][c] = 'diamond_ore'
           grid[r + 1][c + 1] = 'diamond_ore'
-        } else if (roll < 52) grid[r][c] = 'tnt'
-        else if (roll < 70) grid[r][c] = 'upgrade_arrow'
-        else if (roll < 78) grid[r][c] = 'workbench'
-        else if (roll < 96) grid[r][c] = 'slime'
-        else if (roll < 130) grid[r][c] = 'redstone_ore'
-        else if (roll < 190) grid[r][c] = 'gold_ore'
-        else if (roll < 235 + rtpAdj * 3) grid[r][c] = 'diamond_ore'
-        else if (roll < 260 + rtpAdj * 2) grid[r][c] = 'emerald_ore'
+        } else if (roll < 30) grid[r][c] = 'tnt'
+        else if (roll < 44) grid[r][c] = 'upgrade_arrow'
+        else if (roll < 49) grid[r][c] = 'workbench'
+        else if (roll < 64) grid[r][c] = 'slime'
+        else if (roll < 82) grid[r][c] = 'redstone_ore'
+        else if (roll < 112) grid[r][c] = 'gold_ore'
+        else if (roll < 132 + rtpAdj * 2) grid[r][c] = 'diamond_ore'
+        else if (roll < 141 + rtpAdj) grid[r][c] = 'emerald_ore'
         else grid[r][c] = 'deepslate'
       }
     }
@@ -297,7 +297,7 @@ export function createMinefallSim(
   const physRng = { value: initPhys === 0 ? 0x12345678 : initPhys }
 
   const initDir = minefallRngBelow(physRng, 2) === 0 ? 1 : -1
-  const vx = initDir * (35 + minefallRngBelow(physRng, 55))
+  const vx = initDir * (18 + minefallRngBelow(physRng, 32))
   const maxHp = PICKAXE_CONFIGS[startPickaxe].durability
 
   return {
@@ -313,7 +313,7 @@ export function createMinefallSim(
     x: 4500,
     y: -800,
     vx,
-    vy: 90,
+    vy: 140,
     tick: 0,
     done: false,
     oresCollected: {},
@@ -357,8 +357,8 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
     }
   }
 
-  sim.vy = Math.min(240, sim.vy + 5)
-  sim.vx = Math.max(-200, Math.min(200, sim.vx))
+  sim.vy = Math.min(340, sim.vy + 14)
+  sim.vx = Math.max(-140, Math.min(140, sim.vx))
   sim.x += sim.vx
   sim.y += sim.vy
 
@@ -366,11 +366,11 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
   const shaftW = MINEFALL_COLS * 1000
   if (sim.x - half < 0) {
     sim.x = half
-    sim.vx = Math.trunc((Math.abs(sim.vx) * 82) / 100) + 28
+    sim.vx = Math.trunc((Math.abs(sim.vx) * 62) / 100) + 16
     events.push({ type: 'wall', x: sim.x - half, y: sim.y })
   } else if (sim.x + half > shaftW) {
     sim.x = shaftW - half
-    sim.vx = -(Math.trunc((Math.abs(sim.vx) * 82) / 100) + 28)
+    sim.vx = -(Math.trunc((Math.abs(sim.vx) * 62) / 100) + 16)
     events.push({ type: 'wall', x: sim.x + half, y: sim.y })
   }
 
@@ -413,30 +413,33 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
   if (bestCell !== null) {
     const { r, c, ox, oy } = bestCell
     const block = sim.grid[r][c]
+    const willBreak = sim.cooldownGrid[r][c] === 0 && sim.hpGrid[r][c] <= 1
     const cx = c * 1000 + 500
     const cy = r * 1000 + 500
     if (ox < oy) {
       sim.x += sim.x < cx ? -ox : ox
       sim.vx = sim.x < cx
-        ? -(Math.trunc((Math.abs(sim.vx) * 80) / 100) + 30)
-        : Math.trunc((Math.abs(sim.vx) * 80) / 100) + 30
+        ? -(Math.trunc((Math.abs(sim.vx) * 60) / 100) + 18)
+        : Math.trunc((Math.abs(sim.vx) * 60) / 100) + 18
     } else if (sim.y < cy) {
       sim.y -= oy
       if (block === 'slime') {
-        sim.vy = -210
+        sim.vy = -255
         events.push({ type: 'slime', row: r, col: c })
+      } else if (willBreak) {
+        sim.vy = -48
       } else {
-        sim.vy = -Math.max(105, Math.min(165, Math.trunc((Math.abs(sim.vy) * 68) / 100)))
+        sim.vy = -Math.max(85, Math.min(130, Math.trunc((Math.abs(sim.vy) * 48) / 100)))
       }
-      const kick = minefallRngBelow(sim.physRng, 111) - 55
-      sim.vx = Math.max(-185, Math.min(185, sim.vx + kick))
-      if (Math.abs(sim.vx) < 22) {
-        const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 32 : -32
+      const kick = minefallRngBelow(sim.physRng, 71) - 35
+      sim.vx = Math.max(-130, Math.min(130, Math.trunc((sim.vx * 62) / 100) + kick))
+      if (Math.abs(sim.vx) < 12) {
+        const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 18 : -18
         sim.vx += nudge
       }
     } else {
       sim.y += oy
-      sim.vy = Math.max(40, Math.trunc((Math.abs(sim.vy) * 55) / 100))
+      sim.vy = Math.max(55, Math.trunc((Math.abs(sim.vy) * 45) / 100))
     }
 
     if (sim.cooldownGrid[r][c] === 0) {
@@ -481,7 +484,7 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
             }
           }
           events.push({ type: 'tnt', row: r, col: c, cleared })
-          sim.vy = -185
+          sim.vy = -205
         } else if (block === 'upgrade_arrow') {
           sim.arrows += 1
           sim.scaleX100 = Math.min(250, sim.scaleX100 + 50)

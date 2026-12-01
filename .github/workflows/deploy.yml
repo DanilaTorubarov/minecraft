@@ -90,7 +90,8 @@ jobs:
           [[ "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo 'Set DEPLOY_PATH to an absolute path without spaces'; exit 1; }
           [[ "$DEPLOY_PORT" =~ ^[0-9]+$ ]] || exit 1
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=15 -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=60 \
+            -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "bash -s -- '$DEPLOY_PATH' '$GITHUB_SHA'" < scripts/deploy.sh
       - name: Check public website
         run: |

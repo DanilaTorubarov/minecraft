@@ -766,7 +766,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       const targetCam = sim && (curPhase === 'dropping' || curPhase === 'result')
         ? Math.max(0, (sim.y / 1000) * TILE - 120)
         : 0
-      cameraYRef.current += (targetCam - cameraYRef.current) * 0.16
+      cameraYRef.current += (targetCam - cameraYRef.current) * 0.22
       if (shakeRef.current > 0) shakeRef.current = Math.max(0, shakeRef.current - 0.85)
 
       // Update particles & floating popups
