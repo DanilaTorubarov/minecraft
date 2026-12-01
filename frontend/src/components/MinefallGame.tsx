@@ -519,12 +519,9 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       particlesRef.current = []
       popupsRef.current = []
       pickAngleRef.current = 0
-      cameraYRef.current = 0
       shakeRef.current = 0
 
       if (round.reel_outcome === 'cross') {
-        previewGridRef.current = generateMinefallGrid(round.seed, round.economy_level)
-        simRef.current = null
         reelOutcomeRef.current = 'cross'
         if (reducedMotion) {
           playSfx('miss')
@@ -539,14 +536,16 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       } else {
         const sim = createMinefallSim(round.reel_outcome, round.seed, round.economy_level)
         simRef.current = sim
-        previewGridRef.current = sim.grid
         reelOutcomeRef.current = round.reel_outcome
         if (reducedMotion) {
           while (!sim.done) stepMinefallTick(sim)
+          previewGridRef.current = sim.grid
           setLiveMultiplierX100(round.multiplier_x100)
           if (round.payout > 0) playSfx('win')
           setPhase('result')
         } else if (round.mode === 'bonus_buy') {
+          previewGridRef.current = sim.grid
+          cameraYRef.current = 0
           playSfx('spin')
           setPhase('dropping')
         } else {
@@ -673,6 +672,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             missTimerRef.current = turboRef.current ? 300 : 620
             setPhase('miss')
           } else {
+            if (simRef.current) previewGridRef.current = simRef.current.grid
+            cameraYRef.current = 0
             setPhase('dropping')
           }
         }
@@ -921,7 +922,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.fillRect(SHAFT_LEFT, Math.max(0, SURFACE_Y - camY), SHAFT_TILES_W, CANVAS_H + 120)
           }
 
-          const visibleGrid = sim ? sim.grid : previewGridRef.current
+          const visibleGrid = (curPhase === 'dropping' || curPhase === 'result') && sim ? sim.grid : previewGridRef.current
           const firstRow = Math.max(0, Math.floor((camY - SURFACE_Y) / TILE) - 1)
           const lastRow = Math.min(MINEFALL_ROWS - 1, Math.ceil((camY + CANVAS_H - SURFACE_Y) / TILE) + 1)
 
