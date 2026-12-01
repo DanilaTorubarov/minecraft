@@ -51,9 +51,9 @@ const REEL_STRIP: ReelOutcome[] = ['cross', 'wooden', 'cross', 'stone', 'cross',
 const AUTO_COUNTS = [10, 25, 50, 100, -1] as const // -1 = Infinite
 const CANVAS_W = 880
 const CANVAS_H = 560
-const TILE = 42
+const TILE = 40
 const SHAFT_TILES_W = MINEFALL_COLS * TILE
-const SHAFT_LEFT = (CANVAS_W - SHAFT_TILES_W) / 2 // 251px
+const SHAFT_LEFT = (CANVAS_W - SHAFT_TILES_W) / 2 // 240px
 const SURFACE_Y = 236 // y of row 0 grass surface when cameraY = 0
 
 type GamePhase = 'idle' | 'spinning' | 'miss' | 'dropping' | 'result'
@@ -899,20 +899,27 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.closePath()
             ctx.fill()
 
-            // Side alpine grass banks extending outside the brick walls
+            // Side alpine grass banks strictly outside the stone-brick walls so mined tiles reveal open sky & hills
+            const leftBankW = SHAFT_LEFT - TILE
+            const rightBankX = SHAFT_LEFT + SHAFT_TILES_W + TILE
             ctx.fillStyle = '#489d3b'
-            ctx.fillRect(0, SURFACE_Y, CANVAS_W, 380)
+            ctx.fillRect(0, SURFACE_Y, leftBankW, 380)
+            ctx.fillRect(rightBankX, SURFACE_Y, CANVAS_W - rightBankX, 380)
             ctx.fillStyle = '#1e2c3a'
-            ctx.fillRect(0, SURFACE_Y + 26, CANVAS_W, 420)
+            ctx.fillRect(0, SURFACE_Y + 26, leftBankW, 420)
+            ctx.fillRect(rightBankX, SURFACE_Y + 26, CANVAS_W - rightBankX, 420)
             ctx.restore()
           } else {
             ctx.fillStyle = '#091826'
             ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
           }
 
-          // 2. 9-column playable shaft + left/right 1-column purple-grey stone brick walls
-          ctx.fillStyle = '#141720'
-          ctx.fillRect(SHAFT_LEFT, Math.max(0, SURFACE_Y - camY), SHAFT_TILES_W, CANVAS_H + 120)
+          // 2. Subtle depth cavern wash only deep underground so upper tunnel reveals bright sky/mountains
+          if (camY > 180) {
+            const cavernAlpha = Math.min(0.68, (camY - 180) / 700)
+            ctx.fillStyle = `rgba(11, 28, 44, ${cavernAlpha.toFixed(3)})`
+            ctx.fillRect(SHAFT_LEFT, Math.max(0, SURFACE_Y - camY), SHAFT_TILES_W, CANVAS_H + 120)
+          }
 
           const visibleGrid = sim ? sim.grid : previewGridRef.current
           const firstRow = Math.max(0, Math.floor((camY - SURFACE_Y) / TILE) - 1)
@@ -1060,7 +1067,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             const px = SHAFT_LEFT + (sim.x / 1000) * TILE
             const py = SURFACE_Y + (sim.y / 1000) * TILE - camY
             const scale = sim.scaleX100 / 100
-            const drawSize = TILE * 0.92 * scale
+            const drawSize = TILE * 1.96 * scale
 
             if (scale > 1.01) {
               ctx.save()
