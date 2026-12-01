@@ -4492,8 +4492,8 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     }))
 }
 
-const MINEFALL_COLS: usize = 9;
-const MINEFALL_ROWS: usize = 180;
+const MINEFALL_COLS: usize = 10;
+const MINEFALL_ROWS: usize = 600;
 const MINEFALL_PITY_LIMIT: i32 = 7;
 const MINEFALL_ENLARGE_TICKS: i32 = 180;
 
@@ -4655,9 +4655,9 @@ fn roll_minefall_reel_using(
 ) -> Result<Option<MinefallPickaxe>, StatusCode> {
     let guaranteed = miss_streak >= MINEFALL_PITY_LIMIT;
     if !guaranteed {
-        // 74.2% cross, 25.8% pickaxe when under pity streak (~92-95% stationary RTP with 7-miss pity)
+        // 80.0% cross, 20.0% pickaxe when under pity streak (~93-95% stationary RTP with 7-miss pity)
         let hit_roll = draw(1000)?;
-        if hit_roll < 742 {
+        if hit_roll < 800 {
             return Ok(None);
         }
     }
@@ -4674,19 +4674,50 @@ fn roll_minefall_reel_using(
     Ok(Some(tier))
 }
 
+fn stamp_minefall_vein(
+    grid: &mut [Vec<MinefallBlock>],
+    rng: &mut u32,
+    r: usize,
+    c: usize,
+    h: usize,
+    w: usize,
+    block: MinefallBlock,
+) {
+    for dr in 0..h {
+        let nr = r + dr;
+        if nr >= MINEFALL_ROWS {
+            break;
+        }
+        for dc in 0..w {
+            let nc = c + dc;
+            if nc >= MINEFALL_COLS {
+                break;
+            }
+            if h >= 3
+                && w >= 3
+                && (dr == 0 || dr + 1 == h)
+                && (dc == 0 || dc + 1 == w)
+                && minefall_rng_below(rng, 100) < 35
+            {
+                continue;
+            }
+            grid[nr][nc] = block;
+        }
+    }
+}
+
 fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
     let mut rng = if seed == 0 { 0x9e37_79b9 } else { seed };
     let rtp_adj = i32::try_from(level).unwrap_or(0).clamp(-3, 3);
     let mut grid = vec![vec![MinefallBlock::Stone; MINEFALL_COLS]; MINEFALL_ROWS];
 
-    for (c, cell) in grid[0].iter_mut().enumerate() {
-        let _ = c;
+    for cell in &mut grid[0] {
         *cell = MinefallBlock::GrassDirt;
     }
     for r in 1..4 {
         for cell in &mut grid[r] {
             let roll = minefall_rng_below(&mut rng, 100) as i32;
-            *cell = if r == 3 && roll < 10 {
+            *cell = if r == 3 && roll < 12 {
                 MinefallBlock::CopperOre
             } else {
                 MinefallBlock::Dirt
@@ -4694,126 +4725,89 @@ fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
         }
     }
 
+    // 1. Fill base strata rock (Stone transitioning to Deepslate deeper)
     for r in 4..MINEFALL_ROWS {
         for c in 0..MINEFALL_COLS {
-            if grid[r][c] != MinefallBlock::Stone {
-                continue;
-            }
-            let roll = minefall_rng_below(&mut rng, 1000) as i32;
-            if r < 18 {
-                // Shallow strata (rows 4..17)
-                grid[r][c] = if roll < 15 {
-                    MinefallBlock::Tnt
-                } else if roll < 27 {
-                    MinefallBlock::UpgradeArrow
-                } else if roll < 33 {
-                    MinefallBlock::Workbench
-                } else if roll < 45 {
-                    MinefallBlock::Slime
-                } else if roll < 85 + rtp_adj * 3 {
-                    MinefallBlock::CopperOre
-                } else if roll < 110 + rtp_adj * 2 {
-                    MinefallBlock::RedstoneOre
-                } else if roll < 123 + rtp_adj {
-                    MinefallBlock::GoldOre
-                } else if roll < 127 + rtp_adj {
-                    MinefallBlock::DiamondOre
-                } else if r < 7 && roll < 500 {
-                    MinefallBlock::Dirt
-                } else {
+            let rock_roll = minefall_rng_below(&mut rng, 100) as i32;
+            grid[r][c] = if r < 7 && rock_roll < 35 {
+                MinefallBlock::Dirt
+            } else if r < 30 {
+                MinefallBlock::Stone
+            } else if r < 75 {
+                if rock_roll < 55 {
                     MinefallBlock::Stone
-                };
-            } else if r < 46 {
-                // Mid strata (rows 18..45): Gold, Diamond 2x2 veins, Emerald intro
-                if roll < 4 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
-                    grid[r][c] = MinefallBlock::DiamondOre;
-                    grid[r][c + 1] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
                 } else {
-                    grid[r][c] = if roll < 22 {
-                        MinefallBlock::Tnt
-                    } else if roll < 34 {
-                        MinefallBlock::UpgradeArrow
-                    } else if roll < 40 {
-                        MinefallBlock::Workbench
-                    } else if roll < 52 {
-                        MinefallBlock::Slime
-                    } else if roll < 70 {
-                        MinefallBlock::CopperOre
-                    } else if roll < 92 + rtp_adj * 2 {
-                        MinefallBlock::RedstoneOre
-                    } else if roll < 112 + rtp_adj * 2 {
-                        MinefallBlock::GoldOre
-                    } else if roll < 123 + rtp_adj {
-                        MinefallBlock::DiamondOre
-                    } else if r >= 26 && roll < 126 + rtp_adj {
-                        MinefallBlock::EmeraldOre
-                    } else if roll < 650 {
-                        MinefallBlock::Stone
-                    } else {
-                        MinefallBlock::Deepslate
-                    };
-                }
-            } else if r < 95 {
-                // Deep cavern (rows 46..94): Diamond clusters & Emerald
-                if roll < 4 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
-                    grid[r][c] = MinefallBlock::DiamondOre;
-                    grid[r][c + 1] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
-                } else {
-                    grid[r][c] = if roll < 22 {
-                        MinefallBlock::Tnt
-                    } else if roll < 33 {
-                        MinefallBlock::UpgradeArrow
-                    } else if roll < 38 {
-                        MinefallBlock::Workbench
-                    } else if roll < 50 {
-                        MinefallBlock::Slime
-                    } else if roll < 64 {
-                        MinefallBlock::RedstoneOre
-                    } else if roll < 82 + rtp_adj * 2 {
-                        MinefallBlock::GoldOre
-                    } else if roll < 94 + rtp_adj {
-                        MinefallBlock::DiamondOre
-                    } else if roll < 99 + rtp_adj {
-                        MinefallBlock::EmeraldOre
-                    } else {
-                        MinefallBlock::Deepslate
-                    };
+                    MinefallBlock::Deepslate
                 }
             } else {
-                // Abyssal strata (rows 95..179)
-                if roll < 3 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
-                    grid[r][c] = MinefallBlock::DiamondOre;
-                    grid[r][c + 1] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c] = MinefallBlock::DiamondOre;
-                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
-                } else {
-                    grid[r][c] = if roll < 16 {
-                        MinefallBlock::Tnt
-                    } else if roll < 26 {
-                        MinefallBlock::UpgradeArrow
-                    } else if roll < 30 {
-                        MinefallBlock::Workbench
-                    } else if roll < 41 {
-                        MinefallBlock::Slime
-                    } else if roll < 53 {
-                        MinefallBlock::RedstoneOre
-                    } else if roll < 68 {
-                        MinefallBlock::GoldOre
-                    } else if roll < 78 + rtp_adj {
-                        MinefallBlock::DiamondOre
-                    } else if roll < 82 + rtp_adj {
-                        MinefallBlock::EmeraldOre
-                    } else {
-                        MinefallBlock::Deepslate
-                    };
-                }
-            }
+                MinefallBlock::Deepslate
+            };
         }
     }
+
+    // 2. Stamp large contiguous ore veins per depth stratum
+    for r in 4..MINEFALL_ROWS {
+        let anchors = 1 + minefall_rng_below(&mut rng, 2);
+        for _ in 0..anchors {
+            let roll = minefall_rng_below(&mut rng, 1000) as i32;
+            let c = minefall_rng_below(&mut rng, MINEFALL_COLS as u32) as usize;
+            let shape = minefall_rng_below(&mut rng, 4);
+            let (h, w) = match shape {
+                0 => (3, 3),
+                1 => (3, 4),
+                2 => (2, 3),
+                _ => (2, 2),
+            };
+            if r < 28 {
+                if roll < 250 + rtp_adj * 6 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
+                } else if roll < 365 + rtp_adj * 4 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
+                } else if roll < 490 + rtp_adj * 3 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::GoldOre);
+                } else if r >= 4 && roll < 548 + rtp_adj * 2 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
+                }
+            } else if r < 95 {
+                if roll < 245 + rtp_adj * 4 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
+                } else if roll < 365 + rtp_adj * 4 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
+                } else if roll < 440 + rtp_adj * 3 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
+                } else if roll < 464 + rtp_adj * 2 {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
+                } else if roll < 471 + rtp_adj {
+                    stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
+                }
+            } else if roll < 220 {
+                stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
+            } else if roll < 330 + rtp_adj * 3 {
+                stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
+            } else if roll < 395 + rtp_adj * 3 {
+                stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
+            } else if roll < 420 + rtp_adj * 2 {
+                stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
+            } else if roll < 430 + rtp_adj {
+                stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
+            }
+        }
+
+        // 3. Place tactical special blocks (TNT, Enlarge Arrow, Workbench, Slime)
+        let sp_roll = minefall_rng_below(&mut rng, 1000);
+        let sp_col = minefall_rng_below(&mut rng, MINEFALL_COLS as u32) as usize;
+        let wb_end = if r < 28 { 312 } else { 258 };
+        if sp_roll < 135 {
+            grid[r][sp_col] = MinefallBlock::Tnt;
+        } else if sp_roll < 235 {
+            grid[r][sp_col] = MinefallBlock::UpgradeArrow;
+        } else if sp_roll < wb_end {
+            grid[r][sp_col] = MinefallBlock::Workbench;
+        } else if sp_roll < 365 {
+            grid[r][sp_col] = MinefallBlock::Slime;
+        }
+    }
+
     grid
 }
 
@@ -4851,9 +4845,9 @@ fn simulate_minefall_physics(
     let mut scale_x100: i32 = 100;
     let mut enlarge_ticks: i32 = 0;
 
-    // Position in milli-tiles: x in [0, 9000], y starts at -800 above row 0.
-    let mut x: i32 = 4500;
-    let mut y: i32 = -800;
+    // Position in milli-tiles: x in [0, 10000], y starts above row 0; base pickaxe is ~2 tiles wide (half = 880).
+    let mut x: i32 = 5000;
+    let mut y: i32 = -1100;
     let init_dir = if minefall_rng_below(&mut phys_rng, 2) == 0 { 1 } else { -1 };
     let mut vx: i32 = init_dir * (18 + minefall_rng_below(&mut phys_rng, 32) as i32);
     let mut vy: i32 = 140;
@@ -4866,7 +4860,7 @@ fn simulate_minefall_physics(
     let mut workbenches: i64 = 0;
     let mut arrows: i64 = 0;
 
-    'ticks: for _tick in 0..9000 {
+    'ticks: for _tick in 0..15000 {
         if hp <= 0 {
             break;
         }
@@ -4903,7 +4897,7 @@ fn simulate_minefall_physics(
             x += step_vx;
             y += step_vy;
 
-            let half = (390 * scale_x100) / 100;
+            let half = (880 * scale_x100) / 100;
             let shaft_w = (MINEFALL_COLS as i32) * 1000;
             if x - half < 0 {
                 x = half;
@@ -5062,7 +5056,7 @@ fn simulate_minefall_physics(
                             }
                             MinefallBlock::UpgradeArrow => {
                                 arrows += 1;
-                                scale_x100 = (scale_x100 + 50).min(250);
+                                scale_x100 = (scale_x100 + 35).min(200);
                                 enlarge_ticks = MINEFALL_ENLARGE_TICKS;
                             }
                             MinefallBlock::Workbench => {
@@ -18716,22 +18710,22 @@ mod test {
         let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1, 0);
         assert_eq!(
             (v1.final_pickaxe, v1.multiplier_x100, v1.max_depth, v1.hits, v1.tnt_blasts, v1.workbenches, v1.arrows),
-            (MinefallPickaxe::Wooden, 35, 33, 100, 3, 0, 1)
+            (MinefallPickaxe::Wooden, 144, 15, 100, 2, 0, 1)
         );
         let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef, 0);
         assert_eq!(
             (v2.final_pickaxe, v2.multiplier_x100, v2.max_depth, v2.hits, v2.tnt_blasts, v2.workbenches, v2.arrows),
-            (MinefallPickaxe::Stone, 155, 41, 150, 1, 0, 1)
+            (MinefallPickaxe::Stone, 641, 23, 150, 1, 0, 1)
         );
         let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761, 0);
         assert_eq!(
             (v3.final_pickaxe, v3.multiplier_x100, v3.max_depth, v3.hits, v3.tnt_blasts, v3.workbenches, v3.arrows),
-            (MinefallPickaxe::Diamond, 1402, 179, 573, 12, 3, 3)
+            (MinefallPickaxe::Iron, 154, 30, 200, 2, 0, 2)
         );
         let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321, 0);
         assert_eq!(
             (v4.final_pickaxe, v4.multiplier_x100, v4.max_depth, v4.hits, v4.tnt_blasts, v4.workbenches, v4.arrows),
-            (MinefallPickaxe::Diamond, 1501, 179, 568, 11, 3, 4)
+            (MinefallPickaxe::Diamond, 911, 55, 400, 2, 0, 2)
         );
 
         // 2. Pity guarantee after 7 consecutive misses

@@ -12,9 +12,9 @@ import {
   stepMinefallTick,
 } from '../src/lib/minefall.ts'
 
-test('Falling Pickaxe constants match the 9x180 server shaft and 4 tiers', () => {
-  assert.equal(MINEFALL_COLS, 9)
-  assert.equal(MINEFALL_ROWS, 180)
+test('Falling Pickaxe constants match the 10x600 server shaft and 4 tiers', () => {
+  assert.equal(MINEFALL_COLS, 10)
+  assert.equal(MINEFALL_ROWS, 600)
   assert.equal(MINEFALL_PITY_LIMIT, 7)
 
   assert.equal(PICKAXE_CONFIGS.wooden.durability, 100)
@@ -38,11 +38,11 @@ test('Falling Pickaxe constants match the 9x180 server shaft and 4 tiers', () =>
   assert.equal(BLOCK_CONFIGS.emerald_ore.multiplierX100, 500)
 })
 
-test('generateMinefallGrid creates 180x9 deterministic strata with grass_dirt surface', () => {
+test('generateMinefallGrid creates 600x10 deterministic strata with grass_dirt surface and ore veins', () => {
   const g1 = generateMinefallGrid(0x12345678, 0)
   const g2 = generateMinefallGrid(0x12345678, 0)
-  assert.equal(g1.length, 180)
-  assert.equal(g1[0].length, 9)
+  assert.equal(g1.length, 600)
+  assert.equal(g1[0].length, 10)
   assert.ok(g1[0].every((b) => b === 'grass_dirt'))
   assert.deepEqual(g1, g2)
 })
@@ -72,13 +72,13 @@ test('createMinefallSim & stepMinefallTick run deterministically across ticks', 
 test('high-speed pickaxe cannot tunnel past a solid ore barrier', () => {
   const sim = createMinefallSim('diamond', 0x12345678, 0)
   for (let r = 0; r < 10; r += 1) {
-    for (let c = 0; c < 9; c += 1) {
+    for (let c = 0; c < 10; c += 1) {
       sim.grid[r][c] = r === 5 ? 'diamond_ore' : 'air'
       sim.hpGrid[r][c] = r === 5 ? BLOCK_CONFIGS.diamond_ore.hp : 0
     }
   }
-  sim.x = 4500
-  sim.y = 4400
+  sim.x = 5000
+  sim.y = 3900
   sim.vx = 95
   sim.vy = 340
 
@@ -87,7 +87,7 @@ test('high-speed pickaxe cannot tunnel past a solid ore barrier', () => {
     const row5Intact = sim.grid[5].every((b) => b === 'diamond_ore')
     if (row5Intact) {
       assert.ok(
-        sim.y <= 5000 - 390,
+        sim.y <= 5000 - 880,
         `Pickaxe tunneled past intact diamond ore barrier at tick ${tick}: y=${sim.y}`,
       )
     }
