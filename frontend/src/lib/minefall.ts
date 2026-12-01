@@ -311,7 +311,7 @@ export function createMinefallSim(
   const physRng = { value: initPhys === 0 ? 0x12345678 : initPhys }
 
   const initDir = minefallRngBelow(physRng, 2) === 0 ? 1 : -1
-  const vx = initDir * (18 + minefallRngBelow(physRng, 32))
+  const vx = initDir * (22 + minefallRngBelow(physRng, 38))
   const maxHp = PICKAXE_CONFIGS[startPickaxe].durability
 
   return {
@@ -327,7 +327,7 @@ export function createMinefallSim(
     x: 5000,
     y: -1100,
     vx,
-    vy: 140,
+    vy: 115,
     tick: 0,
     done: false,
     oresCollected: {},
@@ -371,8 +371,8 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
     }
   }
 
-  sim.vy = Math.min(340, sim.vy + 14)
-  sim.vx = Math.max(-140, Math.min(140, sim.vx))
+  sim.vy = Math.min(275, sim.vy + 9)
+  sim.vx = Math.max(-155, Math.min(155, sim.vx))
   const tickVx = sim.vx
   const tickVy = sim.vy
 
@@ -387,11 +387,11 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
     const shaftW = MINEFALL_COLS * 1000
     if (sim.x - half < 0) {
       sim.x = half
-      sim.vx = Math.trunc((Math.abs(sim.vx) * 62) / 100) + 16
+      sim.vx = Math.trunc((Math.abs(sim.vx) * 70) / 100) + 22
       events.push({ type: 'wall', x: sim.x - half, y: sim.y })
     } else if (sim.x + half > shaftW) {
       sim.x = shaftW - half
-      sim.vx = -(Math.trunc((Math.abs(sim.vx) * 62) / 100) + 16)
+      sim.vx = -(Math.trunc((Math.abs(sim.vx) * 70) / 100) + 22)
       events.push({ type: 'wall', x: sim.x + half, y: sim.y })
     }
 
@@ -445,48 +445,48 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
       if (cameFromAbove) {
         sim.y = topEdge - half
         if (block === 'slime') {
-          sim.vy = -255
+          sim.vy = -250
           events.push({ type: 'slime', row: r, col: c })
         } else if (willBreak) {
-          sim.vy = -48
+          sim.vy = -95
         } else {
-          sim.vy = -Math.max(62, Math.min(92, Math.trunc((Math.abs(sim.vy) * 44) / 100)))
+          sim.vy = -Math.max(110, Math.min(148, Math.trunc((Math.abs(sim.vy) * 56) / 100)))
         }
-        const kick = minefallRngBelow(sim.physRng, 71) - 35
-        sim.vx = Math.max(-130, Math.min(130, Math.trunc((sim.vx * 62) / 100) + kick))
-        if (Math.abs(sim.vx) < 12) {
-          const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 18 : -18
+        const kick = minefallRngBelow(sim.physRng, 85) - 42
+        sim.vx = Math.max(-155, Math.min(155, Math.trunc((sim.vx * 72) / 100) + kick))
+        if (Math.abs(sim.vx) < 16) {
+          const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 24 : -24
           sim.vx += nudge
         }
       } else if (cameFromBelow) {
         sim.y = botEdge + half
-        sim.vy = Math.max(55, Math.trunc((Math.abs(sim.vy) * 45) / 100))
+        sim.vy = Math.max(50, Math.trunc((Math.abs(sim.vy) * 50) / 100))
       } else if (ox < oy) {
         sim.x += sim.x < cx ? -ox : ox
         sim.vx = sim.x < cx
-          ? -(Math.trunc((Math.abs(sim.vx) * 60) / 100) + 18)
-          : Math.trunc((Math.abs(sim.vx) * 60) / 100) + 18
+          ? -(Math.trunc((Math.abs(sim.vx) * 68) / 100) + 22)
+          : Math.trunc((Math.abs(sim.vx) * 68) / 100) + 22
       } else {
         const cy = r * 1000 + 500
         if (sim.y < cy) {
           sim.y = topEdge - half
           if (block === 'slime') {
-            sim.vy = -255
+            sim.vy = -250
             events.push({ type: 'slime', row: r, col: c })
           } else if (willBreak) {
-            sim.vy = -48
+            sim.vy = -95
           } else {
-            sim.vy = -Math.max(62, Math.min(92, Math.trunc((Math.abs(sim.vy) * 44) / 100)))
+            sim.vy = -Math.max(110, Math.min(148, Math.trunc((Math.abs(sim.vy) * 56) / 100)))
           }
-          const kick = minefallRngBelow(sim.physRng, 71) - 35
-          sim.vx = Math.max(-130, Math.min(130, Math.trunc((sim.vx * 62) / 100) + kick))
-          if (Math.abs(sim.vx) < 12) {
-            const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 18 : -18
+          const kick = minefallRngBelow(sim.physRng, 85) - 42
+          sim.vx = Math.max(-155, Math.min(155, Math.trunc((sim.vx * 72) / 100) + kick))
+          if (Math.abs(sim.vx) < 16) {
+            const nudge = minefallRngBelow(sim.physRng, 2) === 0 ? 24 : -24
             sim.vx += nudge
           }
         } else {
           sim.y = botEdge + half
-          sim.vy = Math.max(55, Math.trunc((Math.abs(sim.vy) * 45) / 100))
+          sim.vy = Math.max(50, Math.trunc((Math.abs(sim.vy) * 50) / 100))
         }
       }
 
@@ -532,7 +532,7 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
               }
             }
             events.push({ type: 'tnt', row: r, col: c, cleared })
-            sim.vy = -205
+            sim.vy = -215
           } else if (block === 'upgrade_arrow') {
             sim.arrows += 1
             sim.scaleX100 = Math.min(200, sim.scaleX100 + 35)
