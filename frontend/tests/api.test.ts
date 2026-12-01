@@ -409,18 +409,24 @@ test('playMinefall sends request payload and parses returned round', async () =>
   const { playMinefall } = await import('../src/lib/api.ts')
   const mockRound = {
     round_id: '123e4567-e89b-12d3-a456-426614174000',
-    payer_uuid: '00000000-0000-0000-0000-000000000001',
-    bet: 100,
-    pickaxe: 'iron',
-    column: 4,
-    grid: [['stone', 'coal_ore']],
-    events: [],
-    ores_collected: { coal_ore: 1 },
-    multiplier_x100: 105,
-    payout: 105,
+    bet: 844,
+    base_bet: 100,
+    mode: 'bonus_buy',
+    reel_outcome: 'iron',
+    pity_streak: 0,
+    seed: 123456789,
+    final_pickaxe: 'diamond',
+    ores_collected: { gold_ore: 2, diamond_ore: 1 },
+    multiplier_x100: 140,
+    payout: 140,
     balance: 1005,
     economy_level: 0,
-    rtp_x10000: 9200,
+    rtp_x10000: 9400,
+    max_depth: 28,
+    hits: 215,
+    tnt_blasts: 2,
+    workbenches: 1,
+    arrows: 1,
   }
   let requestPath = ''
   let requestOptions: RequestInit | undefined
@@ -432,8 +438,8 @@ test('playMinefall sends request payload and parses returned round', async () =>
   const result = await playMinefall({
     uuid: '00000000-0000-0000-0000-000000000001',
     bet: 100,
-    pickaxe: 'iron',
-    column: 4,
+    mode: 'bonus_buy',
+    bonus_pickaxe: 'iron',
     client_id: 'client-1234',
     economy_level: 0,
   })
@@ -442,12 +448,13 @@ test('playMinefall sends request payload and parses returned round', async () =>
   assert.deepEqual(JSON.parse(String(requestOptions?.body)), {
     uuid: '00000000-0000-0000-0000-000000000001',
     bet: 100,
-    pickaxe: 'iron',
-    column: 4,
+    mode: 'bonus_buy',
+    bonus_pickaxe: 'iron',
     client_id: 'client-1234',
     economy_level: 0,
   })
   assert.equal(result.round_id, mockRound.round_id)
-  assert.equal(result.payout, 105)
-  assert.equal(result.multiplier_x100, 105)
+  assert.equal(result.payout, 140)
+  assert.equal(result.multiplier_x100, 140)
+  assert.equal(result.final_pickaxe, 'diamond')
 })

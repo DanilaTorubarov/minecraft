@@ -7,7 +7,17 @@
 // Balances and stakes are whole coins; multipliers are integer hundredths.
 
 import type { MinefallRules } from './minefall.ts'
-export type { PickaxeTier, BlockType, MinefallEvent, MinefallRound, MinefallRules } from './minefall.ts'
+export type {
+  BlockType,
+  MinefallBlockRule,
+  MinefallEvent,
+  MinefallMode,
+  MinefallPickaxeRule,
+  MinefallRound,
+  MinefallRules,
+  PickaxeTier,
+  ReelOutcome,
+} from './minefall.ts'
 
 export type ChestSymbolRules = {
   id: string

@@ -1,35 +1,6 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
-import woodenPick from '../assets/minefall/wooden_pickaxe.png'
-import stonePick from '../assets/minefall/stone_pickaxe.png'
-import ironPick from '../assets/minefall/iron_pickaxe.png'
-import goldenPick from '../assets/minefall/golden_pickaxe.png'
-import diamondPick from '../assets/minefall/diamond_pickaxe.png'
-import netheritePick from '../assets/minefall/netherite_pickaxe.png'
-
-import stoneImg from '../assets/minefall/stone.png'
-import deepslateImg from '../assets/minefall/deepslate.png'
-import obsidianImg from '../assets/minefall/obsidian.png'
-import bedrockImg from '../assets/minefall/bedrock.png'
-import tntImg from '../assets/minefall/tnt_side.png'
-import craftingImg from '../assets/minefall/crafting_table_front.png'
-import coalOreImg from '../assets/minefall/coal_ore.png'
-import copperOreImg from '../assets/minefall/copper_ore.png'
-import ironOreImg from '../assets/minefall/iron_ore.png'
-import goldOreImg from '../assets/minefall/gold_ore.png'
-import redstoneOreImg from '../assets/minefall/redstone_ore.png'
-import lapisOreImg from '../assets/minefall/lapis_ore.png'
-import diamondOreImg from '../assets/minefall/diamond_ore.png'
-import emeraldOreImg from '../assets/minefall/emerald_ore.png'
-import ancientDebrisImg from '../assets/minefall/ancient_debris_side.png'
-import dirtImg from '../assets/minefall/dirt.png'
-import cobblestoneImg from '../assets/minefall/cobblestone.png'
-
-import PayerSelect from './PayerSelect'
-import GameBetControls from './GameBetControls'
-import { ApiError, playMinefall } from '../lib/api'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ApiError, getMinigameFullState, playMinefall } from '../lib/api'
 import { invalidateServerData } from '../lib/serverData'
-import { useStakedBalance } from '../lib/useMinigames'
-import { playSound } from '../lib/sounds'
 import {
   clampBet,
   formatCoins,
@@ -41,969 +12,1385 @@ import {
   type Payer,
 } from '../lib/minigames'
 import {
-  PICKAXE_CONFIGS,
   BLOCK_CONFIGS,
   MINEFALL_COLS,
+  MINEFALL_PITY_LIMIT,
   MINEFALL_ROWS,
-  CRAFTING_TABLE_REPAIR,
-  oreMultiplierX100,
-  type PickaxeTier,
+  PICKAXE_CONFIGS,
+  createMinefallSim,
+  generateMinefallGrid,
+  stepMinefallTick,
   type BlockType,
   type MinefallRound,
-  type MinefallEvent,
+  type MinefallSimState,
+  type PickaxeTier,
+  type ReelOutcome,
 } from '../lib/minefall'
+import { useStakedBalance } from '../lib/useMinigames'
+import { soundEnabled } from '../lib/soundSetting'
+import PayerSelect from './PayerSelect'
 
-const PICKAXE_TEXTURES: Record<PickaxeTier, string> = {
-  wooden: woodenPick,
-  stone: stonePick,
-  iron: ironPick,
-  golden: goldenPick,
-  diamond: diamondPick,
-  netherite: netheritePick,
-}
+import dirtUrl from '../assets/minefall/dirt.png'
+import stoneUrl from '../assets/minefall/stone.png'
+import deepslateUrl from '../assets/minefall/deepslate.png'
+import copperOreUrl from '../assets/minefall/copper_ore.png'
+import redstoneOreUrl from '../assets/minefall/redstone_ore.png'
+import goldOreUrl from '../assets/minefall/gold_ore.png'
+import diamondOreUrl from '../assets/minefall/diamond_ore.png'
+import emeraldOreUrl from '../assets/minefall/emerald_ore.png'
+import tntUrl from '../assets/minefall/tnt_side.png'
+import workbenchUrl from '../assets/minefall/crafting_table_front.png'
 
-const BLOCK_TEXTURES: Record<string, string> = {
-  dirt: dirtImg,
-  cobblestone: cobblestoneImg,
-  stone: stoneImg,
-  deepslate: deepslateImg,
-  obsidian: obsidianImg,
-  bedrock: bedrockImg,
-  tnt: tntImg,
-  crafting_table: craftingImg,
-  coal_ore: coalOreImg,
-  copper_ore: copperOreImg,
-  iron_ore: ironOreImg,
-  gold_ore: goldOreImg,
-  redstone_ore: redstoneOreImg,
-  lapis_ore: lapisOreImg,
-  diamond_ore: diamondOreImg,
-  emerald_ore: emeraldOreImg,
-  ancient_debris: ancientDebrisImg,
-}
+import woodenPickUrl from '../assets/minefall/wooden_pickaxe.png'
+import stonePickUrl from '../assets/minefall/stone_pickaxe.png'
+import ironPickUrl from '../assets/minefall/iron_pickaxe.png'
+import diamondPickUrl from '../assets/minefall/diamond_pickaxe.png'
+
+const TIERS: PickaxeTier[] = ['wooden', 'stone', 'iron', 'diamond']
+const REEL_STRIP: ReelOutcome[] = ['cross', 'wooden', 'cross', 'stone', 'cross', 'iron', 'cross', 'diamond']
+const AUTO_COUNTS = [10, 25, 50, 100, -1] as const // -1 = Infinite
+const CANVAS_W = 880
+const CANVAS_H = 560
+const TILE = 42
+const SHAFT_TILES_W = MINEFALL_COLS * TILE
+const SHAFT_LEFT = (CANVAS_W - SHAFT_TILES_W) / 2 // 251px
+const SURFACE_Y = 236 // y of row 0 grass surface when cameraY = 0
+
+type GamePhase = 'idle' | 'spinning' | 'miss' | 'dropping' | 'result'
 
 type Particle = {
   x: number
   y: number
   vx: number
   vy: number
-  color: string
   size: number
+  color: string
   life: number
   maxLife: number
+  kind: 'chip' | 'spark' | 'ring'
 }
 
 type FloatingText = {
   x: number
   y: number
+  vy: number
   text: string
   color: string
   life: number
   maxLife: number
 }
 
-export default function MinefallGame({
-  onBack,
-  payer,
-  accounts,
-  onChoosePayer,
-  rules,
-  bankCoins,
-}: {
-  onBack: () => void
+function bonusBuyCost(baseBet: number, multX100: number): number {
+  return Math.max(1, Math.floor((baseBet * multX100 + 50) / 100))
+}
+
+function stepStake(current: number, direction: -1 | 1, minBet: number, maxBet: number, balance: number): number {
+  const ladder = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000]
+  if (direction === 1) {
+    const next = ladder.find((v) => v > current) ?? Math.min(maxBet, current * 2)
+    return clampBet(next, minBet, maxBet, balance)
+  }
+  const prev = [...ladder].reverse().find((v) => v < current) ?? minBet
+  return clampBet(prev, minBet, maxBet, balance)
+}
+
+function makePixelCanvas(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false
+    draw(ctx)
+  }
+  return c
+}
+
+function buildProceduralSprites() {
+  const grassDirt = makePixelCanvas(16, 16, (ctx) => {
+    ctx.fillStyle = '#6f4c31'
+    ctx.fillRect(0, 0, 16, 16)
+    const dirtSpecks = ['#593c26', '#845d3f', '#4b321f', '#785438']
+    for (let y = 3; y < 16; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        ctx.fillStyle = dirtSpecks[(x * 7 + y * 13) % dirtSpecks.length]
+        if ((x * 11 + y * 5) % 3 === 0) ctx.fillRect(x, y, 1, 1)
+      }
+    }
+    ctx.fillStyle = '#4f9d34'
+    ctx.fillRect(0, 0, 16, 4)
+    ctx.fillStyle = '#66c242'
+    ctx.fillRect(0, 0, 16, 2)
+    ctx.fillStyle = '#3b7d26'
+    for (let x = 0; x < 16; x += 1) {
+      if (x % 3 === 0) ctx.fillRect(x, 4, 1, 1)
+      if (x % 5 === 1) ctx.fillRect(x, 3, 1, 2)
+    }
+  })
+
+  const stoneBricks = makePixelCanvas(16, 16, (ctx) => {
+    ctx.fillStyle = '#1d1927'
+    ctx.fillRect(0, 0, 16, 16)
+    // Brick faces
+    ctx.fillStyle = '#2d283b'
+    ctx.fillRect(1, 1, 14, 6)
+    ctx.fillRect(0, 9, 7, 6)
+    ctx.fillRect(9, 9, 7, 6)
+    // Subtle bevel highlights
+    ctx.fillStyle = '#3d3750'
+    ctx.fillRect(1, 1, 14, 1)
+    ctx.fillRect(0, 9, 7, 1)
+    ctx.fillRect(9, 9, 7, 1)
+    // Shadow dots
+    ctx.fillStyle = '#241f30'
+    ctx.fillRect(4, 3, 2, 2)
+    ctx.fillRect(11, 4, 2, 1)
+    ctx.fillRect(2, 12, 2, 1)
+    ctx.fillRect(12, 11, 2, 2)
+  })
+
+  const slime = makePixelCanvas(16, 16, (ctx) => {
+    ctx.fillStyle = '#4eb932'
+    ctx.fillRect(0, 0, 16, 16)
+    ctx.fillStyle = '#73e24b'
+    ctx.fillRect(1, 1, 14, 14)
+    ctx.fillStyle = '#34891f'
+    ctx.fillRect(3, 3, 10, 10)
+    ctx.fillStyle = '#97f66f'
+    ctx.fillRect(2, 2, 4, 2)
+    // Little slime eyes & mouth
+    ctx.fillStyle = '#1a490f'
+    ctx.fillRect(4, 5, 2, 2)
+    ctx.fillRect(10, 5, 2, 2)
+    ctx.fillRect(7, 9, 2, 2)
+  })
+
+  const upgradeArrow = makePixelCanvas(16, 16, (ctx) => {
+    ctx.fillStyle = '#18374a'
+    ctx.fillRect(0, 0, 16, 16)
+    ctx.fillStyle = '#225976'
+    ctx.fillRect(1, 1, 14, 14)
+    // Cyan glowing upward arrow + "2x" flare
+    ctx.fillStyle = '#16c9f6'
+    ctx.fillRect(7, 2, 2, 12)
+    ctx.fillRect(5, 4, 6, 2)
+    ctx.fillRect(3, 6, 10, 2)
+    ctx.fillStyle = '#b4f4ff'
+    ctx.fillRect(7, 3, 2, 9)
+    ctx.fillRect(6, 5, 4, 1)
+  })
+
+  const cross = makePixelCanvas(16, 16, (ctx) => {
+    ctx.fillStyle = '#4c0d11'
+    for (let i = 2; i <= 13; i += 1) {
+      ctx.fillRect(i, i, 2, 2)
+      ctx.fillRect(15 - i - 1, i, 2, 2)
+    }
+    ctx.fillStyle = '#ef4444'
+    for (let i = 2; i <= 12; i += 1) {
+      ctx.fillRect(i, i, 2, 2)
+      ctx.fillRect(14 - i, i, 2, 2)
+    }
+    ctx.fillStyle = '#fca5a5'
+    for (let i = 3; i <= 11; i += 2) {
+      ctx.fillRect(i, i, 1, 1)
+      ctx.fillRect(14 - i, i, 1, 1)
+    }
+  })
+
+  const heart = makePixelCanvas(9, 8, (ctx) => {
+    ctx.fillStyle = '#2b090c'
+    ctx.fillRect(1, 0, 2, 1)
+    ctx.fillRect(6, 0, 2, 1)
+    ctx.fillRect(0, 1, 9, 3)
+    ctx.fillRect(1, 4, 7, 1)
+    ctx.fillRect(2, 5, 5, 1)
+    ctx.fillRect(3, 6, 3, 1)
+    ctx.fillRect(4, 7, 1, 1)
+    ctx.fillStyle = '#ef2b3d'
+    ctx.fillRect(1, 1, 2, 2)
+    ctx.fillRect(6, 1, 2, 2)
+    ctx.fillRect(2, 2, 5, 2)
+    ctx.fillRect(2, 4, 5, 1)
+    ctx.fillRect(3, 5, 3, 1)
+    ctx.fillRect(4, 6, 1, 1)
+    ctx.fillStyle = '#ffa8b0'
+    ctx.fillRect(1, 1, 1, 1)
+  })
+
+  const cracks = [0, 1, 2, 3].map((stage) =>
+    makePixelCanvas(16, 16, (ctx) => {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)'
+      ctx.fillRect(7, 6, 2, 3)
+      ctx.fillRect(6, 8, 1, 2)
+      if (stage >= 1) {
+        ctx.fillRect(8, 5, 2, 1)
+        ctx.fillRect(5, 5, 2, 2)
+        ctx.fillRect(9, 9, 2, 2)
+      }
+      if (stage >= 2) {
+        ctx.fillRect(3, 3, 2, 2)
+        ctx.fillRect(11, 3, 2, 3)
+        ctx.fillRect(4, 11, 2, 3)
+        ctx.fillRect(11, 11, 3, 2)
+      }
+      if (stage >= 3) {
+        ctx.fillRect(1, 7, 4, 1)
+        ctx.fillRect(11, 7, 4, 1)
+        ctx.fillRect(7, 1, 2, 4)
+        ctx.fillRect(7, 11, 2, 4)
+      }
+    }),
+  )
+
+  return { grassDirt, stoneBricks, slime, upgradeArrow, cross, heart, cracks }
+}
+
+function loadImg(url: string, onLoad: () => void): HTMLImageElement {
+  const img = new Image()
+  img.onload = onLoad
+  img.src = url
+  return img
+}
+
+function colorForBlock(block: BlockType): string {
+  switch (block) {
+    case 'grass_dirt': return '#57a838'
+    case 'dirt': return '#7b5438'
+    case 'stone': return '#7d8287'
+    case 'deepslate': return '#424652'
+    case 'copper_ore': return '#cf774d'
+    case 'redstone_ore': return '#dc2626'
+    case 'gold_ore': return '#facc15'
+    case 'diamond_ore': return '#38bdf8'
+    case 'emerald_ore': return '#22c55e'
+    case 'tnt': return '#ef4444'
+    case 'upgrade_arrow': return '#22d3ee'
+    case 'workbench': return '#b8824c'
+    case 'slime': return '#6ae046'
+    default: return '#7d8287'
+  }
+}
+
+export default function MinefallGame({ payer, accounts, onChoosePayer, rules, onBack, bankCoins }: {
   payer: Payer
   accounts: Payer[]
   onChoosePayer: (uuid: string) => void
   rules: MinigameRules
+  onBack: () => void
   bankCoins: number
 }) {
-  const [pickaxe, setPickaxe] = useState<PickaxeTier>('iron')
-  const [column, setColumn] = useState(4)
-  const [bet, setBet] = useState(() => clampBet(50, rules.min_bet, rules.max_bet, bankCoins))
+  const mfRules = rules.minefall
+  const { balance, applySettled } = useStakedBalance(payer.uuid, bankCoins)
+  const [bet, setBet] = useState(() => clampBet(Math.max(rules.min_bet, 10), rules.min_bet, rules.max_bet, bankCoins))
+  const [pityStreak, setPityStreak] = useState(0)
+  const [bonusTier, setBonusTier] = useState<PickaxeTier | null>(null)
+  const [showBonusModal, setShowBonusModal] = useState(false)
+  const [showRulesModal, setShowRulesModal] = useState(false)
+  const [showAutoMenu, setShowAutoMenu] = useState(false)
+
+  const [turbo, setTurbo] = useState(false)
+  const [muted, setMuted] = useState(() => !soundEnabled())
+  const [autoRemaining, setAutoRemaining] = useState<number>(0) // 0 = off, -1 = infinite, >0 = left
+  const [phase, setPhase] = useState<GamePhase>('idle')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [round, setRound] = useState<MinefallRound | null>(null)
+  const [activeRound, setActiveRound] = useState<MinefallRound | null>(null)
+  const [liveMultiplierX100, setLiveMultiplierX100] = useState(0)
   const [history, setHistory] = useState<MinefallRound[]>([])
-  const [showTable, setShowTable] = useState(false)
 
-  const [currentDurability, setCurrentDurability] = useState(PICKAXE_CONFIGS.iron.durability)
-  const [maxDurability, setMaxDurability] = useState(PICKAXE_CONFIGS.iron.durability)
-  const [liveOres, setLiveOres] = useState<Record<string, number>>({})
-  const [liveMultiplier, setLiveMultiplier] = useState(0)
-  const [isAnimating, setIsAnimating] = useState(false)
-  const [speed, setSpeed] = useState<'1x' | '2x'>('1x')
-  const speedRef = useRef<'1x' | '2x'>('1x')
-  const skipAnimRef = useRef(false)
-  const [texturesLoaded, setTexturesLoaded] = useState(false)
+  const clampedBet = clampBet(bet, rules.min_bet, rules.max_bet, balance)
+  const currentCost = bonusTier
+    ? bonusBuyCost(clampedBet, PICKAXE_CONFIGS[bonusTier].buyMultiplierX100)
+    : clampedBet
+  const canAffordRound = currentCost > 0 && currentCost <= balance && clampedBet >= rules.min_bet && clampedBet <= rules.max_bet
 
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const animFrameRef = useRef<number | null>(null)
-  const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const autoTimerRef = useRef<number | null>(null)
+  const clientIdRef = useRef<string | null>(null)
+  const unmountedRef = useRef(false)
 
-  const sending = useRef(false)
-  const { balance, applySettled } = useStakedBalance('bank', bankCoins)
-  const validBet = Number.isSafeInteger(bet) && bet >= rules.min_bet && bet <= rules.max_bet && bet <= balance
+  // Animation mutable refs for smooth 60fps Canvas without React re-renders
+  const simRef = useRef<MinefallSimState | null>(null)
+  const previewGridRef = useRef<BlockType[][]>(generateMinefallGrid(0x5a17c91f, rules.economy.level))
+  const particlesRef = useRef<Particle[]>([])
+  const popupsRef = useRef<FloatingText[]>([])
+  const phaseRef = useRef<GamePhase>('idle')
+  const reelOutcomeRef = useRef<ReelOutcome>('cross')
+  const spinOffsetRef = useRef<number>(0)
+  const spinVelRef = useRef<number>(0)
+  const spinTimerRef = useRef<number>(0)
+  const missTimerRef = useRef<number>(0)
+  const cameraYRef = useRef<number>(0)
+  const shakeRef = useRef<number>(0)
+  const pickAngleRef = useRef<number>(0)
+  const activeRoundRef = useRef<MinefallRound | null>(null)
+  const turboRef = useRef(turbo)
+  const mutedRef = useRef(muted)
+  const bonusTierRef = useRef<PickaxeTier | null>(bonusTier)
+  const pityStreakRef = useRef(pityStreak)
+  const balanceRef = useRef(balance)
 
-  // Preload textures and trigger initial preview once ready
+  useEffect(() => { phaseRef.current = phase }, [phase])
+  useEffect(() => { turboRef.current = turbo }, [turbo])
+  useEffect(() => { mutedRef.current = muted }, [muted])
+  useEffect(() => { bonusTierRef.current = bonusTier }, [bonusTier])
+  useEffect(() => { pityStreakRef.current = pityStreak }, [pityStreak])
+  useEffect(() => { balanceRef.current = balance }, [balance])
+
   useEffect(() => {
-    let active = true
-    const loaded = new Map<string, HTMLImageElement>()
-    const toLoad: Array<[string, string]> = [
-      ...Object.entries(PICKAXE_TEXTURES),
-      ...Object.entries(BLOCK_TEXTURES),
-    ]
-
-    Promise.all(
-      toLoad.map(([key, src]) => {
-        return new Promise<void>((resolve) => {
-          const img = new Image()
-          img.onload = () => {
-            loaded.set(key, img)
-            resolve()
-          }
-          img.onerror = () => {
-            resolve()
-          }
-          img.src = src
-        })
+    unmountedRef.current = false
+    getMinigameFullState()
+      .then((s) => {
+        if (!unmountedRef.current) setPityStreak(s.minefall_miss_streak)
       })
-    ).then(() => {
-      if (active) {
-        imagesRef.current = loaded
-        setTexturesLoaded(true)
-      }
-    })
-
+      .catch(() => {})
     return () => {
-      active = false
+      unmountedRef.current = true
+      if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current)
     }
   }, [])
 
-  // Update pickaxe durability limits when changing pickaxe
-  const handlePickaxeChange = (tier: PickaxeTier) => {
-    if (busy || isAnimating) return
-    setPickaxe(tier)
-    setCurrentDurability(PICKAXE_CONFIGS[tier].durability)
-    setMaxDurability(PICKAXE_CONFIGS[tier].durability)
-  }
+  const playSfx = useCallback((kind: 'spin' | 'miss' | 'hit' | 'break' | 'ore' | 'tnt' | 'workbench' | 'arrow' | 'win', rank = 1) => {
+    if (mutedRef.current || !soundEnabled()) return
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!AC) return
+      if (!audioCtxRef.current) audioCtxRef.current = new AC()
+      const ctx = audioCtxRef.current
+      if (ctx.state === 'suspended') void ctx.resume()
+      const now = ctx.currentTime
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain)
+      gain.connect(ctx.destination)
 
-  // Draw static preview grid framed by bedrock border columns
-  const drawPreview = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    const wallW = 34
-    const cellW = 34
-    const cellH = 34
-    const totalW = wallW + MINEFALL_COLS * cellW + wallW // 408
-    const totalH = 460
-    canvas.width = totalW
-    canvas.height = totalH
-    ctx.imageSmoothingEnabled = false
-
-    // Dark cave background
-    ctx.fillStyle = '#141419'
-    ctx.fillRect(0, 0, totalW, totalH)
-
-    const bedrockImgEl = imagesRef.current.get('bedrock')
-
-    // Render preview blocks (including left and right solid bedrock walls)
-    for (let r = 0; r < 14; r++) {
-      const y = r * cellH + 50
-
-      // Left bedrock column
-      if (bedrockImgEl) {
-        ctx.drawImage(bedrockImgEl, 0, y, wallW, cellH)
-      } else {
-        ctx.fillStyle = '#1c1917'
-        ctx.fillRect(0, y, wallW, cellH)
+      if (kind === 'spin') {
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(240, now)
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.08)
+        gain.gain.setValueAtTime(0.05, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09)
+        osc.start(now)
+        osc.stop(now + 0.09)
+      } else if (kind === 'miss') {
+        osc.type = 'sawtooth'
+        osc.frequency.setValueAtTime(175, now)
+        osc.frequency.exponentialRampToValueAtTime(92, now + 0.14)
+        gain.gain.setValueAtTime(0.06, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15)
+        osc.start(now)
+        osc.stop(now + 0.15)
+      } else if (kind === 'hit') {
+        osc.type = 'square'
+        osc.frequency.setValueAtTime(180 + Math.random() * 45, now)
+        gain.gain.setValueAtTime(0.03, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04)
+        osc.start(now)
+        osc.stop(now + 0.04)
+      } else if (kind === 'break') {
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(260, now)
+        osc.frequency.exponentialRampToValueAtTime(130, now + 0.06)
+        gain.gain.setValueAtTime(0.045, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065)
+        osc.start(now)
+        osc.stop(now + 0.065)
+      } else if (kind === 'ore') {
+        osc.type = 'sine'
+        const baseFreq = 520 + rank * 120
+        osc.frequency.setValueAtTime(baseFreq, now)
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.45, now + 0.12)
+        gain.gain.setValueAtTime(0.07, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14)
+        osc.start(now)
+        osc.stop(now + 0.14)
+      } else if (kind === 'tnt') {
+        osc.type = 'sawtooth'
+        osc.frequency.setValueAtTime(130, now)
+        osc.frequency.exponentialRampToValueAtTime(36, now + 0.28)
+        gain.gain.setValueAtTime(0.11, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3)
+        osc.start(now)
+        osc.stop(now + 0.3)
+      } else if (kind === 'workbench' || kind === 'arrow') {
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(440, now)
+        osc.frequency.setValueAtTime(660, now + 0.07)
+        osc.frequency.setValueAtTime(880, now + 0.14)
+        gain.gain.setValueAtTime(0.08, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24)
+        osc.start(now)
+        osc.stop(now + 0.24)
+      } else if (kind === 'win') {
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(523, now)
+        osc.frequency.setValueAtTime(659, now + 0.08)
+        osc.frequency.setValueAtTime(784, now + 0.16)
+        osc.frequency.setValueAtTime(1046, now + 0.24)
+        gain.gain.setValueAtTime(0.08, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4)
+        osc.start(now)
+        osc.stop(now + 0.4)
       }
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)'
-      ctx.strokeRect(0, y, wallW, cellH)
-
-      // Right bedrock column
-      const rightX = totalW - wallW
-      if (bedrockImgEl) {
-        ctx.drawImage(bedrockImgEl, rightX, y, wallW, cellH)
-      } else {
-        ctx.fillStyle = '#1c1917'
-        ctx.fillRect(rightX, y, wallW, cellH)
-      }
-      ctx.strokeRect(rightX, y, wallW, cellH)
-
-      // 9 playable mine columns
-      for (let c = 0; c < MINEFALL_COLS; c++) {
-        const x = wallW + c * cellW
-        let texKey = 'stone'
-        if (r > 6) texKey = 'deepslate'
-        if ((r + c) % 5 === 0) texKey = 'coal_ore'
-        if ((r * 2 + c) % 7 === 0) texKey = 'iron_ore'
-        if (r > 8 && (r + c) % 6 === 0) texKey = 'gold_ore'
-        if (r === 3 && c === 2) texKey = 'crafting_table'
-        if (r === 5 && c === 6) texKey = 'tnt'
-
-        if (r < 3 && (r + c) % 2 === 0) texKey = 'dirt'
-
-        const img = imagesRef.current.get(texKey)
-        if (img) {
-          ctx.drawImage(img, x, y, cellW, cellH)
-        } else {
-          ctx.fillStyle = r > 6 ? '#323438' : '#57575b'
-          ctx.fillRect(x, y, cellW, cellH)
-        }
-        ctx.strokeStyle = 'rgba(0,0,0,0.25)'
-        ctx.strokeRect(x, y, cellW, cellH)
-      }
-    }
-
-    // Top indicator arrow for drop column
-    const arrowX = wallW + column * cellW + cellW / 2
-    ctx.fillStyle = '#4ade80'
-    ctx.beginPath()
-    ctx.moveTo(arrowX - 8, 12)
-    ctx.lineTo(arrowX + 8, 12)
-    ctx.lineTo(arrowX, 24)
-    ctx.closePath()
-    ctx.fill()
-
-    // Pickaxe sprite at entry
-    const pickImg = imagesRef.current.get(pickaxe)
-    if (pickImg) {
-      ctx.drawImage(pickImg, arrowX - 16, 22, 32, 32)
-    }
-  }, [column, pickaxe])
-
-  useEffect(() => {
-    if (!isAnimating && !round) {
-      drawPreview()
-    }
-  }, [drawPreview, isAnimating, round, texturesLoaded])
-
-  useEffect(() => {
-    return () => {
-      if (animFrameRef.current !== null) {
-        cancelAnimationFrame(animFrameRef.current)
-        animFrameRef.current = null
-      }
+    } catch {
+      // Never block UI if WebAudio is restricted
     }
   }, [])
 
-  // Play animation sequence with real 2D bouncing physics
-  const runAnimation = (playRound: MinefallRound) => {
-    if (animFrameRef.current !== null) {
-      cancelAnimationFrame(animFrameRef.current)
-      animFrameRef.current = null
+  const assets = useMemo(() => {
+    const noop = () => {}
+    const procedural = buildProceduralSprites()
+    const imgs = {
+      dirt: loadImg(dirtUrl, noop),
+      stone: loadImg(stoneUrl, noop),
+      deepslate: loadImg(deepslateUrl, noop),
+      copper_ore: loadImg(copperOreUrl, noop),
+      redstone_ore: loadImg(redstoneOreUrl, noop),
+      gold_ore: loadImg(goldOreUrl, noop),
+      diamond_ore: loadImg(diamondOreUrl, noop),
+      emerald_ore: loadImg(emeraldOreUrl, noop),
+      tnt: loadImg(tntUrl, noop),
+      workbench: loadImg(workbenchUrl, noop),
     }
-    skipAnimRef.current = false
-    setIsAnimating(true)
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    const wallW = 34
-    const cellW = 34
-    const cellH = 34
-    const totalW = wallW + MINEFALL_COLS * cellW + wallW // 408
-    const totalH = 460
-    canvas.width = totalW
-    canvas.height = totalH
-    ctx.imageSmoothingEnabled = false
-
-    const grid: string[][] = playRound.grid.map((row) => [...row])
-    const events: MinefallEvent[] = [...playRound.events]
-
-    // 2D Elastic Rigid Body Physics for Pickaxe
-    let pickX = wallW + playRound.column * cellW + cellW / 2
-    let pickY = 12
-    let vx = (Math.random() - 0.5) * 0.8
-    let vy = 1.6
-    let angle = -0.25
-    let angularVel = 0.08
-    let cameraShake = 0
-    let cameraY = 0
-
-    let currentEventIdx = 0
-
-    // Active stats
-    let activeDur = PICKAXE_CONFIGS[playRound.pickaxe].durability
-    const maxDur = activeDur
-    let activeMult = 0
-    const accumulatedOres: Record<string, number> = {}
-
-    setCurrentDurability(activeDur)
-    setMaxDurability(maxDur)
-    setLiveOres({})
-    setLiveMultiplier(0)
-
-    const particles: Particle[] = []
-    const floatingTexts: FloatingText[] = []
-
-    type ToolFragment = {
-      x: number
-      y: number
-      vx: number
-      vy: number
-      angle: number
-      spin: number
-      size: number
-      life: number
-      maxLife: number
+    const picks: Record<PickaxeTier, HTMLImageElement> = {
+      wooden: loadImg(woodenPickUrl, noop),
+      stone: loadImg(stonePickUrl, noop),
+      iron: loadImg(ironPickUrl, noop),
+      diamond: loadImg(diamondPickUrl, noop),
     }
-    const fragments: ToolFragment[] = []
+    return { procedural, imgs, picks }
+  }, [])
 
-    const spawnBlockParticles = (bx: number, by: number, color: string, count = 12) => {
-      for (let i = 0; i < count; i++) {
-        particles.push({
-          x: bx + cellW / 2,
-          y: by + cellH / 2,
-          vx: (Math.random() - 0.5) * 3.5,
-          vy: (Math.random() - 0.5) * 3.0 - 1.2,
-          color,
-          size: Math.random() * 3 + 2,
-          life: 0,
-          maxLife: 30,
-        })
-      }
+  const finishDropImmediately = useCallback(() => {
+    const sim = simRef.current
+    const round = activeRoundRef.current
+    if (!sim || !round) return
+    while (!sim.done) {
+      stepMinefallTick(sim)
+    }
+    setLiveMultiplierX100(round.multiplier_x100)
+    if (round.payout > 0) playSfx('win')
+    setPhase('result')
+  }, [playSfx])
+
+  const triggerPlay = useCallback(async (overrideBonusTier?: PickaxeTier | null) => {
+    if (busy || phaseRef.current !== 'idle' && phaseRef.current !== 'result' && phaseRef.current !== 'miss') return
+    const modeTier = overrideBonusTier !== undefined ? overrideBonusTier : bonusTierRef.current
+    const cost = modeTier
+      ? bonusBuyCost(clampedBet, PICKAXE_CONFIGS[modeTier].buyMultiplierX100)
+      : clampedBet
+    if (cost <= 0 || cost > balanceRef.current) {
+      setAutoRemaining(0)
+      return
     }
 
-    const spawnExplosion = (bx: number, by: number) => {
-      for (let i = 0; i < 35; i++) {
-        const a = Math.random() * Math.PI * 2
-        const spd = Math.random() * 5 + 1.5
-        particles.push({
-          x: bx + cellW / 2,
-          y: by + cellH / 2,
-          vx: Math.cos(a) * spd,
-          vy: Math.sin(a) * spd,
-          color: Math.random() > 0.4 ? (Math.random() > 0.5 ? '#f97316' : '#eab308') : '#ef4444',
-          size: Math.random() * 4 + 2,
-          life: 0,
-          maxLife: 36,
-        })
-      }
-    }
-
-    const spawnToolFragments = (fx: number, fy: number) => {
-      for (let i = 0; i < 8; i++) {
-        fragments.push({
-          x: fx,
-          y: fy,
-          vx: (Math.random() - 0.5) * 3.5,
-          vy: -Math.random() * 2.5 - 1.0,
-          angle: Math.random() * Math.PI * 2,
-          spin: (Math.random() - 0.5) * 0.15,
-          size: Math.random() * 6 + 4,
-          life: 0,
-          maxLife: 50,
-        })
-      }
-    }
-
-    const step = () => {
-      // Instant skip requested
-      if (skipAnimRef.current) {
-        setIsAnimating(false)
-        setRound(playRound)
-        setCurrentDurability(0)
-        setLiveMultiplier(playRound.multiplier_x100)
-        setLiveOres({ ...playRound.ores_collected })
-        playSound(playRound.payout > 0 ? 'done' : 'close')
-        return
-      }
-
-      const speedFactor = speedRef.current === '2x' ? 1.8 : 1.0
-
-      if (currentEventIdx < events.length) {
-        const ev = events[currentEventIdx]
-        const targetX = wallW + ev.col * cellW + cellW / 2
-        const targetY = ev.row * cellH + 50 + cellH / 2
-
-        // Physics 1: Gravity
-        const gravity = 0.24 * speedFactor
-        vy = Math.min(vy + gravity, 4.8 * speedFactor)
-
-        // Physics 2: Gentle steering towards next event column
-        const dx = targetX - pickX
-        vx += Math.sign(dx) * Math.min(Math.abs(dx) * 0.05, 0.42) * speedFactor
-        vx *= 0.965
-
-        // Physics 3: Dynamic rotational momentum
-        angle += angularVel * speedFactor
-        angularVel *= 0.99
-
-        // Update Position
-        pickX += vx * speedFactor
-        pickY += vy * speedFactor
-
-        // Physics 4: Elastic Bedrock Wall Boundaries (Ping sound & particle deflect)
-        if (pickX < wallW + 12) {
-          pickX = wallW + 12
-          vx = Math.abs(vx) * 0.78 + 1.2
-          angularVel = 0.15
-          playSound('click')
-          spawnBlockParticles(wallW, pickY - 10, '#3f3f46', 6)
-        } else if (pickX > totalW - wallW - 12) {
-          pickX = totalW - wallW - 12
-          vx = -Math.abs(vx) * 0.78 - 1.2
-          angularVel = -0.15
-          playSound('click')
-          spawnBlockParticles(totalW - wallW - 16, pickY - 10, '#3f3f46', 6)
-        }
-
-        // Physics 5: Check Impact with Solid Target Block
-        const distToTarget = Math.hypot(targetX - pickX, targetY - pickY)
-        const isApproachingTarget = (targetY - pickY < cellH * 0.6) && (Math.abs(targetX - pickX) < cellW * 0.7)
-
-        if (distToTarget < cellW * 0.65 || isApproachingTarget) {
-          // IMPACT! Break block into air in any direction!
-          pickX = targetX
-          pickY = targetY
-          grid[ev.row][ev.col] = 'air'
-          activeDur = ev.durabilityLeft
-          setCurrentDurability(activeDur)
-
-          if (ev.type === 'tnt_blast') {
-            playSound('close')
-            cameraShake = 7.5
-            spawnExplosion(wallW + ev.col * cellW, ev.row * cellH + 50)
-            if (ev.affected) {
-              for (const aff of ev.affected) {
-                grid[aff.row][aff.col] = 'air'
-                spawnBlockParticles(wallW + aff.col * cellW, aff.row * cellH + 50, '#78716c', 8)
-                if (aff.isOre) {
-                  accumulatedOres[aff.block] = (accumulatedOres[aff.block] ?? 0) + 1
-                  const boost = aff.boostX100 ?? 0
-                  activeMult += boost
-                  setLiveMultiplier(activeMult)
-                  floatingTexts.push({
-                    x: wallW + aff.col * cellW + cellW / 2,
-                    y: aff.row * cellH + 50,
-                    text: `+${(boost / 100).toFixed(2)}x`,
-                    color: '#fbbf24',
-                    life: 0,
-                    maxLife: 40,
-                  })
-                }
-              }
-              setLiveOres({ ...accumulatedOres })
-            }
-            // Explosive blast upward and outward
-            vy = -3.8 * speedFactor
-            vx = (Math.random() - 0.5) * 4.2
-            angularVel = (Math.random() - 0.5) * 0.4
-          } else if (ev.type === 'repair') {
-            playSound('done')
-            cameraShake = 2.5
-            spawnBlockParticles(wallW + ev.col * cellW, ev.row * cellH + 50, '#4ade80', 16)
-            floatingTexts.push({
-              x: targetX,
-              y: targetY - 10,
-              text: '+4 Durability!',
-              color: '#4ade80',
-              life: 0,
-              maxLife: 45,
-            })
-            // Elastic upward rebound
-            vy = -2.8 * speedFactor
-            vx = (Math.random() - 0.5) * 2.8
-            angularVel = (Math.random() - 0.5) * 0.3
-          } else if (ev.type === 'collect_ore') {
-            playSound('click')
-            cameraShake = 3.2
-            accumulatedOres[ev.block] = (accumulatedOres[ev.block] ?? 0) + 1
-            setLiveOres({ ...accumulatedOres })
-            const boost = ev.boostX100 ?? 0
-            activeMult += boost
-            setLiveMultiplier(activeMult)
-            spawnBlockParticles(wallW + ev.col * cellW, ev.row * cellH + 50, '#38bdf8', 16)
-            floatingTexts.push({
-              x: targetX,
-              y: targetY - 10,
-              text: `+${(boost / 100).toFixed(2)}x`,
-              color: '#38bdf8',
-              life: 0,
-              maxLife: 45,
-            })
-            // Elastic upward rebound
-            vy = -2.7 * speedFactor
-            vx = (Math.random() - 0.5) * 3.0
-            angularVel = (Math.random() - 0.5) * 0.35
-          } else if (ev.type === 'break') {
-            playSound('click')
-            cameraShake = 2.0
-            spawnBlockParticles(wallW + ev.col * cellW, ev.row * cellH + 50, '#57534e', 12)
-            // Elastic upward rebound
-            vy = -2.5 * speedFactor
-            vx = (Math.random() - 0.5) * 2.6
-            angularVel = (Math.random() - 0.5) * 0.3
-          } else if (ev.type === 'reach_bottom') {
-            playSound('click')
-            cameraShake = 4.0
-            spawnBlockParticles(wallW + ev.col * cellW, ev.row * cellH + 50, '#e2e8f0', 16)
-            vy = -1.8 * speedFactor
-            vx = (Math.random() - 0.5) * 1.5
-          } else if (ev.type === 'pickaxe_break') {
-            playSound('close')
-            cameraShake = 5.0
-            activeDur = 0
-            setCurrentDurability(0)
-            spawnToolFragments(pickX, pickY)
-            floatingTexts.push({
-              x: targetX,
-              y: targetY - 20,
-              text: 'Tool Broken!',
-              color: '#ef4444',
-              life: 0,
-              maxLife: 60,
-            })
-            vy = 0
-            vx = 0
-          }
-
-          currentEventIdx += 1
-        }
-      } else {
-        // All events completed: gentle settle
-        if (activeDur > 0) {
-          vy += 0.15
-          pickY += vy
-          pickX += vx
-        }
-      }
-
-      // Smooth camera follows pickaxe
-      const maxCameraY = Math.max(0, MINEFALL_ROWS * cellH + 50 - totalH + 40)
-      const desiredCameraY = Math.min(Math.max(0, pickY - 180), maxCameraY)
-      cameraY += (desiredCameraY - cameraY) * 0.08 * speedFactor
-
-      // Camera shake decay
-      if (cameraShake > 0) {
-        cameraShake *= 0.85
-        if (cameraShake < 0.2) cameraShake = 0
-      }
-
-      // Render frame
-      ctx.fillStyle = '#141419'
-      ctx.fillRect(0, 0, totalW, totalH)
-
-      ctx.save()
-      const shakeX = (Math.random() - 0.5) * cameraShake
-      const shakeY = (Math.random() - 0.5) * cameraShake
-      ctx.translate(shakeX, -cameraY + shakeY)
-
-      // Draw visible blocks across all rows (including left and right bedrock border columns)
-      const bedrockImg = imagesRef.current.get('bedrock')
-      for (let r = 0; r < MINEFALL_ROWS; r++) {
-        const by = r * cellH + 50
-        if (by + cellH < cameraY - 40 || by > cameraY + totalH + 40) continue
-
-        // Draw left bedrock wall block
-        if (bedrockImg) {
-          ctx.drawImage(bedrockImg, 0, by, wallW, cellH)
-        } else {
-          ctx.fillStyle = '#1c1917'
-          ctx.fillRect(0, by, wallW, cellH)
-        }
-        ctx.strokeStyle = 'rgba(0,0,0,0.35)'
-        ctx.strokeRect(0, by, wallW, cellH)
-
-        // Draw right bedrock wall block
-        const rightX = totalW - wallW
-        if (bedrockImg) {
-          ctx.drawImage(bedrockImg, rightX, by, wallW, cellH)
-        } else {
-          ctx.fillStyle = '#1c1917'
-          ctx.fillRect(rightX, by, wallW, cellH)
-        }
-        ctx.strokeRect(rightX, by, wallW, cellH)
-
-        // Draw playable mine column blocks
-        for (let c = 0; c < MINEFALL_COLS; c++) {
-          const blockType = grid[r][c]
-          if (blockType === 'air') continue
-          const bx = wallW + c * cellW
-
-          const img = imagesRef.current.get(blockType)
-          if (img) {
-            ctx.drawImage(img, bx, by, cellW, cellH)
-
-          } else if (blockType === 'dirt') {
-            ctx.fillStyle = '#866043'
-            ctx.fillRect(bx, by, cellW, cellH)
-          } else if (blockType === 'cobblestone') {
-            ctx.fillStyle = '#686868'
-            ctx.fillRect(bx, by, cellW, cellH)
-          } else {
-            ctx.fillStyle = blockType === 'bedrock' ? '#1c1917' : '#57534e'
-            ctx.fillRect(bx, by, cellW, cellH)
-          }
-          ctx.strokeStyle = 'rgba(0,0,0,0.2)'
-          ctx.strokeRect(bx, by, cellW, cellH)
-        }
-      }
-
-      // Draw and update particles
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i]
-        p.x += p.vx
-        p.y += p.vy
-        p.vy += 0.12
-        p.life += 1
-        if (p.life >= p.maxLife) {
-          particles.splice(i, 1)
-          continue
-        }
-        ctx.fillStyle = p.color
-        ctx.fillRect(p.x, p.y, p.size, p.size)
-      }
-
-      // Draw and update tool fragments (if tool shattered)
-      for (let i = fragments.length - 1; i >= 0; i--) {
-        const f = fragments[i]
-        f.x += f.vx
-        f.y += f.vy
-        f.vy += 0.16
-        f.angle += f.spin
-        f.life += 1
-        if (f.life >= f.maxLife) {
-          fragments.splice(i, 1)
-          continue
-        }
-        ctx.save()
-        ctx.translate(f.x, f.y)
-        ctx.rotate(f.angle)
-        ctx.fillStyle = '#ef4444'
-        ctx.fillRect(-f.size / 2, -f.size / 2, f.size, f.size)
-        ctx.restore()
-      }
-
-      // Draw and update floating texts
-      for (let i = floatingTexts.length - 1; i >= 0; i--) {
-        const ft = floatingTexts[i]
-        ft.y -= 0.8
-        ft.life += 1
-        if (ft.life >= ft.maxLife) {
-          floatingTexts.splice(i, 1)
-          continue
-        }
-        ctx.font = 'bold 13px sans-serif'
-        ctx.fillStyle = ft.color
-        ctx.textAlign = 'center'
-        ctx.fillText(ft.text, ft.x, ft.y)
-      }
-
-      // Draw pickaxe sprite if still intact
-      if (activeDur > 0) {
-        ctx.save()
-        ctx.translate(pickX, pickY)
-        ctx.rotate(angle)
-        const pickImg = imagesRef.current.get(playRound.pickaxe)
-        if (pickImg) {
-          ctx.drawImage(pickImg, -16, -16, 32, 32)
-        }
-        ctx.restore()
-      }
-
-      ctx.restore()
-
-      // Continue animation loop until all events completed and settled
-      if (currentEventIdx < events.length || particles.length > 0 || floatingTexts.length > 0 || fragments.length > 0) {
-        animFrameRef.current = requestAnimationFrame(step)
-      } else {
-        setIsAnimating(false)
-        setRound(playRound)
-        playSound(playRound.payout > 0 ? 'done' : 'close')
-      }
-    }
-
-    animFrameRef.current = requestAnimationFrame(step)
-  }
-
-    const toggleSpeed = () => {
-    setSpeed((prev) => {
-      const next = prev === '1x' ? '2x' : '1x'
-      speedRef.current = next
-      return next
-    })
-  }
-
-  const handleSkip = () => {
-    skipAnimRef.current = true
-  }
-
-  const handleDrop = async () => {
-    if (sending.current || isAnimating) return
-    sending.current = true
-    setBusy(true)
     setError('')
-    setRound(null)
+    setBusy(true)
+    setLiveMultiplierX100(0)
+    setShowBonusModal(false)
+    setShowAutoMenu(false)
+
+    const clientId = clientIdRef.current ?? newClientId()
+    clientIdRef.current = clientId
+
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
     try {
-      const clientId = newClientId()
-      const playRound = await playMinefall({
+      const round = await playMinefall({
         uuid: payer.uuid,
-        bet,
-        pickaxe,
-        column,
+        bet: clampedBet,
+        mode: modeTier ? 'bonus_buy' : 'spin',
+        bonus_pickaxe: modeTier ?? undefined,
         client_id: clientId,
         economy_level: rules.economy.level,
       })
+      clientIdRef.current = null
+      if (unmountedRef.current) return
 
-      applySettled(playRound.balance, 'bank', bankCoins)
+      activeRoundRef.current = round
+      setActiveRound(round)
+      setPityStreak(round.pity_streak)
+      applySettled(round.balance, payer.uuid, bankCoins)
       invalidateServerData('stats')
-      setHistory((old) => [playRound, ...old.filter((e) => e.round_id !== playRound.round_id)].slice(0, 5))
+      setHistory((prev) => [round, ...prev].slice(0, 12))
 
-      runAnimation(playRound)
+      particlesRef.current = []
+      popupsRef.current = []
+      pickAngleRef.current = 0
+      cameraYRef.current = 0
+      shakeRef.current = 0
+
+      if (round.reel_outcome === 'cross') {
+        previewGridRef.current = generateMinefallGrid(round.seed, round.economy_level)
+        simRef.current = null
+        reelOutcomeRef.current = 'cross'
+        if (reducedMotion) {
+          playSfx('miss')
+          setPhase('miss')
+          missTimerRef.current = 200
+        } else {
+          playSfx('spin')
+          spinTimerRef.current = turboRef.current ? 280 : 640
+          spinVelRef.current = 18
+          setPhase('spinning')
+        }
+      } else {
+        const sim = createMinefallSim(round.reel_outcome, round.seed, round.economy_level)
+        simRef.current = sim
+        previewGridRef.current = sim.grid
+        reelOutcomeRef.current = round.reel_outcome
+        if (reducedMotion) {
+          while (!sim.done) stepMinefallTick(sim)
+          setLiveMultiplierX100(round.multiplier_x100)
+          if (round.payout > 0) playSfx('win')
+          setPhase('result')
+        } else if (round.mode === 'bonus_buy') {
+          playSfx('spin')
+          setPhase('dropping')
+        } else {
+          playSfx('spin')
+          spinTimerRef.current = turboRef.current ? 300 : 720
+          spinVelRef.current = 20
+          setPhase('spinning')
+        }
+      }
     } catch (failure) {
+      if (unmountedRef.current) return
+      setAutoRemaining(0)
       if (failure instanceof ApiError && failure.status === 412) {
         window.dispatchEvent(new Event('economy-policy-changed'))
+        clientIdRef.current = null
+      } else if (failure instanceof ApiError && failure.status !== 0) {
+        clientIdRef.current = null
       }
       setError(minigameFailure(failure instanceof ApiError ? failure.status : 0).message)
-      invalidateServerData('stats')
     } finally {
-      sending.current = false
-      setBusy(false)
+      if (!unmountedRef.current) setBusy(false)
     }
-  }
+  }, [applySettled, bankCoins, busy, clampedBet, payer.uuid, playSfx, rules.economy.level])
 
-  const selectedConfig = PICKAXE_CONFIGS[pickaxe]
-  const durPercent = Math.max(0, Math.min(100, Math.round((currentDurability / maxDurability) * 100)))
+  // Auto-spin scheduler
+  useEffect(() => {
+    if (autoRemaining === 0 || busy) return
+    if (phase === 'idle' || phase === 'result' || phase === 'miss') {
+      const delay = phase === 'idle' ? 120 : turbo ? 260 : 680
+      autoTimerRef.current = window.setTimeout(() => {
+        if (unmountedRef.current) return
+        if (!canAffordRound) {
+          setAutoRemaining(0)
+          return
+        }
+        setAutoRemaining((prev) => (prev > 0 ? prev - 1 : prev))
+        void triggerPlay()
+      }, delay)
+      return () => {
+        if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current)
+      }
+    }
+  }, [autoRemaining, busy, canAffordRound, phase, triggerPlay, turbo])
+
+  // Main 60fps Canvas Render & Physics Loop
+  useEffect(() => {
+    let rafId = 0
+    let lastTs = performance.now()
+    let accumulator = 0
+
+    const drawBlock = (ctx: CanvasRenderingContext2D, block: BlockType, x: number, y: number, r: number, c: number, sim: MinefallSimState | null) => {
+      if (block === 'air') return
+      let src: HTMLImageElement | HTMLCanvasElement = assets.imgs.stone
+      if (block === 'grass_dirt') src = assets.procedural.grassDirt
+      else if (block === 'dirt') src = assets.imgs.dirt
+      else if (block === 'stone') src = assets.imgs.stone
+      else if (block === 'deepslate') src = assets.imgs.deepslate
+      else if (block === 'copper_ore') src = assets.imgs.copper_ore
+      else if (block === 'redstone_ore') src = assets.imgs.redstone_ore
+      else if (block === 'gold_ore') src = assets.imgs.gold_ore
+      else if (block === 'diamond_ore') src = assets.imgs.diamond_ore
+      else if (block === 'emerald_ore') src = assets.imgs.emerald_ore
+      else if (block === 'tnt') src = assets.imgs.tnt
+      else if (block === 'workbench') src = assets.imgs.workbench
+      else if (block === 'slime') src = assets.procedural.slime
+      else if (block === 'upgrade_arrow') src = assets.procedural.upgradeArrow
+
+      if (src instanceof HTMLImageElement && !src.complete) {
+        ctx.fillStyle = colorForBlock(block)
+        ctx.fillRect(x, y, TILE, TILE)
+      } else {
+        ctx.drawImage(src, x, y, TILE, TILE)
+      }
+
+      if (sim) {
+        const maxHp = BLOCK_CONFIGS[block].hp
+        const curHp = sim.hpGrid[r][c]
+        if (maxHp > 1 && curHp > 0 && curHp < maxHp) {
+          const dmgRatio = 1 - curHp / maxHp
+          const stage = Math.min(3, Math.floor(dmgRatio * 4))
+          ctx.drawImage(assets.procedural.cracks[stage], x, y, TILE, TILE)
+        }
+      }
+    }
+
+    const spawnParticles = (wx: number, wy: number, color: string, count: number, kind: 'chip' | 'spark' | 'ring' = 'chip') => {
+      const list = particlesRef.current
+      if (list.length > 220) list.splice(0, list.length - 160)
+      if (kind === 'ring') {
+        list.push({ x: wx, y: wy, vx: 0, vy: 0, size: 12, color, life: 0, maxLife: 22, kind: 'ring' })
+        return
+      }
+      for (let i = 0; i < count; i += 1) {
+        const ang = Math.random() * Math.PI * 2
+        const spd = (kind === 'spark' ? 2.4 : 1.4) + Math.random() * 3.5
+        list.push({
+          x: wx,
+          y: wy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 1.5,
+          size: kind === 'spark' ? 4 : 4 + Math.random() * 4,
+          color,
+          life: 0,
+          maxLife: 24 + Math.random() * 14,
+          kind,
+        })
+      }
+    }
+
+    const frame = (now: number) => {
+      const dtMs = Math.min(50, now - lastTs)
+      lastTs = now
+
+      const curPhase = phaseRef.current
+      const sim = simRef.current
+
+      // Update phase timers & physics
+      if (curPhase === 'spinning') {
+        spinOffsetRef.current += spinVelRef.current * (dtMs / 16.667)
+        spinTimerRef.current -= dtMs
+        if (spinTimerRef.current <= 0) {
+          if (reelOutcomeRef.current === 'cross') {
+            playSfx('miss')
+            missTimerRef.current = turboRef.current ? 300 : 620
+            setPhase('miss')
+          } else {
+            setPhase('dropping')
+          }
+        }
+      } else if (curPhase === 'miss') {
+        missTimerRef.current -= dtMs
+        if (missTimerRef.current <= 0) {
+          setPhase('idle')
+        }
+      } else if (curPhase === 'dropping' && sim) {
+        const stepMs = 1000 / 60
+        accumulator += dtMs * (turboRef.current ? 2.25 : 1)
+        let steps = 0
+        while (accumulator >= stepMs && !sim.done && steps < 6) {
+          accumulator -= stepMs
+          steps += 1
+          const events = stepMinefallTick(sim)
+          for (const ev of events) {
+            if (ev.type === 'hit') {
+              playSfx('hit')
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + (ev.row + 0.5) * TILE
+              spawnParticles(px, py, colorForBlock(ev.block), 3)
+            } else if (ev.type === 'break') {
+              playSfx('break')
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + (ev.row + 0.5) * TILE
+              spawnParticles(px, py, colorForBlock(ev.block), 7)
+            } else if (ev.type === 'ore') {
+              const rank = ev.block === 'emerald_ore' ? 5 : ev.block === 'diamond_ore' ? 4 : ev.block === 'gold_ore' ? 3 : ev.block === 'redstone_ore' ? 2 : 1
+              playSfx('ore', rank)
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + ev.row * TILE
+              popupsRef.current.push({
+                x: px,
+                y: py,
+                vy: -1.1,
+                text: `+${(ev.boostX100 / 100).toFixed(2)}x`,
+                color: ev.block === 'emerald_ore' ? '#4ade80' : ev.block === 'diamond_ore' ? '#38bdf8' : ev.block === 'gold_ore' ? '#fde047' : '#f87171',
+                life: 0,
+                maxLife: 48,
+              })
+              setLiveMultiplierX100(sim.multiplierX100)
+            } else if (ev.type === 'tnt') {
+              playSfx('tnt')
+              shakeRef.current = 12
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + (ev.row + 0.5) * TILE
+              spawnParticles(px, py, '#fb923c', 1, 'ring')
+              spawnParticles(px, py, '#fde047', 16, 'spark')
+              popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: 'BOOM!', color: '#fb923c', life: 0, maxLife: 40 })
+            } else if (ev.type === 'workbench') {
+              playSfx('workbench')
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + ev.row * TILE
+              popupsRef.current.push({
+                x: px,
+                y: py,
+                vy: -1.0,
+                text: `${PICKAXE_CONFIGS[ev.nextPickaxe].name.split(' ')[0].toUpperCase()} +${ev.restoredHp} HP`,
+                color: '#a3e635',
+                life: 0,
+                maxLife: 55,
+              })
+            } else if (ev.type === 'arrow') {
+              playSfx('arrow')
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + ev.row * TILE
+              popupsRef.current.push({
+                x: px,
+                y: py,
+                vy: -1.1,
+                text: `ENLARGE ${(ev.scaleX100 / 100).toFixed(1)}x!`,
+                color: '#38bdf8',
+                life: 0,
+                maxLife: 50,
+              })
+            } else if (ev.type === 'shatter') {
+              const px = SHAFT_LEFT + (ev.x / 1000) * TILE
+              const py = SURFACE_Y + (ev.y / 1000) * TILE
+              spawnParticles(px, py, '#e2e8f0', 18, 'spark')
+              if ((activeRoundRef.current?.payout ?? 0) > 0) playSfx('win')
+              setLiveMultiplierX100(sim.multiplierX100)
+              setPhase('result')
+            }
+          }
+        }
+        pickAngleRef.current += (sim.vx * 0.0008 + 0.08) * (turboRef.current ? 2.2 : 1)
+      }
+
+      // Smooth camera tracking
+      const targetCam = sim && (curPhase === 'dropping' || curPhase === 'result')
+        ? Math.max(0, (sim.y / 1000) * TILE - 120)
+        : 0
+      cameraYRef.current += (targetCam - cameraYRef.current) * 0.16
+      if (shakeRef.current > 0) shakeRef.current = Math.max(0, shakeRef.current - 0.85)
+
+      // Update particles & floating popups
+      particlesRef.current = particlesRef.current.filter((p) => {
+        p.life += 1
+        p.x += p.vx
+        p.y += p.vy
+        if (p.kind !== 'ring') p.vy += 0.18
+        else p.size += 5.5
+        return p.life < p.maxLife
+      })
+      popupsRef.current = popupsRef.current.filter((t) => {
+        t.life += 1
+        t.y += t.vy
+        return t.life < t.maxLife
+      })
+
+      // Render canvas
+      const canvas = canvasRef.current
+      if (canvas) {
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.imageSmoothingEnabled = false
+          const camY = cameraYRef.current
+          const shakeX = shakeRef.current > 0 ? (Math.random() - 0.5) * shakeRef.current : 0
+          const shakeY = shakeRef.current > 0 ? (Math.random() - 0.5) * shakeRef.current : 0
+
+          ctx.save()
+          ctx.translate(shakeX, shakeY)
+
+          // 1. Sky + underground backdrop with depth transition
+          const depthRatio = Math.min(1, camY / 900)
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_H)
+          if (depthRatio < 0.7) {
+            skyGrad.addColorStop(0, '#59b2ff')
+            skyGrad.addColorStop(0.58, '#a6ddff')
+            skyGrad.addColorStop(0.85, '#4f8f44')
+            skyGrad.addColorStop(1, '#202636')
+          } else {
+            skyGrad.addColorStop(0, '#121824')
+            skyGrad.addColorStop(1, '#090c14')
+          }
+          ctx.fillStyle = skyGrad
+          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
+
+          // Scenery: clouds, distant mountains & pine trees (parallaxes off above ground)
+          if (camY < 560) {
+            ctx.save()
+            const parallax = -camY * 0.35
+            ctx.translate(0, parallax)
+
+            // Pixel clouds
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
+            ctx.fillRect(46, 52, 86, 18)
+            ctx.fillRect(66, 40, 48, 14)
+            ctx.fillRect(710, 68, 102, 20)
+            ctx.fillRect(732, 54, 58, 14)
+
+            // Floating mini-island on left & right
+            ctx.fillStyle = '#6f4c31'
+            ctx.fillRect(58, 145, 76, 16)
+            ctx.fillStyle = '#5ab83a'
+            ctx.fillRect(54, 138, 84, 9)
+            ctx.fillStyle = '#734d2c'
+            ctx.fillRect(92, 114, 8, 24)
+            ctx.fillStyle = '#328b29'
+            ctx.fillRect(78, 96, 36, 20)
+
+            ctx.fillStyle = '#6f4c31'
+            ctx.fillRect(735, 132, 68, 14)
+            ctx.fillStyle = '#5ab83a'
+            ctx.fillRect(731, 126, 76, 8)
+            ctx.fillStyle = '#734d2c'
+            ctx.fillRect(764, 104, 8, 22)
+            ctx.fillStyle = '#328b29'
+            ctx.fillRect(750, 88, 34, 18)
+
+            // Distant pine hill ridges behind shaft sides
+            ctx.fillStyle = '#407e6c'
+            ctx.beginPath()
+            ctx.moveTo(0, 290)
+            ctx.lineTo(130, 195)
+            ctx.lineTo(260, 270)
+            ctx.lineTo(620, 270)
+            ctx.lineTo(760, 190)
+            ctx.lineTo(CANVAS_W, 275)
+            ctx.lineTo(CANVAS_W, 640)
+            ctx.lineTo(0, 640)
+            ctx.closePath()
+            ctx.fill()
+
+            // Side alpine grass banks extending outside the brick walls
+            ctx.fillStyle = '#489333'
+            ctx.fillRect(0, SURFACE_Y, CANVAS_W, 380)
+            ctx.fillStyle = '#2b241d'
+            ctx.fillRect(0, SURFACE_Y + 26, CANVAS_W, 420)
+            ctx.restore()
+          } else {
+            ctx.fillStyle = '#0d111a'
+            ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
+          }
+
+          // 2. 9-column playable shaft + left/right 1-column purple-grey stone brick walls
+          ctx.fillStyle = '#141720'
+          ctx.fillRect(SHAFT_LEFT, Math.max(0, SURFACE_Y - camY), SHAFT_TILES_W, CANVAS_H + 120)
+
+          const visibleGrid = sim ? sim.grid : previewGridRef.current
+          const firstRow = Math.max(0, Math.floor((camY - SURFACE_Y) / TILE) - 1)
+          const lastRow = Math.min(MINEFALL_ROWS - 1, Math.ceil((camY + CANVAS_H - SURFACE_Y) / TILE) + 1)
+
+          for (let r = firstRow; r <= lastRow; r += 1) {
+            const sy = SURFACE_Y + r * TILE - camY
+            // Left and right stone brick walls
+            ctx.drawImage(assets.procedural.stoneBricks, SHAFT_LEFT - TILE, sy, TILE, TILE)
+            ctx.drawImage(assets.procedural.stoneBricks, SHAFT_LEFT + SHAFT_TILES_W, sy, TILE, TILE)
+            for (let c = 0; c < MINEFALL_COLS; c += 1) {
+              drawBlock(ctx, visibleGrid[r][c], SHAFT_LEFT + c * TILE, sy, r, c, sim)
+            }
+          }
+
+          // Subtle depth elevation label along right wall
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.45)'
+          ctx.font = 'bold 11px monospace'
+          for (let mark = 10; mark < MINEFALL_ROWS; mark += 10) {
+            const my = SURFACE_Y + mark * TILE - camY + 15
+            if (my > 20 && my < CANVAS_H - 70) {
+              ctx.fillText(`-${mark}m`, SHAFT_LEFT + SHAFT_TILES_W + TILE + 8, my)
+            }
+          }
+
+          // 3. Circular mossy reel above row 0 when idle / spinning / miss
+          const reelY = SURFACE_Y - 102 - camY + (curPhase === 'idle' ? Math.sin(now * 0.003) * 3 : 0)
+          if (reelY > -90 && (curPhase === 'idle' || curPhase === 'spinning' || curPhase === 'miss')) {
+            const cx = CANVAS_W / 2
+            const cy = reelY
+            const radius = 58
+
+            // Outer mossy stone rim
+            ctx.save()
+            ctx.beginPath()
+            ctx.arc(cx, cy, radius + 9, 0, Math.PI * 2)
+            ctx.fillStyle = '#2d3b2d'
+            ctx.fill()
+            ctx.lineWidth = 4
+            ctx.strokeStyle = '#62a44c'
+            ctx.stroke()
+
+            // Dark inner drum
+            ctx.beginPath()
+            ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+            ctx.fillStyle = curPhase === 'miss' ? '#3a1317' : '#131720'
+            ctx.fill()
+            ctx.clip()
+
+            if (curPhase === 'spinning') {
+              const slotSpacing = 74
+              const scroll = spinOffsetRef.current
+              const totalLen = REEL_STRIP.length * slotSpacing
+              for (let i = -2; i <= 2; i += 1) {
+                const idx = (((Math.floor(scroll / slotSpacing) + i) % REEL_STRIP.length) + REEL_STRIP.length) % REEL_STRIP.length
+                const offset = (scroll % slotSpacing) - i * slotSpacing
+                const iy = cy + offset - 26
+                const sym = REEL_STRIP[idx]
+                if (sym === 'cross') {
+                  ctx.drawImage(assets.procedural.cross, cx - 24, iy + 2, 48, 48)
+                } else {
+                  const pImg = assets.picks[sym]
+                  if (pImg.complete) ctx.drawImage(pImg, cx - 26, iy, 52, 52)
+                }
+              }
+              void totalLen
+            } else {
+              const showOutcome: ReelOutcome =
+                curPhase === 'miss'
+                  ? 'cross'
+                  : bonusTierRef.current
+                    ? bonusTierRef.current
+                    : pityStreakRef.current >= MINEFALL_PITY_LIMIT
+                      ? 'wooden'
+                      : 'cross'
+
+              if (showOutcome === 'cross') {
+                ctx.drawImage(assets.procedural.cross, cx - 26, cy - 26, 52, 52)
+              } else {
+                const pImg = assets.picks[showOutcome]
+                if (pImg.complete) ctx.drawImage(pImg, cx - 28, cy - 28, 56, 56)
+              }
+            }
+            ctx.restore()
+
+            // Side green triangles & top/bottom red chevrons (signature reel framing)
+            ctx.fillStyle = '#5ee048'
+            ctx.beginPath()
+            ctx.moveTo(cx - radius - 2, cy - 10)
+            ctx.lineTo(cx - radius + 12, cy)
+            ctx.lineTo(cx - radius - 2, cy + 10)
+            ctx.fill()
+
+            ctx.beginPath()
+            ctx.moveTo(cx + radius + 2, cy - 10)
+            ctx.lineTo(cx + radius - 12, cy)
+            ctx.lineTo(cx + radius + 2, cy + 10)
+            ctx.fill()
+
+            ctx.fillStyle = '#ef4444'
+            ctx.beginPath()
+            ctx.moveTo(cx - 10, cy - radius - 4)
+            ctx.lineTo(cx + 10, cy - radius - 4)
+            ctx.lineTo(cx, cy - radius + 9)
+            ctx.fill()
+
+            ctx.beginPath()
+            ctx.moveTo(cx - 10, cy + radius + 4)
+            ctx.lineTo(cx + 10, cy + radius + 4)
+            ctx.lineTo(cx, cy + radius - 9)
+            ctx.fill()
+
+            if (curPhase === 'idle' && pityStreakRef.current >= MINEFALL_PITY_LIMIT && !bonusTierRef.current) {
+              ctx.fillStyle = '#22c55e'
+              ctx.fillRect(cx - 56, cy + radius + 12, 112, 20)
+              ctx.fillStyle = '#052e16'
+              ctx.font = 'bold 11px sans-serif'
+              ctx.textAlign = 'center'
+              ctx.fillText('NEXT PICK GUARANTEED!', cx, cy + radius + 26)
+              ctx.textAlign = 'start'
+            }
+          }
+
+          // 4. Falling Pickaxe + floating heart/HP readout
+          if (sim && (curPhase === 'dropping' || (curPhase === 'result' && sim.hp > 0))) {
+            const px = SHAFT_LEFT + (sim.x / 1000) * TILE
+            const py = SURFACE_Y + (sim.y / 1000) * TILE - camY
+            const scale = sim.scaleX100 / 100
+            const drawSize = TILE * 0.92 * scale
+
+            if (scale > 1.01) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.arc(px, py, drawSize * 0.62, 0, Math.PI * 2)
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)'
+              ctx.lineWidth = 3
+              ctx.stroke()
+              ctx.restore()
+            }
+
+            ctx.save()
+            ctx.translate(px, py)
+            ctx.rotate(pickAngleRef.current)
+            const pImg = assets.picks[sim.pickaxe]
+            if (pImg.complete) {
+              ctx.drawImage(pImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize)
+            }
+            ctx.restore()
+
+            // Crisp floating red pixel heart + HP right above pickaxe
+            const label = `${Math.max(0, sim.hp)}/${sim.maxHp}`
+            ctx.font = 'bold 13px monospace'
+            const tw = ctx.measureText(label).width
+            const labelY = Math.max(22, py - drawSize / 2 - 14)
+            const totalW = 16 + tw
+            ctx.drawImage(assets.procedural.heart, Math.round(px - totalW / 2), Math.round(labelY - 11), 13, 12)
+            ctx.lineWidth = 3
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'
+            ctx.strokeText(label, px - totalW / 2 + 16, labelY)
+            ctx.fillStyle = '#ffffff'
+            ctx.fillText(label, px - totalW / 2 + 16, labelY)
+          }
+
+          // 5. Particles & floating ore popups (world-space adjusted by camY)
+          for (const p of particlesRef.current) {
+            const alpha = Math.max(0, 1 - p.life / p.maxLife)
+            const sy = p.y - camY
+            ctx.save()
+            ctx.globalAlpha = alpha
+            if (p.kind === 'ring') {
+              ctx.beginPath()
+              ctx.arc(p.x, sy, p.size, 0, Math.PI * 2)
+              ctx.strokeStyle = p.color
+              ctx.lineWidth = 4
+              ctx.stroke()
+            } else {
+              ctx.fillStyle = p.color
+              ctx.fillRect(p.x - p.size / 2, sy - p.size / 2, p.size, p.size)
+            }
+            ctx.restore()
+          }
+
+          for (const ft of popupsRef.current) {
+            const alpha = Math.max(0, 1 - ft.life / ft.maxLife)
+            const sy = ft.y - camY
+            ctx.save()
+            ctx.globalAlpha = alpha
+            ctx.font = 'bold 14px monospace'
+            ctx.textAlign = 'center'
+            ctx.lineWidth = 3
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'
+            ctx.strokeText(ft.text, ft.x, sy)
+            ctx.fillStyle = ft.color
+            ctx.fillText(ft.text, ft.x, sy)
+            ctx.restore()
+          }
+
+          ctx.restore()
+        }
+      }
+
+      rafId = requestAnimationFrame(frame)
+    }
+
+    rafId = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(rafId)
+  }, [assets, playSfx])
+
+  const isActionBusy = busy || phase === 'spinning' || phase === 'dropping'
 
   return (
-    <div className="minigame-workspace">
-      <div className="game-heading">
-        <img src={PICKAXE_TEXTURES[pickaxe]} alt="" />
-        <div>
-          <button className="btn btn-ghost" onClick={onBack} disabled={isAnimating || busy}>
-            ← All minigames
-          </button>
-          <h1>Minefall</h1>
-          <p className="page-sub">Drop a physical pickaxe into the mine. Smash rock, trigger TNT, and reap valuable ores!</p>
+    <div className="minigame-workspace minefall-workspace">
+      <div className="game-top">
+        <button className="btn" onClick={onBack}>All minigames</button>
+        <div className="minefall-top-right">
+          <div className={`aero-badge ${pityStreak >= MINEFALL_PITY_LIMIT ? 'minefall-pity-ready' : ''}`} data-tone={pityStreak >= MINEFALL_PITY_LIMIT ? 'ok' : 'info'}>
+            <span>Pity Streak:</span>
+            <strong className="tabular-nums">{pityStreak} / {MINEFALL_PITY_LIMIT}</strong>
+          </div>
+          <PayerSelect payer={payer} accounts={accounts} onChoose={onChoosePayer} />
         </div>
       </div>
 
-      <PayerSelect payer={payer} accounts={accounts} onChoose={onChoosePayer} disabled={isAnimating || busy} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
 
-      {error ? (
-        <div className="note" data-tone="error" role="alert">
-          <p>{error}</p>
-        </div>
-      ) : null}
+      <div className="minefall-cabinet">
+        <canvas
+          ref={canvasRef}
+          width={CANVAS_W}
+          height={CANVAS_H}
+          className="minefall-canvas"
+          aria-label="Falling Pickaxe mine shaft"
+        />
 
-      <div className="game-layout">
-        {/* Main interactive mining stage */}
-        <section className="minefall-stage-wrapper">
-          <div className="minefall-hud">
-            <div className="minefall-durability-meter">
-              <span className="muted">Durability:</span>
-              <div className="minefall-durability-bar">
-                <div
-                  className="minefall-durability-fill"
-                  style={{
-                    width: `${durPercent}%`,
-                    backgroundColor: durPercent > 50 ? '#22c55e' : durPercent > 20 ? '#eab308' : '#ef4444',
-                  }}
-                />
+        {/* Result Win/End Plaque */}
+        {phase === 'result' && activeRound ? (
+          <div className="minefall-win-plaque" role="status">
+            <span className="minefall-plaque-title">
+              {activeRound.payout > 0 ? 'SHAFT EXTRACTED' : 'PICKAXE SHATTERED'}
+            </span>
+            <strong className={`minefall-plaque-amount tabular-nums ${activeRound.payout > 0 ? 'is-win' : ''}`}>
+              {activeRound.payout > 0 ? `+${formatCoins(activeRound.payout)} coins` : '0 coins'}
+            </strong>
+            <span className="minefall-plaque-sub tabular-nums">
+              {formatMultiplier(activeRound.multiplier_x100)} · Depth -{activeRound.max_depth}m · {activeRound.hits} hits
+            </span>
+            {Object.keys(activeRound.ores_collected).length > 0 ? (
+              <div className="minefall-plaque-ores">
+                {Object.entries(activeRound.ores_collected).map(([ore, count]) => (
+                  <span key={ore} className="minefall-ore-pill">
+                    {BLOCK_CONFIGS[ore as BlockType]?.name ?? ore} ×{count}
+                  </span>
+                ))}
               </div>
-              <strong>
-                {currentDurability} / {maxDurability}
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Bottom HUD Overlay */}
+        <div className="minefall-hud-bar">
+          <div className="minefall-hud-left">
+            <button
+              type="button"
+              className={`minefall-bonus-btn ${bonusTier ? 'is-armed' : ''}`}
+              disabled={isActionBusy}
+              onClick={() => {
+                if (bonusTier) setBonusTier(null)
+                else setShowBonusModal(true)
+              }}
+            >
+              {bonusTier
+                ? `DISABLE (${PICKAXE_CONFIGS[bonusTier].name.split(' ')[0].toUpperCase()})`
+                : 'BONUS BUY'}
+            </button>
+            <button
+              type="button"
+              className="minefall-icon-btn"
+              title="Rules & Paytable"
+              aria-label="Rules and paytable"
+              onClick={() => setShowRulesModal(true)}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M8 7v4.2M8 4.8h.01" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`minefall-icon-btn ${muted ? 'is-muted' : ''}`}
+              title={muted ? 'Unmute effects' : 'Mute effects'}
+              aria-label={muted ? 'Unmute effects' : 'Mute effects'}
+              onClick={() => setMuted((m) => !m)}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5V6.2Z" fill="currentColor" />
+                {muted
+                  ? <path d="M11 6l3 4M14 6l-3 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  : <path d="M11.2 5.4a4.2 4.2 0 0 1 0 5.2M13 3.7a6.6 6.6 0 0 1 0 8.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
+              </svg>
+            </button>
+          </div>
+
+          <div className="minefall-hud-center">
+            <div className="minefall-stat-cell">
+              <span>BANK</span>
+              <strong className="tabular-nums">{formatCoins(balance)}</strong>
+            </div>
+            <div className="minefall-stat-cell">
+              <span>WIN</span>
+              <strong className="tabular-nums win-accent">
+                {phase === 'dropping' && activeRound
+                  ? formatCoins(Math.floor((activeRound.base_bet * liveMultiplierX100) / 100))
+                  : phase === 'result' && activeRound
+                    ? formatCoins(activeRound.payout)
+                    : '0'}
               </strong>
             </div>
+            <div className="minefall-stat-cell">
+              <span>{bonusTier ? 'BUY COST' : 'BET'}</span>
+              <strong className="tabular-nums">{formatCoins(currentCost)}</strong>
+            </div>
+          </div>
 
-            <div className="minefall-live-stats">
-              <span className="muted">Running Boost:</span>
-              <strong className="minefall-boost-tag">
-                {liveMultiplier > 0 ? `+${(liveMultiplier / 100).toFixed(2)}x` : '+0.00x'}
-              </strong>
-              {Object.keys(liveOres).length > 0 ? (
-                <div className="minefall-live-ores-bar">
-                  {Object.entries(liveOres).map(([ore, count]) => (
-                    <span key={ore} className="minefall-ore-chip">
-                      <img src={BLOCK_TEXTURES[ore] || stoneImg} alt="" />
-                      {count}
-                    </span>
+          <div className="minefall-hud-right">
+            <button
+              type="button"
+              className={`minefall-chip-btn ${turbo ? 'is-active' : ''}`}
+              aria-pressed={turbo}
+              onClick={() => setTurbo((t) => !t)}
+            >
+              Turbo
+            </button>
+
+            <div className="minefall-auto-wrap">
+              {autoRemaining !== 0 ? (
+                <button
+                  type="button"
+                  className="minefall-chip-btn is-stop"
+                  onClick={() => setAutoRemaining(0)}
+                >
+                  Stop ({autoRemaining === -1 ? '∞' : autoRemaining})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="minefall-chip-btn"
+                  disabled={isActionBusy || !canAffordRound}
+                  onClick={() => setShowAutoMenu((s) => !s)}
+                >
+                  Auto
+                </button>
+              )}
+              {showAutoMenu ? (
+                <div className="minefall-auto-popover" role="menu">
+                  {AUTO_COUNTS.map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      className="minefall-auto-opt"
+                      onClick={() => {
+                        setShowAutoMenu(false)
+                        setAutoRemaining(cnt)
+                      }}
+                    >
+                      {cnt === -1 ? '∞' : `${cnt}×`}
+                    </button>
                   ))}
                 </div>
               ) : null}
             </div>
 
-            <div className="minefall-hud-controls">
+            <div className="minefall-spin-group">
               <button
                 type="button"
-                className="btn btn-sm minefall-speed-btn"
-                onClick={toggleSpeed}
-                title="Toggle animation playback speed"
+                className="minefall-step-btn"
+                aria-label="Decrease bet"
+                disabled={isActionBusy || clampedBet <= rules.min_bet}
+                onClick={() => setBet((b) => stepStake(b, -1, rules.min_bet, rules.max_bet, balance))}
               >
-                Speed: {speed}
+                -
               </button>
-              {isAnimating ? (
+              {phase === 'dropping' ? (
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary minefall-skip-btn"
-                  onClick={handleSkip}
-                  title="Skip animation and reveal result immediately"
+                  className="minefall-spin-btn is-skip"
+                  onClick={finishDropImmediately}
                 >
-                  Skip ⏭
+                  SKIP
                 </button>
-              ) : null}
+              ) : (
+                <button
+                  type="button"
+                  className="minefall-spin-btn"
+                  disabled={busy || phase === 'spinning' || !canAffordRound}
+                  onClick={() => {
+                    if (phase === 'result' || phase === 'miss') setPhase('idle')
+                    void triggerPlay()
+                  }}
+                >
+                  {busy ? '…' : bonusTier ? 'DROP' : 'SPIN'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="minefall-step-btn"
+                aria-label="Increase bet"
+                disabled={isActionBusy || clampedBet >= Math.min(rules.max_bet, balance)}
+                onClick={() => setBet((b) => stepStake(b, 1, rules.min_bet, rules.max_bet, balance))}
+              >
+                +
+              </button>
             </div>
           </div>
+        </div>
+      </div>
 
-          {/* Interactive column picker */}
-          <div className="minefall-column-selector" aria-label="Drop column selector">
-            {Array.from({ length: MINEFALL_COLS }, (_, i) => (
-              <button
-                key={i}
-                type="button"
-                className={`minefall-col-btn ${column === i ? 'selected' : ''}`}
-                onClick={() => !isAnimating && !busy && setColumn(i)}
-                disabled={isAnimating || busy}
-                title={`Drop at column ${i + 1}`}
-              >
-                {column === i ? '▼' : i + 1}
-              </button>
-            ))}
-          </div>
-
-          <div className="minefall-canvas-container">
-            <canvas ref={canvasRef} className="minefall-canvas" />
-
-            {/* Settled Round Result Overlay */}
-            {round && !isAnimating ? (
-              <div className="minefall-result-overlay">
-                <div className="minefall-result-card">
-                  <h2>{round.payout > 0 ? 'Vein Extracted!' : 'Pickaxe Shattered!'}</h2>
-                  <p className="page-sub">
-                    {round.payout > 0
-                      ? `Yield multiplier: ${formatMultiplier(round.multiplier_x100)}`
-                      : 'No ores recovered before tool failure.'}
-                  </p>
-
-                  <div className="minefall-result-payout">
-                    <span>Payout:</span>
-                    <strong className={round.payout > 0 ? 'win-text' : 'loss-text'}>
-                      {formatCoins(round.payout)} coins
-                    </strong>
-                  </div>
-
-                  {Object.keys(round.ores_collected).length > 0 ? (
-                    <div className="minefall-ores-summary">
-                      <p className="muted">Ores mined:</p>
-                      <div className="minefall-ores-chips">
-                        {Object.entries(round.ores_collected).map(([ore, count]) => (
-                          <span key={ore} className="minefall-ore-chip">
-                            <img src={BLOCK_TEXTURES[ore] || stoneImg} alt="" />
-                            {count}x {BLOCK_CONFIGS[ore as BlockType]?.name ?? ore}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <button className="btn btn-primary" onClick={handleDrop} disabled={!validBet || busy}>
-                    Drop Again ({formatCoins(bet)} coins)
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </section>
-
-        {/* Side control panel */}
-        <aside className="game-options">
-          {/* Pickaxe Selection */}
-          <div className="aero-card">
-            <h3 className="section-title">Select Pickaxe</h3>
-            <div className="minefall-pickaxe-grid">
-              {(Object.keys(PICKAXE_CONFIGS) as PickaxeTier[]).map((tier) => {
+      {/* Bonus Buy Modal */}
+      {showBonusModal ? (
+        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label="Buy Pickaxe Drop">
+          <div className="aero-modal minefall-modal">
+            <div className="aero-card-head">
+              <h3>Bonus Buy · Instant Drop</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowBonusModal(false)}>Close</button>
+            </div>
+            <p className="subtext" style={{ marginBottom: 12 }}>
+              Skip the reel and lock a guaranteed pickaxe drop for a multiplier of your base bet ({formatCoins(clampedBet)} coins).
+            </p>
+            <div className="minefall-bonus-grid">
+              {TIERS.map((tier) => {
                 const cfg = PICKAXE_CONFIGS[tier]
-                const active = pickaxe === tier
+                const cost = bonusBuyCost(clampedBet, cfg.buyMultiplierX100)
+                const affordable = cost <= balance
+                const spriteUrl = tier === 'wooden' ? woodenPickUrl : tier === 'stone' ? stonePickUrl : tier === 'iron' ? ironPickUrl : diamondPickUrl
                 return (
                   <button
                     key={tier}
                     type="button"
-                    className={`minefall-pick-card ${active ? 'active' : ''}`}
-                    onClick={() => handlePickaxeChange(tier)}
-                    disabled={isAnimating || busy}
+                    className={`minefall-bonus-card ${bonusTier === tier ? 'active' : ''}`}
+                    disabled={!affordable}
+                    onClick={() => {
+                      setBonusTier(tier)
+                      setShowBonusModal(false)
+                    }}
                   >
-                    <img src={PICKAXE_TEXTURES[tier]} alt={cfg.name} />
-                    <div>
+                    <img src={spriteUrl} alt={cfg.name} className="pixelated" />
+                    <div className="minefall-bonus-meta">
                       <strong>{cfg.name}</strong>
-                      <span className="muted">{cfg.durability} Durability</span>
-                      {cfg.oreBonus > 1 ? <span className="badge-gold">2x Midas Ore!</span> : null}
+                      <span className="muted">{cfg.durability} HP · {(cfg.buyMultiplierX100 / 100).toFixed(2)}× bet</span>
                     </div>
+                    <span className="minefall-bonus-price tabular-nums">{formatCoins(cost)} coins</span>
                   </button>
                 )
               })}
             </div>
-            <p className="subtext">{selectedConfig.description}</p>
           </div>
+        </div>
+      ) : null}
 
-          {/* Bet controls */}
-          <GameBetControls
-            id="minefall-bet"
-            bet={bet}
-            balance={balance}
-            rules={rules}
-            disabled={isAnimating || busy}
-            onChange={setBet}
-          />
-
-          <button
-            className="btn btn-primary btn-large btn-block"
-            disabled={!validBet || isAnimating || busy}
-            onClick={handleDrop}
-          >
-            {isAnimating ? 'Mining...' : `Drop Pickaxe (${formatCoins(bet)} coins)`}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowTable((prev) => !prev)}
-          >
-            {showTable ? 'Hide Paytable' : 'View Ore Paytable & Rules'}
-          </button>
-
-          {showTable ? (
-            <div className="aero-card text-sm">
-              <h4 className="section-title">Ore Multipliers ({selectedConfig.name})</h4>
-              <ul className="minefall-paytable-list">
-                {(['coal_ore', 'copper_ore', 'iron_ore', 'redstone_ore', 'lapis_ore', 'gold_ore', 'diamond_ore', 'emerald_ore', 'ancient_debris'] as const).map((oreId) => (
-                  <li key={oreId}>
-                    <strong>{BLOCK_CONFIGS[oreId].name}:</strong>
-                    <span>+{(oreMultiplierX100(oreId, pickaxe, rules.minefall.rtp_x10000) / 100).toFixed(2)}x</span>
-                  </li>
-                ))}
-              </ul>
-              <h4 className="section-title" style={{ marginTop: 12 }}>Special Blocks</h4>
-              <p className="subtext"><strong>TNT:</strong> Detonates in a 3×3 radius, harvesting all caught ores without costing tool durability.</p>
-              <p className="subtext" style={{ marginTop: 4 }}><strong>Crafting Table:</strong> Repairs tool for +{CRAFTING_TABLE_REPAIR} durability.</p>
-              <p className="muted" style={{ marginTop: 8 }}>Expected Return: {formatReturn(rules.minefall.rtp_x10000)}</p>
+      {/* Rules & Paytable Modal */}
+      {showRulesModal ? (
+        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label="Minefall Rules and Paytable">
+          <div className="aero-modal minefall-modal">
+            <div className="aero-card-head">
+              <h3>Falling Pickaxe · Rules & Paytable</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowRulesModal(false)}>Close</button>
             </div>
-          ) : null}
-
-          {history.length > 0 ? (
-            <div className="aero-card">
-              <h4 className="section-title">Recent Plunges</h4>
-              <ul className="minefall-history-list">
-                {history.map((h) => (
-                  <li key={h.round_id}>
-                    <span>{PICKAXE_CONFIGS[h.pickaxe]?.name}:</span>
-                    <strong className={h.payout > 0 ? 'win-text' : 'loss-text'}>
-                      {h.payout > 0 ? `+${formatCoins(h.payout)}` : '0 coins'} ({formatMultiplier(h.multiplier_x100)})
-                    </strong>
-                  </li>
-                ))}
-              </ul>
+            <p className="subtext" style={{ marginBottom: 10 }}>
+              Every Spin rolls the mossy circular reel ({mfRules.grid_cols}×{mfRules.grid_rows} deterministic shaft).
+              After <strong>{mfRules.pity_limit}</strong> consecutive misses, the next spin guarantees a pickaxe!
+              Every block hit consumes 1 pickaxe HP.
+            </p>
+            <div className="aero-grid-2">
+              <div className="aero-card">
+                <h4 className="section-title">Ores & Rewards</h4>
+                <ul className="minefall-paytable-list">
+                  {(['copper_ore', 'redstone_ore', 'gold_ore', 'diamond_ore', 'emerald_ore'] as const).map((ore) => {
+                    const b = BLOCK_CONFIGS[ore]
+                    return (
+                      <li key={ore}>
+                        <span>{b.name} ({b.hp} HP)</span>
+                        <strong>+{(b.multiplierX100 / 100).toFixed(2)}×</strong>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+              <div className="aero-card">
+                <h4 className="section-title">Special Shaft Blocks</h4>
+                <ul className="minefall-paytable-list">
+                  <li><span>TNT</span><strong>3×3 chained blast</strong></li>
+                  <li><span>Crafting Table</span><strong>+Tier & Full Heal</strong></li>
+                  <li><span>Enlarge Arrow</span><strong>+0.5× size (3s, max 2.5×)</strong></li>
+                  <li><span>Slime Block</span><strong>High vertical bounce</strong></li>
+                </ul>
+                <p className="muted" style={{ marginTop: 8 }}>
+                  Published RTP: {formatReturn(mfRules.rtp_x10000)}
+                </p>
+              </div>
             </div>
-          ) : null}
-        </aside>
-      </div>
+            {history.length > 0 ? (
+              <div className="aero-card" style={{ marginTop: 12 }}>
+                <h4 className="section-title">Recent Session Spins</h4>
+                <ul className="minefall-paytable-list">
+                  {history.slice(0, 6).map((h) => (
+                    <li key={h.round_id}>
+                      <span>
+                        {h.mode === 'bonus_buy' ? 'Buy' : 'Spin'} · {h.reel_outcome === 'cross' ? 'Miss' : PICKAXE_CONFIGS[h.reel_outcome].name}
+                      </span>
+                      <strong className={h.payout > 0 ? 'win-text' : 'loss-text'}>
+                        {h.payout > 0 ? `+${formatCoins(h.payout)} (${formatMultiplier(h.multiplier_x100)})` : '0 coins'}
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
-

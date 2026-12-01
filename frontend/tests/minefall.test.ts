@@ -1,86 +1,70 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  BLOCK_CONFIGS,
   MINEFALL_COLS,
+  MINEFALL_PITY_LIMIT,
   MINEFALL_ROWS,
-  isValidPickaxe,
-  getPickaxeConfig,
-  getBlockConfig,
-  calculateSummary,
-  type MinefallEvent,
+  PICKAXE_CONFIGS,
+  createMinefallSim,
+  generateMinefallGrid,
+  runMinefallSimToCompletion,
+  stepMinefallTick,
 } from '../src/lib/minefall.ts'
 
-test('all 6 Minecraft pickaxes exist with valid configurations and scaling', () => {
-  const tiers = ['wooden', 'stone', 'iron', 'golden', 'diamond', 'netherite'] as const
-  for (const tier of tiers) {
-    assert.equal(isValidPickaxe(tier), true)
-    const config = getPickaxeConfig(tier)
-    assert.equal(config.id, tier)
-    assert.ok(config.durability > 0)
-    assert.ok(config.oreBonus >= 1.0)
-    assert.ok(config.scaleX1000 > 0)
-    assert.ok(config.name.length > 0)
+test('Falling Pickaxe constants match the 9x180 server shaft and 4 tiers', () => {
+  assert.equal(MINEFALL_COLS, 9)
+  assert.equal(MINEFALL_ROWS, 180)
+  assert.equal(MINEFALL_PITY_LIMIT, 7)
+
+  assert.equal(PICKAXE_CONFIGS.wooden.durability, 100)
+  assert.equal(PICKAXE_CONFIGS.wooden.buyMultiplierX100, 299)
+  assert.equal(PICKAXE_CONFIGS.stone.durability, 150)
+  assert.equal(PICKAXE_CONFIGS.stone.buyMultiplierX100, 565)
+  assert.equal(PICKAXE_CONFIGS.iron.durability, 200)
+  assert.equal(PICKAXE_CONFIGS.iron.buyMultiplierX100, 844)
+  assert.equal(PICKAXE_CONFIGS.diamond.durability, 400)
+  assert.equal(PICKAXE_CONFIGS.diamond.buyMultiplierX100, 1050)
+
+  assert.equal(BLOCK_CONFIGS.copper_ore.hp, 5)
+  assert.equal(BLOCK_CONFIGS.copper_ore.multiplierX100, 1)
+  assert.equal(BLOCK_CONFIGS.redstone_ore.hp, 10)
+  assert.equal(BLOCK_CONFIGS.redstone_ore.multiplierX100, 5)
+  assert.equal(BLOCK_CONFIGS.gold_ore.hp, 15)
+  assert.equal(BLOCK_CONFIGS.gold_ore.multiplierX100, 20)
+  assert.equal(BLOCK_CONFIGS.diamond_ore.hp, 20)
+  assert.equal(BLOCK_CONFIGS.diamond_ore.multiplierX100, 100)
+  assert.equal(BLOCK_CONFIGS.emerald_ore.hp, 30)
+  assert.equal(BLOCK_CONFIGS.emerald_ore.multiplierX100, 500)
+})
+
+test('generateMinefallGrid creates 180x9 deterministic strata with grass_dirt surface', () => {
+  const g1 = generateMinefallGrid(0x12345678, 0)
+  const g2 = generateMinefallGrid(0x12345678, 0)
+  assert.equal(g1.length, 180)
+  assert.equal(g1[0].length, 9)
+  assert.ok(g1[0].every((b) => b === 'grass_dirt'))
+  assert.deepEqual(g1, g2)
+})
+
+test('createMinefallSim & stepMinefallTick run deterministically across ticks', () => {
+  const simA = createMinefallSim('wooden', 0xdeadbeef, 0)
+  const simB = runMinefallSimToCompletion('wooden', 0xdeadbeef, 0)
+
+  const seenEvents = new Set<string>()
+  while (!simA.done) {
+    for (const ev of stepMinefallTick(simA)) {
+      seenEvents.add(ev.type)
+    }
   }
+
+  assert.equal(simA.tick, simB.tick)
+  assert.equal(simA.multiplierX100, simB.multiplierX100)
+  assert.equal(simA.pickaxe, simB.pickaxe)
+  assert.equal(simA.hits, simB.hits)
+  assert.equal(simA.maxDepth, simB.maxDepth)
+  assert.deepEqual(simA.oresCollected, simB.oresCollected)
+  assert.ok(simA.hits >= 100)
+  assert.ok(seenEvents.has('hit'))
+  assert.ok(seenEvents.has('shatter'))
 })
-
-test('golden pickaxe has Midas touch ore bonus', () => {
-  const golden = getPickaxeConfig('golden')
-  assert.equal(golden.oreBonus, 2.0)
-  assert.equal(golden.durability, 14)
-  assert.equal(golden.scaleX1000, 159)
-})
-
-test('blocks have appropriate hardness and rewards', () => {
-  assert.equal(getBlockConfig('stone').hitsNeeded, 1)
-  assert.equal(getBlockConfig('deepslate').hitsNeeded, 1)
-  assert.equal(getBlockConfig('obsidian').hitsNeeded, 1)
-  assert.equal(getBlockConfig('bedrock').isBedrock, true)
-  assert.equal(getBlockConfig('tnt').isTnt, true)
-  assert.equal(getBlockConfig('crafting_table').isCraftingTable, true)
-
-  assert.equal(getBlockConfig('dirt').hitsNeeded, 1)
-
-  const diamond = getBlockConfig('diamond_ore')
-  assert.equal(diamond.isOre, true)
-  assert.equal(diamond.multiplierX100, 220)
-  assert.ok(diamond.multiplierX100 > getBlockConfig('iron_ore').multiplierX100)
-  assert.ok(getBlockConfig('emerald_ore').multiplierX100 > diamond.multiplierX100)
-  assert.ok(getBlockConfig('ancient_debris').multiplierX100 > getBlockConfig('emerald_ore').multiplierX100)
-})
-
-test('mine dimensions are 10 columns and 120 rows', () => {
-  assert.equal(MINEFALL_COLS, 10)
-  assert.equal(MINEFALL_ROWS, 120)
-})
-
-test('calculateSummary accurately tallies collected ores, TNT blasts, and repairs', () => {
-  const events: MinefallEvent[] = [
-    { type: 'hit', row: 1, col: 4, block: 'stone', durabilityLeft: 11 },
-    { type: 'break', row: 1, col: 4, block: 'stone', durabilityLeft: 11 },
-    { type: 'collect_ore', row: 2, col: 4, block: 'iron_ore', durabilityLeft: 10, boostX100: 15 },
-    { type: 'repair', row: 4, col: 3, block: 'crafting_table', durabilityLeft: 13 },
-    {
-      type: 'tnt_blast',
-      row: 7,
-      col: 4,
-      block: 'tnt',
-      durabilityLeft: 13,
-      affected: [
-        { row: 6, col: 4, block: 'stone', isOre: false },
-        { row: 7, col: 5, block: 'gold_ore', isOre: true, boostX100: 30 },
-        { row: 8, col: 4, block: 'diamond_ore', isOre: true, boostX100: 60 },
-      ],
-    },
-    { type: 'collect_ore', row: 12, col: 5, block: 'diamond_ore', durabilityLeft: 12, boostX100: 60 },
-    { type: 'pickaxe_break', row: 15, col: 4, block: 'deepslate', durabilityLeft: 0 },
-  ]
-
-  const summary = calculateSummary(events)
-  assert.equal(summary.tntCount, 1)
-  assert.equal(summary.repairCount, 1)
-  assert.equal(summary.maxRow, 15)
-  assert.equal(summary.ores['iron_ore'], 1)
-  assert.equal(summary.ores['gold_ore'], 1)
-  assert.equal(summary.ores['diamond_ore'], 2) // 1 from tnt, 1 direct
-})
-

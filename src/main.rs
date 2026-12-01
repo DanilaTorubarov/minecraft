@@ -3936,15 +3936,25 @@ struct MinefallPickaxeRulesView {
     id: &'static str,
     name: &'static str,
     durability: i64,
-    ore_bonus_x100: i64,
+    buy_multiplier_x100: i64,
     description: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct MinefallBlockRulesView {
+    id: &'static str,
+    name: &'static str,
+    hp: i64,
+    multiplier_x100: i64,
 }
 
 #[derive(serde::Serialize)]
 struct MinefallRulesView {
     grid_cols: usize,
     grid_rows: usize,
+    pity_limit: i32,
     pickaxes: Vec<MinefallPickaxeRulesView>,
+    blocks: Vec<MinefallBlockRulesView>,
     rtp_x10000: i64,
 }
 
@@ -4051,49 +4061,49 @@ async fn minigame_config(
             minefall: MinefallRulesView {
                 grid_cols: MINEFALL_COLS,
                 grid_rows: MINEFALL_ROWS,
+                pity_limit: MINEFALL_PITY_LIMIT,
                 pickaxes: vec![
                     MinefallPickaxeRulesView {
                         id: "wooden",
                         name: "Wooden Pickaxe",
-                        durability: 10,
-                        ore_bonus_x100: 100,
-                        description: "Light starter pickaxe with 10 durability.",
+                        durability: 100,
+                        buy_multiplier_x100: 299,
+                        description: "100 HP · Bonus Buy 2.99x. Agile starter pickaxe with high upside via Workbench.",
                     },
                     MinefallPickaxeRulesView {
                         id: "stone",
                         name: "Stone Pickaxe",
-                        durability: 16,
-                        ore_bonus_x100: 100,
-                        description: "Dependable stone pickaxe with 16 durability.",
+                        durability: 150,
+                        buy_multiplier_x100: 565,
+                        description: "150 HP · Bonus Buy 5.65x. Durable stone tool built to carve into Gold layers.",
                     },
                     MinefallPickaxeRulesView {
                         id: "iron",
                         name: "Iron Pickaxe",
-                        durability: 25,
-                        ore_bonus_x100: 100,
-                        description: "Balanced standard tool with 25 durability.",
-                    },
-                    MinefallPickaxeRulesView {
-                        id: "golden",
-                        name: "Golden Pickaxe",
-                        durability: 14,
-                        ore_bonus_x100: 200,
-                        description: "Midas touch: 14 durability and 2x ore value!",
+                        durability: 200,
+                        buy_multiplier_x100: 844,
+                        description: "200 HP · Bonus Buy 8.44x. Heavy miner reach for Diamond 2x2 veins.",
                     },
                     MinefallPickaxeRulesView {
                         id: "diamond",
                         name: "Diamond Pickaxe",
-                        durability: 40,
-                        ore_bonus_x100: 100,
-                        description: "High endurance tool with 40 durability for deep veins.",
+                        durability: 400,
+                        buy_multiplier_x100: 1050,
+                        description: "400 HP · Bonus Buy 10.50x. Deepest run into Emerald veins and explosive TNT chains.",
                     },
-                    MinefallPickaxeRulesView {
-                        id: "netherite",
-                        name: "Netherite Pickaxe",
-                        durability: 55,
-                        ore_bonus_x100: 100,
-                        description: "Ultimate resilience: 55 durability to conquer the deep abyss.",
-                    },
+                ],
+                blocks: vec![
+                    MinefallBlockRulesView { id: "dirt", name: "Dirt", hp: 1, multiplier_x100: 0 },
+                    MinefallBlockRulesView { id: "stone", name: "Stone", hp: 1, multiplier_x100: 0 },
+                    MinefallBlockRulesView { id: "copper_ore", name: "Copper", hp: 5, multiplier_x100: 1 },
+                    MinefallBlockRulesView { id: "redstone_ore", name: "Redstone", hp: 10, multiplier_x100: 5 },
+                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 15, multiplier_x100: 20 },
+                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 20, multiplier_x100: 100 },
+                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 30, multiplier_x100: 500 },
+                    MinefallBlockRulesView { id: "tnt", name: "TNT", hp: 1, multiplier_x100: 0 },
+                    MinefallBlockRulesView { id: "upgrade_arrow", name: "Upgrade Arrow", hp: 1, multiplier_x100: 0 },
+                    MinefallBlockRulesView { id: "workbench", name: "Workbench", hp: 1, multiplier_x100: 0 },
+                    MinefallBlockRulesView { id: "slime", name: "Slime Block", hp: 1, multiplier_x100: 0 },
                 ],
                 rtp_x10000: minefall_rtp_at(level),
             },
@@ -4149,6 +4159,7 @@ struct MinesRoundView {
 #[derive(serde::Serialize)]
 struct MinigameStateView {
     active: Option<MinesRoundView>,
+    minefall_miss_streak: i32,
 }
 
 #[derive(serde::Deserialize)]
@@ -4481,12 +4492,13 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     }))
 }
 
-const MINEFALL_COLS: usize = 10;
-const MINEFALL_ROWS: usize = 120;
-const MINEFALL_CRAFTING_TABLE_REPAIR: i64 = 4;
+const MINEFALL_COLS: usize = 9;
+const MINEFALL_ROWS: usize = 180;
+const MINEFALL_PITY_LIMIT: i32 = 7;
+const MINEFALL_ENLARGE_TICKS: i32 = 180;
 
 fn minefall_rtp_at(level: i32) -> i64 {
-    9200 + i64::from(level) * 150
+    9500 + i64::from(level) * 150
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4494,9 +4506,7 @@ enum MinefallPickaxe {
     Wooden,
     Stone,
     Iron,
-    Golden,
     Diamond,
-    Netherite,
 }
 
 impl MinefallPickaxe {
@@ -4505,51 +4515,43 @@ impl MinefallPickaxe {
             "wooden" => Some(Self::Wooden),
             "stone" => Some(Self::Stone),
             "iron" => Some(Self::Iron),
-            "golden" => Some(Self::Golden),
             "diamond" => Some(Self::Diamond),
-            "netherite" => Some(Self::Netherite),
             _ => None,
         }
     }
 
-    #[allow(dead_code)]
     fn as_str(&self) -> &'static str {
         match self {
             Self::Wooden => "wooden",
             Self::Stone => "stone",
             Self::Iron => "iron",
-            Self::Golden => "golden",
             Self::Diamond => "diamond",
-            Self::Netherite => "netherite",
         }
     }
 
     fn base_durability(&self) -> i64 {
         match self {
-            Self::Wooden => 10,
-            Self::Stone => 16,
-            Self::Iron => 25,
-            Self::Golden => 14,
-            Self::Diamond => 40,
-            Self::Netherite => 55,
+            Self::Wooden => 100,
+            Self::Stone => 150,
+            Self::Iron => 200,
+            Self::Diamond => 400,
         }
     }
 
-    fn ore_bonus_multiplier(&self) -> i64 {
+    fn buy_mult_x100(&self) -> i64 {
         match self {
-            Self::Golden => 2,
-            _ => 1,
+            Self::Wooden => 299,
+            Self::Stone => 565,
+            Self::Iron => 844,
+            Self::Diamond => 1050,
         }
     }
 
-    fn ore_scale_factor_x1000(&self) -> i64 {
+    fn next_tier(&self) -> Self {
         match self {
-            Self::Wooden => 441,
-            Self::Stone => 273,
-            Self::Iron => 176,
-            Self::Golden => 159,
-            Self::Diamond => 110,
-            Self::Netherite => 79,
+            Self::Wooden => Self::Stone,
+            Self::Stone => Self::Iron,
+            Self::Iron | Self::Diamond => Self::Diamond,
         }
     }
 }
@@ -4557,137 +4559,520 @@ impl MinefallPickaxe {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MinefallBlock {
     Air,
+    GrassDirt,
     Dirt,
     Stone,
-    Cobblestone,
     Deepslate,
-    Obsidian,
-    Bedrock,
-    Tnt,
-    CraftingTable,
-    CoalOre,
     CopperOre,
-    IronOre,
-    GoldOre,
     RedstoneOre,
-    LapisOre,
+    GoldOre,
     DiamondOre,
     EmeraldOre,
-    AncientDebris,
+    Tnt,
+    UpgradeArrow,
+    Workbench,
+    Slime,
 }
 
 impl MinefallBlock {
-    #[allow(dead_code)]
     fn as_str(&self) -> &'static str {
         match self {
             Self::Air => "air",
+            Self::GrassDirt => "grass_dirt",
             Self::Dirt => "dirt",
             Self::Stone => "stone",
-            Self::Cobblestone => "cobblestone",
             Self::Deepslate => "deepslate",
-            Self::Obsidian => "obsidian",
-            Self::Bedrock => "bedrock",
-            Self::Tnt => "tnt",
-            Self::CraftingTable => "crafting_table",
-            Self::CoalOre => "coal_ore",
             Self::CopperOre => "copper_ore",
-            Self::IronOre => "iron_ore",
-            Self::GoldOre => "gold_ore",
             Self::RedstoneOre => "redstone_ore",
-            Self::LapisOre => "lapis_ore",
+            Self::GoldOre => "gold_ore",
             Self::DiamondOre => "diamond_ore",
             Self::EmeraldOre => "emerald_ore",
-            Self::AncientDebris => "ancient_debris",
+            Self::Tnt => "tnt",
+            Self::UpgradeArrow => "upgrade_arrow",
+            Self::Workbench => "workbench",
+            Self::Slime => "slime",
         }
     }
 
-    #[allow(dead_code)]
-    fn hits_needed(&self) -> i64 {
+    fn base_hp(&self) -> i64 {
         match self {
             Self::Air => 0,
-            Self::Dirt | Self::Stone | Self::Cobblestone => 1,
-            Self::Deepslate => 2,
-            Self::Obsidian => 3,
-            Self::AncientDebris => 2,
-            Self::Bedrock => 9999,
+            Self::GrassDirt | Self::Dirt | Self::Stone | Self::Deepslate => 1,
+            Self::Tnt | Self::UpgradeArrow | Self::Workbench | Self::Slime => 1,
             Self::CopperOre => 5,
-            Self::CoalOre => 3,
-            Self::IronOre => 4,
             Self::RedstoneOre => 10,
-            Self::LapisOre => 5,
             Self::GoldOre => 15,
             Self::DiamondOre => 20,
             Self::EmeraldOre => 30,
-            _ => 1,
         }
     }
 
     fn is_ore(&self) -> bool {
         matches!(
             self,
-            Self::CoalOre
-                | Self::CopperOre
-                | Self::IronOre
-                | Self::GoldOre
+            Self::CopperOre
                 | Self::RedstoneOre
-                | Self::LapisOre
+                | Self::GoldOre
                 | Self::DiamondOre
                 | Self::EmeraldOre
-                | Self::AncientDebris
         )
     }
 
     fn ore_boost_x100(&self) -> i64 {
         match self {
-            Self::CoalOre => 8,
-            Self::CopperOre => 12,
-            Self::IronOre => 25,
-            Self::RedstoneOre => 40,
-            Self::LapisOre => 45,
-            Self::GoldOre => 80,
-            Self::DiamondOre => 220,
-            Self::EmeraldOre => 450,
-            Self::AncientDebris => 800,
+            Self::CopperOre => 1,
+            Self::RedstoneOre => 5,
+            Self::GoldOre => 20,
+            Self::DiamondOre => 100,
+            Self::EmeraldOre => 500,
             _ => 0,
         }
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct MinefallAffectedView {
-    row: usize,
-    col: usize,
-    block: String,
-    #[serde(rename = "isOre")]
-    is_ore: bool,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "boostX100")]
-    boost_x100: Option<i64>,
+fn minefall_rng_next(state: &mut u32) -> u32 {
+    let mut x = *state;
+    if x == 0 {
+        x = 0x9e37_79b9;
+    }
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    x
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct MinefallEventView {
-    #[serde(rename = "type")]
-    event_type: String,
-    row: usize,
-    col: usize,
-    block: String,
-    #[serde(rename = "durabilityLeft")]
-    durability_left: i64,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "boostX100")]
-    boost_x100: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    affected: Option<Vec<MinefallAffectedView>>,
+fn minefall_rng_below(state: &mut u32, bound: u32) -> u32 {
+    if bound <= 1 {
+        return 0;
+    }
+    minefall_rng_next(state) % bound
+}
+
+fn roll_minefall_reel_using(
+    miss_streak: i32,
+    mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
+) -> Result<Option<MinefallPickaxe>, StatusCode> {
+    let guaranteed = miss_streak >= MINEFALL_PITY_LIMIT;
+    if !guaranteed {
+        // 83.0% cross, 17.0% pickaxe when under pity streak (~94-95% stationary RTP with 7-miss pity)
+        let hit_roll = draw(1000)?;
+        if hit_roll < 830 {
+            return Ok(None);
+        }
+    }
+    let tier_roll = draw(1000)?;
+    let tier = if tier_roll < 600 {
+        MinefallPickaxe::Wooden
+    } else if tier_roll < 850 {
+        MinefallPickaxe::Stone
+    } else if tier_roll < 960 {
+        MinefallPickaxe::Iron
+    } else {
+        MinefallPickaxe::Diamond
+    };
+    Ok(Some(tier))
+}
+
+fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
+    let mut rng = if seed == 0 { 0x9e37_79b9 } else { seed };
+    let rtp_adj = i32::try_from(level).unwrap_or(0).clamp(-3, 3);
+    let mut grid = vec![vec![MinefallBlock::Stone; MINEFALL_COLS]; MINEFALL_ROWS];
+
+    for (c, cell) in grid[0].iter_mut().enumerate() {
+        let _ = c;
+        *cell = MinefallBlock::GrassDirt;
+    }
+    for r in 1..4 {
+        for cell in &mut grid[r] {
+            let roll = minefall_rng_below(&mut rng, 100) as i32;
+            *cell = if r == 3 && roll < 10 {
+                MinefallBlock::CopperOre
+            } else {
+                MinefallBlock::Dirt
+            };
+        }
+    }
+
+    for r in 4..MINEFALL_ROWS {
+        for c in 0..MINEFALL_COLS {
+            if grid[r][c] != MinefallBlock::Stone {
+                continue;
+            }
+            let roll = minefall_rng_below(&mut rng, 1000) as i32;
+            if r < 18 {
+                // Shallow strata (rows 4..17)
+                grid[r][c] = if roll < 46 {
+                    MinefallBlock::Tnt
+                } else if roll < 70 {
+                    MinefallBlock::UpgradeArrow
+                } else if roll < 86 {
+                    MinefallBlock::Workbench
+                } else if roll < 105 {
+                    MinefallBlock::Slime
+                } else if roll < 205 + rtp_adj * 6 {
+                    MinefallBlock::CopperOre
+                } else if roll < 285 + rtp_adj * 5 {
+                    MinefallBlock::RedstoneOre
+                } else if roll < 335 + rtp_adj * 3 {
+                    MinefallBlock::GoldOre
+                } else if roll < 354 + rtp_adj * 2 {
+                    MinefallBlock::DiamondOre
+                } else if r < 7 && roll < 550 {
+                    MinefallBlock::Dirt
+                } else {
+                    MinefallBlock::Stone
+                };
+            } else if r < 46 {
+                // Mid strata (rows 18..45): Gold, Diamond 2x2 veins, Emerald intro
+                if roll < 23 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
+                    grid[r][c] = MinefallBlock::DiamondOre;
+                    grid[r][c + 1] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
+                } else {
+                    grid[r][c] = if roll < 74 {
+                        MinefallBlock::Tnt
+                    } else if roll < 98 {
+                        MinefallBlock::UpgradeArrow
+                    } else if roll < 112 {
+                        MinefallBlock::Workbench
+                    } else if roll < 131 {
+                        MinefallBlock::Slime
+                    } else if roll < 180 {
+                        MinefallBlock::CopperOre
+                    } else if roll < 254 + rtp_adj * 5 {
+                        MinefallBlock::RedstoneOre
+                    } else if roll < 338 + rtp_adj * 5 {
+                        MinefallBlock::GoldOre
+                    } else if roll < 388 + rtp_adj * 4 {
+                        MinefallBlock::DiamondOre
+                    } else if r >= 26 && roll < 406 + rtp_adj * 2 {
+                        MinefallBlock::EmeraldOre
+                    } else if roll < 680 {
+                        MinefallBlock::Stone
+                    } else {
+                        MinefallBlock::Deepslate
+                    };
+                }
+            } else if r < 95 {
+                // Deep cavern (rows 46..94): Diamond clusters & Emerald
+                if roll < 21 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
+                    grid[r][c] = MinefallBlock::DiamondOre;
+                    grid[r][c + 1] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
+                } else {
+                    grid[r][c] = if roll < 72 {
+                        MinefallBlock::Tnt
+                    } else if roll < 94 {
+                        MinefallBlock::UpgradeArrow
+                    } else if roll < 105 {
+                        MinefallBlock::Workbench
+                    } else if roll < 124 {
+                        MinefallBlock::Slime
+                    } else if roll < 160 {
+                        MinefallBlock::RedstoneOre
+                    } else if roll < 235 + rtp_adj * 5 {
+                        MinefallBlock::GoldOre
+                    } else if roll < 292 + rtp_adj * 5 {
+                        MinefallBlock::DiamondOre
+                    } else if roll < 322 + rtp_adj * 3 {
+                        MinefallBlock::EmeraldOre
+                    } else {
+                        MinefallBlock::Deepslate
+                    };
+                }
+            } else {
+                // Abyssal strata (rows 95..179)
+                if roll < 16 && c + 1 < MINEFALL_COLS && r + 1 < MINEFALL_ROWS {
+                    grid[r][c] = MinefallBlock::DiamondOre;
+                    grid[r][c + 1] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c] = MinefallBlock::DiamondOre;
+                    grid[r + 1][c + 1] = MinefallBlock::DiamondOre;
+                } else {
+                    grid[r][c] = if roll < 52 {
+                        MinefallBlock::Tnt
+                    } else if roll < 70 {
+                        MinefallBlock::UpgradeArrow
+                    } else if roll < 78 {
+                        MinefallBlock::Workbench
+                    } else if roll < 96 {
+                        MinefallBlock::Slime
+                    } else if roll < 130 {
+                        MinefallBlock::RedstoneOre
+                    } else if roll < 190 {
+                        MinefallBlock::GoldOre
+                    } else if roll < 235 + rtp_adj * 3 {
+                        MinefallBlock::DiamondOre
+                    } else if roll < 260 + rtp_adj * 2 {
+                        MinefallBlock::EmeraldOre
+                    } else {
+                        MinefallBlock::Deepslate
+                    };
+                }
+            }
+        }
+    }
+    grid
+}
+
+struct MinefallSimResult {
+    final_pickaxe: MinefallPickaxe,
+    ores_collected: std::collections::BTreeMap<String, i64>,
+    multiplier_x100: i64,
+    max_depth: usize,
+    hits: i64,
+    tnt_blasts: i64,
+    workbenches: i64,
+    arrows: i64,
+}
+
+fn simulate_minefall_physics(
+    start_pickaxe: MinefallPickaxe,
+    seed: u32,
+    level: i32,
+) -> MinefallSimResult {
+    let mut grid = generate_minefall_grid(seed, level);
+    let mut hp_grid: Vec<Vec<i64>> = grid
+        .iter()
+        .map(|row| row.iter().map(|b| b.base_hp()).collect())
+        .collect();
+    let mut cooldown_grid = vec![vec![0i32; MINEFALL_COLS]; MINEFALL_ROWS];
+
+    // Physics PRNG runs from an independent offset of seed so grid generation never shifts.
+    let mut phys_rng = seed.wrapping_mul(0x45d9_f3b).wrapping_add(1);
+    if phys_rng == 0 {
+        phys_rng = 0x1234_5678;
+    }
+
+    let mut pickaxe = start_pickaxe;
+    let mut hp = pickaxe.base_durability();
+    let mut scale_x100: i32 = 100;
+    let mut enlarge_ticks: i32 = 0;
+
+    // Position in milli-tiles: x in [0, 9000], y starts at -800 above row 0.
+    let mut x: i32 = 4500;
+    let mut y: i32 = -800;
+    let init_dir = if minefall_rng_below(&mut phys_rng, 2) == 0 { 1 } else { -1 };
+    let mut vx: i32 = init_dir * (35 + minefall_rng_below(&mut phys_rng, 55) as i32);
+    let mut vy: i32 = 90;
+
+    let mut ores_collected = std::collections::BTreeMap::new();
+    let mut multiplier_x100: i64 = 0;
+    let mut max_depth: usize = 0;
+    let mut hits: i64 = 0;
+    let mut tnt_blasts: i64 = 0;
+    let mut workbenches: i64 = 0;
+    let mut arrows: i64 = 0;
+
+    for _tick in 0..9000 {
+        if hp <= 0 {
+            break;
+        }
+        if enlarge_ticks > 0 {
+            enlarge_ticks -= 1;
+            if enlarge_ticks == 0 {
+                scale_x100 = 100;
+            }
+        }
+
+        // Decrement per-cell hit cooldowns around pickaxe vertically
+        let row_approx = y.div_euclid(1000);
+        let min_cd_row = (row_approx - 4).clamp(0, (MINEFALL_ROWS - 1) as i32) as usize;
+        let max_cd_row = (row_approx + 5).clamp(0, (MINEFALL_ROWS - 1) as i32) as usize;
+        if min_cd_row <= max_cd_row {
+            for row in &mut cooldown_grid[min_cd_row..=max_cd_row] {
+                for cd in row.iter_mut() {
+                    if *cd > 0 {
+                        *cd -= 1;
+                    }
+                }
+            }
+        }
+
+        vy = (vy + 5).min(240);
+        vx = vx.clamp(-200, 200);
+        x += vx;
+        y += vy;
+
+        let half = (390 * scale_x100) / 100;
+        let shaft_w = (MINEFALL_COLS as i32) * 1000;
+        if x - half < 0 {
+            x = half;
+            vx = (vx.abs() * 82) / 100 + 28;
+        } else if x + half > shaft_w {
+            x = shaft_w - half;
+            vx = -((vx.abs() * 82) / 100 + 28);
+        }
+
+        if y >= (MINEFALL_ROWS as i32) * 1000 {
+            break;
+        }
+        if y + half < 0 {
+            continue;
+        }
+
+        let r0 = ((y - half).div_euclid(1000)).clamp(0, (MINEFALL_ROWS - 1) as i32) as usize;
+        let r1 = ((y + half).div_euclid(1000)).clamp(0, (MINEFALL_ROWS - 1) as i32) as usize;
+        let c0 = ((x - half).div_euclid(1000)).clamp(0, (MINEFALL_COLS - 1) as i32) as usize;
+        let c1 = ((x + half).div_euclid(1000)).clamp(0, (MINEFALL_COLS - 1) as i32) as usize;
+
+        if y >= 0 && r0 > max_depth {
+            max_depth = r0;
+        }
+
+        // Find overlapped solid block with minimum penetration overlap
+        let mut best_cell: Option<(usize, usize, i32, i32)> = None;
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if grid[r][c] == MinefallBlock::Air {
+                    continue;
+                }
+                let cx = c as i32 * 1000 + 500;
+                let cy = r as i32 * 1000 + 500;
+                let ox = (half + 500) - (x - cx).abs();
+                let oy = (half + 500) - (y - cy).abs();
+                if ox > 0 && oy > 0 {
+                    let min_o = ox.min(oy);
+                    let better = match best_cell {
+                        None => true,
+                        Some((_, _, box_o, _)) => min_o < box_o,
+                    };
+                    if better {
+                        best_cell = Some((r, c, ox, oy));
+                    }
+                }
+            }
+        }
+
+        if let Some((r, c, ox, oy)) = best_cell {
+            let block = grid[r][c];
+            // Separate position out of block along smallest overlap axis
+            let cx = c as i32 * 1000 + 500;
+            let cy = r as i32 * 1000 + 500;
+            if ox < oy {
+                if x < cx {
+                    x -= ox;
+                } else {
+                    x += ox;
+                }
+                vx = if x < cx {
+                    -(vx.abs() * 80 / 100 + 30)
+                } else {
+                    vx.abs() * 80 / 100 + 30
+                };
+            } else {
+                if y < cy {
+                    y -= oy;
+                    if block == MinefallBlock::Slime {
+                        vy = -210;
+                    } else {
+                        vy = -((vy.abs() * 68 / 100).clamp(105, 165));
+                    }
+                    let kick = (minefall_rng_below(&mut phys_rng, 111) as i32) - 55;
+                    vx = (vx + kick).clamp(-185, 185);
+                    if vx.abs() < 22 {
+                        let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 32 } else { -32 };
+                        vx += nudge;
+                    }
+                } else {
+                    y += oy;
+                    vy = (vy.abs() * 55 / 100).max(40);
+                }
+            }
+
+            if cooldown_grid[r][c] == 0 {
+                cooldown_grid[r][c] = 4;
+                hp -= 1;
+                hits += 1;
+                hp_grid[r][c] -= 1;
+                if hp_grid[r][c] <= 0 {
+                    grid[r][c] = MinefallBlock::Air;
+                    match block {
+                        MinefallBlock::Tnt => {
+                            let mut queue = std::collections::VecDeque::new();
+                            queue.push_back((r, c));
+                            while let Some((tr, tc)) = queue.pop_front() {
+                                tnt_blasts += 1;
+                                for dr in -1i32..=1 {
+                                    for dc in -1i32..=1 {
+                                        let nr = tr as i32 + dr;
+                                        let nc = tc as i32 + dc;
+                                        if nr >= 1
+                                            && nr < MINEFALL_ROWS as i32
+                                            && nc >= 0
+                                            && nc < MINEFALL_COLS as i32
+                                        {
+                                            let ur = nr as usize;
+                                            let uc = nc as usize;
+                                            let b = grid[ur][uc];
+                                            if b == MinefallBlock::Air {
+                                                continue;
+                                            }
+                                            grid[ur][uc] = MinefallBlock::Air;
+                                            hp_grid[ur][uc] = 0;
+                                            if b == MinefallBlock::Tnt {
+                                                queue.push_back((ur, uc));
+                                            } else if b.is_ore() {
+                                                multiplier_x100 += b.ore_boost_x100();
+                                                *ores_collected.entry(b.as_str().to_string()).or_insert(0) += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            vy = -185;
+                        }
+                        MinefallBlock::UpgradeArrow => {
+                            arrows += 1;
+                            scale_x100 = (scale_x100 + 50).min(250);
+                            enlarge_ticks = MINEFALL_ENLARGE_TICKS;
+                        }
+                        MinefallBlock::Workbench => {
+                            workbenches += 1;
+                            pickaxe = pickaxe.next_tier();
+                            hp = pickaxe.base_durability();
+                        }
+                        _ if block.is_ore() => {
+                            multiplier_x100 += block.ore_boost_x100();
+                            *ores_collected.entry(block.as_str().to_string()).or_insert(0) += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    MinefallSimResult {
+        final_pickaxe: pickaxe,
+        ores_collected,
+        multiplier_x100,
+        max_depth,
+        hits,
+        tnt_blasts,
+        workbenches,
+        arrows,
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct MinefallStoredState {
     economy_level: i32,
-    pickaxe: String,
-    column: i64,
-    grid: Vec<Vec<String>>,
-    events: Vec<MinefallEventView>,
+    base_bet: i64,
+    mode: String,
+    reel_outcome: String,
+    pity_streak: i32,
+    seed: u32,
+    final_pickaxe: String,
     ores_collected: std::collections::BTreeMap<String, i64>,
     multiplier_x100: i64,
+    max_depth: usize,
+    hits: i64,
+    tnt_blasts: i64,
+    workbenches: i64,
+    arrows: i64,
 }
 
 #[derive(serde::Serialize)]
@@ -4696,274 +5081,37 @@ struct MinefallPlayView {
     rtp_x10000: i64,
     round_id: String,
     bet: i64,
-    pickaxe: String,
-    column: i64,
-    grid: Vec<Vec<String>>,
-    events: Vec<MinefallEventView>,
+    base_bet: i64,
+    mode: String,
+    reel_outcome: String,
+    pity_streak: i32,
+    seed: u32,
+    final_pickaxe: String,
     ores_collected: std::collections::BTreeMap<String, i64>,
     multiplier_x100: i64,
     payout: i64,
     balance: i64,
+    max_depth: usize,
+    hits: i64,
+    tnt_blasts: i64,
+    workbenches: i64,
+    arrows: i64,
 }
 
 #[derive(serde::Deserialize)]
 struct MinefallPlayRequest {
     uuid: String,
     bet: i64,
-    pickaxe: String,
-    column: i64,
+    #[serde(default = "default_minefall_mode")]
+    mode: String,
+    bonus_pickaxe: Option<String>,
     client_id: String,
     #[serde(default)]
     economy_level: i32,
 }
 
-fn simulate_minefall(
-    pickaxe_str: &str,
-    column: usize,
-    level: i32,
-) -> Result<(Vec<Vec<String>>, Vec<MinefallEventView>, std::collections::BTreeMap<String, i64>, i64), StatusCode> {
-    let pickaxe = MinefallPickaxe::from_str(pickaxe_str).ok_or(StatusCode::BAD_REQUEST)?;
-    if column >= MINEFALL_COLS {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let rtp_x10000 = minefall_rtp_at(level);
-
-    let mut grid_blocks = vec![vec![MinefallBlock::Stone; MINEFALL_COLS]; MINEFALL_ROWS];
-    for r in 0..MINEFALL_ROWS {
-        for c in 0..MINEFALL_COLS {
-            if r == MINEFALL_ROWS - 1 {
-                grid_blocks[r][c] = MinefallBlock::Bedrock;
-            } else if r < 15 {
-                let roll = random_below(100)? as i64;
-                grid_blocks[r][c] = if roll < 2 {
-                    MinefallBlock::CraftingTable
-                } else if roll < 6 {
-                    MinefallBlock::Tnt
-                } else if roll < 15 {
-                    MinefallBlock::CoalOre
-                } else if roll < 24 {
-                    MinefallBlock::CopperOre
-                } else if roll < 50 {
-                    MinefallBlock::Dirt
-                } else if roll < 75 {
-                    MinefallBlock::Cobblestone
-                } else {
-                    MinefallBlock::Stone
-                };
-            } else if r < 50 {
-                let roll = random_below(100)? as i64;
-                grid_blocks[r][c] = if roll < 2 {
-                    MinefallBlock::CraftingTable
-                } else if roll < 6 {
-                    MinefallBlock::Tnt
-                } else if roll < 13 {
-                    MinefallBlock::IronOre
-                } else if roll < 18 {
-                    MinefallBlock::RedstoneOre
-                } else if roll < 22 {
-                    MinefallBlock::LapisOre
-                } else if roll < 26 {
-                    MinefallBlock::GoldOre
-                } else if roll < 65 {
-                    MinefallBlock::Deepslate
-                } else {
-                    MinefallBlock::Stone
-                };
-            } else {
-                let roll = random_below(100)? as i64;
-                grid_blocks[r][c] = if roll < 2 {
-                    MinefallBlock::CraftingTable
-                } else if roll < 6 {
-                    MinefallBlock::Tnt
-                } else if roll < 11 {
-                    MinefallBlock::GoldOre
-                } else if roll < 15 {
-                    MinefallBlock::DiamondOre
-                } else if roll < 18 {
-                    MinefallBlock::EmeraldOre
-                } else if roll < 20 {
-                    MinefallBlock::AncientDebris
-                } else if roll < 65 {
-                    MinefallBlock::Deepslate
-                } else {
-                    MinefallBlock::Obsidian
-                };
-            }
-        }
-    }
-
-    let initial_grid_strings: Vec<Vec<String>> = grid_blocks
-        .iter()
-        .map(|row| row.iter().map(|b| b.as_str().to_string()).collect())
-        .collect();
-
-    let mut durability = pickaxe.base_durability();
-    let max_durability = durability;
-    let bonus_mult = pickaxe.ore_bonus_multiplier();
-    let scale_x1000 = pickaxe.ore_scale_factor_x1000();
-    let mut current_row = 0;
-    let mut current_col = column;
-    let mut mult_x100 = 0i64;
-    let mut ores_collected = std::collections::BTreeMap::new();
-    let mut events = Vec::new();
-    let mut last_lateral_dir = 0i64;
-
-    let mut iterations = 0;
-    while iterations < 300 && durability > 0 && current_row < MINEFALL_ROWS - 1 {
-        iterations += 1;
-        let block = grid_blocks[current_row][current_col];
-
-        if block == MinefallBlock::Bedrock {
-            events.push(MinefallEventView {
-                event_type: "reach_bottom".to_string(),
-                row: current_row,
-                col: current_col,
-                block: "bedrock".to_string(),
-                durability_left: durability,
-                boost_x100: None,
-                affected: None,
-            });
-            break;
-        }
-
-        if block == MinefallBlock::Tnt {
-            grid_blocks[current_row][current_col] = MinefallBlock::Air;
-            let mut affected = Vec::new();
-            for dr in -1i64..=1 {
-                for dc in -1i64..=1 {
-                    let nr = current_row as i64 + dr;
-                    let nc = current_col as i64 + dc;
-                    if nr >= 0 && nr < (MINEFALL_ROWS - 1) as i64 && nc >= 0 && nc < MINEFALL_COLS as i64 {
-                        let r_idx = nr as usize;
-                        let c_idx = nc as usize;
-                        let b = grid_blocks[r_idx][c_idx];
-                        if b != MinefallBlock::Air && b != MinefallBlock::Bedrock {
-                            grid_blocks[r_idx][c_idx] = MinefallBlock::Air;
-                            let is_ore = b.is_ore();
-                            let boost = if is_ore {
-                                let b_val = (b.ore_boost_x100() * bonus_mult * scale_x1000 * rtp_x10000 + 4_600_000) / 9_200_000;
-                                mult_x100 += b_val;
-                                *ores_collected.entry(b.as_str().to_string()).or_insert(0) += 1;
-                                Some(b_val)
-                            } else {
-                                None
-                            };
-                            affected.push(MinefallAffectedView {
-                                row: r_idx,
-                                col: c_idx,
-                                block: b.as_str().to_string(),
-                                is_ore,
-                                boost_x100: boost,
-                            });
-                        }
-                    }
-                }
-            }
-            events.push(MinefallEventView {
-                event_type: "tnt_blast".to_string(),
-                row: current_row,
-                col: current_col,
-                block: "tnt".to_string(),
-                durability_left: durability,
-                boost_x100: None,
-                affected: Some(affected),
-            });
-            current_row = (current_row + 1).min(MINEFALL_ROWS - 1);
-            continue;
-        }
-
-        if block == MinefallBlock::CraftingTable {
-            grid_blocks[current_row][current_col] = MinefallBlock::Air;
-            durability = (durability + MINEFALL_CRAFTING_TABLE_REPAIR).min(max_durability);
-            events.push(MinefallEventView {
-                event_type: "repair".to_string(),
-                row: current_row,
-                col: current_col,
-                block: "crafting_table".to_string(),
-                durability_left: durability,
-                boost_x100: None,
-                affected: None,
-            });
-            current_row = (current_row + 1).min(MINEFALL_ROWS - 1);
-            continue;
-        }
-
-        // Break block on impact in ANY direction
-        if block != MinefallBlock::Air {
-            durability -= 1;
-            grid_blocks[current_row][current_col] = MinefallBlock::Air;
-            if block.is_ore() {
-                let boost = (block.ore_boost_x100() * bonus_mult * scale_x1000 * rtp_x10000 + 4_600_000) / 9_200_000;
-                mult_x100 += boost;
-                *ores_collected.entry(block.as_str().to_string()).or_insert(0) += 1;
-                events.push(MinefallEventView {
-                    event_type: "collect_ore".to_string(),
-                    row: current_row,
-                    col: current_col,
-                    block: block.as_str().to_string(),
-                    durability_left: durability,
-                    boost_x100: Some(boost),
-                    affected: None,
-                });
-            } else {
-                events.push(MinefallEventView {
-                    event_type: "break".to_string(),
-                    row: current_row,
-                    col: current_col,
-                    block: block.as_str().to_string(),
-                    durability_left: durability,
-                    boost_x100: None,
-                    affected: None,
-                });
-            }
-        }
-
-        if durability <= 0 {
-            events.push(MinefallEventView {
-                event_type: "pickaxe_break".to_string(),
-                row: current_row,
-                col: current_col,
-                block: block.as_str().to_string(),
-                durability_left: 0,
-                boost_x100: None,
-                affected: None,
-            });
-            break;
-        }
-
-        // Determine next adjacent step: down (68%), left (16%), right (16%)
-        let roll = random_below(100)? as i64;
-        if roll < 68 || (current_col == 0 && last_lateral_dir < 0) || (current_col >= MINEFALL_COLS - 1 && last_lateral_dir > 0) {
-            // Dig straight down
-            current_row += 1;
-            last_lateral_dir = 0;
-        } else if roll < 84 && current_col > 0 {
-            // Carve left adjacent block
-            current_col -= 1;
-            last_lateral_dir = -1;
-        } else if current_col < MINEFALL_COLS - 1 {
-            // Carve right adjacent block
-            current_col += 1;
-            last_lateral_dir = 1;
-        } else {
-            current_row += 1;
-            last_lateral_dir = 0;
-        }
-    }
-
-    if current_row >= MINEFALL_ROWS - 1 && durability > 0 {
-        events.push(MinefallEventView {
-            event_type: "reach_bottom".to_string(),
-            row: MINEFALL_ROWS - 1,
-            col: current_col,
-            block: "bedrock".to_string(),
-            durability_left: durability,
-            boost_x100: None,
-            affected: None,
-        });
-    }
-
-    Ok((initial_grid_strings, events, ores_collected, mult_x100))
+fn default_minefall_mode() -> String {
+    "spin".to_owned()
 }
 
 async fn return_minefall_round<'e, E>(
@@ -4993,14 +5141,21 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
         rtp_x10000: minefall_rtp_at(state.economy_level),
         round_id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         bet: row.try_get("bet").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        pickaxe: state.pickaxe,
-        column: state.column,
-        grid: state.grid,
-        events: state.events,
+        base_bet: state.base_bet,
+        mode: state.mode,
+        reel_outcome: state.reel_outcome,
+        pity_streak: state.pity_streak,
+        seed: state.seed,
+        final_pickaxe: state.final_pickaxe,
         ores_collected: state.ores_collected,
         multiplier_x100: state.multiplier_x100,
         payout: row.try_get("payout").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        max_depth: state.max_depth,
+        hits: state.hits,
+        tnt_blasts: state.tnt_blasts,
+        workbenches: state.workbenches,
+        arrows: state.arrows,
     }))
 }
 
@@ -5011,15 +5166,19 @@ async fn play_minefall(
 ) -> Result<Json<MinefallPlayView>, StatusCode> {
     let uuid = input.uuid.trim().to_lowercase();
     if !is_uuid(&uuid) { return Err(StatusCode::BAD_REQUEST); }
-    let bet = validate_bet(input.bet)?;
+    let base_bet = validate_bet(input.bet)?;
     let client_id = input.client_id.trim().to_lowercase();
     if !is_uuid(&client_id) { return Err(StatusCode::BAD_REQUEST); }
-    if input.column < 0 || input.column >= MINEFALL_COLS as i64 {
+    let mode = input.mode.trim().to_ascii_lowercase();
+    if mode != "spin" && mode != "bonus_buy" {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if MinefallPickaxe::from_str(&input.pickaxe).is_none() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let bonus_pick = if mode == "bonus_buy" {
+        let raw = input.bonus_pickaxe.as_deref().ok_or(StatusCode::BAD_REQUEST)?;
+        Some(MinefallPickaxe::from_str(raw).ok_or(StatusCode::BAD_REQUEST)?)
+    } else {
+        None
+    };
 
     if let Some(view) = return_minefall_round(&pool, user_id, &client_id).await? {
         return Ok(Json(view));
@@ -5031,38 +5190,101 @@ async fn play_minefall(
         return Err(StatusCode::PRECONDITION_FAILED);
     }
 
-    let (grid, events, ores_collected, mult_x100) =
-        simulate_minefall(&input.pickaxe, input.column as usize, policy.level)?;
-    let payout = if mult_x100 > 0 { bet * mult_x100 / 100 } else { 0 };
-    let round_id = new_round_id()?;
-    let stored_state = MinefallStoredState {
-        economy_level: policy.level,
-        pickaxe: input.pickaxe.clone(),
-        column: input.column,
-        grid: grid.clone(),
-        events: events.clone(),
-        ores_collected: ores_collected.clone(),
-        multiplier_x100: mult_x100,
+    let cost = match bonus_pick {
+        Some(p) => ((base_bet.saturating_mul(p.buy_mult_x100()) + 50) / 100).max(1),
+        None => base_bet,
     };
-    let state_json = serde_json::to_string(&stored_state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut raw_seed = [0u8; 4];
+    getrandom::fill(&mut raw_seed).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut seed = u32::from_le_bytes(raw_seed);
+    if seed == 0 {
+        seed = 0x9e37_79b9;
+    }
+    let round_id = new_round_id()?;
 
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(user_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let current_streak: i32 = sqlx::query_scalar(
+        "SELECT minefall_miss_streak FROM users WHERE id = $1 FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
     if let Some(view) = return_minefall_round(&mut *tx, user_id, &client_id).await? {
         return Ok(Json(view));
     }
 
-    let mut balance = debit_bank_coins(&mut tx, user_id, bet).await?;
-    record_bank_ledger(&mut tx, user_id, Some(&uuid), -bet, balance, "minigame_stake").await?;
+    let (rolled_pick, next_streak) = if let Some(p) = bonus_pick {
+        (Some(p), current_streak)
+    } else {
+        match roll_minefall_reel_using(current_streak, random_below)? {
+            Some(p) => (Some(p), 0),
+            None => (None, (current_streak + 1).min(MINEFALL_PITY_LIMIT)),
+        }
+    };
+
+    let (reel_outcome, sim) = match rolled_pick {
+        Some(p) => {
+            let res = simulate_minefall_physics(p, seed, policy.level);
+            (p.as_str().to_owned(), res)
+        }
+        None => (
+            "cross".to_owned(),
+            MinefallSimResult {
+                final_pickaxe: MinefallPickaxe::Wooden,
+                ores_collected: std::collections::BTreeMap::new(),
+                multiplier_x100: 0,
+                max_depth: 0,
+                hits: 0,
+                tnt_blasts: 0,
+                workbenches: 0,
+                arrows: 0,
+            },
+        ),
+    };
+
+    let payout = if sim.multiplier_x100 > 0 {
+        (base_bet.saturating_mul(sim.multiplier_x100) + 50) / 100
+    } else {
+        0
+    };
+
+    let mut balance = debit_bank_coins(&mut tx, user_id, cost).await?;
+    record_bank_ledger(&mut tx, user_id, Some(&uuid), -cost, balance, "minigame_stake").await?;
     if payout > 0 {
         balance = credit_bank_coins(&mut tx, user_id, payout).await?;
         record_bank_ledger(&mut tx, user_id, Some(&uuid), payout, balance, "minigame_payout").await?;
     }
+
+    if mode == "spin" && next_streak != current_streak {
+        sqlx::query("UPDATE users SET minefall_miss_streak = $1 WHERE id = $2")
+            .bind(next_streak)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
     let outcome = if payout > 0 { "paid" } else { "lost" };
+    let stored_state = MinefallStoredState {
+        economy_level: policy.level,
+        base_bet,
+        mode: mode.clone(),
+        reel_outcome: reel_outcome.clone(),
+        pity_streak: next_streak,
+        seed,
+        final_pickaxe: sim.final_pickaxe.as_str().to_owned(),
+        ores_collected: sim.ores_collected.clone(),
+        multiplier_x100: sim.multiplier_x100,
+        max_depth: sim.max_depth,
+        hits: sim.hits,
+        tnt_blasts: sim.tnt_blasts,
+        workbenches: sim.workbenches,
+        arrows: sim.arrows,
+    };
+    let state_json = serde_json::to_string(&stored_state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let inserted = sqlx::query(
         "INSERT INTO minigame_rounds
@@ -5075,7 +5297,7 @@ async fn play_minefall(
     .bind(&client_id)
     .bind(user_id)
     .bind(&uuid)
-    .bind(bet)
+    .bind(cost)
     .bind(payout)
     .bind(outcome)
     .bind(&state_json)
@@ -5097,15 +5319,22 @@ async fn play_minefall(
         economy_level: policy.level,
         rtp_x10000: minefall_rtp_at(policy.level),
         round_id,
-        bet,
-        pickaxe: input.pickaxe,
-        column: input.column,
-        grid,
-        events,
-        ores_collected,
-        multiplier_x100: mult_x100,
+        bet: cost,
+        base_bet,
+        mode,
+        reel_outcome,
+        pity_streak: next_streak,
+        seed,
+        final_pickaxe: stored_state.final_pickaxe,
+        ores_collected: sim.ores_collected,
+        multiplier_x100: sim.multiplier_x100,
         payout,
         balance,
+        max_depth: sim.max_depth,
+        hits: sim.hits,
+        tnt_blasts: sim.tnt_blasts,
+        workbenches: sim.workbenches,
+        arrows: sim.arrows,
     }))
 }
 
@@ -5384,12 +5613,23 @@ async fn minigame_state(
     SessionUser { user_id }: SessionUser,
 ) -> Result<Json<MinigameStateView>, StatusCode> {
     expire_stale_rounds(&pool, user_id).await?;
+    let minefall_miss_streak: i32 = sqlx::query_scalar(
+        "SELECT minefall_miss_streak FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .unwrap_or(0);
     let Some(round) = active_mines_round(&pool, user_id).await? else {
-        return Ok(Json(MinigameStateView { active: None }));
+        return Ok(Json(MinigameStateView { active: None, minefall_miss_streak }));
     };
     let state = round.mines_state()?;
     let balance = user_bank_balance(&pool, user_id).await?;
-    Ok(Json(MinigameStateView { active: Some(mines_view(&round, &state, balance)) }))
+    Ok(Json(MinigameStateView {
+        active: Some(mines_view(&round, &state, balance)),
+        minefall_miss_streak,
+    }))
 }
 
 // --- Economy: money history is enforced by the database coin_change trigger. ---
@@ -18422,58 +18662,162 @@ mod test {
         Ok(())
     }
 
+    #[test]
+    fn minefall_physics_and_rtp_are_deterministic_and_balanced() {
+        // 1. Determinism check
+        let a = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678, 0);
+        let b = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678, 0);
+        assert_eq!(a.multiplier_x100, b.multiplier_x100);
+        assert_eq!(a.final_pickaxe, b.final_pickaxe);
+        assert_eq!(a.hits, b.hits);
+        assert_eq!(a.max_depth, b.max_depth);
+
+        // Cross-language parity check with frontend/src/lib/minefall.ts
+        let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1, 0);
+        assert_eq!(
+            (v1.final_pickaxe, v1.multiplier_x100, v1.max_depth, v1.hits, v1.tnt_blasts, v1.workbenches, v1.arrows),
+            (MinefallPickaxe::Iron, 156, 23, 332, 9, 2, 3)
+        );
+        let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef, 0);
+        assert_eq!(
+            (v2.final_pickaxe, v2.multiplier_x100, v2.max_depth, v2.hits, v2.tnt_blasts, v2.workbenches, v2.arrows),
+            (MinefallPickaxe::Stone, 17, 10, 150, 1, 0, 2)
+        );
+        let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761, 0);
+        assert_eq!(
+            (v3.final_pickaxe, v3.multiplier_x100, v3.max_depth, v3.hits, v3.tnt_blasts, v3.workbenches, v3.arrows),
+            (MinefallPickaxe::Diamond, 1523, 34, 510, 16, 3, 3)
+        );
+        let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321, 0);
+        assert_eq!(
+            (v4.final_pickaxe, v4.multiplier_x100, v4.max_depth, v4.hits, v4.tnt_blasts, v4.workbenches, v4.arrows),
+            (MinefallPickaxe::Diamond, 518, 29, 436, 13, 1, 3)
+        );
+
+        // 2. Pity guarantee after 7 consecutive misses
+        let guaranteed = roll_minefall_reel_using(7, |_| Ok(0)).unwrap();
+        assert!(guaranteed.is_some());
+
+        // 3. Empirical EV / RTP across all 4 Bonus Buy tiers + stationary Spin
+        let samples = 800u32;
+        let mut rtps = Vec::new();
+        for pick in [
+            MinefallPickaxe::Wooden,
+            MinefallPickaxe::Stone,
+            MinefallPickaxe::Iron,
+            MinefallPickaxe::Diamond,
+        ] {
+            let mut sum_mult = 0i64;
+            let mut sum_depth = 0usize;
+            let mut sum_wb = 0i64;
+            for i in 1..=samples {
+                let res = simulate_minefall_physics(pick, i.wrapping_mul(2654435761), 0);
+                sum_mult += res.multiplier_x100;
+                sum_depth += res.max_depth;
+                sum_wb += res.workbenches;
+            }
+            let ev_x100 = sum_mult as f64 / samples as f64;
+            let rtp = ev_x100 / (pick.buy_mult_x100() as f64);
+            println!(
+                "Pick {:?} (buy {:.2}x): avg_payout={:.3}x -> bonus_buy_rtp={:.2}% (avg_depth={:.1}, avg_wb={:.2})",
+                pick,
+                pick.buy_mult_x100() as f64 / 100.0,
+                ev_x100 / 100.0,
+                rtp * 100.0,
+                sum_depth as f64 / samples as f64,
+                sum_wb as f64 / samples as f64
+            );
+            rtps.push((pick, rtp));
+        }
+        for (pick, rtp) in rtps {
+            assert!(
+                (0.75..=1.00).contains(&rtp),
+                "Bonus buy RTP for {:?} out of bounds: {:.4}",
+                pick,
+                rtp
+            );
+        }
+
+        let mut spin_rng = 0xCAFE_BABEu32;
+        let mut streak = 0i32;
+        let mut total_spin_mult = 0i64;
+        let spins = 2500u32;
+        for _ in 0..spins {
+            let rolled = roll_minefall_reel_using(streak, |b| Ok(u64::from(minefall_rng_below(&mut spin_rng, b as u32)))).unwrap();
+            match rolled {
+                Some(p) => {
+                    streak = 0;
+                    let seed = minefall_rng_next(&mut spin_rng);
+                    let res = simulate_minefall_physics(p, seed, 0);
+                    total_spin_mult += res.multiplier_x100;
+                }
+                None => {
+                    streak = (streak + 1).min(MINEFALL_PITY_LIMIT);
+                }
+            }
+        }
+        let spin_rtp = (total_spin_mult as f64) / ((spins as f64) * 100.0);
+        println!("Spin RTP over {spins} spins: {:.2}%", spin_rtp * 100.0);
+        assert!(
+            (0.85..=0.98).contains(&spin_rtp),
+            "Spin RTP out of bounds: {:.4}",
+            spin_rtp
+        );
+    }
+
     #[tokio::test]
     async fn minefall_play_requires_linked_player_valid_pickaxe_and_is_idempotent() -> TestResult {
         let pool = connect().await?;
-        let (email, cookie, uuid) = paid_player(&pool, 10_000).await?;
+        let (email, cookie, uuid) = paid_player(&pool, 20_000).await?;
         let broke_uuid = test_uuid(&random_ip());
 
         let client_id = test_uuid(&random_ip());
-        let bad_pickaxe = post_session(
+        let bad_mode = post_session(
             &pool,
             "/api/minigames/minefall/play",
             &cookie,
-            serde_json::json!({ "uuid": uuid, "bet": 50, "pickaxe": "rubber", "column": 4, "client_id": client_id }),
+            serde_json::json!({ "uuid": uuid, "bet": 50, "mode": "invalid", "client_id": client_id }),
         ).await?;
-        assert_eq!(bad_pickaxe.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_mode.status(), StatusCode::BAD_REQUEST);
 
-        let bad_col = post_session(
+        let bad_bonus = post_session(
             &pool,
             "/api/minigames/minefall/play",
             &cookie,
-            serde_json::json!({ "uuid": uuid, "bet": 50, "pickaxe": "iron", "column": 99, "client_id": client_id }),
+            serde_json::json!({ "uuid": uuid, "bet": 50, "mode": "bonus_buy", "bonus_pickaxe": "rubber", "client_id": client_id }),
         ).await?;
-        assert_eq!(bad_col.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_bonus.status(), StatusCode::BAD_REQUEST);
 
         let broke = post_session(
             &pool,
             "/api/minigames/minefall/play",
             &cookie,
-            serde_json::json!({ "uuid": broke_uuid, "bet": 50, "pickaxe": "iron", "column": 4, "client_id": client_id }),
+            serde_json::json!({ "uuid": broke_uuid, "bet": 50, "mode": "spin", "client_id": client_id }),
         ).await?;
         assert_eq!(broke.status(), StatusCode::NOT_FOUND);
 
         let before_bal = bank_coins_of(&pool, &email).await?;
-        let play_resp = post_session(
+        let buy_resp = post_session(
             &pool,
             "/api/minigames/minefall/play",
             &cookie,
-            serde_json::json!({ "uuid": uuid, "bet": 50, "pickaxe": "iron", "column": 4, "client_id": client_id }),
+            serde_json::json!({ "uuid": uuid, "bet": 100, "mode": "bonus_buy", "bonus_pickaxe": "iron", "client_id": client_id }),
         ).await?;
-        assert_eq!(play_resp.status(), StatusCode::OK);
-        let play = body_json(play_resp).await?;
-        assert_eq!(play["pickaxe"], "iron");
-        assert_eq!(play["column"], 4);
-        assert_eq!(play["bet"], 50);
+        assert_eq!(buy_resp.status(), StatusCode::OK);
+        let play = body_json(buy_resp).await?;
+        assert_eq!(play["mode"], "bonus_buy");
+        assert_eq!(play["reel_outcome"], "iron");
+        assert_eq!(play["base_bet"], 100);
+        assert_eq!(play["bet"], 844);
         let payout = play["payout"].as_i64().unwrap_or(0);
         let after_bal = bank_coins_of(&pool, &email).await?;
-        assert_eq!(after_bal, before_bal - 50 + payout);
+        assert_eq!(after_bal, before_bal - 844 + payout);
 
         let retry_resp = post_session(
             &pool,
             "/api/minigames/minefall/play",
             &cookie,
-            serde_json::json!({ "uuid": uuid, "bet": 50, "pickaxe": "iron", "column": 4, "client_id": client_id }),
+            serde_json::json!({ "uuid": uuid, "bet": 100, "mode": "bonus_buy", "bonus_pickaxe": "iron", "client_id": client_id }),
         ).await?;
         assert_eq!(retry_resp.status(), StatusCode::OK);
         let retry = body_json(retry_resp).await?;
