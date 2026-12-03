@@ -44,6 +44,7 @@ import java.util.logging.LogRecord;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Color;
+import org.bukkit.GameMode;
 import org.bukkit.Sound;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
@@ -59,11 +60,14 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Creeper;
+import org.bukkit.entity.EnderPearl;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.TNTPrimed;
+import org.bukkit.entity.Tameable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -78,21 +82,27 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
 import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerBedLeaveEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerItemBreakEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.Inventory;
@@ -333,10 +343,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateTabList, 10L, 3L);
+        getServer().getScheduler()
+            .runTaskTimer(this, this::tickPvpCombat, 5L, 5L);
     }
 
     @Override
     public void onDisable() {
+        pluginShuttingDown = true;
+        clearAllPvpCombatTags();
         if (adminLog4jAppender != null) {
             try {
                 org.apache.logging.log4j.core.LoggerContext context =
@@ -1148,6 +1162,59 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static boolean canUseInWorld(int pickaxeTier, String worldName) {
             if (pickaxeTier <= 0) return true;
             return "mine_world".equals(worldName);
+        }
+    }
+
+    public static final class PvpCombatRules {
+        public static final long DURATION_MS = 30_000L;
+        public static final int ENDER_PEARL_COOLDOWN_TICKS = 12 * 20;
+
+        private static final Set<String> BLOCKED_ROOT_COMMANDS = Set.of(
+            "home", "sethome", "ps", "private", "protection",
+            "mine", "minershop", "spawn", "tp", "tpa", "tpaccept",
+            "tpahere", "warp", "warps", "back", "rtp", "logout",
+            "market", "ah", "sell", "bank", "ebank", "webbank",
+            "mail", "enderchest", "ec", "suicide", "kill"
+        );
+
+        public static boolean isBlockedCommand(String rawCommand) {
+            if (rawCommand == null) return false;
+            String normalized = rawCommand.trim().toLowerCase(Locale.ROOT);
+            if (normalized.startsWith("/")) {
+                normalized = normalized.substring(1).trim();
+            }
+            if (normalized.isEmpty()) return false;
+            String[] parts = normalized.split("\\s+");
+            String root = parts[0];
+            int colon = root.indexOf(':');
+            if (colon >= 0) {
+                root = root.substring(colon + 1);
+            }
+            if (BLOCKED_ROOT_COMMANDS.contains(root)) {
+                return true;
+            }
+            String sub = parts.length > 1 ? parts[1] : "";
+            if ((root.equals("clan") || root.equals("f") || root.equals("faction") || root.equals("clans"))
+                && (sub.equals("home") || sub.equals("sethome") || sub.equals("bank") || sub.equals("leave"))) {
+                return true;
+            }
+            return root.equals("services") && sub.equals("travel");
+        }
+
+        public static long remainingMillis(long expiresAtMs, long nowMs) {
+            return Math.max(0L, expiresAtMs - nowMs);
+        }
+
+        public static long remainingSecondsCeil(long expiresAtMs, long nowMs) {
+            long rem = remainingMillis(expiresAtMs, nowMs);
+            if (rem <= 0L) return 0L;
+            return (rem + 999L) / 1000L;
+        }
+
+        public static float progressFraction(long expiresAtMs, long nowMs, long durationMs) {
+            if (durationMs <= 0L) return 0.0f;
+            long rem = remainingMillis(expiresAtMs, nowMs);
+            return Math.max(0.0f, Math.min(1.0f, (float) rem / (float) durationMs));
         }
     }
 
@@ -2272,6 +2339,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> teleportCooldowns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastCombatMillis = new ConcurrentHashMap<>();
 
+    private volatile boolean pluginShuttingDown = false;
+    private record PvpCombatTag(long expiresAtMs, UUID opponentUuid, String opponentName) {}
+    private final Map<UUID, PvpCombatTag> pvpCombatTags = new ConcurrentHashMap<>();
+    private final Map<UUID, net.kyori.adventure.bossbar.BossBar> pvpBossBars = new ConcurrentHashMap<>();
+
     private static final class RegeneratingOreNode {
         final Material originalMaterial;
         final long regenAtMs;
@@ -3387,6 +3459,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onPlayerDeath(PlayerDeathEvent event) {
         Player player = event.getEntity();
+        UUID deadUuid = player.getUniqueId();
+        PvpCombatTag deadTag = pvpCombatTags.remove(deadUuid);
+        hidePvpBossBar(player);
+        if (deadTag != null) {
+            clearOpponentPvpIfSoleTarget(deadTag.opponentUuid(), deadUuid, "§a⚔ Противник повержен — PvP режим снят!");
+        }
         if (isAuthenticated(player)) {
             addCapped(countersFor(player).deaths, 1);
         }
@@ -3459,6 +3537,266 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             cancelTeleportWarmup(player, "Fast travel cancelled because you took damage!");
         }
         addCapped(countersFor(player).damageTaken, centiHearts(event.getFinalDamage()));
+    }
+
+    // --- PvP Combat Mode (30-second CombatLog & Anti-Escape) ----------------
+
+    private static Player resolvePlayerAttacker(Entity damager) {
+        if (damager instanceof Player p) {
+            return p;
+        }
+        if (damager instanceof Projectile proj && proj.getShooter() instanceof Player p) {
+            return p;
+        }
+        if (damager instanceof Tameable tame && tame.getOwner() instanceof Player p) {
+            return p;
+        }
+        if (damager instanceof TNTPrimed tnt && tnt.getSource() instanceof Player p) {
+            return p;
+        }
+        return null;
+    }
+
+    private PvpCombatTag activePvpTag(UUID uuid) {
+        PvpCombatTag tag = pvpCombatTags.get(uuid);
+        if (tag == null) return null;
+        if (PvpCombatRules.remainingMillis(tag.expiresAtMs(), System.currentTimeMillis()) <= 0L) {
+            pvpCombatTags.remove(uuid, tag);
+            Player online = getServer().getPlayer(uuid);
+            if (online != null) {
+                hidePvpBossBar(online);
+            } else {
+                pvpBossBars.remove(uuid);
+            }
+            return null;
+        }
+        return tag;
+    }
+
+    private boolean isInPvpCombat(Player player) {
+        return player != null && activePvpTag(player.getUniqueId()) != null;
+    }
+
+    private void hidePvpBossBar(Player player) {
+        if (player == null) return;
+        net.kyori.adventure.bossbar.BossBar bar = pvpBossBars.remove(player.getUniqueId());
+        if (bar != null) {
+            try {
+                player.hideBossBar(bar);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void clearOpponentPvpIfSoleTarget(UUID opponentUuid, UUID defeatedUuid, String actionMessage) {
+        if (opponentUuid == null || defeatedUuid == null) return;
+        PvpCombatTag oppTag = pvpCombatTags.get(opponentUuid);
+        if (oppTag != null && oppTag.opponentUuid().equals(defeatedUuid)) {
+            if (pvpCombatTags.remove(opponentUuid, oppTag)) {
+                Player oppPlayer = getServer().getPlayer(opponentUuid);
+                if (oppPlayer != null && oppPlayer.isOnline()) {
+                    hidePvpBossBar(oppPlayer);
+                    oppPlayer.sendActionBar(Component.text(actionMessage));
+                    oppPlayer.playSound(oppPlayer.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.35f);
+                } else {
+                    pvpBossBars.remove(opponentUuid);
+                }
+            }
+        }
+    }
+
+    private void clearAllPvpCombatTags() {
+        for (UUID uuid : new ArrayList<>(pvpBossBars.keySet())) {
+            Player player = getServer().getPlayer(uuid);
+            if (player != null) {
+                hidePvpBossBar(player);
+            } else {
+                pvpBossBars.remove(uuid);
+            }
+        }
+        pvpCombatTags.clear();
+    }
+
+    private void enterOrRefreshPvpCombat(Player player, Player opponent) {
+        if (player == null || opponent == null || !player.isOnline()) return;
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        boolean freshEntry = activePvpTag(uuid) == null;
+        long expiresAt = now + PvpCombatRules.DURATION_MS;
+        pvpCombatTags.put(uuid, new PvpCombatTag(expiresAt, opponent.getUniqueId(), opponent.getName()));
+
+        if (activeTeleportWarmups.containsKey(uuid)) {
+            cancelTeleportWarmup(player, "Телепортация отменена — вы вступили в PvP!");
+        }
+        if (player.isFlying()) {
+            player.setFlying(false);
+        }
+        if (player.getAllowFlight()) {
+            player.setAllowFlight(false);
+        }
+        if (player.isGliding()) {
+            player.setGliding(false);
+        }
+
+        net.kyori.adventure.bossbar.BossBar bar = pvpBossBars.get(uuid);
+        Component title = Component.text("⚔ PvP Режим • 30с • Противник: " + opponent.getName() + " (НЕ ВЫХОДИ!)");
+        if (bar == null) {
+            bar = net.kyori.adventure.bossbar.BossBar.bossBar(
+                title,
+                1.0f,
+                net.kyori.adventure.bossbar.BossBar.Color.RED,
+                net.kyori.adventure.bossbar.BossBar.Overlay.NOTCHED_10
+            );
+            pvpBossBars.put(uuid, bar);
+            player.showBossBar(bar);
+        } else {
+            bar.name(title);
+            bar.progress(1.0f);
+        }
+
+        if (freshEntry) {
+            player.sendMessage("§c⚔ Вы вошли в PvP режим с §f" + opponent.getName()
+                + " §cна 30 секунд! Выход из игры приведёт к смерти и потере вещей.");
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 0.7f);
+        }
+    }
+
+    private void tickPvpCombat() {
+        long now = System.currentTimeMillis();
+        for (Map.Entry<UUID, PvpCombatTag> entry : new ArrayList<>(pvpCombatTags.entrySet())) {
+            UUID uuid = entry.getKey();
+            PvpCombatTag tag = entry.getValue();
+            long rem = PvpCombatRules.remainingMillis(tag.expiresAtMs(), now);
+            Player player = getServer().getPlayer(uuid);
+            if (rem <= 0L) {
+                if (pvpCombatTags.remove(uuid, tag)) {
+                    if (player != null && player.isOnline()) {
+                        hidePvpBossBar(player);
+                        player.sendActionBar(Component.text("§a✔ PvP режим окончен — можно безопасно выходить."));
+                        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.4f);
+                    } else {
+                        pvpBossBars.remove(uuid);
+                    }
+                }
+                continue;
+            }
+            if (player == null || !player.isOnline()) {
+                continue;
+            }
+            long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), now);
+            float progress = PvpCombatRules.progressFraction(tag.expiresAtMs(), now, PvpCombatRules.DURATION_MS);
+            net.kyori.adventure.bossbar.BossBar bar = pvpBossBars.get(uuid);
+            if (bar != null) {
+                bar.name(Component.text("⚔ PvP Режим • " + secs + "с • Противник: " + tag.opponentName() + " (НЕ ВЫХОДИ!)"));
+                bar.progress(progress);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPvpDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim) || !isAuthenticated(victim)) {
+            return;
+        }
+        if (event.getFinalDamage() <= 0.0) {
+            return;
+        }
+        Player attacker = resolvePlayerAttacker(event.getDamager());
+        if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId()) || !isAuthenticated(attacker)) {
+            return;
+        }
+        enterOrRefreshPvpCombat(victim, attacker);
+        enterOrRefreshPvpCombat(attacker, victim);
+    }
+
+    @EventHandler(priority = EventPriority.LOW)
+    public void onPvpPlayerQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        PvpCombatTag tag = pvpCombatTags.remove(uuid);
+        hidePvpBossBar(player);
+        if (tag == null || pluginShuttingDown) {
+            return;
+        }
+        long rem = PvpCombatRules.remainingMillis(tag.expiresAtMs(), System.currentTimeMillis());
+        if (rem <= 0L || player.isDead()) {
+            return;
+        }
+        clearOpponentPvpIfSoleTarget(tag.opponentUuid(), uuid, "§a⚔ Противник вышел и погиб — PvP режим снят!");
+        player.setHealth(0.0);
+        getServer().broadcast(Component.text(
+            "§c☠ §f" + player.getName() + " §cвышел из игры во время PvP с §f" + tag.opponentName() + " §cи погиб!"
+        ));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPvpCommand(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        PvpCombatTag tag = activePvpTag(player.getUniqueId());
+        if (tag == null) return;
+        if (PvpCombatRules.isBlockedCommand(event.getMessage())) {
+            long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c⚔ Команда заблокирована в PvP (" + secs + "с)!"));
+            player.sendMessage("§c⚔ Нельзя использовать эту команду в PvP режиме! Осталось: §f" + secs + "с§c.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPvpToggleGlide(EntityToggleGlideEvent event) {
+        if (!event.isGliding() || !(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        PvpCombatTag tag = activePvpTag(player.getUniqueId());
+        if (tag != null) {
+            long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c⚔ Элитры отключены в PvP режиме (" + secs + "с)!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPvpPortal(PlayerPortalEvent event) {
+        Player player = event.getPlayer();
+        PvpCombatTag tag = activePvpTag(player.getUniqueId());
+        if (tag != null) {
+            long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c⚔ Порталы недоступны в PvP режиме (" + secs + "с)!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPvpInventoryOpen(InventoryOpenEvent event) {
+        if (event.getInventory().getType() != InventoryType.ENDER_CHEST) {
+            return;
+        }
+        if (!(event.getPlayer() instanceof Player player)) {
+            return;
+        }
+        PvpCombatTag tag = activePvpTag(player.getUniqueId());
+        if (tag != null) {
+            long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c⚔ Эндер-сундук недоступен в PvP режиме (" + secs + "с)!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPvpEnderPearl(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof EnderPearl) || !(event.getEntity().getShooter() instanceof Player shooter)) {
+            return;
+        }
+        if (!isInPvpCombat(shooter)) {
+            return;
+        }
+        getServer().getScheduler().runTask(this, () -> {
+            if (shooter.isOnline() && isInPvpCombat(shooter)) {
+                shooter.setCooldown(Material.ENDER_PEARL, PvpCombatRules.ENDER_PEARL_COOLDOWN_TICKS);
+            }
+        });
     }
 
     /** The damage the game finally applied, in hundredths of a heart. */
