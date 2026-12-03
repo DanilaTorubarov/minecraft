@@ -295,6 +295,12 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.PickaxeRules.canMineTier(1, 2), "Tier 1 pickaxe cannot mine Tier 2 ore");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(3, 2), "Tier 3 pickaxe can mine Tier 2 ore");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(4, 4), "Tier 4 pickaxe can mine Tier 4 ore");
+        check(LinkBridgePlugin.PickaxeRules.canUseInWorld(0, "world"), "Regular pickaxe works in overworld");
+        check(LinkBridgePlugin.PickaxeRules.canUseInWorld(4, "mine_world"), "Tier 4 prospector pickaxe works in mine_world");
+        check(!LinkBridgePlugin.PickaxeRules.canUseInWorld(4, "world")
+            && !LinkBridgePlugin.PickaxeRules.canUseInWorld(1, "world_nether")
+            && !LinkBridgePlugin.PickaxeRules.canUseInWorld(3, "world_the_end"),
+            "Prospector pickaxes are blocked outside mine_world");
 
         // Expedition rules
         long now = 1000000L;

@@ -1144,6 +1144,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (oreTier <= 0) return true;
             return pickaxeTier >= oreTier;
         }
+
+        public static boolean canUseInWorld(int pickaxeTier, String worldName) {
+            if (pickaxeTier <= 0) return true;
+            return "mine_world".equals(worldName);
+        }
     }
 
     public static final class ExpeditionRules {
@@ -6923,6 +6928,83 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
     }
 
+    private int getProspectorPickaxeTier(ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return 0;
+        var pdc = item.getItemMeta().getPersistentDataContainer();
+        var key = new NamespacedKey(this, "prospector_tier");
+        return pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)
+            ? pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER)
+            : 0;
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onProspectorBlockDamage(org.bukkit.event.block.BlockDamageEvent event) {
+        Player player = event.getPlayer();
+        int tier = getProspectorPickaxeTier(event.getItemInHand());
+        if (!PickaxeRules.canUseInWorld(tier, event.getBlock().getWorld().getName())) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onProspectorEntityDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Player attacker)) return;
+        int tier = getProspectorPickaxeTier(attacker.getInventory().getItemInMainHand());
+        if (!PickaxeRules.canUseInWorld(tier, attacker.getWorld().getName())) {
+            event.setCancelled(true);
+            attacker.sendActionBar(Component.text("§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onProspectorEnchant(EnchantItemEvent event) {
+        if (getProspectorPickaxeTier(event.getItem()) > 0) {
+            event.setCancelled(true);
+            event.getEnchanter().sendMessage("§c[Mine] Prospector pickaxes cannot be enchanted!");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL)
+    public void onProspectorCraft(org.bukkit.event.inventory.PrepareItemCraftEvent event) {
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (getProspectorPickaxeTier(item) > 0) {
+                event.getInventory().setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL)
+    public void onProspectorAnvil(org.bukkit.event.inventory.PrepareAnvilEvent event) {
+        for (ItemStack item : event.getInventory().getContents()) {
+            if (getProspectorPickaxeTier(item) > 0) {
+                event.setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL)
+    public void onProspectorGrindstone(org.bukkit.event.inventory.PrepareGrindstoneEvent event) {
+        for (ItemStack item : event.getInventory().getContents()) {
+            if (getProspectorPickaxeTier(item) > 0) {
+                event.setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL)
+    public void onProspectorSmithing(org.bukkit.event.inventory.PrepareSmithingEvent event) {
+        for (ItemStack item : event.getInventory().getContents()) {
+            if (getProspectorPickaxeTier(item) > 0) {
+                event.setResult(null);
+                return;
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
@@ -6937,15 +7019,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (worldName.equals("mine_world")) {
             int oreTier = FuelRules.oreTier(block.getType().name());
             if (oreTier > 0) {
-                ItemStack hand = player.getInventory().getItemInMainHand();
-                int pickaxeTier = 0;
-                if (hand != null && hand.hasItemMeta()) {
-                    var pdc = hand.getItemMeta().getPersistentDataContainer();
-                    var key = new NamespacedKey(this, "prospector_tier");
-                    if (pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-                        pickaxeTier = pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER);
-                    }
-                }
+                int pickaxeTier = getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
                 if (!PickaxeRules.canMineTier(pickaxeTier, oreTier)) {
                     event.setCancelled(true);
                     resyncBlockForClient(player, block);
@@ -6976,6 +7050,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             // Allow breaking to navigate the cavern, but drop no items and give no exp!
             event.setDropItems(false);
             event.setExpToDrop(0);
+            return;
+        }
+
+        int heldProspectorTier = getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
+        if (!PickaxeRules.canUseInWorld(heldProspectorTier, worldName)) {
+            event.setCancelled(true);
+            resyncBlockForClient(player, block);
+            player.sendActionBar(Component.text("§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
             return;
         }
 
