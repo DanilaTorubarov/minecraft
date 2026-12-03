@@ -138,13 +138,15 @@ services:
       # In-game authentication for the offline server. Pinned by URL so a
       # redeploy gets the same build; use the Paper jar on Purpur. The Floodgate
       # build matches the proxy's (see AGENTS.md Traps).
+      # Note: ProtocolLib.jar (build 776, required by Orebfuscator 5.6.2 for Purpur 26.3)
+      # is installed directly in mc/purpur/plugins/ because ci.dmulloy2.net blocks
+      # datacenter IPs with HTTP 403 during container startup.
       PLUGINS: |
         https://github.com/AuthMe/AuthMeReloaded/releases/download/6.0.1/AuthMe-6.0.1-Paper.jar
         https://github.com/SkinsRestorer/SkinsRestorer/releases/download/15.12.6/SkinsRestorer.jar
         https://github.com/BlueMap-Minecraft/BlueMap/releases/download/v5.29/bluemap-5.29-paper.jar
         https://cdn.modrinth.com/data/LJNGWSvH/versions/X7350Avd/grimac-bukkit-2.3.75-8baa16f.jar
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/141/downloads/spigot
-        https://ci.dmulloy2.net/job/ProtocolLib/776/artifact/build/libs/ProtocolLib.jar
         https://github.com/Imprex-Development/orebfuscator/releases/download/5.6.2/orebfuscator-bukkit-5.6.2.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
