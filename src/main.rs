@@ -4096,10 +4096,10 @@ async fn minigame_config(
                     MinefallBlockRulesView { id: "dirt", name: "Dirt", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "stone", name: "Stone", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "copper_ore", name: "Copper", hp: 2, multiplier_x100: 1 },
-                    MinefallBlockRulesView { id: "redstone_ore", name: "Redstone", hp: 4, multiplier_x100: 5 },
-                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 6, multiplier_x100: 20 },
-                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 8, multiplier_x100: 100 },
-                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 12, multiplier_x100: 500 },
+                    MinefallBlockRulesView { id: "redstone_ore", name: "Redstone", hp: 2, multiplier_x100: 5 },
+                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 3, multiplier_x100: 20 },
+                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 4, multiplier_x100: 100 },
+                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 6, multiplier_x100: 500 },
                     MinefallBlockRulesView { id: "tnt", name: "TNT", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "upgrade_arrow", name: "Upgrade Arrow", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "workbench", name: "Workbench", hp: 1, multiplier_x100: 0 },
@@ -4600,10 +4600,10 @@ impl MinefallBlock {
             Self::GrassDirt | Self::Dirt | Self::Stone | Self::Deepslate => 1,
             Self::Tnt | Self::UpgradeArrow | Self::Workbench | Self::Slime => 1,
             Self::CopperOre => 2,
-            Self::RedstoneOre => 4,
-            Self::GoldOre => 6,
-            Self::DiamondOre => 8,
-            Self::EmeraldOre => 12,
+            Self::RedstoneOre => 2,
+            Self::GoldOre => 3,
+            Self::DiamondOre => 4,
+            Self::EmeraldOre => 6,
         }
     }
 
@@ -4759,36 +4759,36 @@ fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
                 _ => (2, 2),
             };
             if r < 28 {
-                if roll < 250 + rtp_adj * 6 {
+                if roll < 212 + rtp_adj * 6 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-                } else if roll < 365 + rtp_adj * 4 {
+                } else if roll < 302 + rtp_adj * 4 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-                } else if roll < 490 + rtp_adj * 3 {
+                } else if roll < 386 + rtp_adj * 3 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::GoldOre);
-                } else if r >= 4 && roll < 548 + rtp_adj * 2 {
+                } else if r >= 4 && roll < 420 + rtp_adj * 2 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
                 }
             } else if r < 95 {
-                if roll < 245 + rtp_adj * 4 {
+                if roll < 215 + rtp_adj * 4 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-                } else if roll < 365 + rtp_adj * 4 {
+                } else if roll < 322 + rtp_adj * 4 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-                } else if roll < 440 + rtp_adj * 3 {
+                } else if roll < 390 + rtp_adj * 3 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
-                } else if roll < 464 + rtp_adj * 2 {
+                } else if roll < 412 + rtp_adj * 2 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
-                } else if roll < 471 + rtp_adj {
+                } else if roll < 418 + rtp_adj {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
                 }
-            } else if roll < 220 {
+            } else if roll < 185 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-            } else if roll < 330 + rtp_adj * 3 {
+            } else if roll < 265 + rtp_adj * 3 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-            } else if roll < 395 + rtp_adj * 3 {
+            } else if roll < 308 + rtp_adj * 3 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
-            } else if roll < 420 + rtp_adj * 2 {
+            } else if roll < 322 + rtp_adj * 2 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
-            } else if roll < 430 + rtp_adj {
+            } else if roll < 327 + rtp_adj {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
             }
         }
@@ -4796,7 +4796,7 @@ fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
         // 3. Place tactical special blocks (TNT, Enlarge Arrow, Workbench, Slime)
         let sp_roll = minefall_rng_below(&mut rng, 1000);
         let sp_col = minefall_rng_below(&mut rng, MINEFALL_COLS as u32) as usize;
-        let wb_end = if r < 28 { 312 } else { 258 };
+        let wb_end = if r < 28 { 292 } else { 255 };
         if sp_roll < 135 {
             grid[r][sp_col] = MinefallBlock::Tnt;
         } else if sp_roll < 235 {
@@ -4849,8 +4849,8 @@ fn simulate_minefall_physics(
     let mut x: i32 = 5000;
     let mut y: i32 = -1100;
     let init_dir = if minefall_rng_below(&mut phys_rng, 2) == 0 { 1 } else { -1 };
-    let mut vx: i32 = init_dir * (22 + minefall_rng_below(&mut phys_rng, 38) as i32);
-    let mut vy: i32 = 115;
+    let mut vx: i32 = init_dir * (20 + minefall_rng_below(&mut phys_rng, 32) as i32);
+    let mut vy: i32 = 175;
 
     let mut ores_collected = std::collections::BTreeMap::new();
     let mut multiplier_x100: i64 = 0;
@@ -4885,8 +4885,8 @@ fn simulate_minefall_physics(
             }
         }
 
-        vy = (vy + 9).min(275);
-        vx = vx.clamp(-155, 155);
+        vy = (vy + 18).min(360);
+        vx = vx.clamp(-135, 135);
         let tick_vx = vx;
         let tick_vy = vy;
 
@@ -4901,10 +4901,10 @@ fn simulate_minefall_physics(
             let shaft_w = (MINEFALL_COLS as i32) * 1000;
             if x - half < 0 {
                 x = half;
-                vx = (vx.abs() * 70) / 100 + 22;
+                vx = (vx.abs() * 62) / 100 + 18;
             } else if x + half > shaft_w {
                 x = shaft_w - half;
-                vx = -((vx.abs() * 70) / 100 + 22);
+                vx = -((vx.abs() * 62) / 100 + 18);
             }
 
             if y >= (MINEFALL_ROWS as i32) * 1000 {
@@ -4963,21 +4963,21 @@ fn simulate_minefall_physics(
                 if came_from_above {
                     y = top_edge - half;
                     if block == MinefallBlock::Slime {
-                        vy = -250;
+                        vy = -290;
                     } else if will_break {
-                        vy = -95;
+                        vy = -42;
                     } else {
-                        vy = -((vy.abs() * 56 / 100).clamp(110, 148));
+                        vy = -((vy.abs() * 38 / 100).clamp(72, 108));
                     }
-                    let kick = (minefall_rng_below(&mut phys_rng, 85) as i32) - 42;
-                    vx = ((vx * 72 / 100) + kick).clamp(-155, 155);
+                    let kick = (minefall_rng_below(&mut phys_rng, 71) as i32) - 35;
+                    vx = ((vx * 62 / 100) + kick).clamp(-135, 135);
                     if vx.abs() < 16 {
-                        let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 24 } else { -24 };
+                        let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 22 } else { -22 };
                         vx += nudge;
                     }
                 } else if came_from_below {
                     y = bot_edge + half;
-                    vy = (vy.abs() * 50 / 100).max(50);
+                    vy = (vy.abs() * 45 / 100).max(55);
                 } else if ox < oy {
                     if x < cx {
                         x -= ox;
@@ -4985,30 +4985,30 @@ fn simulate_minefall_physics(
                         x += ox;
                     }
                     vx = if x < cx {
-                        -(vx.abs() * 68 / 100 + 22)
+                        -(vx.abs() * 60 / 100 + 18)
                     } else {
-                        vx.abs() * 68 / 100 + 22
+                        vx.abs() * 60 / 100 + 18
                     };
                 } else {
                     let cy = r as i32 * 1000 + 500;
                     if y < cy {
                         y = top_edge - half;
                         if block == MinefallBlock::Slime {
-                            vy = -250;
+                            vy = -290;
                         } else if will_break {
-                            vy = -95;
+                            vy = -42;
                         } else {
-                            vy = -((vy.abs() * 56 / 100).clamp(110, 148));
+                            vy = -((vy.abs() * 38 / 100).clamp(72, 108));
                         }
-                        let kick = (minefall_rng_below(&mut phys_rng, 85) as i32) - 42;
-                        vx = ((vx * 72 / 100) + kick).clamp(-155, 155);
+                        let kick = (minefall_rng_below(&mut phys_rng, 71) as i32) - 35;
+                        vx = ((vx * 62 / 100) + kick).clamp(-135, 135);
                         if vx.abs() < 16 {
-                            let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 24 } else { -24 };
+                            let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 22 } else { -22 };
                             vx += nudge;
                         }
                     } else {
                         y = bot_edge + half;
-                        vy = (vy.abs() * 50 / 100).max(50);
+                        vy = (vy.abs() * 45 / 100).max(55);
                     }
                 }
 
@@ -5052,7 +5052,7 @@ fn simulate_minefall_physics(
                                         }
                                     }
                                 }
-                                vy = -215;
+                                vy = -225;
                             }
                             MinefallBlock::UpgradeArrow => {
                                 arrows += 1;
@@ -18710,22 +18710,22 @@ mod test {
         let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1, 0);
         assert_eq!(
             (v1.final_pickaxe, v1.multiplier_x100, v1.max_depth, v1.hits, v1.tnt_blasts, v1.workbenches, v1.arrows),
-            (MinefallPickaxe::Wooden, 81, 16, 100, 2, 0, 0)
+            (MinefallPickaxe::Wooden, 343, 19, 100, 2, 0, 1)
         );
         let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef, 0);
         assert_eq!(
             (v2.final_pickaxe, v2.multiplier_x100, v2.max_depth, v2.hits, v2.tnt_blasts, v2.workbenches, v2.arrows),
-            (MinefallPickaxe::Stone, 600, 24, 150, 1, 0, 1)
+            (MinefallPickaxe::Stone, 494, 29, 150, 2, 0, 1)
         );
         let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761, 0);
         assert_eq!(
             (v3.final_pickaxe, v3.multiplier_x100, v3.max_depth, v3.hits, v3.tnt_blasts, v3.workbenches, v3.arrows),
-            (MinefallPickaxe::Diamond, 716, 68, 520, 3, 1, 5)
+            (MinefallPickaxe::Iron, 217, 35, 200, 4, 0, 4)
         );
         let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321, 0);
         assert_eq!(
             (v4.final_pickaxe, v4.multiplier_x100, v4.max_depth, v4.hits, v4.tnt_blasts, v4.workbenches, v4.arrows),
-            (MinefallPickaxe::Diamond, 358, 49, 400, 4, 0, 3)
+            (MinefallPickaxe::Diamond, 3466, 290, 1398, 15, 4, 15)
         );
 
         // 2. Pity guarantee after 7 consecutive misses

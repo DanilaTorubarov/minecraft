@@ -8,6 +8,7 @@ import {
   PICKAXE_CONFIGS,
   createMinefallSim,
   generateMinefallGrid,
+  minefallPickaxeAngularDelta,
   runMinefallSimToCompletion,
   stepMinefallTick,
 } from '../src/lib/minefall.ts'
@@ -28,13 +29,13 @@ test('Falling Pickaxe constants match the 10x600 server shaft and 4 tiers', () =
 
   assert.equal(BLOCK_CONFIGS.copper_ore.hp, 2)
   assert.equal(BLOCK_CONFIGS.copper_ore.multiplierX100, 1)
-  assert.equal(BLOCK_CONFIGS.redstone_ore.hp, 4)
+  assert.equal(BLOCK_CONFIGS.redstone_ore.hp, 2)
   assert.equal(BLOCK_CONFIGS.redstone_ore.multiplierX100, 5)
-  assert.equal(BLOCK_CONFIGS.gold_ore.hp, 6)
+  assert.equal(BLOCK_CONFIGS.gold_ore.hp, 3)
   assert.equal(BLOCK_CONFIGS.gold_ore.multiplierX100, 20)
-  assert.equal(BLOCK_CONFIGS.diamond_ore.hp, 8)
+  assert.equal(BLOCK_CONFIGS.diamond_ore.hp, 4)
   assert.equal(BLOCK_CONFIGS.diamond_ore.multiplierX100, 100)
-  assert.equal(BLOCK_CONFIGS.emerald_ore.hp, 12)
+  assert.equal(BLOCK_CONFIGS.emerald_ore.hp, 6)
   assert.equal(BLOCK_CONFIGS.emerald_ore.multiplierX100, 500)
 })
 
@@ -80,7 +81,7 @@ test('high-speed pickaxe cannot tunnel past a solid ore barrier', () => {
   sim.x = 5000
   sim.y = 3900
   sim.vx = 95
-  sim.vy = 340
+  sim.vy = 360
 
   for (let tick = 0; tick < 80; tick += 1) {
     stepMinefallTick(sim)
@@ -91,5 +92,45 @@ test('high-speed pickaxe cannot tunnel past a solid ore barrier', () => {
         `Pickaxe tunneled past intact diamond ore barrier at tick ${tick}: y=${sim.y}`,
       )
     }
+  }
+})
+
+test('minefallPickaxeAngularDelta is frame-rate independent across 60Hz, 144Hz, and 240Hz', () => {
+  const totalAtHz = (hz: number, vx: number, turbo = false) => {
+    const dtMs = 1000 / hz
+    let angle = 0
+    for (let i = 0; i < hz; i += 1) {
+      angle += minefallPickaxeAngularDelta(vx, dtMs, turbo)
+    }
+    return angle
+  }
+
+  const r60 = totalAtHz(60, 110)
+  const r144 = totalAtHz(144, 110)
+  const r240 = totalAtHz(240, 110)
+  assert.ok(Math.abs(r60 - r144) < 1e-9, `60Hz (${r60}) vs 144Hz (${r144}) diverged`)
+  assert.ok(Math.abs(r60 - r240) < 1e-9, `60Hz (${r60}) vs 240Hz (${r240}) diverged`)
+  assert.equal(minefallPickaxeAngularDelta(0, 16.667, false), 0)
+  assert.ok(Math.abs(minefallPickaxeAngularDelta(100, 16.667, false) + minefallPickaxeAngularDelta(-100, 16.667, false)) < 1e-9)
+  assert.ok(Math.abs(minefallPickaxeAngularDelta(500, 1000 / 60, false)) <= 0.085 + 1e-9)
+})
+
+test('Minefall simulation matches backend Rust parity vectors', () => {
+  const cases = [
+    ['wooden', 1, 'wooden', 343, 19, 100, 2, 0, 1],
+    ['stone', 0xdeadbeef, 'stone', 494, 29, 150, 2, 0, 1],
+    ['iron', 2654435761, 'iron', 217, 35, 200, 4, 0, 4],
+    ['diamond', 987654321, 'diamond', 3466, 290, 1398, 15, 4, 15],
+  ] as const
+
+  for (const [startPick, seed, endPick, mult, maxDepth, hits, tnt, wb, arrows] of cases) {
+    const sim = runMinefallSimToCompletion(startPick, seed, 0)
+    assert.equal(sim.pickaxe, endPick)
+    assert.equal(sim.multiplierX100, mult)
+    assert.equal(sim.maxDepth, maxDepth)
+    assert.equal(sim.hits, hits)
+    assert.equal(sim.tntBlasts, tnt)
+    assert.equal(sim.workbenches, wb)
+    assert.equal(sim.arrows, arrows)
   }
 })
