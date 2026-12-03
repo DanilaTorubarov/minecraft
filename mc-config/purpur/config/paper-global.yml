@@ -16,3 +16,17 @@ proxies:
     # still uses the proxy's forwarded identity rather than doing its own auth.
     online-mode: true
     secret: '${CFG_VELOCITY_SECRET}'
+misc:
+  lag-compensate-block-breaking: true
+  max-joins-per-tick: 3
+packet-limiter:
+  all-packets:
+    action: KICK
+    interval: 7.0
+    max-packet-rate: 500.0
+  kick-message: '<red><lang:disconnect.exceeded_packet_rate>'
+  overrides:
+    ServerboundPlaceRecipePacket:
+      action: DROP
+      interval: 4.0
+      max-packet-rate: 5.0

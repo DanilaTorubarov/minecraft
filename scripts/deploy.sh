@@ -54,6 +54,22 @@ fi
 
 compose() { docker compose --env-file .env.docker "$@"; }
 
+# Upgrade legacy 4G heap setting to 24G automatically on hosts with >= 28 GiB RAM.
+if [[ -r /proc/meminfo ]]; then
+  mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo)"
+  if [[ "${mem_kb:-0}" -ge 28000000 ]]; then
+    if grep -Eq '^MC_MEMORY=4G$' .env.docker; then
+      tmp_env="$(mktemp)"
+      sed 's/^MC_MEMORY=4G$/MC_MEMORY=24G/' .env.docker > "$tmp_env"
+      mv "$tmp_env" .env.docker
+      printf 'Upgraded MC_MEMORY from 4G to 24G in .env.docker\n'
+    elif ! grep -Eq '^MC_MEMORY=' .env.docker; then
+      printf '\nMC_MEMORY=24G\n' >> .env.docker
+      printf 'Set MC_MEMORY=24G in .env.docker\n'
+    fi
+  fi
+fi
+
 # Reclaim disk space from dangling images and builder cache before building
 docker image prune -f || true
 docker builder prune -f --keep-storage 2GB || true
