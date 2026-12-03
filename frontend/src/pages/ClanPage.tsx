@@ -507,20 +507,22 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                   <tbody>
                     {clanData.members.map((m) => (
                       <tr key={m.uuid}>
-                        <td style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span className="aero-avatar-chip" aria-hidden="true">
-                            {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
-                          </span>
-                          <div>
-                            <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
-                            {m.uuid === clanData.my_uuid && (
-                              <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
-                                YOU
-                              </span>
-                            )}
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="aero-avatar-chip" aria-hidden="true">
+                              {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
+                            </span>
+                            <div>
+                              <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
+                              {m.uuid === clanData.my_uuid && (
+                                <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
+                                  YOU
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </td>
-                        <td style={{ padding: '10px 10px' }}>
+                        <td>
                           <span
                             style={{
                               fontSize: 11,
@@ -545,10 +547,10 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                             {m.role}
                           </span>
                         </td>
-                        <td style={{ padding: '10px 10px', color: 'var(--muted)', fontSize: 12 }}>
+                        <td style={{ color: 'var(--muted)', fontSize: 12 }}>
                           {new Date(m.joined_at).toLocaleDateString()}
                         </td>
-                        <td style={{ padding: '10px 10px' }}>
+                        <td>
                           <StatusBadge
                             status={m.status || (m.is_online ? 'in_game' : 'offline')}
                             label={m.status_label}
@@ -556,7 +558,7 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                           />
                         </td>
                         {isOfficerOrLeader && (
-                          <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                          <td style={{ textAlign: 'right' }}>
                             {m.uuid !== clanData.my_uuid && (
                               <div style={{ display: 'inline-flex', gap: 6 }}>
                                 {isLeader && m.role === 'member' && (
