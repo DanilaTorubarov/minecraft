@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth-context'
 import ThemeControl from './ThemeControl'
@@ -37,6 +37,30 @@ import {
   writeDismissedAlerts,
   type DismissedAlerts,
 } from '../lib/territoryAlerts'
+import {
+  activeWindowInStack,
+  closeAllWindows,
+  closeWindowInStack,
+  focusWindowInStack,
+  isWindowOpen,
+  openWindowInStack,
+  type DesktopWindowId,
+} from '../lib/windowStack'
+
+const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
+  account: 0,
+  settings: 0,
+  market: 0,
+  stats: 0,
+  casino: 0,
+  admin: 0,
+  chat: 0,
+  map: 0,
+  clan: 0,
+  leaderboards: 0,
+  reports: 0,
+  player: 0,
+}
 
 function Shell() {
   const { user, signOut } = useAuth()
@@ -45,31 +69,23 @@ function Shell() {
   const authPage = location.pathname === '/login' || location.pathname === '/register'
   const [leaving, setLeaving] = useState(false)
   const [logoutError, setLogoutError] = useState('')
-  const [accountOpen, setAccountOpen] = useState(true)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [marketOpen, setMarketOpen] = useState(false)
-  const [marketActivation, setMarketActivation] = useState(0)
+  const [openWindows, setOpenWindows] = useState<DesktopWindowId[]>(['account'])
+  const [activations, setActivations] = useState<Record<DesktopWindowId, number>>(INITIAL_ACTIVATIONS)
   const marketDock = useRef<HTMLButtonElement>(null)
   const [inventoryLaunch, setInventoryLaunch] = useState<{ uuid: string; activation: number } | null>(null)
-  const [statsOpen, setStatsOpen] = useState(false)
-  const [casinoOpen, setCasinoOpen] = useState(false)
-  const [adminOpen, setAdminOpen] = useState(false)
-  const [chatOpen, setChatOpen] = useState(false)
-  const [mapOpen, setMapOpen] = useState(false)
-  const [clanOpen, setClanOpen] = useState(false)
-  const [leaderboardsOpen, setLeaderboardsOpen] = useState(false)
-  const [reportsOpen, setReportsOpen] = useState(false)
-  const [active, setActive] = useState('account')
-  const [accountActivation, setAccountActivation] = useState(0)
-  const [settingsActivation, setSettingsActivation] = useState(0)
-  const [statsActivation, setStatsActivation] = useState(0)
-  const [casinoActivation, setCasinoActivation] = useState(0)
-  const [adminActivation, setAdminActivation] = useState(0)
-  const [chatActivation, setChatActivation] = useState(0)
-  const [mapActivation, setMapActivation] = useState(0)
-  const [clanActivation, setClanActivation] = useState(0)
-  const [leaderboardsActivation, setLeaderboardsActivation] = useState(0)
-  const [reportsActivation, setReportsActivation] = useState(0)
+  const active = activeWindowInStack(openWindows)
+  const accountOpen = isWindowOpen(openWindows, 'account')
+  const settingsOpen = isWindowOpen(openWindows, 'settings')
+  const marketOpen = isWindowOpen(openWindows, 'market')
+  const statsOpen = isWindowOpen(openWindows, 'stats')
+  const casinoOpen = isWindowOpen(openWindows, 'casino')
+  const adminOpen = isWindowOpen(openWindows, 'admin')
+  const chatOpen = isWindowOpen(openWindows, 'chat')
+  const mapOpen = isWindowOpen(openWindows, 'map')
+  const clanOpen = isWindowOpen(openWindows, 'clan')
+  const leaderboardsOpen = isWindowOpen(openWindows, 'leaderboards')
+  const reportsOpen = isWindowOpen(openWindows, 'reports')
+  const playerOpen = isWindowOpen(openWindows, 'player')
   const [mobileAppsOpen, setMobileAppsOpen] = useState(false)
   const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
@@ -100,8 +116,6 @@ function Shell() {
   const activeAlerts = territoryAlerts.filter(
     (alert) => !alert.read && !isAlertDismissed(alertDismissed, alert.id, Date.now()),
   )
-  const [playerOpen, setPlayerOpen] = useState(false)
-  const [playerActivation, setPlayerActivation] = useState(0)
   const [playerSelection, setPlayerSelection] = useState<{ userId: number; uuid: string } | null>(null)
   const selectedPlayer = statsAccounts.find((account) => playerSelection?.userId === user?.id && account.uuid === playerSelection?.uuid) ?? statsAccounts[0]
   const accountDock = useRef<HTMLButtonElement>(null)
@@ -115,53 +129,56 @@ function Shell() {
   const clanDock = useRef<HTMLButtonElement>(null)
   const leaderboardsDock = useRef<HTMLButtonElement>(null)
   const reportsDock = useRef<HTMLButtonElement>(null)
+
+  function openWindow(id: DesktopWindowId) {
+    setOpenWindows((stack) => openWindowInStack(stack, id))
+    setActivations((current) => ({ ...current, [id]: current[id] + 1 }))
+  }
+
+  function focusWindow(id: DesktopWindowId) {
+    setOpenWindows((stack) => focusWindowInStack(stack, id))
+  }
+
+  function hideWindow(id: DesktopWindowId, dockRef?: RefObject<HTMLButtonElement | null>) {
+    setOpenWindows((stack) => closeWindowInStack(stack, id))
+    dockRef?.current?.focus()
+  }
+
+  function handleCloseAllWindows() {
+    setOpenWindows(closeAllWindows())
+  }
+
   function openPlayer(uuid?: string) {
     if (uuid === 'all') { openStats(); return }
     if (uuid && user) setPlayerSelection({ userId: user.id, uuid })
-    setPlayerOpen(true)
-    setPlayerActivation((value) => value + 1)
-    setActive('player')
+    openWindow('player')
   }
-  function hidePlayer() {
-    setPlayerOpen(false)
-    setAccountOpen(true)
-    setActive('account')
-    playerDock.current?.focus()
-  }
+  function hidePlayer() { hideWindow('player', playerDock) }
 
-  function openMarket() { setMarketOpen(true); setActive('market'); setMarketActivation((value) => value + 1) }
-  function hideMarket() { setMarketOpen(false); setAccountOpen(true); setActive('account'); marketDock.current?.focus() }
+  function openMarket() { openWindow('market') }
+  function hideMarket() { hideWindow('market', marketDock) }
   function openInventory(uuid: string) { openPlayer(uuid); setInventoryLaunch((current) => ({ uuid, activation: (current?.activation ?? 0) + 1 })) }
 
-  function openAccount() { setAccountOpen(true); setActive('account'); setAccountActivation((value) => value + 1) }
-  function openSettings() { setSettingsOpen(true); setActive('settings'); setSettingsActivation((value) => value + 1) }
-  function openStats() { setStatsOpen(true); setActive('stats'); setStatsActivation((value) => value + 1) }
-  function openCasino() { setCasinoOpen(true); setActive('casino'); setCasinoActivation((value) => value + 1) }
-  function openAdmin() { setAdminOpen(true); setActive('admin'); setAdminActivation((value) => value + 1) }
-  function openChat() { setChatOpen(true); setActive('chat'); setChatActivation((value) => value + 1) }
-  function openMap() { setMapOpen(true); setActive('map'); setMapActivation((value) => value + 1) }
-  function openClan() { setClanOpen(true); setActive('clan'); setClanActivation((value) => value + 1) }
-  function openLeaderboards() { setLeaderboardsOpen(true); setActive('leaderboards'); setLeaderboardsActivation((value) => value + 1) }
-  function openReports() { setReportsOpen(true); setActive('reports'); setReportsActivation((value) => value + 1) }
-  function hideAccount() {
-    if (typeof window !== 'undefined' && window.innerWidth <= 760) {
-      setAccountOpen(true)
-      setActive('account')
-    } else {
-      setAccountOpen(false)
-      setActive('settings')
-      accountDock.current?.focus()
-    }
-  }
-  function hideSettings() { setSettingsOpen(false); setAccountOpen(true); setActive('account'); settingsDock.current?.focus() }
-  function hideStats() { setStatsOpen(false); setAccountOpen(true); setActive('account'); statsDock.current?.focus() }
-  function hideCasino() { setCasinoOpen(false); setAccountOpen(true); setActive('account'); casinoDock.current?.focus() }
-  function hideAdmin() { setAdminOpen(false); setAccountOpen(true); setActive('account'); adminDock.current?.focus() }
-  function hideChat() { setChatOpen(false); setAccountOpen(true); setActive('account'); chatDock.current?.focus() }
-  function hideMap() { setMapOpen(false); setAccountOpen(true); setActive('account'); mapDock.current?.focus() }
-  function hideClan() { setClanOpen(false); setAccountOpen(true); setActive('account'); clanDock.current?.focus() }
-  function hideLeaderboards() { setLeaderboardsOpen(false); setAccountOpen(true); setActive('account'); leaderboardsDock.current?.focus() }
-  function hideReports() { setReportsOpen(false); setAccountOpen(true); setActive('account'); reportsDock.current?.focus() }
+  function openAccount() { openWindow('account') }
+  function openSettings() { openWindow('settings') }
+  function openStats() { openWindow('stats') }
+  function openCasino() { openWindow('casino') }
+  function openAdmin() { openWindow('admin') }
+  function openChat() { openWindow('chat') }
+  function openMap() { openWindow('map') }
+  function openClan() { openWindow('clan') }
+  function openLeaderboards() { openWindow('leaderboards') }
+  function openReports() { openWindow('reports') }
+  function hideAccount() { hideWindow('account', accountDock) }
+  function hideSettings() { hideWindow('settings', settingsDock) }
+  function hideStats() { hideWindow('stats', statsDock) }
+  function hideCasino() { hideWindow('casino', casinoDock) }
+  function hideAdmin() { hideWindow('admin', adminDock) }
+  function hideChat() { hideWindow('chat', chatDock) }
+  function hideMap() { hideWindow('map', mapDock) }
+  function hideClan() { hideWindow('clan', clanDock) }
+  function hideLeaderboards() { hideWindow('leaderboards', leaderboardsDock) }
+  function hideReports() { hideWindow('reports', reportsDock) }
 
   async function handleSignOut() {
     setLeaving(true)
@@ -298,8 +315,7 @@ function Shell() {
       <ClickWaves />
       <a className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault()
-        setAccountOpen(true)
-        setActive('account')
+        openAccount()
         requestAnimationFrame(() => document.getElementById('main-content')?.focus())
       }}>Skip to content</a>
       <header className="desktop-menubar">
@@ -403,6 +419,18 @@ function Shell() {
           </button>
         )}
         <span className="desktop-menu-caption">Your world, connected.</span>
+        {openWindows.length > 0 && (
+          <button
+            type="button"
+            className="menu-logout"
+            data-ui-sound="close"
+            onClick={handleCloseAllWindows}
+            title="Close all open windows"
+            style={{ whiteSpace: 'nowrap' }}
+          >
+            Close all
+          </button>
+        )}
         {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? 'Logging out…' : 'Log out'}</button>}
       </header>
 
@@ -466,7 +494,7 @@ function Shell() {
             </div>
           </aside>
         )}
-        <DesktopWindow id="account-window" title="Account" icon={globeIcon} open={accountOpen} activation={accountActivation} active={active === 'account'} onFocus={() => setActive('account')} onClose={hideAccount} onMinimize={hideAccount}>
+        <DesktopWindow id="account-window" title="Account" icon={globeIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
             <span>{user === null ? 'Welcome to your account' : 'Your Minecraft identity'}</span>
             <nav className="nav" aria-label="Account">
@@ -485,7 +513,7 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="stats-window" title="Global Statistics" icon={perfCenterIcon} kind="stats" open={statsOpen} activation={statsActivation} active={active === 'stats'} onFocus={() => setActive('stats')} onClose={hideStats} onMinimize={hideStats}>
+        <DesktopWindow id="stats-window" title="Global Statistics" icon={perfCenterIcon} kind="stats" open={statsOpen} activation={activations.stats} active={active === 'stats'} onFocus={() => focusWindow('stats')} onClose={hideStats} onMinimize={hideStats}>
           <div className="workspace stats-workspace">
             <main className="main" id="stats-content">
               {user === null ? (
@@ -512,13 +540,13 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="marketplace-window" title="Marketplace" icon={globeIcon} kind="marketplace" open={marketOpen} activation={marketActivation} active={active === 'market'} onFocus={() => setActive('market')} onClose={hideMarket} onMinimize={hideMarket}>
+        <DesktopWindow id="marketplace-window" title="Marketplace" icon={globeIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
             {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} />}
           </main></div>
         </DesktopWindow>
-        <DesktopWindow id="casino-window" title="Minigames" icon={minigamesIcon} kind="casino" open={casinoOpen} activation={casinoActivation} active={active === 'casino'} onFocus={() => setActive('casino')} onClose={hideCasino} onMinimize={hideCasino}>
+        <DesktopWindow id="casino-window" title="Minigames" icon={minigamesIcon} kind="casino" open={casinoOpen} activation={activations.casino} active={active === 'casino'} onFocus={() => focusWindow('casino')} onClose={hideCasino} onMinimize={hideCasino}>
           <div className="workspace stats-workspace">
             <main className="main" id="casino-content">
               <MinigamesPage onGoToAccount={() => { navigate(user === null ? '/login' : '/cabinet', { replace: true }); openAccount() }} />
@@ -529,8 +557,8 @@ function Shell() {
           titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
-          open={playerOpen} activation={playerActivation} active={active === 'player'}
-          onFocus={() => setActive('player')} onClose={hidePlayer} onMinimize={hidePlayer}>
+          open={playerOpen} activation={activations.player} active={active === 'player'}
+          onFocus={() => focusWindow('player')} onClose={hidePlayer} onMinimize={hidePlayer}>
           {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>Log in to control your linked Minecraft accounts.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div></main></div>
             : selectedPlayer ? statsAccounts.map((account) => <div key={`${user.id}-${account.uuid}`} className="player-account-content" hidden={account.uuid !== selectedPlayer.uuid}>
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
@@ -541,7 +569,7 @@ function Shell() {
               : stats === null ? <p className="loading">Loading your linked players…</p>
               : <div className="note"><p>Link a Minecraft account to use Player Controls. You can link up to four accounts.</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>Link an account</button></div>}</main></div>}
         </DesktopWindow>
-        <DesktopWindow id="settings-window" title="Settings" icon={personalizationIcon} kind="settings" open={settingsOpen} activation={settingsActivation} active={active === 'settings'} onFocus={() => setActive('settings')} onClose={hideSettings} onMinimize={hideSettings}>
+        <DesktopWindow id="settings-window" title="Settings" icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
             <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>Settings</h1><p>Make this desktop yours.</p></div></div>
             <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">Appearance</h2><p>Choose a theme for the website. System follows your device’s appearance.</p><ThemeControl /></section>
@@ -551,23 +579,23 @@ function Shell() {
           </div>
         </DesktopWindow>
         {user?.is_admin && (
-          <DesktopWindow id="admin-window" title="Admin Panel" icon={firewallOnIcon} kind="admin" open={adminOpen} activation={adminActivation} active={active === 'admin'} onFocus={() => setActive('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+          <DesktopWindow id="admin-window" title="Admin Panel" icon={firewallOnIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
-        <DesktopWindow id="chat-window" title="Server Chat" icon={globeIcon} kind="chat" open={chatOpen} activation={chatActivation} active={active === 'chat'} onFocus={() => setActive('chat')} onClose={hideChat} onMinimize={hideChat}>
+        <DesktopWindow id="chat-window" title="Server Chat" icon={globeIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
           <ChatPage visible={chatOpen} onOpenAccount={openAccount} />
         </DesktopWindow>
-        <DesktopWindow id="reports-window" title="Reports" icon={firewallWarningIcon} kind="reports" open={reportsOpen} activation={reportsActivation} active={active === 'reports'} onFocus={() => setActive('reports')} onClose={hideReports} onMinimize={hideReports}>
+        <DesktopWindow id="reports-window" title="Reports" icon={firewallWarningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} />
         </DesktopWindow>
-        <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={mapActivation} active={active === 'map'} onFocus={() => setActive('map')} onClose={hideMap} onMinimize={hideMap}>
+        <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} />
         </DesktopWindow>
-        <DesktopWindow id="clan-window" title="Clans & Factions" icon={firewallOnIcon} kind="clan" open={clanOpen} activation={clanActivation} active={active === 'clan'} onFocus={() => setActive('clan')} onClose={hideClan} onMinimize={hideClan}>
+        <DesktopWindow id="clan-window" title="Clans & Factions" icon={firewallOnIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
           <ClanPage visible={clanOpen} onOpenMap={openMap} />
         </DesktopWindow>
-        <DesktopWindow id="leaderboards-window" title="Leaderboard Tables" icon={perfCenterIcon} kind="leaderboards" open={leaderboardsOpen} activation={leaderboardsActivation} active={active === 'leaderboards'} onFocus={() => setActive('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
+        <DesktopWindow id="leaderboards-window" title="Leaderboard Tables" icon={perfCenterIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
           <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} linkedUuids={statsAccounts.map((a) => a.uuid)} />
         </DesktopWindow>
       </div>
@@ -645,14 +673,30 @@ function Shell() {
                 </span>
                 <span>Applications</span>
               </div>
-              <button
-                type="button"
-                className="mobile-apps-close"
-                onClick={() => setMobileAppsOpen(false)}
-                aria-label="Close applications menu"
-              >
-                ✕
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {openWindows.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    data-ui-sound="close"
+                    onClick={() => {
+                      handleCloseAllWindows()
+                      setMobileAppsOpen(false)
+                    }}
+                    style={{ fontSize: '12px', padding: '4px 10px' }}
+                  >
+                    Close all
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mobile-apps-close"
+                  onClick={() => setMobileAppsOpen(false)}
+                  aria-label="Close applications menu"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             <div className="mobile-apps-grid">
