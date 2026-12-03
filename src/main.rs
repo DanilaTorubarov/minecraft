@@ -19729,10 +19729,10 @@ mod test {
             .bind(&uuid)
             .execute(&pool)
             .await?;
-        sqlx::query("UPDATE economy_budgets SET budget=3000,eligible=1 WHERE day=current_date")
+        sqlx::query("UPDATE economy_budgets SET budget=1200,eligible=1 WHERE day=current_date")
             .execute(&pool)
             .await?;
-        sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,3000,true)").bind(&uuid).execute(&pool).await?;
+        sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,1200,true)").bind(&uuid).execute(&pool).await?;
         let token = test_service_token();
         let ip = random_ip();
         let day: String = sqlx::query_scalar("SELECT current_date::text")
