@@ -15,6 +15,7 @@ import {
 type Props = {
   /** Opens the Account window (used by the sign-in call to action). */
   onOpenAccount?: () => void
+  initialPlayerTarget?: { username: string; activation: number } | null
 }
 
 const SUCCESS_NOTE = 'Report sent. The operators will look at it here or in game.'
@@ -24,11 +25,17 @@ const SUCCESS_NOTE = 'Report sent. The operators will look at it here or in game
  * `/report` creates in game. Every field is validated locally with the
  * pure helpers first — the server decides whatever it decides anyway.
  */
-export default function ReportsPage({ onOpenAccount }: Props) {
+export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null }: Props) {
   const { user } = useAuth()
-  const [kind, setKind] = useState<ReportKind>('bug')
+  const [kind, setKind] = useState<ReportKind>(initialPlayerTarget ? 'player' : 'bug')
   const [subject, setSubject] = useState('')
-  const [target, setTarget] = useState('')
+  const [target, setTarget] = useState(initialPlayerTarget?.username ?? '')
+  const [seenTargetActivation, setSeenTargetActivation] = useState(initialPlayerTarget?.activation ?? 0)
+  if (initialPlayerTarget && initialPlayerTarget.activation !== seenTargetActivation) {
+    setSeenTargetActivation(initialPlayerTarget.activation)
+    setKind('player')
+    setTarget(initialPlayerTarget.username)
+  }
   const [body, setBody] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [successNote, setSuccessNote] = useState('')

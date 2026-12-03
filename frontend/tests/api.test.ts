@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { ApiError, formatDuration, getStats, logIn, logOut, register, confirmRegistration, getMarketQuote, sendInventoryToMarket } from '../src/lib/api.ts'
+import { ApiError, formatDuration, getPlayerProfile, getStats, logIn, logOut, register, confirmRegistration, getMarketQuote, searchPlayers, sendInventoryToMarket } from '../src/lib/api.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -458,3 +458,45 @@ test('playMinefall sends request payload and parses returned round', async () =>
   assert.equal(result.multiplier_x100, 140)
   assert.equal(result.final_pickaxe, 'diamond')
 })
+
+test('searchPlayers encodes search query and limit and parses results', async () => {
+  let requestPath = ''
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    requestPath = String(input)
+    return new Response(
+      JSON.stringify({
+        players: [
+          {
+            uuid: '11111111-1111-1111-1111-111111111111',
+            username: 'Alex',
+            skin_hash: null,
+            coins: 250,
+            play_seconds: 3600,
+            clan_tag: 'OAK',
+            status: 'in_game',
+            status_label: 'In Game',
+          },
+        ],
+      }),
+      { status: 200 },
+    )
+  }
+  const result = await searchPlayers(' Alex ', 12)
+  assert.equal(requestPath, '/api/players/search?q=Alex&limit=12')
+  assert.equal(result.players.length, 1)
+  assert.equal(result.players[0].clan_tag, 'OAK')
+})
+
+test('getPlayerProfile encodes identifier and surfaces 404 for unknown players', async () => {
+  let requestPath = ''
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    requestPath = String(input)
+    return new Response(null, { status: 404 })
+  }
+  await assert.rejects(
+    getPlayerProfile('.Bedrock Name'),
+    (error) => error instanceof ApiError && error.status === 404,
+  )
+  assert.equal(requestPath, '/api/players/.Bedrock%20Name/profile')
+})
+

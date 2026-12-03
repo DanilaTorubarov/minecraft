@@ -6,14 +6,33 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 
-export default function MarketplacePage({ visible, accounts, onOpenInventory }: { visible: boolean; accounts: StatsAccount[]; onOpenInventory: (uuid: string) => void }) {
+export default function MarketplacePage({
+  visible,
+  accounts,
+  onOpenInventory,
+  initialSearch = null,
+  onOpenProfile,
+}: {
+  visible: boolean
+  accounts: StatsAccount[]
+  onOpenInventory: (uuid: string) => void
+  initialSearch?: { query: string; activation: number } | null
+  onOpenProfile?: (identifier: string) => void
+}) {
   const [market, setMarket] = useState<MarketView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [version, setVersion] = useState(0)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialSearch?.query ?? '')
   const [cursors, setCursors] = useState<string[]>([])
   const cursor = cursors.at(-1)
   const [mine, setMine] = useState(false)
+  const [seenSearchActivation, setSeenSearchActivation] = useState(initialSearch?.activation ?? 0)
+  if (initialSearch && initialSearch.activation !== seenSearchActivation) {
+    setSeenSearchActivation(initialSearch.activation)
+    setMine(false)
+    setCursors([])
+    setSearch(initialSearch.query)
+  }
   const [selection, setSelection] = useState<MarketListing | null>(null)
   const [buyer, setBuyer] = useState('')
   const [quantity, setQuantity] = useState('1')
@@ -129,7 +148,21 @@ export default function MarketplacePage({ visible, accounts, onOpenInventory }: 
     {message && <p className="note" data-tone="success" role="status">{message}</p>}
     {selected && <section key={selected.id} className="note inv-selection" aria-labelledby={formId} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); dismiss() } }}>
       <h2 ref={heading} tabIndex={-1} id={formId}>{itemName(selected.item)}</h2>
-      <p>{slotDescription(selected.item)} · Seller: {displayPlayerName(selected.seller)}</p>
+      <p>
+        {slotDescription(selected.item)} · Seller:{' '}
+        {onOpenProfile ? (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            style={{ padding: '1px 6px', minHeight: 0, fontSize: 'inherit', textDecoration: 'underline' }}
+            onClick={() => onOpenProfile(selected.seller)}
+          >
+            {displayPlayerName(selected.seller)}
+          </button>
+        ) : (
+          displayPlayerName(selected.seller)
+        )}
+      </p>
       <p>Seller commission: {selected.commission_bps / 100}%, included in the displayed price. {selected.mine && `${selected.gross_sold.toLocaleString()} coins sold · ${selected.fee_paid.toLocaleString()} coins commission charged.`}</p>
       {selected.status !== 'active' ? <p>{selected.status === 'pending' ? 'Waiting for the game server to transfer these items.' : selected.status === 'conflict' ? 'The stack changed or could not be transferred. Nothing was listed.' : 'This listing is closed.'}</p>
         : selected.mine ? <><p>{selected.remaining} unsold items. Cancel this listing to return them to {displayPlayerName(selected.seller)}’s inventory. Delivery waits for an empty storage slot.</p>
@@ -184,7 +217,31 @@ export default function MarketplacePage({ visible, accounts, onOpenInventory }: 
               <span className="market-durability-pill"> ({durabilityText(listing.item)} durability)</span>
             )}
           </button>
-          <span>{listing.remaining} available · {listing.mine ? 'Your listing' : displayPlayerName(listing.seller)}</span>
+          <span>
+            {listing.remaining} available ·{' '}
+            {listing.mine ? (
+              'Your listing'
+            ) : onOpenProfile ? (
+              <button
+                type="button"
+                onClick={() => onOpenProfile(listing.seller)}
+                style={{
+                  background: 'none',
+                  border: 0,
+                  padding: 0,
+                  color: 'var(--link)',
+                  cursor: 'pointer',
+                  font: 'inherit',
+                  textDecoration: 'underline',
+                }}
+                title={`View ${displayPlayerName(listing.seller)}'s profile`}
+              >
+                {displayPlayerName(listing.seller)}
+              </button>
+            ) : (
+              displayPlayerName(listing.seller)
+            )}
+          </span>
           {listing.status === 'active' ? <span className="market-prices">{listing.unit_price !== null && <span>{listing.unit_price.toLocaleString()} coins / item</span>}{listing.lot_price !== null && <span>{listing.lot_price.toLocaleString()} coins / whole lot</span>}</span> : <span>{listing.status === 'pending' ? 'Awaiting server transfer' : listing.status === 'conflict' ? 'Transfer unsuccessful' : 'Closed'}</span>}
         </div>
       </li>)}

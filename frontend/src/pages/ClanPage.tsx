@@ -27,12 +27,13 @@ import StatusBadge from '../components/StatusBadge'
 interface Props {
   visible: boolean
   onOpenMap?: () => void
+  onOpenProfile?: (identifier: string) => void
 }
 
 type InClanTab = 'roster' | 'treasury' | 'diplomacy' | 'territories' | 'settings'
 type NoClanTab = 'create' | 'invites' | 'browse'
 
-export default function ClanPage({ visible, onOpenMap }: Props) {
+export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const [clanData, setClanData] = useState<MyClanData | null>(null)
   const [publicClans, setPublicClans] = useState<PublicClan[]>([])
   const [loading, setLoading] = useState(true)
@@ -513,7 +514,26 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                               {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
                             </span>
                             <div>
-                              <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
+                              {onOpenProfile ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProfile(m.uuid)}
+                                  style={{
+                                    background: 'none',
+                                    border: 0,
+                                    padding: 0,
+                                    fontWeight: 600,
+                                    color: 'var(--link)',
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline',
+                                  }}
+                                  title={`View ${displayPlayerName(m.username)}'s profile`}
+                                >
+                                  {displayPlayerName(m.username)}
+                                </button>
+                              ) : (
+                                <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
+                              )}
                               {m.uuid === clanData.my_uuid && (
                                 <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
                                   YOU
@@ -1430,7 +1450,28 @@ export default function ClanPage({ visible, onOpenMap }: Props) {
                               <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{c.description}</div>
                             )}
                           </td>
-                          <td style={{ padding: '10px 10px', color: 'var(--text)' }}>{displayPlayerName(c.leader_username)}</td>
+                          <td style={{ padding: '10px 10px', color: 'var(--text)' }}>
+                            {onOpenProfile ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProfile(c.leader_username)}
+                                style={{
+                                  background: 'none',
+                                  border: 0,
+                                  padding: 0,
+                                  color: 'var(--link)',
+                                  cursor: 'pointer',
+                                  font: 'inherit',
+                                  textDecoration: 'underline',
+                                }}
+                                title={`View ${displayPlayerName(c.leader_username)}'s profile`}
+                              >
+                                {displayPlayerName(c.leader_username)}
+                              </button>
+                            ) : (
+                              displayPlayerName(c.leader_username)
+                            )}
+                          </td>
                           <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{c.member_count}</td>
                           <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: '#eab308' }}>
                             {c.coins.toLocaleString()} c

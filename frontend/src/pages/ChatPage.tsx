@@ -31,6 +31,8 @@ import globeIcon from '../assets/icons/vista-search-globe.png'
 interface Props {
   visible: boolean
   onOpenAccount?: () => void
+  initialConversation?: { id: string; activation: number } | null
+  onOpenProfile?: (identifier: string) => void
 }
 
 type Selection = 'realm' | string
@@ -100,6 +102,7 @@ function ChatThread({
   onRefreshList,
   onUnavailable,
   onOpenAccount,
+  onOpenProfile,
 }: {
   selection: Selection
   conversation: ChatConversation | null
@@ -109,6 +112,7 @@ function ChatThread({
   onRefreshList: () => void
   onUnavailable: () => void
   onOpenAccount?: () => void
+  onOpenProfile?: (identifier: string) => void
 }) {
   const isRealm = selection === 'realm'
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -277,7 +281,25 @@ function ChatThread({
 
                 <div className="chat-bubble">
                   <div className="chat-bubble-meta">
-                    <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
+                    {onOpenProfile ? (
+                      <button
+                        type="button"
+                        className="chat-bubble-author"
+                        onClick={() => onOpenProfile(message.sender_name)}
+                        style={{
+                          background: 'none',
+                          border: 0,
+                          padding: 0,
+                          cursor: 'pointer',
+                          textDecoration: 'underline',
+                        }}
+                        title={`View ${displayPlayerName(message.sender_name)}'s profile`}
+                      >
+                        {displayPlayerName(message.sender_name)}
+                      </button>
+                    ) : (
+                      <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
+                    )}
                     <span className="aero-badge" data-tone={isGame ? 'ok' : 'info'}>
                       {isGame ? 'Minecraft' : isRealm ? 'Web' : 'Private'}
                     </span>
@@ -333,11 +355,17 @@ function ChatThread({
   )
 }
 
-export default function ChatPage({ visible, onOpenAccount }: Props) {
+export default function ChatPage({ visible, onOpenAccount, initialConversation = null, onOpenProfile }: Props) {
   const { user } = useAuth()
-  const [selection, setSelection] = useState<Selection>('realm')
+  const [selection, setSelection] = useState<Selection>(initialConversation?.id ?? 'realm')
+  const [seenConversationActivation, setSeenConversationActivation] = useState(initialConversation?.activation ?? 0)
   const [conversations, setConversations] = useState<ChatConversation[]>([])
   const [refreshTick, setRefreshTick] = useState(0)
+  if (initialConversation && initialConversation.activation !== seenConversationActivation) {
+    setSeenConversationActivation(initialConversation.activation)
+    setSelection(initialConversation.id)
+    setRefreshTick((value) => value + 1)
+  }
   const [sidebarError, setSidebarError] = useState('')
 
   const [composer, setComposer] = useState<ComposerState | null>(null)
@@ -699,6 +727,7 @@ export default function ChatPage({ visible, onOpenAccount }: Props) {
             onRefreshList={refreshList}
             onUnavailable={handleUnavailable}
             onOpenAccount={onOpenAccount}
+            onOpenProfile={onOpenProfile}
           />
         </div>
       </div>

@@ -100,6 +100,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/minigames/mines/reveal", post(reveal_mines))
         .route("/api/minigames/mines/cashout", post(cash_out_mines))
         .route("/api/minigames/minefall/play", post(play_minefall))
+        .route("/api/players/search", get(search_players))
+        .route("/api/players/{identifier}/profile", get(get_player_profile))
         .route("/api/players/{uuid}/skin", get(player_skin).post(upload_player_skin)
             .layer(axum::extract::DefaultBodyLimit::max(300 * 1024)))
         .route("/api/players/{uuid}/inventory", get(player_inventory))
@@ -879,6 +881,19 @@ impl FromRequestParts<sqlx::PgPool> for SessionUser {
         record_web_presence(user_id).await;
         Ok(SessionUser { user_id })
     }
+}
+
+async fn optional_session_user_id(pool: &sqlx::PgPool, headers: &HeaderMap) -> Option<i64> {
+    let token = session_token_from_headers(headers)?;
+    let user_id: i64 = sqlx::query_scalar(
+        "SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now()"
+    )
+    .bind(hash_token(&token))
+    .fetch_optional(pool)
+    .await
+    .ok()??;
+    record_web_presence(user_id).await;
+    Some(user_id)
 }
 
 // 32 bytes of OS randomness. This is a bearer credential, so it must be a CSPRNG.
@@ -3379,6 +3394,34 @@ fn stat_counter(row: &sqlx::postgres::PgRow, name: &str) -> Result<i64, StatusCo
     row.try_get(name).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+fn account_stats_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<AccountStats>, StatusCode> {
+    match row.try_get::<Option<i64>, &str>("play_seconds") {
+        Ok(Some(play_seconds)) => Ok(Some(AccountStats {
+            play_seconds,
+            blocks_placed: stat_counter(row, "blocks_placed")?,
+            blocks_broken: stat_counter(row, "blocks_broken")?,
+            mobs_killed: stat_counter(row, "mobs_killed")?,
+            deaths: stat_counter(row, "deaths")?,
+            distance_cm: stat_counter(row, "distance_cm")?,
+            items_crafted: stat_counter(row, "items_crafted")?,
+            fish_caught: stat_counter(row, "fish_caught")?,
+            damage_dealt: stat_counter(row, "damage_dealt")?,
+            damage_taken: stat_counter(row, "damage_taken")?,
+            logins: stat_counter(row, "logins")?,
+            items_picked_up: stat_counter(row, "items_picked_up")?,
+            items_enchanted: stat_counter(row, "items_enchanted")?,
+            tools_broken: stat_counter(row, "tools_broken")?,
+            animals_bred: stat_counter(row, "animals_bred")?,
+            times_slept: stat_counter(row, "times_slept")?,
+            advancements: stat_counter(row, "advancements")?,
+            first_seen_at: row.try_get("first_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            last_seen_at: row.try_get("last_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        })),
+        Ok(None) => Ok(None),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
 // The session cookie decides what is visible: only the statistics of accounts
 // this user has linked. A report about a UUID nobody linked (or that another
 // user linked) is stored, but no request can make it visible.
@@ -3414,36 +3457,10 @@ async fn stats_for_user(
         let linked_at: String = row.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         // The presence of the joined row is what "the server reported something"
         // means; `play_seconds` is only the cheapest way to ask.
-        let stats = match row.try_get::<Option<i64>, &str>("play_seconds") {
-            Ok(Some(play_seconds)) => {
-                let found = AccountStats {
-                    play_seconds,
-                    blocks_placed: stat_counter(row, "blocks_placed")?,
-                    blocks_broken: stat_counter(row, "blocks_broken")?,
-                    mobs_killed: stat_counter(row, "mobs_killed")?,
-                    deaths: stat_counter(row, "deaths")?,
-                    distance_cm: stat_counter(row, "distance_cm")?,
-                    items_crafted: stat_counter(row, "items_crafted")?,
-                    fish_caught: stat_counter(row, "fish_caught")?,
-                    damage_dealt: stat_counter(row, "damage_dealt")?,
-                    damage_taken: stat_counter(row, "damage_taken")?,
-                    logins: stat_counter(row, "logins")?,
-                    items_picked_up: stat_counter(row, "items_picked_up")?,
-                    items_enchanted: stat_counter(row, "items_enchanted")?,
-                    tools_broken: stat_counter(row, "tools_broken")?,
-                    animals_bred: stat_counter(row, "animals_bred")?,
-                    times_slept: stat_counter(row, "times_slept")?,
-                    advancements: stat_counter(row, "advancements")?,
-                    first_seen_at: row.try_get("first_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                    last_seen_at: row.try_get("last_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                };
-                summary.add(&found);
-                Some(found)
-            }
-            // Linked, but the server has not reported anything about this UUID yet.
-            Ok(None) => None,
-            Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
-        };
+        let stats = account_stats_from_row(row)?;
+        if let Some(found) = &stats {
+            summary.add(found);
+        }
         let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         summary.coins += coins;
         summary.accounts += 1;
@@ -3625,6 +3642,316 @@ async fn get_leaderboards(
             category: cat_key.to_string(),
             category_label: cat_label.to_string(),
             entries,
+        }),
+    ))
+}
+
+// --- Public Player Search & Profiles ----------------------------------------
+
+#[derive(serde::Deserialize)]
+struct PlayerSearchQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerSearchEntry {
+    uuid: String,
+    username: String,
+    skin_hash: Option<String>,
+    coins: i64,
+    play_seconds: i64,
+    clan_tag: Option<String>,
+    status: String,
+    status_label: String,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerSearchResponse {
+    players: Vec<PlayerSearchEntry>,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileClan {
+    id: String,
+    tag: String,
+    name: String,
+    role: String,
+    joined_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileView {
+    uuid: String,
+    username: String,
+    skin_hash: Option<String>,
+    skin_model: String,
+    coins: i64,
+    stats: Option<AccountStats>,
+    presence: AccountPresenceView,
+    clan: Option<PlayerProfileClan>,
+    active_listings: i64,
+    linked: bool,
+    chat_user_id: Option<i64>,
+    is_self: bool,
+}
+
+async fn resolve_player_presence(
+    uuid: &str,
+    username: &str,
+    linked_user_id: Option<i64>,
+    online_players: &[AdminOnlinePlayerDto],
+) -> AccountPresenceView {
+    if let Some(p) = online_players.iter().find(|p| p.uuid.eq_ignore_ascii_case(uuid)) {
+        let is_sleeping = p.is_sleeping || p.status.as_deref() == Some("sleeping");
+        return AccountPresenceView {
+            uuid: uuid.to_string(),
+            username: p.username.clone(),
+            status: if is_sleeping { "sleeping".to_string() } else { "in_game".to_string() },
+            status_label: if is_sleeping { "Sleeping in Bed".to_string() } else { "In Game".to_string() },
+            world: p.world.clone(),
+            ping: p.ping,
+            is_sleeping,
+        };
+    }
+    if let Some(uid) = linked_user_id {
+        let is_web = is_user_web_online(uid).await;
+        return AccountPresenceView {
+            uuid: uuid.to_string(),
+            username: username.to_string(),
+            status: if is_web { "online_web".to_string() } else { "offline".to_string() },
+            status_label: if is_web { "Online on Web".to_string() } else { "Offline".to_string() },
+            world: None,
+            ping: None,
+            is_sleeping: false,
+        };
+    }
+    AccountPresenceView {
+        uuid: uuid.to_string(),
+        username: username.to_string(),
+        status: "offline".to_string(),
+        status_label: "Offline".to_string(),
+        world: None,
+        ping: None,
+        is_sleeping: false,
+    }
+}
+
+async fn search_players(
+    State(pool): State<sqlx::PgPool>,
+    Query(query): Query<PlayerSearchQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let limit = query.limit.unwrap_or(20).clamp(1, 25);
+    let q = query.q.unwrap_or_default().trim().to_string();
+    if q.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let rows = sqlx::query(
+        "WITH known_players AS (
+             SELECT COALESCE(ps.uuid, ma.uuid) AS uuid,
+                    COALESCE(ps.username, ma.username) AS username,
+                    COALESCE(ps.coins, 0) AS coins,
+                    COALESCE(ps.play_seconds, 0) AS play_seconds,
+                    ps.last_seen_at,
+                    ma.user_id AS linked_user_id
+             FROM player_stats ps
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = ps.uuid
+         )
+         SELECT kp.uuid,
+                kp.username,
+                kp.coins,
+                kp.play_seconds,
+                kp.linked_user_id,
+                sk.texture_hash AS skin_hash,
+                c.tag AS clan_tag
+         FROM known_players kp
+         LEFT JOIN player_skins sk ON sk.uuid = kp.uuid
+         LEFT JOIN clan_members cm ON cm.uuid = kp.uuid
+         LEFT JOIN clans c ON c.id = cm.clan_id
+         WHERE ($1 = ''
+                OR position(lower($1) in lower(kp.username)) > 0
+                OR (ltrim($1, '.') <> '' AND position(lower(ltrim($1, '.')) in lower(ltrim(kp.username, '.'))) > 0))
+         ORDER BY kp.last_seen_at DESC NULLS LAST, kp.play_seconds DESC, kp.username ASC
+         LIMIT $2"
+    )
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let online_players = {
+        let admin_state = GLOBAL_ADMIN_STATE.read().await;
+        admin_state.online_players.clone()
+    };
+
+    let mut players = Vec::with_capacity(rows.len());
+    for row in rows {
+        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let play_seconds: i64 = row.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let linked_user_id: Option<i64> = row.try_get("linked_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let skin_hash: Option<String> = row.try_get("skin_hash").ok().flatten();
+        let clan_tag: Option<String> = row.try_get("clan_tag").ok().flatten();
+        let presence = resolve_player_presence(&uuid, &username, linked_user_id, &online_players).await;
+        players.push(PlayerSearchEntry {
+            uuid,
+            username,
+            skin_hash,
+            coins,
+            play_seconds,
+            clan_tag,
+            status: presence.status,
+            status_label: presence.status_label,
+        });
+    }
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-cache")],
+        Json(PlayerSearchResponse { players }),
+    ))
+}
+
+async fn get_player_profile(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Path(identifier): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let ident = identifier.trim();
+    if ident.is_empty() || ident.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let resolved: Option<(String, String)> = sqlx::query_as(
+        "SELECT uuid, username FROM (
+             SELECT uuid, username, 0 AS prio FROM player_stats
+             WHERE lower(uuid) = lower($1)
+                OR lower(username) = lower($1)
+                OR (ltrim($1, '.') <> '' AND lower(ltrim(username, '.')) = lower(ltrim($1, '.')))
+             UNION ALL
+             SELECT uuid, username, 1 AS prio FROM minecraft_accounts
+             WHERE lower(uuid) = lower($1)
+                OR lower(username) = lower($1)
+                OR (ltrim($1, '.') <> '' AND lower(ltrim(username, '.')) = lower(ltrim($1, '.')))
+         ) candidates
+         ORDER BY prio ASC
+         LIMIT 1"
+    )
+    .bind(ident)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (uuid, username) = resolved.ok_or(StatusCode::NOT_FOUND)?;
+
+    let stats_row = sqlx::query(
+        "SELECT coins,
+                play_seconds, blocks_placed, blocks_broken,
+                mobs_killed, deaths, distance_cm, items_crafted, fish_caught,
+                damage_dealt, damage_taken, logins, items_picked_up,
+                items_enchanted, tools_broken, animals_bred, times_slept,
+                advancements,
+                first_seen_at::text AS first_seen_at,
+                last_seen_at::text AS last_seen_at
+         FROM player_stats
+         WHERE uuid = $1"
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (coins, stats) = match stats_row {
+        Some(ref row) => {
+            let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let stats = account_stats_from_row(row)?;
+            (coins, stats)
+        }
+        None => (0, None),
+    };
+
+    let skin_row = sqlx::query(
+        "SELECT texture_hash, model FROM player_skins WHERE uuid = $1"
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (skin_hash, skin_model) = match skin_row {
+        Some(row) => (
+            row.try_get::<Option<String>, _>("texture_hash").ok().flatten(),
+            row.try_get::<String, _>("model").unwrap_or_else(|_| "classic".to_string()),
+        ),
+        None => (None, "classic".to_string()),
+    };
+
+    let linked_user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE uuid = $1"
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let viewer_user_id = optional_session_user_id(&pool, &headers).await;
+    let is_self = viewer_user_id.is_some() && viewer_user_id == linked_user_id;
+    let chat_user_id = match (viewer_user_id, linked_user_id) {
+        (Some(viewer), Some(target)) if viewer != target => Some(target),
+        _ => None,
+    };
+
+    let online_players = {
+        let admin_state = GLOBAL_ADMIN_STATE.read().await;
+        admin_state.online_players.clone()
+    };
+    let presence = resolve_player_presence(&uuid, &username, linked_user_id, &online_players).await;
+
+    let clan_row = sqlx::query(
+        "SELECT c.id::text AS id, c.tag, c.name, cm.role, cm.joined_at::text AS joined_at
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         WHERE cm.uuid = $1"
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let clan = match clan_row {
+        Some(row) => Some(PlayerProfileClan {
+            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            tag: row.try_get("tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            name: row.try_get("name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            role: row.try_get("role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            joined_at: row.try_get("joined_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        }),
+        None => None,
+    };
+
+    let active_listings: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM market_listings WHERE uuid = $1 AND status = 'active' AND remaining > 0"
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-cache")],
+        Json(PlayerProfileView {
+            uuid,
+            username,
+            skin_hash,
+            skin_model,
+            coins,
+            stats,
+            presence,
+            clan,
+            active_listings,
+            linked: linked_user_id.is_some(),
+            chat_user_id,
+            is_self,
         }),
     ))
 }
