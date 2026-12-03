@@ -295,6 +295,12 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.PickaxeRules.canMineTier(1, 2), "Tier 1 pickaxe cannot mine Tier 2 ore");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(3, 2), "Tier 3 pickaxe can mine Tier 2 ore");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(4, 4), "Tier 4 pickaxe can mine Tier 4 ore");
+        check(LinkBridgePlugin.PickaxeRules.canUseInWorld(0, "world"), "Regular pickaxe works in overworld");
+        check(LinkBridgePlugin.PickaxeRules.canUseInWorld(4, "mine_world"), "Tier 4 prospector pickaxe works in mine_world");
+        check(!LinkBridgePlugin.PickaxeRules.canUseInWorld(4, "world")
+            && !LinkBridgePlugin.PickaxeRules.canUseInWorld(1, "world_nether")
+            && !LinkBridgePlugin.PickaxeRules.canUseInWorld(3, "world_the_end"),
+            "Prospector pickaxes are blocked outside mine_world");
 
         // Expedition rules
         long now = 1000000L;
@@ -365,6 +371,32 @@ public final class InventoryNbtTest {
             "Stranger triggering creeper must NOT damage private zone blocks");
         check(!LinkBridgePlugin.PrivateRules.canExplosionDamageZone(null, ownerUuid, zoneMembers),
             "Unidentified / untargeted creeper explosion must NOT damage private zone blocks");
+
+        // PvP Combat Mode rules
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/home"), "PvP blocks /home");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/home 2"), "PvP blocks /home 2");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/linkbridge:ps tp 1"), "PvP blocks namespaced /ps");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/CLAN HOME"), "PvP blocks /clan home (case-insensitive)");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/services travel"), "PvP blocks /services travel");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/market"), "PvP blocks /market");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/sell 100"), "PvP blocks /sell");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/bank deposit 50"), "PvP blocks /bank");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/mine"), "PvP blocks /mine");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/mail"), "PvP blocks /mail");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/enderchest"), "PvP blocks /enderchest");
+        check(LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/logout"), "PvP blocks /logout");
+        check(!LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/bal"), "PvP allows /bal");
+        check(!LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/clan info"), "PvP allows /clan info");
+        check(!LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/report player Griefer"), "PvP allows /report");
+        check(!LinkBridgePlugin.PvpCombatRules.isBlockedCommand("/quests"), "PvP allows /quests");
+
+        long expiresAt = 100_000L;
+        check(LinkBridgePlugin.PvpCombatRules.remainingMillis(expiresAt, 75_500L) == 24_500L, "PvP remaining millis exact");
+        check(LinkBridgePlugin.PvpCombatRules.remainingMillis(expiresAt, 105_000L) == 0L, "PvP remaining millis clamped to 0");
+        check(LinkBridgePlugin.PvpCombatRules.remainingSecondsCeil(expiresAt, 70_001L) == 30L, "PvP ceiling seconds rounds up");
+        check(LinkBridgePlugin.PvpCombatRules.remainingSecondsCeil(expiresAt, 100_000L) == 0L, "PvP 0 seconds at expiry");
+        check(Math.abs(LinkBridgePlugin.PvpCombatRules.progressFraction(expiresAt, 85_000L, 30_000L) - 0.5f) < 0.0001f,
+            "PvP progress bar halfway");
 
         System.out.println("Inventory NBT regression checks passed");
     }
