@@ -1,12 +1,13 @@
 # Paper world overrides for the Nether.
 #
-# Engine Mode 1 (Ore Hiding) hides ancient debris and nether ores behind netherrack.
-# 128 covers all accessible caverns up to the nether ceiling bedrock.
+# Built-in anti-xray is disabled here because Orebfuscator
+# (plugins/Orebfuscator/config.yml) handles Nether chunk obfuscation and
+# proximity hiding.
 
 _version: 31
 anticheat:
   anti-xray:
-    enabled: true
+    enabled: false
     engine-mode: 1
     hidden-blocks:
     - ancient_debris
