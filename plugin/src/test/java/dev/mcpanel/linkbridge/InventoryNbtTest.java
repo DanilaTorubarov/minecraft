@@ -100,13 +100,19 @@ public final class InventoryNbtTest {
         counters.fish=10001;counters.crops=3;counters.mined=10;counters.smelted=9;
         long[] accepted=counters.snapshot();counters.crops+=2;counters.smelted++;
         counters.subtract(accepted);
-        check(Arrays.equals(counters.snapshot(),new long[]{0,0,1,2,0,1,0,0,0}),"Quest report acceptance preserves events arriving during the request and capped remainders");
+        check(Arrays.equals(counters.snapshot(),new long[]{0,0,1,2,0,1,0,0,0,0,0,0}),"Quest report acceptance preserves events arriving during the request and capped remainders");
         check(!counters.empty(),"Non-hunting progress must not be discarded as idle");
         counters.subtract(counters.snapshot());check(counters.empty(),"All objective counters drain after acceptance");
         check(LinkBridgePlugin.QuestRules.fish("COD")&&LinkBridgePlugin.QuestRules.fish("PUFFERFISH"),"Real fish qualify");
         check(!LinkBridgePlugin.QuestRules.fish("BOW")&&!LinkBridgePlugin.QuestRules.fish("LILY_PAD"),"Treasure and junk are not fish");
         check(LinkBridgePlugin.QuestRules.harvest("WHEAT",7,7)&&LinkBridgePlugin.QuestRules.harvest("BEETROOTS",3,3),"Mature supported crops qualify");
         check(!LinkBridgePlugin.QuestRules.harvest("WHEAT",6,7)&&!LinkBridgePlugin.QuestRules.harvest("WHEAT",0,7)&&!LinkBridgePlugin.QuestRules.harvest("COCOA",2,2),"Young replanted and unsupported crops cannot farm progress");
+        check(LinkBridgePlugin.QuestRules.STARTER_QUESTS.size()==36,"Starter journey defines 36 quests");
+        check(LinkBridgePlugin.QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
+        check(LinkBridgePlugin.QuestRules.starterByStage(36).kind().equals("starter_36"),"Starter stage 36 is starter_36");
+        check(LinkBridgePlugin.QuestRules.isDailyKind("lumberjack")&&LinkBridgePlugin.QuestRules.isDailyKind("smelting")&&LinkBridgePlugin.QuestRules.isDailyKind("ranching"),"New daily kinds qualify");
+        check(LinkBridgePlugin.QuestRules.smeltable("IRON_INGOT")&&LinkBridgePlugin.QuestRules.cookedFood("COOKED_BEEF"),"Smelting and cooked food rules classify correctly");
+        check(LinkBridgePlugin.QuestRules.ironArmor("IRON_CHESTPLATE")&&LinkBridgePlugin.QuestRules.diamondTool("DIAMOND_PICKAXE"),"Iron armor and diamond tool rules classify correctly");
 
         // In-game /sell command price and lot calculations
         check(LinkBridgePlugin.SellRules.parseUnitPrice("10") == 10L, "Valid unit price parses");
