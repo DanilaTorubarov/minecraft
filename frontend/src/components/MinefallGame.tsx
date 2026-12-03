@@ -19,6 +19,7 @@ import {
   PICKAXE_CONFIGS,
   createMinefallSim,
   generateMinefallGrid,
+  minefallPickaxeAngularDelta,
   stepMinefallTick,
   type BlockType,
   type MinefallRound,
@@ -656,15 +657,20 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     }
 
     const frame = (now: number) => {
-      const dtMs = Math.min(50, now - lastTs)
+      const dtMs = Math.min(50, Math.max(0, now - lastTs))
+      const dtScale = dtMs / (1000 / 60)
       lastTs = now
 
       const curPhase = phaseRef.current
       const sim = simRef.current
 
+      if (curPhase !== 'dropping') {
+        accumulator = 0
+      }
+
       // Update phase timers & physics
       if (curPhase === 'spinning') {
-        spinOffsetRef.current += spinVelRef.current * (dtMs / 16.667)
+        spinOffsetRef.current += spinVelRef.current * dtScale
         spinTimerRef.current -= dtMs
         if (spinTimerRef.current <= 0) {
           if (reelOutcomeRef.current === 'cross') {
@@ -760,28 +766,31 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             }
           }
         }
-        pickAngleRef.current += (sim.vx * 0.0008 + 0.08) * (turboRef.current ? 2.2 : 1)
+        if (!sim.done) {
+          pickAngleRef.current += minefallPickaxeAngularDelta(sim.vx, dtMs, turboRef.current)
+        }
       }
 
       // Smooth camera tracking
       const targetCam = sim && (curPhase === 'dropping' || curPhase === 'result')
         ? Math.max(0, (sim.y / 1000) * TILE - 120)
         : 0
-      cameraYRef.current += (targetCam - cameraYRef.current) * 0.22
-      if (shakeRef.current > 0) shakeRef.current = Math.max(0, shakeRef.current - 0.85)
+      const camAlpha = 1 - Math.pow(1 - 0.22, dtScale)
+      cameraYRef.current += (targetCam - cameraYRef.current) * camAlpha
+      if (shakeRef.current > 0) shakeRef.current = Math.max(0, shakeRef.current - 0.85 * dtScale)
 
       // Update particles & floating popups
       particlesRef.current = particlesRef.current.filter((p) => {
-        p.life += 1
-        p.x += p.vx
-        p.y += p.vy
-        if (p.kind !== 'ring') p.vy += 0.18
-        else p.size += 5.5
+        p.life += dtScale
+        p.x += p.vx * dtScale
+        p.y += p.vy * dtScale
+        if (p.kind !== 'ring') p.vy += 0.18 * dtScale
+        else p.size += 5.5 * dtScale
         return p.life < p.maxLife
       })
       popupsRef.current = popupsRef.current.filter((t) => {
-        t.life += 1
-        t.y += t.vy
+        t.life += dtScale
+        t.y += t.vy * dtScale
         return t.life < t.maxLife
       })
 
