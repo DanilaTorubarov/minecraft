@@ -891,13 +891,15 @@ export default function AdminPage({ visible }: Props) {
                   <tbody>
                     {filteredPlayers.map((p) => (
                       <tr key={p.uuid} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '10px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span className="aero-avatar-chip" aria-hidden="true">
-                            {displayPlayerName(p.username).slice(0, 2).toUpperCase()}
-                          </span>
-                          <div>
-                            <div style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(p.username)}</div>
-                            <code style={{ fontSize: 10, color: 'var(--muted)' }}>{p.uuid.slice(0, 8)}…</code>
+                        <td style={{ padding: '10px 10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="aero-avatar-chip" aria-hidden="true">
+                              {displayPlayerName(p.username).slice(0, 2).toUpperCase()}
+                            </span>
+                            <div>
+                              <div style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(p.username)}</div>
+                              <code style={{ fontSize: 10, color: 'var(--muted)' }}>{p.uuid.slice(0, 8)}…</code>
+                            </div>
                           </div>
                         </td>
                         <td style={{ padding: '10px 10px', color: 'var(--muted)', fontSize: 12 }}>
