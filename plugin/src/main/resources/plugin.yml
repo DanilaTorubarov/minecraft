@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.15.0'
+version: '1.16.0'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -13,7 +13,7 @@ commands:
         permission: linkbridge.services
     quests:
         description: Open the interactive Quests GUI or accept personal contracts after login.
-        usage: /quests [start [hunting|fishing|farming|mining]]
+        usage: /quests [start [hunting|fishing|farming|mining|lumberjack|smelting|ranching]]
         permission: linkbridge.quests
     balance:
         description: Show your Minecraft account's coin balance after login.

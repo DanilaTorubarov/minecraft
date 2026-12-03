@@ -6198,6 +6198,64 @@ async fn economy_session(
 fn zero_quest_counter(value: &i32) -> bool {
     *value == 0
 }
+const STARTER_QUEST_COUNT: i32 = 36;
+const STARTER_QUESTS: [(&str, i32, i64); 36] = [
+    ("starter_wood", 16, 50),
+    ("starter_bed", 1, 50),
+    ("starter_iron", 10, 100),
+    ("starter_private", 1, 150),
+    ("starter_05", 32, 60),
+    ("starter_06", 16, 60),
+    ("starter_07", 4, 60),
+    ("starter_08", 2, 65),
+    ("starter_09", 16, 70),
+    ("starter_10", 8, 70),
+    ("starter_11", 16, 75),
+    ("starter_12", 16, 80),
+    ("starter_13", 16, 80),
+    ("starter_14", 1, 80),
+    ("starter_15", 4, 90),
+    ("starter_16", 5, 90),
+    ("starter_17", 12, 90),
+    ("starter_18", 8, 100),
+    ("starter_19", 32, 100),
+    ("starter_20", 6, 100),
+    ("starter_21", 6, 110),
+    ("starter_22", 32, 110),
+    ("starter_23", 16, 100),
+    ("starter_24", 1, 120),
+    ("starter_25", 12, 120),
+    ("starter_26", 8, 120),
+    ("starter_27", 12, 130),
+    ("starter_28", 12, 130),
+    ("starter_29", 4, 160),
+    ("starter_30", 1, 170),
+    ("starter_31", 3, 170),
+    ("starter_32", 8, 180),
+    ("starter_33", 16, 180),
+    ("starter_34", 15, 200),
+    ("starter_35", 10, 200),
+    ("starter_36", 24, 250),
+];
+fn is_daily_quest_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "hunting" | "fishing" | "farming" | "mining" | "lumberjack" | "smelting" | "ranching"
+    )
+}
+fn starter_quest_by_step(step: i32) -> (&'static str, i32, i64) {
+    let idx = usize::try_from((step - 1).clamp(0, STARTER_QUEST_COUNT - 1)).unwrap_or(0);
+    STARTER_QUESTS[idx]
+}
+fn starter_quest_step_of(kind: &str) -> Option<(i32, i32, i64)> {
+    STARTER_QUESTS
+        .iter()
+        .position(|(k, _, _)| *k == kind)
+        .map(|idx| (idx as i32 + 1, STARTER_QUESTS[idx].1, STARTER_QUESTS[idx].2))
+}
+fn is_valid_quest_kind(kind: &str) -> bool {
+    is_daily_quest_kind(kind) || starter_quest_step_of(kind).is_some()
+}
 #[derive(serde::Deserialize, serde::Serialize)]
 struct EconomyDay {
     day: String,
@@ -6217,6 +6275,12 @@ struct EconomyDay {
     bed_used: i32,
     #[serde(default, skip_serializing_if = "zero_quest_counter")]
     private_placed: i32,
+    #[serde(default, skip_serializing_if = "zero_quest_counter")]
+    smelted_any: i32,
+    #[serde(default, skip_serializing_if = "zero_quest_counter")]
+    ranching_actions: i32,
+    #[serde(default, skip_serializing_if = "zero_quest_counter")]
+    starter_progress: i32,
     contract_id: Option<String>,
 }
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -6248,6 +6312,9 @@ async fn report_economy(
                     d.wood_collected,
                     d.bed_used,
                     d.private_placed,
+                    d.smelted_any,
+                    d.ranching_actions,
+                    d.starter_progress,
                 ]
                 .iter()
                 .any(|v| !(0..=10000).contains(v))
@@ -6311,10 +6378,14 @@ async fn report_economy(
                         WHEN 'fishing' THEN $5
                         WHEN 'farming' THEN $6
                         WHEN 'mining' THEN $7
+                        WHEN 'lumberjack' THEN $9
+                        WHEN 'smelting' THEN $12
+                        WHEN 'ranching' THEN $13
                         WHEN 'starter_wood' THEN $9
                         WHEN 'starter_bed' THEN $10
+                        WHEN 'starter_iron' THEN $7
                         WHEN 'starter_private' THEN $11
-                        ELSE $7
+                        ELSE $14
                     END),
                     secondary_progress = least(target, secondary_progress + CASE WHEN kind='starter_iron' THEN $8 ELSE 0 END)
                 WHERE id=$1 AND uuid=$2 AND status='active' AND $4::date BETWEEN created_at::date AND expires_at::date
@@ -6331,6 +6402,9 @@ async fn report_economy(
             .bind(day.wood_collected)
             .bind(day.bed_used)
             .bind(day.private_placed)
+            .bind(day.smelted_any)
+            .bind(day.ranching_actions)
+            .bind(day.starter_progress)
             .fetch_optional(&mut *tx)
             .await
             .map_err(market_db)?;
@@ -6358,12 +6432,9 @@ async fn report_economy(
                     if iron + bread + xp > 0 {
                         sqlx::query("INSERT INTO economy_tasks(id,uuid,kind,contract_id,iron,bread,xp) VALUES($1,$2,'reward',$1,$3,$4,$5)").bind(id).bind(&body.uuid).bind(iron).bind(bread).bind(xp).execute(&mut *tx).await.map_err(market_db)?;
                     }
-                    let (is_starter, next_step, starter_done) = match kind.as_str() {
-                        "starter_wood" => (true, 2, false),
-                        "starter_bed" => (true, 3, false),
-                        "starter_iron" => (true, 4, false),
-                        "starter_private" => (true, 5, true),
-                        _ => (false, 1, false),
+                    let (is_starter, next_step, starter_done) = match starter_quest_step_of(&kind) {
+                        Some((step, _, _)) => (true, step + 1, step >= STARTER_QUEST_COUNT),
+                        None => (false, 1, false),
                     };
                     sqlx::query(
                         "UPDATE economy_players SET
@@ -6404,14 +6475,16 @@ fn contract_terms(earned: i64, level: i32) -> (i32, i64) {
     (target, reward)
 }
 fn quest_target(kind: &str, hunting: i32) -> i32 {
+    if let Some((_, target, _)) = starter_quest_step_of(kind) {
+        return target;
+    }
     match kind {
-        "starter_wood" => 16,
-        "starter_bed" => 1,
-        "starter_iron" => 10,
-        "starter_private" => 1,
         "fishing" => (hunting + 1) / 2,
         "farming" => (hunting * 16 + 9) / 10,
         "mining" => (hunting * 12 + 5) / 10,
+        "lumberjack" => (hunting * 20 + 5) / 10,
+        "smelting" => (hunting * 16 + 5) / 10,
+        "ranching" => (hunting * 6 + 5) / 10,
         _ => hunting,
     }
 }
@@ -6444,7 +6517,7 @@ async fn economy_contract(
     if body
         .kind
         .as_deref()
-        .is_some_and(|kind| !matches!(kind, "hunting" | "fishing" | "farming" | "mining" | "starter_wood" | "starter_bed" | "starter_iron" | "starter_private"))
+        .is_some_and(|kind| !is_valid_quest_kind(kind))
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -6483,15 +6556,14 @@ async fn economy_contract(
         let level = economy_policy(&mut *tx).await?.level;
         let (hunting_target, base_reward) = contract_terms(player.get("quest_earned"), level);
         let kind = if starter_completed {
-            body.kind.as_deref().unwrap_or("hunting")
-        } else {
-            match player.get::<i32, _>("starter_step") {
-                1 => "starter_wood",
-                2 => "starter_bed",
-                3 => "starter_iron",
-                4 => "starter_private",
-                _ => "starter_wood",
+            let requested = body.kind.as_deref().unwrap_or("hunting");
+            if is_daily_quest_kind(requested) {
+                requested
+            } else {
+                "hunting"
             }
+        } else {
+            starter_quest_by_step(player.get::<i32, _>("starter_step")).0
         };
         let target = quest_target(kind, hunting_target);
         let remaining: Option<i64> = sqlx::query_scalar(
@@ -6501,14 +6573,7 @@ async fn economy_contract(
         .fetch_optional(&mut *tx)
         .await
         .map_err(market_db)?;
-        let reward = if kind.starts_with("starter_") {
-            let starter_coin_reward = match kind {
-                "starter_wood" => 50,
-                "starter_bed" => 50,
-                "starter_iron" => 100,
-                "starter_private" => 150,
-                _ => 50,
-            };
+        let reward = if let Some((_, _, starter_coin_reward)) = starter_quest_step_of(kind) {
             if remaining.is_some() {
                 starter_coin_reward.min(remaining.unwrap_or(0))
             } else {
@@ -6598,6 +6663,7 @@ async fn economy_quests_overview(
     Ok(Json(serde_json::json!({
         "starter_completed": starter_completed,
         "starter_step": starter_step,
+        "starter_total": STARTER_QUEST_COUNT,
         "daily_completed_today": count,
         "daily_limit": ECONOMY_DAILY_CONTRACT_LIMIT,
         "coins": coins,
@@ -6607,6 +6673,9 @@ async fn economy_quests_overview(
         "fishing_target": quest_target("fishing", hunting_target),
         "farming_target": quest_target("farming", hunting_target),
         "mining_target": quest_target("mining", hunting_target),
+        "lumberjack_target": quest_target("lumberjack", hunting_target),
+        "smelting_target": quest_target("smelting", hunting_target),
+        "ranching_target": quest_target("ranching", hunting_target),
         "active_contract": active_contract,
     })))
 }
@@ -19635,12 +19704,20 @@ mod test {
         assert_eq!(quest_target("starter_bed", 2000), 1);
         assert_eq!(quest_target("starter_iron", 2000), 10);
         assert_eq!(quest_target("starter_private", 2000), 1);
+        assert_eq!(quest_target("starter_05", 2000), 32);
+        assert_eq!(quest_target("starter_36", 2000), 24);
         assert_eq!(quest_target("fishing", 10), 5);
         assert_eq!(quest_target("farming", 10), 16);
         assert_eq!(quest_target("mining", 10), 12);
+        assert_eq!(quest_target("lumberjack", 10), 20);
+        assert_eq!(quest_target("smelting", 10), 16);
+        assert_eq!(quest_target("ranching", 10), 6);
         assert_eq!(quest_target("fishing", 2000), 1000);
         assert_eq!(quest_target("farming", 2000), 3200);
         assert_eq!(quest_target("mining", 2000), 2400);
+        assert_eq!(quest_target("lumberjack", 2000), 4000);
+        assert_eq!(quest_target("smelting", 2000), 3200);
+        assert_eq!(quest_target("ranching", 2000), 1200);
     }
     #[tokio::test]
     async fn quest_objectives_are_isolated_starter_requires_both_and_rewards_are_coin_only()
@@ -19648,21 +19725,22 @@ mod test {
         let (admin, pool, schema) = isolated_budget_pool().await?;
         let uuid = test_uuid(&random_ip());
         budget_identity(&pool, &uuid).await?;
-        sqlx::query("UPDATE economy_players SET starter_completed=false WHERE uuid=$1")
+        sqlx::query("UPDATE economy_players SET starter_completed=false, starter_step=1 WHERE uuid=$1")
             .bind(&uuid)
             .execute(&pool)
             .await?;
-        sqlx::query("UPDATE economy_budgets SET budget=1000,eligible=1 WHERE day=current_date")
+        sqlx::query("UPDATE economy_budgets SET budget=3000,eligible=1 WHERE day=current_date")
             .execute(&pool)
             .await?;
-        sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,1000,true)").bind(&uuid).execute(&pool).await?;
+        sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,3000,true)").bind(&uuid).execute(&pool).await?;
         let token = test_service_token();
         let ip = random_ip();
         let day: String = sqlx::query_scalar("SELECT current_date::text")
             .fetch_one(&pool)
             .await?;
         let accept = |kind: &str| serde_json::json!({"uuid":uuid,"username":"BudgetHunter","start":true,"kind":kind});
-        let send = |id: &str, kills: i32, fish: i32, crops: i32, mined: i32, smelted: i32, wood: i32, bed: i32, private: i32| serde_json::json!({"id":test_uuid(&random_ip()),"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":0,"kills":kills,"fish_caught":fish,"crops_harvested":crops,"iron_mined":mined,"iron_smelted":smelted,"wood_collected":wood,"bed_used":bed,"private_placed":private,"contract_id":id}]});
+        let send_all = |id: &str, kills: i32, fish: i32, crops: i32, mined: i32, smelted: i32, wood: i32, bed: i32, private: i32, smelted_any: i32, ranching_actions: i32, starter_progress: i32| serde_json::json!({"id":test_uuid(&random_ip()),"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":0,"kills":kills,"fish_caught":fish,"crops_harvested":crops,"iron_mined":mined,"iron_smelted":smelted,"wood_collected":wood,"bed_used":bed,"private_placed":private,"smelted_any":smelted_any,"ranching_actions":ranching_actions,"starter_progress":starter_progress,"contract_id":id}]});
+        let send = |id: &str, kills: i32, fish: i32, crops: i32, mined: i32, smelted: i32, wood: i32, bed: i32, private: i32| send_all(id, kills, fish, crops, mined, smelted, wood, bed, private, 0, 0, 0);
 
         // Stage 1: Wood Gathering
         let stage1 = body_json(
@@ -19781,7 +19859,7 @@ mod test {
         assert_eq!(b?.status(), StatusCode::OK);
         assert_eq!(coins_of(&pool, &uuid).await?, 300);
 
-        // Stage 4: Claim Territory
+        // Stage 4: Claim Territory (advances to stage 5, starter journey still incomplete)
         let stage4 = body_json(
             post_internal(
                 &pool,
@@ -19811,6 +19889,78 @@ mod test {
         );
         assert_eq!(coins_of(&pool, &uuid).await?, 450);
         assert!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT starter_completed FROM economy_players WHERE uuid=$1"
+            )
+            .bind(&uuid)
+            .fetch_one(&pool)
+            .await?
+        );
+
+        // Stage 5: Stone Mason (uses starter_progress)
+        let stage5 = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/contract",
+                Some(&token),
+                accept("hunting"),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(stage5["kind"], "starter_05");
+        assert_eq!(stage5["target"], 32);
+        assert_eq!(stage5["reward"], 60);
+        let id5 = stage5["id"].as_str().unwrap();
+        assert_eq!(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                send_all(id5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32),
+                &ip,
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(coins_of(&pool, &uuid).await?, 510);
+
+        // Jump to Stage 36 (Grand Miner) and verify completion unlocks daily board
+        sqlx::query("UPDATE economy_players SET starter_step=36 WHERE uuid=$1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+        let stage36 = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/contract",
+                Some(&token),
+                accept("hunting"),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(stage36["kind"], "starter_36");
+        assert_eq!(stage36["target"], 24);
+        assert_eq!(stage36["reward"], 250);
+        let id36 = stage36["id"].as_str().unwrap();
+        assert_eq!(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                send_all(id36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24),
+                &ip,
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(coins_of(&pool, &uuid).await?, 760);
+        assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT starter_completed FROM economy_players WHERE uuid=$1"
             )
@@ -19819,8 +19969,8 @@ mod test {
             .await?
         );
 
-        // Daily Contracts Board unlocked! Test 2 daily contracts quota
-        for (kind, target) in [("fishing", 5), ("farming", 16)] {
+        // Daily Contracts Board unlocked! Test 2 daily contracts quota using new daily kinds
+        for (kind, target) in [("smelting", 16), ("ranching", 6)] {
             let contract = body_json(
                 post_internal(
                     &pool,
@@ -19839,7 +19989,7 @@ mod test {
                     &pool,
                     "/internal/economy/contract",
                     Some(&token),
-                    accept("farming"),
+                    accept("lumberjack"),
                     &ip,
                 )
                 .await?,
@@ -19851,8 +20001,8 @@ mod test {
             );
             let id = contract["id"].as_str().unwrap();
             let wrong = match kind {
-                "fishing" => send(id, 100, 0, 100, 100, 100, 0, 0, 0),
-                "farming" => send(id, 100, 100, 0, 100, 100, 0, 0, 0),
+                "smelting" => send_all(id, 100, 100, 100, 100, 100, 100, 1, 1, 0, 100, 100),
+                "ranching" => send_all(id, 100, 100, 100, 100, 100, 100, 1, 1, 100, 0, 100),
                 _ => send(id, 0, 100, 100, 100, 100, 0, 0, 0),
             };
             assert_eq!(
@@ -19863,8 +20013,8 @@ mod test {
             );
             assert_eq!(budget_contract(&pool, &uuid, false).await?["progress"], 0);
             let correct = match kind {
-                "fishing" => send(id, 0, target, 0, 0, 0, 0, 0, 0),
-                "farming" => send(id, 0, 0, target, 0, 0, 0, 0, 0),
+                "smelting" => send_all(id, 0, 0, 0, 0, 0, 0, 0, 0, target, 0, 0),
+                "ranching" => send_all(id, 0, 0, 0, 0, 0, 0, 0, 0, 0, target, 0),
                 _ => send(id, target, 0, 0, 0, 0, 0, 0, 0),
             };
             assert_eq!(
@@ -19884,7 +20034,7 @@ mod test {
                 "paid"
             );
         }
-        assert_eq!(coins_of(&pool, &uuid).await?, 950);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1260);
         let overview_resp = post_internal(
             &pool,
             "/internal/economy/quests/overview",
@@ -19896,11 +20046,15 @@ mod test {
         assert_eq!(overview_resp.status(), StatusCode::OK);
         let overview = body_json(overview_resp).await?;
         assert!(overview["starter_completed"].as_bool().unwrap());
-        assert_eq!(overview["starter_step"], 5);
+        assert_eq!(overview["starter_step"], 37);
+        assert_eq!(overview["starter_total"], 36);
         assert_eq!(overview["daily_completed_today"], 2);
         assert_eq!(overview["daily_limit"], 2);
-        assert_eq!(overview["coins"], 950);
+        assert_eq!(overview["coins"], 1260);
         assert_eq!(overview["mining_target"], 12);
+        assert_eq!(overview["lumberjack_target"], 20);
+        assert_eq!(overview["smelting_target"], 16);
+        assert_eq!(overview["ranching_target"], 6);
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM economy_tasks")
                 .fetch_one(&pool)

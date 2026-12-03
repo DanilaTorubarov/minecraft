@@ -457,8 +457,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             serviceCommand(player,args);return true;
         }
         if (command.getName().equalsIgnoreCase("quests")) {
-            if (args.length > 2 || (args.length >= 1 && !args[0].equalsIgnoreCase("start")) || (args.length == 2 && !List.of("hunting","fishing","farming","mining").contains(args[1].toLowerCase(Locale.ROOT)))) {
-                player.sendMessage("[Quests] Usage: /quests (opens visual GUI) or /quests start [hunting|fishing|farming|mining]");
+            if (args.length > 2 || (args.length >= 1 && !args[0].equalsIgnoreCase("start")) || (args.length == 2 && !QuestRules.isDailyKind(args[1].toLowerCase(Locale.ROOT)))) {
+                player.sendMessage("[Quests] Usage: /quests (opens visual GUI) or /quests start [hunting|fishing|farming|mining|lumberjack|smelting|ranching]");
                 return true;
             }
             if (!allowAttempt(player.getUniqueId())) {
@@ -466,7 +466,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             if (args.length == 0) {
-                openQuestsGui(player);
+                openQuestsGui(player, 0);
                 return true;
             }
             queryContract(player, true, true, args.length == 2 ? args[1].toLowerCase(Locale.ROOT) : "hunting");
@@ -1833,73 +1833,72 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (event.getClickedInventory() != event.getInventory()) return;
 
         int slot = event.getSlot();
-        if (slot < 0 || slot >= 45) return;
+        if (slot < 0 || slot >= 54) return;
 
         var overview = holder.getOverview();
         if (overview == null) return;
 
+        int chapter = holder.getChapter();
         boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? 5 : 1);
+        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? QuestRules.STARTER_QUESTS.size() + 1 : 1);
         int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
         int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
 
-        if (slot == 42) {
+        if (slot == 53) {
             player.closeInventory();
             player.playSound(player.getLocation(), Sound.BLOCK_CHEST_CLOSE, 0.8f, 1.0f);
             return;
         }
 
-        if (slot == 38) {
+        if (slot == 47) {
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
-            openQuestsGui(player);
+            openQuestsGui(player, chapter);
             return;
         }
 
-        if (slot == 10 || slot == 12 || slot == 14 || slot == 16) {
-            int stageClicked = switch (slot) {
-                case 10 -> 1;
-                case 12 -> 2;
-                case 14 -> 3;
-                case 16 -> 4;
-                default -> 1;
-            };
-            String kind = switch (slot) {
-                case 10 -> "starter_wood";
-                case 12 -> "starter_bed";
-                case 14 -> "starter_iron";
-                case 16 -> "starter_private";
-                default -> "starter_wood";
-            };
+        if (slot == 9 && chapter > 1) {
+            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.0f);
+            buildAndOpenQuestsInventory(player, overview, chapter - 1);
+            return;
+        }
+
+        if (slot == 17 && chapter < QuestRules.CHAPTER_TITLES.size()) {
+            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.1f);
+            buildAndOpenQuestsInventory(player, overview, chapter + 1);
+            return;
+        }
+
+        if (slot >= 10 && slot <= 15) {
+            int stageClicked = (chapter - 1) * 6 + (slot - 10) + 1;
+            var sq = QuestRules.starterByStage(stageClicked);
+            if (sq == null) return;
 
             if (starterCompleted || starterStep > stageClicked) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_YES, 0.8f, 1.0f);
-                player.sendMessage("[Quests] You have already completed Stage " + stageClicked + "!");
+                player.sendMessage("[Quests] You have already completed Stage " + stageClicked + " (" + sq.title() + ")!");
                 return;
             }
             if (starterStep == stageClicked) {
                 var active = overview.has("active_contract") && !overview.get("active_contract").isJsonNull()
                     ? overview.getAsJsonObject("active_contract") : null;
-                if (active != null && kind.equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString())) {
+                if (active != null && sq.kind().equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString())) {
                     player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
                     player.sendMessage("[Quests] This quest is already active! Track it with the compass below.");
                     return;
                 }
                 player.closeInventory();
-                startContractFromGui(player, kind);
+                startContractFromGui(player, sq.kind());
                 return;
             }
-            if (starterStep < stageClicked) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage("[Quests] §cLocked! Complete Stage " + starterStep + " first.");
-                return;
-            }
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
+            player.sendMessage("[Quests] §cLocked! Complete Stage " + starterStep + " first.");
             return;
         }
 
-        if (slot == 19 || slot == 21 || slot == 23 || slot == 25) {
+        if (slot >= 28 && slot <= 34) {
             if (!starterCompleted) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage("[Quests] §cLocked! Complete all 4 Starter Stages to unlock Daily Contracts.");
+                player.sendMessage("[Quests] §cLocked! Complete all " + QuestRules.STARTER_QUESTS.size() + " Starter Stages to unlock Daily Contracts.");
                 return;
             }
             if (completedToday >= dailyLimit) {
@@ -1908,10 +1907,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return;
             }
             String kind = switch (slot) {
-                case 19 -> "hunting";
-                case 21 -> "fishing";
-                case 23 -> "farming";
-                case 25 -> "mining";
+                case 28 -> "hunting";
+                case 29 -> "fishing";
+                case 30 -> "farming";
+                case 31 -> "mining";
+                case 32 -> "lumberjack";
+                case 33 -> "smelting";
+                case 34 -> "ranching";
                 default -> "hunting";
             };
             player.closeInventory();
@@ -2172,14 +2174,69 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     // --- Economy: independent durable outbox; never reuses statistics as money. ---
     private record EconomyKey(UUID uuid, String day, String contract) {}
     static final class EconomyCount {
-        long seconds,kills,fish,crops,mined,smelted,wood,beds,privates;
-        long[] snapshot(){return new long[]{Math.min(86400,seconds),Math.min(10000,kills),Math.min(10000,fish),Math.min(10000,crops),Math.min(10000,mined),Math.min(10000,smelted),Math.min(10000,wood),Math.min(10000,beds),Math.min(10000,privates)};}
-        void subtract(long[] accepted){seconds-=accepted[0];kills-=accepted[1];fish-=accepted[2];crops-=accepted[3];mined-=accepted[4];smelted-=accepted[5];wood-=accepted[6];beds-=accepted[7];privates-=accepted[8];}
-        boolean empty(){return seconds==0&&kills==0&&fish==0&&crops==0&&mined==0&&smelted==0&&wood==0&&beds==0&&privates==0;}
+        long seconds,kills,fish,crops,mined,smelted,wood,beds,privates,smeltedAny,ranching,starterProgress;
+        long[] snapshot(){return new long[]{Math.min(86400,seconds),Math.min(10000,kills),Math.min(10000,fish),Math.min(10000,crops),Math.min(10000,mined),Math.min(10000,smelted),Math.min(10000,wood),Math.min(10000,beds),Math.min(10000,privates),Math.min(10000,smeltedAny),Math.min(10000,ranching),Math.min(10000,starterProgress)};}
+        void subtract(long[] accepted){seconds-=accepted[0];kills-=accepted[1];fish-=accepted[2];crops-=accepted[3];mined-=accepted[4];smelted-=accepted[5];wood-=accepted[6];beds-=accepted[7];privates-=accepted[8];smeltedAny-=accepted[9];ranching-=accepted[10];starterProgress-=accepted[11];}
+        boolean empty(){return seconds==0&&kills==0&&fish==0&&crops==0&&mined==0&&smelted==0&&wood==0&&beds==0&&privates==0&&smeltedAny==0&&ranching==0&&starterProgress==0;}
     }
     static final class QuestRules {
+        record StarterQuest(int stage, String kind, String title, String desc, int target, long reward, String iconName) {}
+        static final List<String> CHAPTER_TITLES = List.of(
+            "I · First Shelter",
+            "II · Hearth & Copper",
+            "III · Homestead & Fishing",
+            "IV · Ranch & Timber",
+            "V · Deep Gems & Gold",
+            "VI · Nether & Mastery"
+        );
+        static final List<StarterQuest> STARTER_QUESTS = List.of(
+            new StarterQuest(1,  "starter_wood",    "Wood Gathering",    "Chop 16 natural wood logs",                16, 50,  "OAK_LOG"),
+            new StarterQuest(2,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  1,  50,  "RED_BED"),
+            new StarterQuest(3,  "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       10, 100, "BLAST_FURNACE"),
+            new StarterQuest(4,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           1,  150, "LODESTONE"),
+            new StarterQuest(5,  "starter_05",      "Stone Mason",       "Mine 32 stone or deepslate blocks",        32, 60,  "COBBLESTONE"),
+            new StarterQuest(6,  "starter_06",      "Light the Dark",    "Craft 16 torches",                         16, 60,  "TORCH"),
+            new StarterQuest(7,  "starter_07",      "Storage Master",    "Craft 4 wooden chests",                    4,  60,  "CHEST"),
+            new StarterQuest(8,  "starter_08",      "Warm Hearth",       "Craft 2 furnaces or blast furnaces",       2,  65,  "FURNACE"),
+            new StarterQuest(9,  "starter_09",      "Coal Seeker",       "Mine 16 natural coal ore",                 16, 70,  "COAL_ORE"),
+            new StarterQuest(10, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   8,  70,  "BREAD"),
+            new StarterQuest(11, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 16, 75,  "GLASS"),
+            new StarterQuest(12, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  16, 80,  "WHEAT"),
+            new StarterQuest(13, "starter_13",      "Copper Prospector", "Mine 16 natural copper ore",               16, 80,  "COPPER_ORE"),
+            new StarterQuest(14, "starter_14",      "Shield Wall",       "Craft a combat shield",                    1,  80,  "SHIELD"),
+            new StarterQuest(15, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                4,  90,  "IRON_CHESTPLATE"),
+            new StarterQuest(16, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  5,  90,  "FISHING_ROD"),
+            new StarterQuest(17, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       12, 90,  "COOKED_BEEF"),
+            new StarterQuest(18, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              8,  100, "IRON_SWORD"),
+            new StarterQuest(19, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                32, 100, "SPRUCE_LOG"),
+            new StarterQuest(20, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   6,  100, "WHITE_WOOL"),
+            new StarterQuest(21, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     6,  110, "WHEAT_SEEDS"),
+            new StarterQuest(22, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  32, 110, "HAY_BLOCK"),
+            new StarterQuest(23, "starter_23",      "Fletcher",          "Craft 16 arrows",                          16, 100, "ARROW"),
+            new StarterQuest(24, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       1,  120, "BONE"),
+            new StarterQuest(25, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             12, 120, "REDSTONE_ORE"),
+            new StarterQuest(26, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          8,  120, "LAPIS_ORE"),
+            new StarterQuest(27, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 12, 130, "GOLD_ORE"),
+            new StarterQuest(28, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     12, 130, "GOLD_INGOT"),
+            new StarterQuest(29, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               4,  160, "DIAMOND_ORE"),
+            new StarterQuest(30, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           1,  170, "DIAMOND_PICKAXE"),
+            new StarterQuest(31, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   3,  170, "ENCHANTING_TABLE"),
+            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           8,  180, "OBSIDIAN"),
+            new StarterQuest(33, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                16, 180, "NETHER_QUARTZ_ORE"),
+            new StarterQuest(34, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             15, 200, "NETHERITE_SWORD"),
+            new StarterQuest(35, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 10, 200, "HEART_OF_THE_SEA"),
+            new StarterQuest(36, "starter_36",      "Grand Miner",       "Mine 24 natural ores of any kind",         24, 250, "EMERALD_ORE")
+        );
+        static StarterQuest starterByStage(int stage){return (stage>=1&&stage<=STARTER_QUESTS.size())?STARTER_QUESTS.get(stage-1):null;}
+        static StarterQuest starterByKind(String kind){for(var q:STARTER_QUESTS)if(q.kind().equals(kind))return q;return null;}
+        static boolean isDailyKind(String kind){return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").contains(kind);}
         static boolean fish(String type){return List.of("COD","SALMON","TROPICAL_FISH","PUFFERFISH").contains(type);}
         static boolean harvest(String type,int age,int max){return max>0&&age==max&&List.of("WHEAT","CARROTS","POTATOES","BEETROOTS").contains(type);}
+        static boolean stoneBlock(String type){return List.of("STONE","COBBLESTONE","DEEPSLATE","COBBLED_DEEPSLATE","ANDESITE","DIORITE","GRANITE","TUFF").contains(type);}
+        static boolean cookedFood(String type){return List.of("COOKED_BEEF","COOKED_PORKCHOP","COOKED_CHICKEN","COOKED_MUTTON","COOKED_RABBIT","COOKED_COD","COOKED_SALMON","BAKED_POTATO").contains(type);}
+        static boolean smeltable(String type){return cookedFood(type)||List.of("IRON_INGOT","GOLD_INGOT","COPPER_INGOT","NETHERITE_SCRAP","GLASS","SMOOTH_STONE","STONE","BRICK","NETHER_BRICK","CHARCOAL","TERRACOTTA").contains(type);}
+        static boolean ironArmor(String type){return List.of("IRON_HELMET","IRON_CHESTPLATE","IRON_LEGGINGS","IRON_BOOTS").contains(type);}
+        static boolean diamondTool(String type){return List.of("DIAMOND_PICKAXE","DIAMOND_AXE","DIAMOND_SHOVEL","DIAMOND_HOE","DIAMOND_SWORD").contains(type);}
     }
     private final Object economyLock = new Object();
     private final Object economyFlushLock = new Object();
@@ -2229,7 +2286,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("quests").setExecutor(this);
             getCommand("quests").setTabCompleter((sender,command,alias,args) -> {
                 if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
-                if(args.length==2 && args[0].equalsIgnoreCase("start"))return List.of("hunting","fishing","farming","mining").stream().filter(v->v.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+                if(args.length==2 && args[0].equalsIgnoreCase("start"))return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").stream().filter(v->v.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
                 if(args.length!=1)return List.of();
                 return "start".startsWith(args[0].toLowerCase(Locale.ROOT)) ? List.of("start") : List.of();
             });
@@ -2282,10 +2339,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Location location=event.getEntity().getLocation(); Location previous=lastRewardKill.get(uuid);
         if (previous!=null && previous.getWorld().equals(location.getWorld()) && previous.distanceSquared(location)<64) return;
         var contract=contracts.get(uuid);
-        if (!questAccepts(killer,"hunting")) return;
+        boolean hunt = questAccepts(killer,"hunting");
+        boolean starterKill = questAccepts(killer,"starter_18") || questAccepts(killer,"starter_34");
+        if (!hunt && !starterKill) return;
         lastRewardKill.put(uuid,location); lastRewardKillAt.put(uuid,now);
         synchronized (economyLock) {
-            economyCounts.computeIfAbsent(new EconomyKey(uuid,economyDay(),contract.get("id").getAsString()),k -> new EconomyCount()).kills++;
+            var count = economyCounts.computeIfAbsent(new EconomyKey(uuid,economyDay(),contract.get("id").getAsString()),k -> new EconomyCount());
+            if (hunt) count.kills++;
+            else count.starterProgress++;
         }
     }
     private boolean questAccepts(Player player,String kind) {
@@ -2308,6 +2369,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 case 6 -> count.wood+=amount;
                 case 7 -> count.beds+=amount;
                 case 8 -> count.privates+=amount;
+                case 9 -> count.smeltedAny+=amount;
+                case 10 -> count.ranching+=amount;
+                case 11 -> count.starterProgress+=amount;
                 default -> throw new IllegalArgumentException("Unknown objective");
             }
         }
@@ -2342,9 +2406,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if(add||remove) {if(positions.isEmpty())data.remove(key);else data.set(key,org.bukkit.persistence.PersistentDataType.LONG_ARRAY,positions.stream().mapToLong(Long::longValue).toArray());}
         return exists;
     }
+    private boolean isTrackedPlacedBlock(org.bukkit.block.Block block) {
+        return isMiningOre(block) || block.getType() == Material.OBSIDIAN;
+    }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestOrePlace(BlockPlaceEvent event) {
-        if(isMiningOre(event.getBlockPlaced()))placedOre(event.getBlockPlaced(),true,false);
+        if(isTrackedPlacedBlock(event.getBlockPlaced()))placedOre(event.getBlockPlaced(),true,false);
         if(isLog(event.getBlockPlaced()))placedLog(event.getBlockPlaced(),true,false);
         if(event.getBlockPlaced().getType().name().endsWith("_BED"))questProgress(event.getPlayer(),"starter_bed",7,1);
     }
@@ -2361,14 +2428,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestPiston(org.bukkit.event.block.BlockPistonExtendEvent event) {
         for(var block:event.getBlocks()) {
-            if(isMiningOre(block))placedOre(block.getRelative(event.getDirection()),true,false);
+            if(isTrackedPlacedBlock(block))placedOre(block.getRelative(event.getDirection()),true,false);
             if(isLog(block))placedLog(block.getRelative(event.getDirection()),true,false);
         }
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestPistonRetract(org.bukkit.event.block.BlockPistonRetractEvent event) {
         for(var block:event.getBlocks()) {
-            if(isMiningOre(block))placedOre(block.getRelative(event.getDirection()),true,false);
+            if(isTrackedPlacedBlock(block))placedOre(block.getRelative(event.getDirection()),true,false);
             if(isLog(block))placedLog(block.getRelative(event.getDirection()),true,false);
         }
     }
@@ -2376,12 +2443,34 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onQuestHarvest(BlockBreakEvent event) {
         Player player=event.getPlayer();var block=event.getBlock();
         boolean ore = isMiningOre(block);
-        boolean placed = ore && placedOre(block,false,true);
+        boolean tracked = isTrackedPlacedBlock(block);
+        boolean placed = tracked && placedOre(block,false,true);
         if(!isAuthenticated(player)||player.getGameMode()!=org.bukkit.GameMode.SURVIVAL||!event.isDropItems())return;
+        Material mat = block.getType();
         if(ironOre(block)&&!placed&&block.getDrops(player.getInventory().getItemInMainHand(),player).stream().anyMatch(item->item.getType()==org.bukkit.Material.RAW_IRON))questProgress(player,"starter_iron",4,1);
-        if(ore && !placed) questProgress(player,"mining",4,1);
-        if(isLog(block)&&!placedLog(block,false,true)) questProgress(player,"starter_wood",6,1);
-        if(block.getBlockData() instanceof org.bukkit.block.data.Ageable crop&&QuestRules.harvest(block.getType().name(),crop.getAge(),crop.getMaximumAge()))questProgress(player,"farming",3,1);
+        if(ore && !placed) {
+            questProgress(player,"mining",4,1);
+            questProgress(player,"starter_36",11,1);
+            if(mat==Material.COAL_ORE||mat==Material.DEEPSLATE_COAL_ORE) questProgress(player,"starter_09",11,1);
+            if(mat==Material.COPPER_ORE||mat==Material.DEEPSLATE_COPPER_ORE) questProgress(player,"starter_13",11,1);
+            if(mat==Material.REDSTONE_ORE||mat==Material.DEEPSLATE_REDSTONE_ORE) questProgress(player,"starter_25",11,1);
+            if(mat==Material.LAPIS_ORE||mat==Material.DEEPSLATE_LAPIS_ORE) questProgress(player,"starter_26",11,1);
+            if(mat==Material.GOLD_ORE||mat==Material.DEEPSLATE_GOLD_ORE||mat==Material.NETHER_GOLD_ORE) questProgress(player,"starter_27",11,1);
+            if(mat==Material.DIAMOND_ORE||mat==Material.DEEPSLATE_DIAMOND_ORE) questProgress(player,"starter_29",11,1);
+            if(mat==Material.NETHER_QUARTZ_ORE) questProgress(player,"starter_33",11,1);
+        }
+        if(mat==Material.OBSIDIAN && !placed) questProgress(player,"starter_32",11,1);
+        if(QuestRules.stoneBlock(mat.name())) questProgress(player,"starter_05",11,1);
+        if(isLog(block)&&!placedLog(block,false,true)) {
+            questProgress(player,"starter_wood",6,1);
+            questProgress(player,"lumberjack",6,1);
+            questProgress(player,"starter_19",11,1);
+        }
+        if(block.getBlockData() instanceof org.bukkit.block.data.Ageable crop&&QuestRules.harvest(block.getType().name(),crop.getAge(),crop.getMaximumAge())) {
+            questProgress(player,"farming",3,1);
+            questProgress(player,"starter_12",11,1);
+            questProgress(player,"starter_22",11,1);
+        }
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestFish(PlayerFishEvent event) {
@@ -2389,12 +2478,86 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if(!QuestRules.fish(caught.getItemStack().getType().name()))return;
         if(isAuthenticated(event.getPlayer()))lastActive.put(event.getPlayer().getUniqueId(),System.currentTimeMillis());
         questProgress(event.getPlayer(),"fishing",2,1);
+        questProgress(event.getPlayer(),"starter_16",11,1);
+        questProgress(event.getPlayer(),"starter_35",11,1);
     }
     @EventHandler(priority=EventPriority.MONITOR)
     public void onQuestSmelt(org.bukkit.event.inventory.FurnaceExtractEvent event) {
-        if(event.getItemType()!=org.bukkit.Material.IRON_INGOT)return;
-        if(isAuthenticated(event.getPlayer()))lastActive.put(event.getPlayer().getUniqueId(),System.currentTimeMillis());
-        questProgress(event.getPlayer(),"starter_iron",5,event.getItemAmount());
+        Player player = event.getPlayer();
+        int amt = event.getItemAmount();
+        if(amt<=0)return;
+        if(isAuthenticated(player))lastActive.put(player.getUniqueId(),System.currentTimeMillis());
+        Material mat = event.getItemType();
+        if(mat==org.bukkit.Material.IRON_INGOT) questProgress(player,"starter_iron",5,amt);
+        if(QuestRules.smeltable(mat.name())) questProgress(player,"smelting",9,amt);
+        if(mat==org.bukkit.Material.GLASS) questProgress(player,"starter_11",11,amt);
+        if(QuestRules.cookedFood(mat.name())) questProgress(player,"starter_17",11,amt);
+        if(mat==org.bukkit.Material.GOLD_INGOT) questProgress(player,"starter_28",11,amt);
+    }
+    private int craftedAmount(CraftItemEvent event, Player player) {
+        ItemStack result = event.getRecipe().getResult();
+        if (result == null || result.getType().isAir()) return 0;
+        int perCraft = result.getAmount();
+        if (!event.isShiftClick()) return perCraft;
+        int maxCrafts = Integer.MAX_VALUE;
+        for (ItemStack ing : event.getInventory().getMatrix()) {
+            if (ing != null && !ing.getType().isAir()) {
+                maxCrafts = Math.min(maxCrafts, ing.getAmount());
+            }
+        }
+        if (maxCrafts == Integer.MAX_VALUE || maxCrafts <= 0) return perCraft;
+        int space = 0;
+        for (ItemStack slot : player.getInventory().getStorageContents()) {
+            if (slot == null || slot.getType().isAir()) space += result.getMaxStackSize();
+            else if (slot.isSimilar(result)) space += Math.max(0, result.getMaxStackSize() - slot.getAmount());
+        }
+        return Math.min(space, Math.min(64, perCraft * maxCrafts));
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void onQuestCraft(CraftItemEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        ItemStack result = event.getRecipe().getResult();
+        if (result == null || result.getType().isAir()) return;
+        int amt = craftedAmount(event, player);
+        if (amt <= 0) return;
+        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
+        Material mat = result.getType();
+        String name = mat.name();
+        if (mat == Material.TORCH || mat == Material.SOUL_TORCH) questProgress(player, "starter_06", 11, amt);
+        else if (mat == Material.CHEST || mat == Material.TRAPPED_CHEST) questProgress(player, "starter_07", 11, amt);
+        else if (mat == Material.FURNACE || mat == Material.BLAST_FURNACE || mat == Material.SMOKER) questProgress(player, "starter_08", 11, amt);
+        else if (mat == Material.BREAD) questProgress(player, "starter_10", 11, amt);
+        else if (mat == Material.SHIELD) questProgress(player, "starter_14", 11, amt);
+        else if (QuestRules.ironArmor(name)) questProgress(player, "starter_15", 11, amt);
+        else if (mat == Material.ARROW) questProgress(player, "starter_23", 11, amt);
+        else if (QuestRules.diamondTool(name)) questProgress(player, "starter_30", 11, amt);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void onQuestBreed(EntityBreedEvent event) {
+        if (!(event.getBreeder() instanceof Player player)) return;
+        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
+        questProgress(player, "ranching", 10, 1);
+        questProgress(player, "starter_21", 11, 1);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void onQuestShear(org.bukkit.event.player.PlayerShearEntityEvent event) {
+        Player player = event.getPlayer();
+        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
+        questProgress(player, "ranching", 10, 1);
+        questProgress(player, "starter_20", 11, 1);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void onQuestTame(org.bukkit.event.entity.EntityTameEvent event) {
+        if (!(event.getOwner() instanceof Player player)) return;
+        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
+        questProgress(player, "ranching", 10, 1);
+        questProgress(player, "starter_24", 11, 1);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void onQuestEnchant(EnchantItemEvent event) {
+        Player player = event.getEnchanter();
+        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
+        questProgress(player, "starter_31", 11, 1);
     }
     private boolean flushEconomy(Duration timeout) {
         synchronized (economyFlushLock) {
@@ -2414,13 +2577,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         if (!entry.getKey().uuid().equals(uuid) || snapshot.size()>=1000) continue;
                         var key=entry.getKey(); var count=entry.getValue();
                         long[] captured=count.snapshot();
-                        long seconds=captured[0],kills=captured[1],fish=captured[2],crops=captured[3],mined=captured[4],smelted=captured[5],wood=captured[6],beds=captured[7],privates=captured[8];
+                        long seconds=captured[0],kills=captured[1],fish=captured[2],crops=captured[3],mined=captured[4],smelted=captured[5],wood=captured[6],beds=captured[7],privates=captured[8],smeltedAny=captured[9],ranching=captured[10],starterProg=captured[11];
                         var day=new com.google.gson.JsonObject(); day.addProperty("day",key.day()); day.addProperty("active_seconds",seconds); day.addProperty("kills",kills);
                         if (!key.contract().isEmpty()) day.addProperty("contract_id",key.contract());
                         day.addProperty("fish_caught",fish);day.addProperty("crops_harvested",crops);day.addProperty("iron_mined",mined);day.addProperty("iron_smelted",smelted);
                         if(wood>0) day.addProperty("wood_collected",wood);
                         if(beds>0) day.addProperty("bed_used",beds);
                         if(privates>0) day.addProperty("private_placed",privates);
+                        if(smeltedAny>0) day.addProperty("smelted_any",smeltedAny);
+                        if(ranching>0) day.addProperty("ranching_actions",ranching);
+                        if(starterProg>0) day.addProperty("starter_progress",starterProg);
                         days.add(day); snapshot.put(key,captured);
                     }
                     body.add("days",days);
@@ -2469,19 +2635,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             var contract=json.getAsJsonObject(); contracts.put(uuid,contract);
                             String objective=contract.has("kind")?contract.get("kind").getAsString():"hunting";
                             int progress=contract.get("progress").getAsInt(),target=contract.get("target").getAsInt();
-                            String goal=switch(objective) {
-                                case "starter_wood" -> "Gather wood logs: "+progress+"/"+target;
-                                case "starter_bed" -> "Place or sleep in a bed: "+progress+"/"+target;
-                                case "starter_iron" -> "Mine iron ore: "+progress+"/"+target+"; smelt/extract iron ingots: "+contract.get("secondary_progress").getAsInt()+"/"+target;
-                                case "starter_private" -> "Place private territory protection core (/ps buy): "+progress+"/"+target;
-                                case "fishing" -> "Catch fish with a rod: "+progress+"/"+target;
-                                case "farming" -> "Harvest mature wheat, carrots, potatoes or beetroot: "+progress+"/"+target;
-                                case "mining" -> "Mine natural underground ores: "+progress+"/"+target;
-                                default -> "Natural hostile mobs: "+progress+"/"+target;
-                            };
+                            var starterMatch = QuestRules.starterByKind(objective);
+                            String goal = ifStarterGoal(objective, starterMatch, progress, target, contract);
                             String legacy="";
                             if(contract.has("iron") && (contract.get("iron").getAsInt()>0||contract.get("bread").getAsInt()>0||contract.get("xp").getAsInt()>0))legacy="; existing promised items: "+contract.get("iron")+" iron, "+contract.get("bread")+" bread, "+contract.get("xp")+" XP";
-                            message="[Quests] "+(contract.get("status").getAsString().equals("paid")?"completed":contract.get("status").getAsString())+": "+goal+". Reward: "+contract.get("reward").getAsLong()+" coins"+legacy+". Two contracts per UTC day; 24-hour expiry. Use /quests (visual GUI) or /quests start [hunting|fishing|farming|mining].";
+                            message="[Quests] "+(contract.get("status").getAsString().equals("paid")?"completed":contract.get("status").getAsString())+": "+goal+". Reward: "+contract.get("reward").getAsLong()+" coins"+legacy+". Two contracts per UTC day; 24-hour expiry. Use /quests (visual GUI) or /quests start [hunting|fishing|farming|mining|lumberjack|smelting|ranching].";
                         }
                     }catch(Exception error) {message="[Quests] Could not read the contract. Try again.";}
                 }
@@ -2493,15 +2651,36 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
     }
 
+    private String ifStarterGoal(String objective, QuestRules.StarterQuest starterMatch, int progress, int target, com.google.gson.JsonObject contract) {
+        if ("starter_iron".equals(objective)) {
+            return "Mine iron ore: " + progress + "/" + target + "; smelt/extract iron ingots: " + contract.get("secondary_progress").getAsInt() + "/" + target;
+        }
+        if (starterMatch != null) {
+            return starterMatch.desc() + ": " + progress + "/" + target;
+        }
+        return switch (objective) {
+            case "fishing" -> "Catch fish with a rod: " + progress + "/" + target;
+            case "farming" -> "Harvest mature wheat, carrots, potatoes or beetroot: " + progress + "/" + target;
+            case "mining" -> "Mine natural underground ores: " + progress + "/" + target;
+            case "lumberjack" -> "Chop natural wood logs: " + progress + "/" + target;
+            case "smelting" -> "Smelt ores, glass, or cook food in a furnace: " + progress + "/" + target;
+            case "ranching" -> "Breed, shear, or tame animals: " + progress + "/" + target;
+            default -> "Natural hostile mobs: " + progress + "/" + target;
+        };
+    }
+
     static final class QuestHolder implements org.bukkit.inventory.InventoryHolder {
         private final org.bukkit.inventory.Inventory inventory;
         private final com.google.gson.JsonObject overview;
-        QuestHolder(int size, String title, com.google.gson.JsonObject overview) {
+        private final int chapter;
+        QuestHolder(int size, String title, com.google.gson.JsonObject overview, int chapter) {
             this.inventory = org.bukkit.Bukkit.createInventory(this, size, net.kyori.adventure.text.Component.text(title));
             this.overview = overview;
+            this.chapter = chapter;
         }
         @Override public org.bukkit.inventory.Inventory getInventory() { return inventory; }
         com.google.gson.JsonObject getOverview() { return overview; }
+        int getChapter() { return chapter; }
     }
 
     static String formatQuestProgressBar(int current, int max, int barLength) {
@@ -2519,6 +2698,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void openQuestsGui(Player player) {
+        openQuestsGui(player, 0);
+    }
+
+    private void openQuestsGui(Player player, int requestedChapter) {
         UUID uuid = player.getUniqueId();
         String username = player.getName();
         player.sendMessage("[Quests] Loading quest board...");
@@ -2541,7 +2724,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 var overview = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
                 getServer().getScheduler().runTask(this, () -> {
                     if (!player.isOnline() || !isAuthenticated(player)) return;
-                    buildAndOpenQuestsInventory(player, overview);
+                    buildAndOpenQuestsInventory(player, overview, requestedChapter);
                 });
             } catch (Exception ex) {
                 getLogger().warning("Failed to parse quests overview: " + ex);
@@ -2584,19 +2767,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         long reward = json.get("reward").getAsLong();
                         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
                         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.4f);
-                        String kindName = switch (startedKind) {
-                            case "starter_wood" -> "Starter: Wood Gathering";
-                            case "starter_bed" -> "Starter: A Safe Night";
-                            case "starter_iron" -> "Starter: The Iron Forge";
-                            case "starter_private" -> "Starter: Claim Territory";
-                            case "hunting" -> "Hunting";
-                            case "fishing" -> "Fishing";
-                            case "farming" -> "Farming";
-                            case "mining" -> "Mining";
-                            default -> startedKind;
-                        };
+                        var starterMatch = QuestRules.starterByKind(startedKind);
+                        String kindName = starterMatch != null
+                            ? "Starter " + starterMatch.stage() + ": " + starterMatch.title()
+                            : switch (startedKind) {
+                                case "hunting" -> "Hunting";
+                                case "fishing" -> "Fishing";
+                                case "farming" -> "Farming";
+                                case "mining" -> "Mining";
+                                case "lumberjack" -> "Lumberjack";
+                                case "smelting" -> "Smelting";
+                                case "ranching" -> "Ranching";
+                                default -> startedKind;
+                            };
                         player.sendMessage("§8[§6Quests§8] §aAccepted §f" + kindName + " §aContract! §7Target: §e" + target + " §7| Reward: §6" + reward + " coins");
-                        openQuestsGui(player);
+                        openQuestsGui(player, 0);
                     } catch (Exception ex) {
                         player.sendMessage("[Quests] Contract started!");
                     }
@@ -2605,12 +2790,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
     }
 
-    private void buildAndOpenQuestsInventory(Player player, com.google.gson.JsonObject overview) {
-        QuestHolder holder = new QuestHolder(45, "§8Quests & Contracts Board", overview);
+    private void buildAndOpenQuestsInventory(Player player, com.google.gson.JsonObject overview, int requestedChapter) {
+        int totalStarter = QuestRules.STARTER_QUESTS.size();
+        boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
+        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? totalStarter + 1 : 1);
+        int defaultChapter = starterCompleted ? 1 : Math.min(QuestRules.CHAPTER_TITLES.size(), Math.max(1, ((starterStep - 1) / 6) + 1));
+        int chapter = (requestedChapter >= 1 && requestedChapter <= QuestRules.CHAPTER_TITLES.size()) ? requestedChapter : defaultChapter;
+
+        QuestHolder holder = new QuestHolder(54, "§8Quests Board §7(Ch. " + chapter + "/6)", overview, chapter);
         org.bukkit.inventory.Inventory inv = holder.getInventory();
 
-        boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? 5 : 1);
         int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
         int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
         long coins = overview.has("coins") ? overview.get("coins").getAsLong() : 0;
@@ -2620,6 +2809,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         int fishingTarget = overview.has("fishing_target") ? overview.get("fishing_target").getAsInt() : 5;
         int farmingTarget = overview.has("farming_target") ? overview.get("farming_target").getAsInt() : 16;
         int miningTarget = overview.has("mining_target") ? overview.get("mining_target").getAsInt() : 12;
+        int lumberjackTarget = overview.has("lumberjack_target") ? overview.get("lumberjack_target").getAsInt() : 20;
+        int smeltingTarget = overview.has("smelting_target") ? overview.get("smelting_target").getAsInt() : 16;
+        int ranchingTarget = overview.has("ranching_target") ? overview.get("ranching_target").getAsInt() : 6;
 
         com.google.gson.JsonObject active = overview.has("active_contract") && !overview.get("active_contract").isJsonNull()
             ? overview.getAsJsonObject("active_contract") : null;
@@ -2635,7 +2827,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             bm.displayName(net.kyori.adventure.text.Component.text("§7 "));
             border.setItemMeta(bm);
         }
-        for (int i = 0; i < 45; i++) {
+        for (int i = 0; i < 54; i++) {
             inv.setItem(i, border.clone());
         }
 
@@ -2647,13 +2839,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
             lore.add(net.kyori.adventure.text.Component.text("§7Player: §f" + player.getName()));
             lore.add(net.kyori.adventure.text.Component.text(String.format(Locale.ROOT, "§7Coin Balance: §6%,d coins", coins)));
-            lore.add(net.kyori.adventure.text.Component.text("§7Starter Journey: " + (starterCompleted ? "§a✔ Completed" : "§e⭐ Stage " + starterStep + " of 4")));
+            lore.add(net.kyori.adventure.text.Component.text("§7Starter Journey: " + (starterCompleted ? "§a✔ Completed (" + totalStarter + "/" + totalStarter + ")" : "§e⭐ Stage " + starterStep + " of " + totalStarter)));
+            lore.add(net.kyori.adventure.text.Component.text("§7Viewing Chapter: §b" + QuestRules.CHAPTER_TITLES.get(chapter - 1)));
             lore.add(net.kyori.adventure.text.Component.text("§7Daily Contracts Completed: §b" + completedToday + "/" + dailyLimit + " §7Today"));
             lore.add(net.kyori.adventure.text.Component.text("§7Funded Daily Reward: §6" + reward + " coins" + (reward < baseReward ? " §8(Base: " + baseReward + ")" : "")));
             lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
             if (active != null && "active".equals(active.get("status").getAsString())) {
                 String activeKind = active.get("kind").getAsString();
-                lore.add(net.kyori.adventure.text.Component.text("§a▶ Active Quest: §e" + activeKind));
+                var activeStarter = QuestRules.starterByKind(activeKind);
+                String activeLabel = activeStarter != null ? ("Stage " + activeStarter.stage() + ": " + activeStarter.title()) : activeKind;
+                lore.add(net.kyori.adventure.text.Component.text("§a▶ Active Quest: §e" + activeLabel));
             } else {
                 lore.add(net.kyori.adventure.text.Component.text("§eClick an available contract to begin!"));
             }
@@ -2662,29 +2857,71 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         inv.setItem(4, stats);
 
-        // Row 1: The 4 Starter Stages
-        inv.setItem(10, createStarterStageItem(1, "starter_wood", "Wood Gathering", "Gather 16 wood logs from trees", 16, 50, Material.OAK_LOG, active, starterStep, starterCompleted));
-        inv.setItem(11, createStageArrowItem(2));
-        inv.setItem(12, createStarterStageItem(2, "starter_bed", "A Safe Night", "Craft and place or sleep in a bed", 1, 50, Material.RED_BED, active, starterStep, starterCompleted));
-        inv.setItem(13, createStageArrowItem(3));
-        inv.setItem(14, createStarterStageItem(3, "starter_iron", "The Iron Forge", "Mine 10 raw iron & smelt 10 iron ingots", 10, 100, Material.BLAST_FURNACE, active, starterStep, starterCompleted));
-        inv.setItem(15, createStageArrowItem(4));
-        inv.setItem(16, createStarterStageItem(4, "starter_private", "Claim Territory", "Place a private territory core (/ps buy)", 1, 150, Material.LODESTONE, active, starterStep, starterCompleted));
-
-        // Row 2: Daily Contracts Board (Slots 19, 21, 23, 25)
-        if (!starterCompleted) {
-            inv.setItem(19, createLockedContractItem("Hunting", huntingTarget, reward, Material.DIAMOND_SWORD));
-            inv.setItem(21, createLockedContractItem("Fishing", fishingTarget, reward, Material.FISHING_ROD));
-            inv.setItem(23, createLockedContractItem("Farming", farmingTarget, reward, Material.GOLDEN_HOE));
-            inv.setItem(25, createLockedContractItem("Mining", miningTarget, reward, Material.DIAMOND_PICKAXE));
-        } else {
-            inv.setItem(19, createDailyContractItem("hunting", "🏹 Hunting Contract", "Track down and slay natural hostile monsters.", huntingTarget, reward, Material.DIAMOND_SWORD, active, completedToday >= dailyLimit));
-            inv.setItem(21, createDailyContractItem("fishing", "🎣 Fishing Contract", "Cast your line and catch fish from rivers and seas.", fishingTarget, reward, Material.FISHING_ROD, active, completedToday >= dailyLimit));
-            inv.setItem(23, createDailyContractItem("farming", "🌾 Farming Contract", "Harvest mature wheat, carrots, potatoes, or beetroots.", farmingTarget, reward, Material.GOLDEN_HOE, active, completedToday >= dailyLimit));
-            inv.setItem(25, createDailyContractItem("mining", "⛏ Mining Contract", "Delve deep underground and mine natural ores.", miningTarget, reward, Material.DIAMOND_PICKAXE, active, completedToday >= dailyLimit));
+        // Row 1: Chapter Pagination (Slots 9..17)
+        if (chapter > 1) {
+            inv.setItem(9, createChapterPageButton(false, chapter - 1));
+        }
+        int startStage = (chapter - 1) * 6 + 1;
+        for (int offset = 0; offset < 6; offset++) {
+            var sq = QuestRules.starterByStage(startStage + offset);
+            if (sq != null) {
+                Material icon = Material.matchMaterial(sq.iconName());
+                if (icon == null) icon = Material.OAK_LOG;
+                inv.setItem(10 + offset, createStarterStageItem(sq.stage(), sq.kind(), sq.title(), sq.desc(), sq.target(), sq.reward(), icon, active, starterStep, starterCompleted));
+            }
+        }
+        if (chapter < QuestRules.CHAPTER_TITLES.size()) {
+            inv.setItem(17, createChapterPageButton(true, chapter + 1));
         }
 
-        // Slot 31: Active Tracker Compass
+        // Row 2 (Slot 22): Chapter Indicator
+        ItemStack chapterBanner = new ItemStack(Material.WRITABLE_BOOK);
+        ItemMeta chm = chapterBanner.getItemMeta();
+        if (chm != null) {
+            chm.displayName(net.kyori.adventure.text.Component.text("§6§lChapter " + chapter + " of 6: §e" + QuestRules.CHAPTER_TITLES.get(chapter - 1)));
+            int doneInChapter = starterCompleted ? 6 : Math.max(0, Math.min(6, starterStep - startStage));
+            chm.lore(List.of(
+                net.kyori.adventure.text.Component.text("§7Stages in Chapter: §e" + startStage + " – " + (startStage + 5)),
+                net.kyori.adventure.text.Component.text("§7Chapter Progress: " + formatQuestProgressBar(doneInChapter, 6, 12) + " §a" + doneInChapter + "/6"),
+                net.kyori.adventure.text.Component.text("§7Use the arrows on the sides to browse chapters.")
+            ));
+            chapterBanner.setItemMeta(chm);
+        }
+        inv.setItem(22, chapterBanner);
+
+        // Row 3: 7 Daily Contracts Board (Slots 28..34)
+        if (!starterCompleted) {
+            inv.setItem(28, createLockedContractItem("Hunting", huntingTarget, reward, Material.DIAMOND_SWORD));
+            inv.setItem(29, createLockedContractItem("Fishing", fishingTarget, reward, Material.FISHING_ROD));
+            inv.setItem(30, createLockedContractItem("Farming", farmingTarget, reward, Material.GOLDEN_HOE));
+            inv.setItem(31, createLockedContractItem("Mining", miningTarget, reward, Material.DIAMOND_PICKAXE));
+            inv.setItem(32, createLockedContractItem("Lumberjack", lumberjackTarget, reward, Material.IRON_AXE));
+            inv.setItem(33, createLockedContractItem("Smelting", smeltingTarget, reward, Material.FURNACE));
+            inv.setItem(34, createLockedContractItem("Ranching", ranchingTarget, reward, Material.SHEARS));
+        } else {
+            inv.setItem(28, createDailyContractItem("hunting", "🏹 Hunting Contract", "Track down and slay natural hostile monsters.", huntingTarget, reward, Material.DIAMOND_SWORD, active, completedToday >= dailyLimit));
+            inv.setItem(29, createDailyContractItem("fishing", "🎣 Fishing Contract", "Cast your line and catch fish from rivers and seas.", fishingTarget, reward, Material.FISHING_ROD, active, completedToday >= dailyLimit));
+            inv.setItem(30, createDailyContractItem("farming", "🌾 Farming Contract", "Harvest mature wheat, carrots, potatoes, or beetroots.", farmingTarget, reward, Material.GOLDEN_HOE, active, completedToday >= dailyLimit));
+            inv.setItem(31, createDailyContractItem("mining", "⛏ Mining Contract", "Delve deep underground and mine natural ores.", miningTarget, reward, Material.DIAMOND_PICKAXE, active, completedToday >= dailyLimit));
+            inv.setItem(32, createDailyContractItem("lumberjack", "🪓 Lumberjack Contract", "Chop down natural forest logs and timber.", lumberjackTarget, reward, Material.IRON_AXE, active, completedToday >= dailyLimit));
+            inv.setItem(33, createDailyContractItem("smelting", "🔥 Smelting Contract", "Smelt ores, glass, or cook food in a furnace.", smeltingTarget, reward, Material.FURNACE, active, completedToday >= dailyLimit));
+            inv.setItem(34, createDailyContractItem("ranching", "🐑 Ranching Contract", "Breed livestock, shear sheep, or tame companions.", ranchingTarget, reward, Material.SHEARS, active, completedToday >= dailyLimit));
+        }
+
+        // Slot 47: Refresh
+        ItemStack refresh = new ItemStack(Material.CLOCK);
+        ItemMeta rm = refresh.getItemMeta();
+        if (rm != null) {
+            rm.displayName(net.kyori.adventure.text.Component.text("§e§l⏱ Refresh Quests"));
+            rm.lore(List.of(
+                net.kyori.adventure.text.Component.text("§7Click to update live quest progress"),
+                net.kyori.adventure.text.Component.text("§7and synchronize counters with the server.")
+            ));
+            refresh.setItemMeta(rm);
+        }
+        inv.setItem(47, refresh);
+
+        // Slot 49: Active Tracker Compass
         ItemStack tracker = new ItemStack(Material.COMPASS);
         ItemMeta tm = tracker.getItemMeta();
         if (tm != null) {
@@ -2692,9 +2929,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 String activeKind = active.get("kind").getAsString();
                 int prog = active.get("progress").getAsInt();
                 int tgt = active.get("target").getAsInt();
+                var activeStarter = QuestRules.starterByKind(activeKind);
                 tm.displayName(net.kyori.adventure.text.Component.text("§e§l🧭 Active Objective Tracker"));
                 List<net.kyori.adventure.text.Component> tlore = new ArrayList<>();
-                tlore.add(net.kyori.adventure.text.Component.text("§7Objective: §f" + activeKind.toUpperCase(Locale.ROOT)));
+                tlore.add(net.kyori.adventure.text.Component.text("§7Objective: §f" + (activeStarter != null ? ("Stage " + activeStarter.stage() + ": " + activeStarter.title()) : activeKind.toUpperCase(Locale.ROOT))));
                 if ("starter_iron".equals(activeKind)) {
                     int mined = prog;
                     int smelted = active.get("secondary_progress").getAsInt();
@@ -2725,41 +2963,26 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             tracker.setItemMeta(tm);
         }
-        inv.setItem(31, tracker);
+        inv.setItem(49, tracker);
 
-        // Slot 38: Refresh
-        ItemStack refresh = new ItemStack(Material.CLOCK);
-        ItemMeta rm = refresh.getItemMeta();
-        if (rm != null) {
-            rm.displayName(net.kyori.adventure.text.Component.text("§e§l⏱ Refresh Quests"));
-            rm.lore(List.of(
-                net.kyori.adventure.text.Component.text("§7Click to update live quest progress"),
-                net.kyori.adventure.text.Component.text("§7and synchronize counters with the server.")
-            ));
-            refresh.setItemMeta(rm);
-        }
-        inv.setItem(38, refresh);
-
-        // Slot 40: Quest Guidelines
+        // Slot 51: Quest Guidelines
         ItemStack book = new ItemStack(Material.BOOK);
         ItemMeta bom = book.getItemMeta();
         if (bom != null) {
             bom.displayName(net.kyori.adventure.text.Component.text("§6§l⭐ Quest Guidelines"));
             bom.lore(List.of(
+                net.kyori.adventure.text.Component.text("§7• Complete the §e36 Starter Stages §7(6 chapters) to unlock Daily Contracts."),
                 net.kyori.adventure.text.Component.text("§7• 2 Daily Contracts allowed per UTC day."),
-                net.kyori.adventure.text.Component.text("§7• Complete the 4 Starter Stages to unlock Daily Board."),
-                net.kyori.adventure.text.Component.text("§7• Stage 1: Gather 16 wood logs."),
-                net.kyori.adventure.text.Component.text("§7• Stage 2: Place or sleep in a bed."),
-                net.kyori.adventure.text.Component.text("§7• Stage 3: Mine 10 iron & smelt 10 ingots."),
-                net.kyori.adventure.text.Component.text("§7• Stage 4: Place territory core (/ps buy)."),
+                net.kyori.adventure.text.Component.text("§7• Daily types: Hunting, Fishing, Farming, Mining,"),
+                net.kyori.adventure.text.Component.text("§7  Lumberjack, Smelting, and Ranching."),
                 net.kyori.adventure.text.Component.text("§7• Contracts expire after 24 hours."),
-                net.kyori.adventure.text.Component.text("§7• Hostile monsters, ores, and logs must be natural.")
+                net.kyori.adventure.text.Component.text("§7• Hostile monsters, ores, obsidian, and logs must be natural.")
             ));
             book.setItemMeta(bom);
         }
-        inv.setItem(40, book);
+        inv.setItem(51, book);
 
-        // Slot 42: Close
+        // Slot 53: Close
         ItemStack close = new ItemStack(Material.BARRIER);
         ItemMeta cm = close.getItemMeta();
         if (cm != null) {
@@ -2767,17 +2990,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             cm.lore(List.of(net.kyori.adventure.text.Component.text("§7Click to exit the quest board.")));
             close.setItemMeta(cm);
         }
-        inv.setItem(42, close);
+        inv.setItem(53, close);
 
         player.openInventory(inv);
         player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.8f, 1.2f);
     }
 
-    private ItemStack createStageArrowItem(int nextStage) {
-        ItemStack item = new ItemStack(Material.ORANGE_STAINED_GLASS_PANE);
+    private ItemStack createChapterPageButton(boolean next, int targetChapter) {
+        ItemStack item = new ItemStack(Material.ARROW);
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
-            meta.displayName(net.kyori.adventure.text.Component.text("§6➔ §eStage " + nextStage));
+            meta.displayName(net.kyori.adventure.text.Component.text(next ? ("§e§lNext Chapter ▶ §7(" + targetChapter + "/6)") : ("§e§l◀ Prev Chapter §7(" + targetChapter + "/6)")));
+            meta.lore(List.of(net.kyori.adventure.text.Component.text("§7Click to view Chapter " + targetChapter + ": §f" + QuestRules.CHAPTER_TITLES.get(targetChapter - 1))));
             item.setItemMeta(meta);
         }
         return item;
@@ -2843,7 +3067,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (meta != null) {
             meta.displayName(net.kyori.adventure.text.Component.text("§c§l🔒 " + kindName + " Contract"));
             meta.lore(List.of(
-                net.kyori.adventure.text.Component.text("§7Requirement: §eComplete all 4 Starter Stages"),
+                net.kyori.adventure.text.Component.text("§7Requirement: §eComplete all " + QuestRules.STARTER_QUESTS.size() + " Starter Stages"),
                 net.kyori.adventure.text.Component.text("§7Target: §e" + target + " §7| Daily Limit: §b2 contracts/day"),
                 net.kyori.adventure.text.Component.text(""),
                 net.kyori.adventure.text.Component.text("§8Graduate from the Starter Trials to unlock.")
