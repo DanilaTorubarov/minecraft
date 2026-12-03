@@ -1,0 +1,28 @@
+# Spigot lag-machine protection overrides for Purpur. Absent keys fall back to defaults.
+config-version: 13
+settings:
+  timeout-time: 60
+  restart-on-crash: true
+world-settings:
+  default:
+    arrow-despawn-rate: 600
+    hopper-can-load-chunks: false
+    ticks-per:
+      hopper-transfer: 8
+      hopper-check: 3
+    max-tnt-per-tick: 40
+    max-tick-time:
+      tile: 25
+      entity: 25
+    merge-radius:
+      item: 3.5
+      exp: 4.0
+    entity-activation-range:
+      animals: 24
+      monsters: 24
+      raiders: 48
+      misc: 12
+      water: 12
+      villagers: 24
+      flying-monsters: 24
+      tick-inactive-villagers: false

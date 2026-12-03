@@ -126,7 +126,8 @@ services:
       # Spawn protection is off until the planned spawn rework. The image maps
       # this to vanilla's spawn-protection on every boot (0 = no protection).
       SPAWN_PROTECTION: "0"
-      MEMORY: ${MC_MEMORY:-4G}
+      MEMORY: ${MC_MEMORY:-24G}
+      USE_AIKAR_FLAGS: "true"
       REPLACE_ENV_VARIABLES: "true"
       REPLACE_ENV_DURING_SYNC: "true"
       SYNC_SKIP_NEWER_IN_DESTINATION: "false"

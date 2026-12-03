@@ -54,3 +54,30 @@ anticheat:
     replacement-blocks:
     - stone
     - deepslate
+chunks:
+  entity-per-chunk-save-limit:
+    arrow: 16
+    ender_pearl: 16
+    experience_orb: 16
+    fireball: 8
+    small_fireball: 8
+    snowball: 16
+  max-auto-save-chunks-per-tick: 8
+  prevent-moving-into-unloaded-chunks: true
+collisions:
+  fix-climbing-bypassing-cramming-rule: true
+  max-entity-collisions: 2
+entities:
+  armor-stands:
+    do-collision-entity-lookups: false
+  spawning:
+    creative-arrow-despawn-rate: 60
+    non-player-arrow-despawn-rate: 60
+    per-player-mob-spawns: true
+environment:
+  optimize-explosions: true
+hopper:
+  cooldown-when-full: true
+  ignore-occluding-blocks: true
+misc:
+  redstone-implementation: ALTERNATE_CURRENT

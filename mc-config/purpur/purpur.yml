@@ -1,0 +1,12 @@
+# Purpur lag-machine & stability overrides. Absent keys fall back to Purpur defaults.
+settings:
+  use-alternate-keepalive: true
+  lagging-threshold: 19.0
+world-settings:
+  default:
+    mobs:
+      villager:
+        lobotomize:
+          enabled: true
+          check-interval: 100
+          wait-until-trade-locked: false
