@@ -1203,3 +1203,57 @@ export async function lookupPresence(uuids: string[]): Promise<AccountPresence[]
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }
+
+export interface PlayerSearchEntry {
+  uuid: string
+  username: string
+  skin_hash: string | null
+  coins: number
+  play_seconds: number
+  clan_tag: string | null
+  status: 'in_game' | 'sleeping' | 'online_web' | 'offline'
+  status_label: string
+}
+
+export interface PlayerSearchResponse {
+  players: PlayerSearchEntry[]
+}
+
+export interface PlayerProfileClan {
+  id: string
+  tag: string
+  name: string
+  role: string
+  joined_at: string
+}
+
+export interface PlayerProfileView {
+  uuid: string
+  username: string
+  skin_hash: string | null
+  skin_model: string
+  coins: number
+  stats: AccountStats | null
+  presence: AccountPresence
+  clan: PlayerProfileClan | null
+  active_listings: number
+  linked: boolean
+  chat_user_id: number | null
+  is_self: boolean
+}
+
+export async function searchPlayers(q = '', limit = 20): Promise<PlayerSearchResponse> {
+  const params = new URLSearchParams()
+  if (q.trim()) params.set('q', q.trim())
+  if (limit !== 20) params.set('limit', String(limit))
+  const suffix = params.toString()
+  const response = await send('GET', `/api/players/search${suffix ? `?${suffix}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export async function getPlayerProfile(identifier: string): Promise<PlayerProfileView> {
+  const response = await send('GET', `/api/players/${encodeURIComponent(identifier)}/profile`)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}

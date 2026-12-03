@@ -24,10 +24,11 @@ const CATEGORIES: Category[] = [
 type Props = {
   visible: boolean
   onOpenPlayer?: (uuid?: string) => void
+  onOpenProfile?: (identifier: string) => void
   linkedUuids?: string[]
 }
 
-export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = [] }: Props) {
+export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile, linkedUuids = [] }: Props) {
   const [activeCategory, setActiveCategory] = useState<string>('all')
   const [singleData, setSingleData] = useState<LeaderboardResponse | null>(null)
   const [allData, setAllData] = useState<Record<string, LeaderboardResponse>>({})
@@ -217,21 +218,32 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                         ) : (
                           entries.map((entry) => {
                             const isMe = isUserAccount(entry.uuid)
-                            const canOpen = Boolean(isMe && onOpenPlayer)
+                            const openHandler = onOpenProfile
+                              ? () => onOpenProfile(entry.uuid)
+                              : isMe && onOpenPlayer
+                                ? () => onOpenPlayer(entry.uuid)
+                                : undefined
+                            const canOpen = Boolean(openHandler)
                             return (
                               <tr
                                 key={entry.uuid}
                                 className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
-                                onClick={canOpen ? () => onOpenPlayer?.(entry.uuid) : undefined}
+                                onClick={openHandler}
                                 role={canOpen ? 'button' : undefined}
                                 tabIndex={canOpen ? 0 : undefined}
-                                onKeyDown={canOpen ? (e) => {
+                                onKeyDown={openHandler ? (e) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault()
-                                    onOpenPlayer?.(entry.uuid)
+                                    openHandler()
                                   }
                                 } : undefined}
-                                title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
+                                title={
+                                  onOpenProfile
+                                    ? `View ${displayPlayerName(entry.username)}'s profile`
+                                    : canOpen
+                                      ? `View ${displayPlayerName(entry.username)} in Player Controls`
+                                      : undefined
+                                }
                               >
                                 <td className="td-rank">{renderRankBadge(entry.rank)}</td>
                                 <td>
@@ -340,21 +352,32 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, linkedUuids = 
                   <tbody>
                     {filteredEntries.map((entry) => {
                       const isMe = isUserAccount(entry.uuid)
-                      const canOpen = Boolean(isMe && onOpenPlayer)
+                      const openHandler = onOpenProfile
+                        ? () => onOpenProfile(entry.uuid)
+                        : isMe && onOpenPlayer
+                          ? () => onOpenPlayer(entry.uuid)
+                          : undefined
+                      const canOpen = Boolean(openHandler)
                       return (
                         <tr
                           key={entry.uuid}
                           className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
-                          onClick={canOpen ? () => onOpenPlayer?.(entry.uuid) : undefined}
+                          onClick={openHandler}
                           role={canOpen ? 'button' : undefined}
                           tabIndex={canOpen ? 0 : undefined}
-                          onKeyDown={canOpen ? (e) => {
+                          onKeyDown={openHandler ? (e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault()
-                              onOpenPlayer?.(entry.uuid)
+                              openHandler()
                             }
                           } : undefined}
-                          title={canOpen ? `View ${displayPlayerName(entry.username)} in Player Controls` : undefined}
+                          title={
+                            onOpenProfile
+                              ? `View ${displayPlayerName(entry.username)}'s profile`
+                              : canOpen
+                                ? `View ${displayPlayerName(entry.username)} in Player Controls`
+                                : undefined
+                          }
                         >
                           <td className="td-rank">{renderRankBadge(entry.rank)}</td>
                           <td>

@@ -24,6 +24,7 @@ const FOOTER: Record<WindowKind, [string, string]> = {
   clan: ['Clans & Factions', 'Alliances, treasury & joint private defense'],
   leaderboards: ['Leaderboard Tables', 'Top server player rankings & statistics'],
   reports: ['Player & Bug Reports', '/report in game, this window on the web'],
+  profile: ['Player Profile', 'Stats, presence & direct actions'],
 }
 
 type Gesture = {

@@ -11,6 +11,7 @@ export type DesktopWindowId =
   | 'leaderboards'
   | 'reports'
   | 'player'
+  | 'profile'
 
 /**
  * Open a window (or bring an already-open window to the front of the stack).
