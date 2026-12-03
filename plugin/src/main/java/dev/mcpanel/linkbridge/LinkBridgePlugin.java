@@ -105,6 +105,7 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -323,6 +324,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         initializeEconomyServices();
         initializePrivateAndMining();
         setupOverworldBorder();
+        disableLocatorBarInAllWorlds();
         initBlueMapIntegration();
         lastTickAt = System.currentTimeMillis();
         getServer().getScheduler()
@@ -5396,6 +5398,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
         });
+    }
+
+    @SuppressWarnings({"unchecked", "deprecation", "removal"})
+    private void disableLocatorBar(World world) {
+        if (world == null) return;
+        for (String candidate : new String[] { "locator_bar", "minecraft:locator_bar", "locatorBar" }) {
+            org.bukkit.GameRule<?> rule = org.bukkit.GameRule.getByName(candidate);
+            if (rule != null && rule.getType() == Boolean.class) {
+                org.bukkit.GameRule<Boolean> boolRule = (org.bukkit.GameRule<Boolean>) rule;
+                if (!Boolean.FALSE.equals(world.getGameRuleValue(boolRule))) {
+                    world.setGameRule(boolRule, Boolean.FALSE);
+                    getLogger().info("[World] Disabled player locator bar in world: " + world.getName());
+                }
+                return;
+            }
+        }
+    }
+
+    private void disableLocatorBarInAllWorlds() {
+        getServer().getScheduler().runTask(this, () -> {
+            for (World world : getServer().getWorlds()) {
+                disableLocatorBar(world);
+            }
+        });
+    }
+
+    @EventHandler
+    public void onWorldLoadDisableLocatorBar(WorldLoadEvent event) {
+        disableLocatorBar(event.getWorld());
     }
 
     private void initBlueMapIntegration() {
