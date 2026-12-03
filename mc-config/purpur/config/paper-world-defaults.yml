@@ -4,16 +4,10 @@
 _version: 31
 anticheat:
   anti-xray:
-    # Built-in asynchronous chunk obfuscation engine (Anti-Xray).
-    #
-    # Engine Mode 1: Ore Hiding.
-    # Replaces unexposed ores in chunk packets with stone / deepslate before
-    # sending them to the client. Real ores are invisible to X-ray texture
-    # packs, ESP, and Freecam until exposed to air or transparent blocks.
-    # Mode 1 creates no fake ore blocks, generates no artificial ore layers,
-    # produces minimal chunk packet overhead, and is 100% stable with Geyser /
-    # Bedrock crossplay clients.
-    enabled: true
+    # Disabled because Orebfuscator (plugins/Orebfuscator/config.yml) handles
+    # chunk obfuscation and proximity hiding. Running both Paper's built-in
+    # anti-xray and Orebfuscator causes double obfuscation and conflicts.
+    enabled: false
     engine-mode: 1
     # Obfuscate all underground and mountain layers up to Y=180 to cover
     # high mountain emerald, coal, and iron seams.

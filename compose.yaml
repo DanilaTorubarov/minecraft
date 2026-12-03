@@ -144,6 +144,8 @@ services:
         https://github.com/BlueMap-Minecraft/BlueMap/releases/download/v5.29/bluemap-5.29-paper.jar
         https://cdn.modrinth.com/data/LJNGWSvH/versions/X7350Avd/grimac-bukkit-2.3.75-8baa16f.jar
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/141/downloads/spigot
+        https://ci.dmulloy2.net/job/ProtocolLib/776/artifact/build/libs/ProtocolLib.jar
+        https://github.com/Imprex-Development/orebfuscator/releases/download/5.6.2/orebfuscator-bukkit-5.6.2.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       # Consumed by the link plugin's config.yml placeholder.
