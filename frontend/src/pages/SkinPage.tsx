@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { ApiError, getPlayerSkin, uploadPlayerSkin, type SkinView } from '../lib/api'
+import steveSkin from '../assets/skins/steve.png'
+import { playerSkinSrc } from '../lib/playerSkin'
 import SkinFigure from '../components/SkinFigure'
 
 export default function SkinPage({ uuid, username, visible }: { uuid: string; username: string; visible: boolean }) {
@@ -62,8 +64,8 @@ export default function SkinPage({ uuid, username, visible }: { uuid: string; us
     {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>Retry loading skin</button></div>}
     <div className="skin-layout">
       <section className="skin-current" aria-labelledby={`${id}-current`}><h2 id={`${id}-current`}>Current skin</h2>
-        <div className="skin-preview-well">{skin?.texture_hash ? <SkinFigure src={`https://textures.minecraft.net/texture/${skin.texture_hash}`} model={skin.model} label={`${username}’s current server skin`} /> : <p className="page-sub">{skin === null ? 'Loading current skin…' : 'The game server has not reported a skin yet. It will appear after synchronization.'}</p>}</div>
-        <p className="page-sub">{username}<br />{skin?.texture_hash ? `${skin.model === 'slim' ? 'Slim' : 'Classic'} model` : 'Waiting for server skin'}</p>
+        <div className="skin-preview-well">{skin !== null ? <SkinFigure src={playerSkinSrc(skin.texture_hash, steveSkin)} fallbackSrc={steveSkin} model={skin.texture_hash ? skin.model : 'classic'} label={skin.texture_hash ? `${username}’s current server skin` : `${username}’s default Steve skin`} /> : <p className="page-sub">Loading current skin…</p>}</div>
+        <p className="page-sub">{username}<br />{skin?.texture_hash ? `${skin.model === 'slim' ? 'Slim' : 'Classic'} model` : skin !== null ? 'Default Steve skin (Classic)' : 'Loading skin…'}</p>
       </section>
       <section className="skin-upload" aria-labelledby={`${id}-upload`}><h2 id={`${id}-upload`}>Upload a new skin</h2>
         <p className="page-sub">Choose a Minecraft skin PNG, then save it to this player. Your Microsoft or launcher account skin stays unchanged.</p>
