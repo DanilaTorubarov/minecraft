@@ -102,7 +102,7 @@ public final class InventoryNbtTest {
         emptyNbt.replaceMarketItem(0, originalItem);
         var roundTrip = InventoryNbt.read(emptyNbt.bytes());
         check(roundTrip.slots().containsKey(0), "Item delivered to empty type-0 Inventory survives round-trip");
-        check(((InventoryNbt.Tags) roundTrip.root.get("Inventory").value()).type == 10,
+        check(((LinkBridgePlugin.InventoryNbt.Tags) roundTrip.root.get("Inventory").value()).type() == 10,
             "Inventory list element type promoted from 0 to 10");
         partial.marketReceipt("{\"id\":\"durable\",\"status\":\"done\",\"item_bytes\":\"saved\"}");
         var persisted=InventoryNbt.read(partial.bytes());
