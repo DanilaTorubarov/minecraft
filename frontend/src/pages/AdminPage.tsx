@@ -6,21 +6,28 @@ import {
   adminMutePlayer,
   adminUnbanPlayer,
   adminUnmutePlayer,
+  dropAdminElevation,
+  elevateAdminSession,
   executeAdminConsoleCommand,
   getAdminAccounts,
   getAdminChatLogs,
+  getAdminConsoleHistory,
   getAdminConsoleLogs,
   getAdminMetrics,
   getAdminModerationList,
   getAdminReports,
+  getAdminTransactions,
   setAdminReportStatus,
   type AdminAccount,
+  type AdminConsoleHistoryEntry,
   type AdminMetrics,
   type AdminModerationList,
   type AdminReport,
+  type AdminTransactionEntry,
   type ChatMessage,
   type ConsoleLogEntry,
 } from '../lib/api'
+import { useAuth } from '../lib/auth-context'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
@@ -44,6 +51,16 @@ type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
 export default function AdminPage({ visible }: Props) {
+  const { user, refresh: refreshAuth } = useAuth()
+  const [elevatedOverride, setElevatedOverride] = useState<boolean | null>(null)
+  const isFullAdmin = elevatedOverride ?? Boolean(user?.is_full_admin)
+
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false)
+  const [unlockInput, setUnlockInput] = useState('')
+  const [unlockError, setUnlockError] = useState('')
+  const [unlockSubmitting, setUnlockSubmitting] = useState(false)
+  const keySequenceRef = useRef<string[]>([])
+
   const [activeTab, setActiveTab] = useState<AdminTab>('metrics')
   const [error, setError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -55,6 +72,8 @@ export default function AdminPage({ visible }: Props) {
 
   // --- Console Terminal State ---
   const [consoleLogs, setConsoleLogs] = useState<ConsoleLogEntry[]>([])
+  const [consoleHistory, setConsoleHistory] = useState<AdminConsoleHistoryEntry[]>([])
+  const [consoleHistoryLoading, setConsoleHistoryLoading] = useState(false)
   const [commandInput, setCommandInput] = useState('')
   const [commandHistory, setCommandHistory] = useState<string[]>([])
   const [historyIndex, setHistoryIndex] = useState<number>(-1)
@@ -93,13 +112,49 @@ export default function AdminPage({ visible }: Props) {
   const [updatingReportId, setUpdatingReportId] = useState<string | null>(null)
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({})
 
-  // --- Economy State ---
+  // --- Economy & Transactions State ---
   const [accounts, setAccounts] = useState<AdminAccount[]>([])
   const [selectedUuid, setSelectedUuid] = useState<string>('')
   const [economyLoading, setEconomyLoading] = useState(false)
+  const [transactions, setTransactions] = useState<AdminTransactionEntry[]>([])
+  const [transactionsLoading, setTransactionsLoading] = useState(false)
+  const [onlyAdminGrants, setOnlyAdminGrants] = useState(false)
   const [operation, setOperation] = useState<Operation>('set')
   const [amountInput, setAmountInput] = useState<string>('')
   const [submittingEconomy, setSubmittingEconomy] = useState(false)
+
+  useEffect(() => {
+    if (!visible || isFullAdmin || unlockModalOpen) return
+    const sequence = [
+      'ArrowUp',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowLeft',
+      'ArrowRight',
+      'Enter',
+    ]
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const next = [...keySequenceRef.current, e.key].slice(-sequence.length)
+      keySequenceRef.current = next
+      if (next.length === sequence.length && next.every((k, idx) => k === sequence[idx])) {
+        e.preventDefault()
+        keySequenceRef.current = []
+        setUnlockInput('')
+        setUnlockError('')
+        setUnlockModalOpen(true)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      keySequenceRef.current = []
+    }
+  }, [visible, isFullAdmin, unlockModalOpen])
 
   // Auto-scroll terminal when logs change
   useEffect(() => {
@@ -170,6 +225,39 @@ export default function AdminPage({ visible }: Props) {
 
     void fetchLogs()
     const timer = setInterval(fetchLogs, 1500)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [visible, activeTab])
+
+  const refreshConsoleHistory = async () => {
+    setConsoleHistoryLoading(true)
+    try {
+      const items = await getAdminConsoleHistory()
+      setConsoleHistory(items)
+    } catch {
+      // Ignore
+    } finally {
+      setConsoleHistoryLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'console') return
+    let active = true
+    const loadHistory = async () => {
+      try {
+        const items = await getAdminConsoleHistory()
+        if (active) setConsoleHistory(items)
+      } catch {
+        // Ignore
+      }
+    }
+    void loadHistory()
+    const timer = setInterval(() => {
+      void loadHistory()
+    }, 5000)
     return () => {
       active = false
       clearInterval(timer)
@@ -304,35 +392,93 @@ export default function AdminPage({ visible }: Props) {
     }
   }
 
-  // --- Economy Accounts Fetch ---
+  const refreshTransactions = async (onlyAdmin = onlyAdminGrants) => {
+    setTransactionsLoading(true)
+    try {
+      const items = await getAdminTransactions(onlyAdmin, 120)
+      setTransactions(items)
+    } catch {
+      setError('Could not load transactions.')
+    } finally {
+      setTransactionsLoading(false)
+    }
+  }
+
+  // --- Economy Accounts & Transactions Fetch ---
   useEffect(() => {
     if (!visible || activeTab !== 'economy') return
     let active = true
     const load = async () => {
-      setEconomyLoading(true)
+      setTransactionsLoading(true)
+      if (isFullAdmin) setEconomyLoading(true)
       try {
-        const data = await getAdminAccounts()
-        if (active) {
-          setAccounts(data)
+        const [txData, accData] = await Promise.all([
+          getAdminTransactions(onlyAdminGrants, 120),
+          isFullAdmin ? getAdminAccounts() : Promise.resolve<AdminAccount[] | null>(null),
+        ])
+        if (!active) return
+        setTransactions(txData)
+        if (accData) {
+          setAccounts(accData)
           setSelectedUuid((current) => {
-            if (current && data.some((a) => a.uuid === current)) return current
-            const selfAcc = data.find((a) => a.is_self)
-            return selfAcc ? selfAcc.uuid : (data[0]?.uuid ?? '')
+            if (current && accData.some((a) => a.uuid === current)) return current
+            const selfAcc = accData.find((a) => a.is_self)
+            return selfAcc ? selfAcc.uuid : (accData[0]?.uuid ?? '')
           })
         }
       } catch {
         if (active) {
-          setError('Could not load accounts. Ensure you have administrator privileges.')
+          setError('Could not load data. Ensure you have administrator privileges.')
         }
       } finally {
-        if (active) setEconomyLoading(false)
+        if (active) {
+          setTransactionsLoading(false)
+          setEconomyLoading(false)
+        }
       }
     }
     void load()
     return () => {
       active = false
     }
-  }, [visible, activeTab])
+  }, [visible, activeTab, isFullAdmin, onlyAdminGrants])
+
+  const handleSubmitUnlock = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!unlockInput.trim() || unlockSubmitting) return
+    setUnlockSubmitting(true)
+    setUnlockError('')
+    try {
+      const ok = await elevateAdminSession(unlockInput)
+      setUnlockInput('')
+      if (ok) {
+        playSound('done')
+        setElevatedOverride(true)
+        setUnlockModalOpen(false)
+        await refreshAuth()
+        setElevatedOverride(null)
+      } else {
+        setUnlockError('Access denied')
+      }
+    } catch {
+      setUnlockInput('')
+      setUnlockError('Access denied')
+    } finally {
+      setUnlockSubmitting(false)
+    }
+  }
+
+  const handleDropElevation = async () => {
+    try {
+      await dropAdminElevation()
+      playSound('click')
+      setElevatedOverride(false)
+      await refreshAuth()
+      setElevatedOverride(null)
+    } catch {
+      // Ignore
+    }
+  }
 
   // --- Handlers: Console Execution ---
   const handleExecuteCommand = async (e: React.FormEvent) => {
@@ -493,6 +639,7 @@ export default function AdminPage({ visible }: Props) {
       invalidateServerData('stats')
       const freshAccounts = await getAdminAccounts()
       setAccounts(freshAccounts)
+      void refreshTransactions()
     } catch {
       setError('Failed to update balance. Please check server logs.')
     } finally {
@@ -575,13 +722,33 @@ export default function AdminPage({ visible }: Props) {
               Extended Web Admin Panel
             </h1>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-              Live server telemetry, in-game player moderation, direct terminal console, and server economy.
+              {isFullAdmin
+                ? 'Live server telemetry, in-game player moderation, direct terminal console, and server economy.'
+                : 'Live server telemetry, in-game player moderation, console logs, and audit.'}
             </p>
           </div>
         </div>
 
         {/* Live Server Indicator */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {isFullAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleDropElevation()}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--frame)',
+                background: 'var(--surface)',
+                color: 'var(--text)',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Lock
+            </button>
+          )}
           <div
             style={{
               display: 'flex',
@@ -630,11 +797,11 @@ export default function AdminPage({ visible }: Props) {
         {(
           [
             { id: 'metrics', label: 'Server Metrics & Players', icon: '📊' },
-            { id: 'console', label: 'Console Terminal', icon: '💻' },
+            { id: 'console', label: isFullAdmin ? 'Console Terminal' : 'Console Logs', icon: '💻' },
             { id: 'moderation', label: 'Moderation & Bans', icon: '🛡️' },
             { id: 'chat', label: 'Player Chat Logs', icon: '💬' },
             { id: 'reports', label: 'Player Reports', icon: '📋' },
-            { id: 'economy', label: 'Economy & Coins', icon: '💰' },
+            { id: 'economy', label: isFullAdmin ? 'Economy & Coins' : 'Transactions', icon: '💰' },
           ] as const
         ).map((tab) => {
           const isSelected = activeTab === tab.id
@@ -1082,82 +1249,151 @@ export default function AdminPage({ visible }: Props) {
             <div ref={terminalEndRef} />
           </div>
 
-          {/* Command Prompt Input */}
-          <form
-            onSubmit={handleExecuteCommand}
-            style={{
-              display: 'flex',
-              gap: 8,
-              alignItems: 'center',
-              background: 'var(--surface)',
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--frame)',
-            }}
-          >
-            <span
+          {/* Command Prompt Input (full admin only) */}
+          {isFullAdmin && (
+            <form
+              onSubmit={handleExecuteCommand}
               style={{
-                fontFamily: 'monospace',
-                fontWeight: 700,
-                color: 'var(--primary-bottom, #0284c7)',
-                fontSize: 14,
+                display: 'flex',
+                gap: 8,
+                alignItems: 'center',
+                background: 'var(--surface)',
+                padding: '8px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--frame)',
               }}
             >
-              &gt;
-            </span>
-            <input
-              type="text"
-              placeholder="Enter server command (e.g. say Hello, time set day, weather clear, op Steve)..."
-              value={commandInput}
-              onChange={(e) => setCommandInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  if (commandHistory.length === 0) return
-                  const nextIdx = historyIndex < 0 ? commandHistory.length - 1 : Math.max(0, historyIndex - 1)
-                  setHistoryIndex(nextIdx)
-                  setCommandInput(commandHistory[nextIdx])
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  if (historyIndex >= 0 && historyIndex < commandHistory.length - 1) {
-                    const nextIdx = historyIndex + 1
+              <span
+                style={{
+                  fontFamily: 'monospace',
+                  fontWeight: 700,
+                  color: 'var(--primary-bottom, #0284c7)',
+                  fontSize: 14,
+                }}
+              >
+                &gt;
+              </span>
+              <input
+                type="text"
+                placeholder="Enter server command (e.g. say Hello, time set day, weather clear, op Steve)..."
+                value={commandInput}
+                onChange={(e) => setCommandInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    if (commandHistory.length === 0) return
+                    const nextIdx = historyIndex < 0 ? commandHistory.length - 1 : Math.max(0, historyIndex - 1)
                     setHistoryIndex(nextIdx)
                     setCommandInput(commandHistory[nextIdx])
-                  } else {
-                    setHistoryIndex(-1)
-                    setCommandInput('')
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    if (historyIndex >= 0 && historyIndex < commandHistory.length - 1) {
+                      const nextIdx = historyIndex + 1
+                      setHistoryIndex(nextIdx)
+                      setCommandInput(commandHistory[nextIdx])
+                    } else {
+                      setHistoryIndex(-1)
+                      setCommandInput('')
+                    }
                   }
-                }
-              }}
-              style={{
-                flex: 1,
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--text)',
-                fontFamily: 'monospace',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
-            <button
-              type="submit"
-              disabled={executingCommand || !commandInput.trim()}
-              className="btn"
-              style={{
-                padding: '6px 16px',
-                borderRadius: 6,
-                background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                color: '#ffffff',
-                border: '1px solid var(--primary-edge, #0284c7)',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: executingCommand || !commandInput.trim() ? 'not-allowed' : 'pointer',
-                opacity: executingCommand || !commandInput.trim() ? 0.6 : 1,
-              }}
-            >
-              {executingCommand ? 'Executing…' : 'Execute'}
-            </button>
-          </form>
+                }}
+                style={{
+                  flex: 1,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text)',
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  outline: 'none',
+                }}
+              />
+              <button
+                type="submit"
+                disabled={executingCommand || !commandInput.trim()}
+                className="btn"
+                style={{
+                  padding: '6px 16px',
+                  borderRadius: 6,
+                  background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
+                  color: '#ffffff',
+                  border: '1px solid var(--primary-edge, #0284c7)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: executingCommand || !commandInput.trim() ? 'not-allowed' : 'pointer',
+                  opacity: executingCommand || !commandInput.trim() ? 0.6 : 1,
+                }}
+              >
+                {executingCommand ? 'Executing…' : 'Execute'}
+              </button>
+            </form>
+          )}
+
+          {/* Executed Console Commands Audit History (read-only for all admins) */}
+          <section
+            style={{
+              padding: '14px 18px',
+              background: 'var(--surface)',
+              border: '1px solid var(--frame)',
+              borderRadius: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>
+                Executed Console Commands
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click')
+                  void refreshConsoleHistory()
+                }}
+                disabled={consoleHistoryLoading}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 4,
+                  border: '1px solid var(--frame)',
+                  background: 'var(--surface-soft)',
+                  color: 'var(--text)',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                }}
+              >
+                {consoleHistoryLoading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+            {consoleHistory.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
+                No console commands recorded yet.
+              </p>
+            ) : (
+              <div style={{ overflowX: 'auto', maxHeight: 220, overflowY: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
+                      <th style={{ padding: '6px 8px' }}>Time</th>
+                      <th style={{ padding: '6px 8px' }}>Admin</th>
+                      <th style={{ padding: '6px 8px' }}>Command</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {consoleHistory.map((item) => (
+                      <tr key={item.id} style={{ borderBottom: '1px solid var(--line)' }}>
+                        <td style={{ padding: '6px 8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                          {new Date(item.created_at).toLocaleString()}
+                        </td>
+                        <td style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--text)' }}>
+                          {displayPlayerName(item.admin_name)}
+                        </td>
+                        <td style={{ padding: '6px 8px', fontFamily: 'monospace', color: '#0284c7', wordBreak: 'break-word' }}>
+                          /{item.command}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -1587,20 +1823,21 @@ export default function AdminPage({ visible }: Props) {
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 5: ECONOMY & COINS                                               */}
+      {/* TAB 5: ECONOMY & TRANSACTIONS                                        */}
       {/* ==================================================================== */}
       {activeTab === 'economy' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {economyLoading && accounts.length === 0 ? (
-            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 32 }}>Loading accounts…</p>
-          ) : accounts.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: 32, background: 'var(--surface-soft)', borderRadius: 8 }}>
-              <p style={{ margin: 0, color: 'var(--muted)' }}>
-                No linked Minecraft accounts found yet. Link your Minecraft account first in Account Overview.
-              </p>
-            </div>
-          ) : (
-            <>
+          {isFullAdmin && (
+            economyLoading && accounts.length === 0 ? (
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 32 }}>Loading accounts…</p>
+            ) : accounts.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: 32, background: 'var(--surface-soft)', borderRadius: 8 }}>
+                <p style={{ margin: 0, color: 'var(--muted)' }}>
+                  No linked Minecraft accounts found yet. Link your Minecraft account first in Account Overview.
+                </p>
+              </div>
+            ) : (
+              <>
               {/* Target Account Selector */}
               <section
                 style={{
@@ -1903,8 +2140,154 @@ export default function AdminPage({ visible }: Props) {
                   </section>
                 </>
               )}
-            </>
+              </>
+            )
           )}
+
+          {/* Transactions Audit Log (visible to all admins; highlights admin coin grants in red) */}
+          <section
+            style={{
+              padding: '16px 20px',
+              background: 'var(--surface)',
+              border: '1px solid var(--frame)',
+              borderRadius: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
+                  Money Transactions Log
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+                  Recent pocket and bank ledger movements. Administrative coin grants are highlighted in red.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={onlyAdminGrants}
+                    onChange={(e) => setOnlyAdminGrants(e.target.checked)}
+                  />
+                  Only admin adjustments
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click')
+                    void refreshTransactions(onlyAdminGrants)
+                  }}
+                  disabled={transactionsLoading}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--frame)',
+                    background: 'var(--surface-soft)',
+                    color: 'var(--text)',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {transactionsLoading ? 'Refreshing…' : 'Refresh'}
+                </button>
+              </div>
+            </div>
+
+            {transactionsLoading && transactions.length === 0 ? (
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>Loading transactions…</p>
+            ) : transactions.length === 0 ? (
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>No transactions recorded yet.</p>
+            ) : (
+              <div style={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
+                      <th style={{ padding: '8px' }}>Time</th>
+                      <th style={{ padding: '8px' }}>Type</th>
+                      <th style={{ padding: '8px' }}>Player / User</th>
+                      <th style={{ padding: '8px' }}>Delta</th>
+                      <th style={{ padding: '8px' }}>Balance</th>
+                      <th style={{ padding: '8px' }}>Reason / Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {transactions.map((tx) => {
+                      const deltaText = tx.delta >= 0 ? `+${tx.delta.toLocaleString()}` : tx.delta.toLocaleString()
+                      return (
+                        <tr
+                          key={tx.id}
+                          style={{
+                            borderBottom: '1px solid var(--line)',
+                            background: tx.is_admin_grant
+                              ? 'rgba(239, 68, 68, 0.14)'
+                              : tx.is_admin_action
+                                ? 'rgba(245, 158, 11, 0.08)'
+                                : 'transparent',
+                            borderLeft: tx.is_admin_grant ? '3px solid #dc2626' : '3px solid transparent',
+                          }}
+                        >
+                          <td style={{ padding: '8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                            {new Date(tx.created_at).toLocaleString()}
+                          </td>
+                          <td style={{ padding: '8px', textTransform: 'uppercase', fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
+                            {tx.ledger}
+                          </td>
+                          <td style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? '#dc2626' : 'var(--text)' }}>
+                            {displayPlayerName(tx.target_name)}
+                          </td>
+                          <td
+                            style={{
+                              padding: '8px',
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              color: tx.is_admin_grant ? '#dc2626' : tx.delta >= 0 ? '#16a34a' : '#d97706',
+                            }}
+                          >
+                            {deltaText}c
+                          </td>
+                          <td style={{ padding: '8px', fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
+                            {tx.balance.toLocaleString()}c
+                          </td>
+                          <td style={{ padding: '8px' }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                flexWrap: 'wrap',
+                                color: tx.is_admin_grant ? '#dc2626' : 'var(--muted)',
+                                fontWeight: tx.is_admin_grant ? 700 : 400,
+                              }}
+                            >
+                              {tx.is_admin_grant && (
+                                <span
+                                  style={{
+                                    padding: '1px 6px',
+                                    borderRadius: 4,
+                                    background: '#dc2626',
+                                    color: '#ffffff',
+                                    fontSize: 10,
+                                    fontWeight: 800,
+                                    letterSpacing: 0.3,
+                                  }}
+                                >
+                                  ADMIN GRANT
+                                </span>
+                              )}
+                              <span>{tx.reason}</span>
+                              {tx.reference && (
+                                <code style={{ fontSize: 11, opacity: 0.8 }}>{tx.reference}</code>
+                              )}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -2094,6 +2477,95 @@ export default function AdminPage({ visible }: Props) {
                   }}
                 >
                   {modSubmitting ? 'Applying…' : `Confirm ${modAction.toUpperCase()}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {unlockModalOpen && (
+        <div role="dialog" aria-modal="true" className="aero-modal-backdrop">
+          <div className="aero-modal" style={{ maxWidth: 340 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
+                Authorization
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnlockInput('')
+                  setUnlockError('')
+                  setUnlockModalOpen(false)
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  fontSize: 18,
+                  color: 'var(--muted)',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSubmitUnlock} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <input
+                type="password"
+                autoFocus
+                placeholder="Passphrase"
+                value={unlockInput}
+                onChange={(e) => setUnlockInput(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--frame)',
+                  background: 'var(--field, rgba(0,0,0,0.15))',
+                  color: 'var(--text)',
+                  fontSize: 13,
+                }}
+              />
+              {unlockError && (
+                <div style={{ fontSize: 12, color: '#dc2626', fontWeight: 600 }}>{unlockError}</div>
+              )}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockInput('')
+                    setUnlockError('')
+                    setUnlockModalOpen(false)
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '7px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--frame)',
+                    background: 'var(--surface-soft)',
+                    color: 'var(--text)',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={unlockSubmitting || !unlockInput.trim()}
+                  className="btn"
+                  style={{
+                    flex: 1,
+                    padding: '7px 12px',
+                    borderRadius: 6,
+                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
+                    color: '#ffffff',
+                    border: '1px solid var(--primary-edge, #0284c7)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: unlockSubmitting || !unlockInput.trim() ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {unlockSubmitting ? 'Checking…' : 'Confirm'}
                 </button>
               </div>
             </form>

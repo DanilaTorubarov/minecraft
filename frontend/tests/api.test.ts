@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { ApiError, formatDuration, getPlayerProfile, getStats, logIn, logOut, register, confirmRegistration, getMarketQuote, searchPlayers, sendInventoryToMarket } from '../src/lib/api.ts'
+import { ApiError, dropAdminElevation, elevateAdminSession, formatDuration, getAdminConsoleHistory, getAdminTransactions, getPlayerProfile, getStats, logIn, logOut, register, confirmRegistration, getMarketQuote, searchPlayers, sendInventoryToMarket } from '../src/lib/api.ts'
 
 const originalFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = originalFetch })
@@ -498,5 +498,58 @@ test('getPlayerProfile encodes identifier and surfaces 404 for unknown players',
     (error) => error instanceof ApiError && error.status === 404,
   )
   assert.equal(requestPath, '/api/players/.Bedrock%20Name/profile')
+})
+
+test('getAdminConsoleHistory and getAdminTransactions request audit endpoints', async () => {
+  const calls: string[] = []
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    calls.push(String(input))
+    if (String(input).startsWith('/api/admin/console/history')) {
+      return new Response(
+        JSON.stringify([{ id: 'id-1', admin_name: 'Admin', command: 'list', created_at: '2026-12-04T19:00:00Z' }]),
+        { status: 200 },
+      )
+    }
+    return new Response(
+      JSON.stringify([
+        {
+          id: 'pocket-1',
+          ledger: 'pocket',
+          target_name: 'Steve',
+          delta: 5000,
+          balance: 6000,
+          reason: 'admin_balance_adjustment',
+          reference: 'admin:1',
+          is_admin_action: true,
+          is_admin_grant: true,
+          created_at: '2026-12-04T19:00:00Z',
+        },
+      ]),
+      { status: 200 },
+    )
+  }
+  const history = await getAdminConsoleHistory()
+  const txs = await getAdminTransactions(true, 50)
+  assert.deepEqual(calls, ['/api/admin/console/history', '/api/admin/transactions?limit=50&only_admin=true'])
+  assert.equal(history[0].command, 'list')
+  assert.equal(txs[0].is_admin_grant, true)
+})
+
+test('elevateAdminSession and dropAdminElevation call /api/admin/session', async () => {
+  const seen: { method: string; url: string; body?: string }[] = []
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ method: init?.method ?? 'GET', url: String(input), body: typeof init?.body === 'string' ? init.body : undefined })
+    if (init?.method === 'POST') {
+      return new Response(JSON.stringify({ elevated: true }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ elevated: false }), { status: 200 })
+  }
+  assert.equal(await elevateAdminSession('sample-passphrase'), true)
+  await dropAdminElevation()
+  assert.equal(seen[0].method, 'POST')
+  assert.equal(seen[0].url, '/api/admin/session')
+  assert.equal(seen[0].body, JSON.stringify({ passphrase: 'sample-passphrase' }))
+  assert.equal(seen[1].method, 'DELETE')
+  assert.equal(seen[1].url, '/api/admin/session')
 })
 
