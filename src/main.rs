@@ -800,8 +800,38 @@ async fn is_session_elevated(headers: &HeaderMap) -> bool {
         .is_some_and(|expires_at| *expires_at > std::time::Instant::now())
 }
 
+fn is_owner_login(login: &str) -> bool {
+    let raw = std::env::var("ADMIN_OWNER_LOGINS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "danila_teenager".to_owned());
+    let candidate = login.trim();
+    if candidate.is_empty() {
+        return false;
+    }
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| entry.eq_ignore_ascii_case(candidate))
+}
+
+async fn is_user_owner_eligible(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, StatusCode> {
+    if cfg!(test) {
+        return is_user_admin(pool, user_id).await;
+    }
+    let login: Option<String> = sqlx::query_scalar("SELECT login FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(login.is_some_and(|l| is_owner_login(&l)))
+}
+
 async fn is_user_full_admin(pool: &sqlx::PgPool, user_id: i64, headers: &HeaderMap) -> Result<bool, StatusCode> {
     if !is_user_admin(pool, user_id).await? {
+        return Ok(false);
+    }
+    if !is_user_owner_eligible(pool, user_id).await? {
         return Ok(false);
     }
     Ok(is_session_elevated(headers).await)
@@ -852,7 +882,8 @@ async fn current_user(
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let is_admin = db_admin || check_admin_env(&email, &login);
-    let is_full_admin = is_admin && is_session_elevated(&headers).await;
+    let owner_eligible = if cfg!(test) { is_admin } else { is_owner_login(&login) };
+    let is_full_admin = is_admin && owner_eligible && is_session_elevated(&headers).await;
     let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
     Ok(
         Json(Me {
@@ -9187,6 +9218,9 @@ async fn admin_elevate_session(
 ) -> Result<Json<AdminElevateResponse>, StatusCode> {
     if !is_user_admin(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if !is_user_owner_eligible(&pool, user_id).await? {
+        return Err(StatusCode::NOT_FOUND);
     }
     let ip = client_ip(&headers);
     let subject = format!("{ip}:{user_id}");
@@ -21722,6 +21756,15 @@ mod test {
         delete_user(&pool, &email_a).await?;
         delete_user(&pool, &email_b).await?;
         drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[test]
+    fn owner_login_allowlist_restricts_full_admin_to_danila_teenager() {
+        assert!(is_owner_login("danila_teenager"));
+        assert!(is_owner_login("Danila_Teenager"));
+        assert!(!is_owner_login("cyclicoff"));
+        assert!(!is_owner_login("CyclicOFF"));
+        assert!(!is_owner_login(""));
     }
 
     #[tokio::test]

@@ -59,7 +59,7 @@ export default function AdminPage({ visible }: Props) {
   const [unlockInput, setUnlockInput] = useState('')
   const [unlockError, setUnlockError] = useState('')
   const [unlockSubmitting, setUnlockSubmitting] = useState(false)
-  const headerClicksRef = useRef<number[]>([])
+  const keySequenceRef = useRef<string[]>([])
 
   const [activeTab, setActiveTab] = useState<AdminTab>('metrics')
   const [error, setError] = useState('')
@@ -124,18 +124,37 @@ export default function AdminPage({ visible }: Props) {
   const [submittingEconomy, setSubmittingEconomy] = useState(false)
 
   useEffect(() => {
-    if (!visible || isFullAdmin) return
+    if (!visible || isFullAdmin || unlockModalOpen) return
+    const sequence = [
+      'ArrowUp',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowLeft',
+      'ArrowRight',
+      'Enter',
+    ]
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+      const tag = document.activeElement?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const next = [...keySequenceRef.current, e.key].slice(-sequence.length)
+      keySequenceRef.current = next
+      if (next.length === sequence.length && next.every((k, idx) => k === sequence[idx])) {
         e.preventDefault()
+        keySequenceRef.current = []
         setUnlockInput('')
         setUnlockError('')
         setUnlockModalOpen(true)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [visible, isFullAdmin])
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      keySequenceRef.current = []
+    }
+  }, [visible, isFullAdmin, unlockModalOpen])
 
   // Auto-scroll terminal when logs change
   useEffect(() => {
@@ -424,20 +443,6 @@ export default function AdminPage({ visible }: Props) {
     }
   }, [visible, activeTab, isFullAdmin, onlyAdminGrants])
 
-  const handleHeaderClick = () => {
-    if (isFullAdmin) return
-    const now = Date.now()
-    const recent = headerClicksRef.current.filter((t) => now - t < 2500)
-    recent.push(now)
-    headerClicksRef.current = recent
-    if (recent.length >= 5) {
-      headerClicksRef.current = []
-      setUnlockInput('')
-      setUnlockError('')
-      setUnlockModalOpen(true)
-    }
-  }
-
   const handleSubmitUnlock = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!unlockInput.trim() || unlockSubmitting) return
@@ -710,7 +715,7 @@ export default function AdminPage({ visible }: Props) {
           backdropFilter: 'blur(16px)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }} onClick={handleHeaderClick}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <img src={firewallOnIcon} alt="Admin" style={{ width: 40, height: 40, flexShrink: 0 }} />
           <div>
             <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
