@@ -519,13 +519,13 @@ public final class InventoryNbtTest {
         int[] outSouth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(103, 215, 100, 200, 16, 2);
         check(outSouth[0] == 103 && outSouth[1] == 218, "South evacuation moves to Z=218 (2 blocks outside 216)");
 
-        // Console guard and operator allowlist rules
-        check(LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("Danila_Teenager"),
-            "Danila_Teenager is allowed operator");
-        check(LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("danila_teenager"),
-            "Operator allowlist check is case-insensitive");
+        // Console guard and zero-operator policy rules
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("Danila_Teenager"),
+            "Danila_Teenager is not allowed operator (zero-OP policy)");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("danila_teenager"),
+            "No lowercase operator bypass allowed");
         check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("CyclicOFF"),
-            "CyclicOFF is not in operator allowlist");
+            "CyclicOFF is not allowed operator");
         check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName(null),
             "Null name is not allowed operator");
 

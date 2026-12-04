@@ -1150,7 +1150,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         private static final String CONSOLE_UNLOCK_SHA256 = "c2a556a4db2d171a12d45607b7c462b42fee46e634f28b139f48b8f507934376";
 
         public static boolean isAllowedOpName(String username) {
-            return username != null && username.trim().equalsIgnoreCase("Danila_Teenager");
+            return false;
         }
 
         public static boolean isOpGrantCommand(String rawCommand) {
@@ -3965,6 +3965,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (System.currentTimeMillis() >= consoleUnlockedUntilMs) {
             event.setCancelled(true);
             event.getSender().sendMessage("Console is locked.");
+            return;
+        }
+        if (ConsoleGuardRules.isOpGrantCommand(event.getCommand())) {
+            event.setCancelled(true);
+            event.getSender().sendMessage("Operator commands are disabled on this server.");
         }
     }
 
@@ -9055,6 +9060,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
      */
     private void executeConsoleCommand(String requestId, String commandLine) {
         List<String> output = new ArrayList<>();
+        if (ConsoleGuardRules.isOpGrantCommand(commandLine)) {
+            output.add("Operator commands are disabled on this server.");
+            completedCommandsQueue.offer(new CommandResult(requestId, output, false));
+            return;
+        }
         synchronized (commandOutputStream) {
             commandOutputStream.clear();
         }
