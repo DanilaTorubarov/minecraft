@@ -25,8 +25,4 @@ packet-limiter:
     interval: 7.0
     max-packet-rate: 500.0
   kick-message: '<red><lang:disconnect.exceeded_packet_rate>'
-  overrides:
-    ServerboundPlaceRecipePacket:
-      action: DROP
-      interval: 4.0
-      max-packet-rate: 5.0
+  overrides: {}

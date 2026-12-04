@@ -88,6 +88,22 @@ public final class InventoryNbtTest {
         check(partial.slots().containsKey(39),"Equipment replacement keeps equipment layout");
         partial.replaceMarketItem(40,null);
         check(!partial.slots().containsKey(40),"Off-hand escrow removes equipment entry");
+
+        // Delivering an item into an empty Inventory saved with TAG_End list element type (type=0)
+        // must promote the list type to TAG_Compound (type=10) instead of corrupting the .dat file.
+        var emptyBuf = new ByteArrayOutputStream();
+        try (var emptyOut = new DataOutputStream(new GZIPOutputStream(emptyBuf))) {
+            emptyOut.writeByte(10); emptyOut.writeUTF("");
+            emptyOut.writeByte(3); emptyOut.writeUTF("DataVersion"); emptyOut.writeInt(5000);
+            emptyOut.writeByte(9); emptyOut.writeUTF("Inventory"); emptyOut.writeByte(0); emptyOut.writeInt(0);
+            emptyOut.writeByte(0);
+        }
+        var emptyNbt = InventoryNbt.read(emptyBuf.toByteArray());
+        emptyNbt.replaceMarketItem(0, originalItem);
+        var roundTrip = InventoryNbt.read(emptyNbt.bytes());
+        check(roundTrip.slots().containsKey(0), "Item delivered to empty type-0 Inventory survives round-trip");
+        check(((InventoryNbt.Tags) roundTrip.root.get("Inventory").value()).type == 10,
+            "Inventory list element type promoted from 0 to 10");
         partial.marketReceipt("{\"id\":\"durable\",\"status\":\"done\",\"item_bytes\":\"saved\"}");
         var persisted=InventoryNbt.read(partial.bytes());
         check(persisted.economyReceipt().equals(nbt.economyReceipt()) && persisted.economyReceipt().contains("paid-contract"),"Economy delivery receipt survives marketplace writes and restart independently");
@@ -397,6 +413,111 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PvpCombatRules.remainingSecondsCeil(expiresAt, 100_000L) == 0L, "PvP 0 seconds at expiry");
         check(Math.abs(LinkBridgePlugin.PvpCombatRules.progressFraction(expiresAt, 85_000L, 30_000L) - 0.5f) < 0.0001f,
             "PvP progress bar halfway");
+
+        // Breach auto-restoration ordering and multi-block / floor-support rules
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("OAK_PLANKS", true) == 0,
+            "Solid floor planks restore in pass 0");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("COBBLESTONE", true) == 0,
+            "Solid cobblestone walls restore in pass 0");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("OAK_DOOR", true) == 1,
+            "Doors restore in pass 1 after floor blocks");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("YELLOW_BED", true) == 1,
+            "Beds restore in pass 1 after floor blocks");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("TORCH", false) == 1,
+            "Torches restore in pass 1 after walls/floors");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("LADDER", false) == 1,
+            "Ladders restore in pass 1 after walls");
+
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("OAK_DOOR", true),
+            "Door standing on blown-up floor is snapshotted");
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("YELLOW_BED", true),
+            "Bed resting on blown-up floor is snapshotted");
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("WHITE_CARPET", false),
+            "Carpet on floor is snapshotted");
+        check(!LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("OAK_PLANKS", true),
+            "Regular solid wall above floor is not treated as attachable");
+
+        int[] doorUp = LinkBridgePlugin.BreachRestoreRules.partnerOffset("BOTTOM", null);
+        check(doorUp[0] == 0 && doorUp[1] == 1 && doorUp[2] == 0, "Bottom door partner is UP");
+        int[] doorDown = LinkBridgePlugin.BreachRestoreRules.partnerOffset("TOP", null);
+        check(doorDown[0] == 0 && doorDown[1] == -1 && doorDown[2] == 0, "Top door partner is DOWN");
+        int[] bedHead = LinkBridgePlugin.BreachRestoreRules.partnerOffset("FOOT", "EAST");
+        check(bedHead[0] == 1 && bedHead[1] == 0 && bedHead[2] == 0, "Bed FOOT facing EAST finds HEAD at +X");
+        int[] bedFoot = LinkBridgePlugin.BreachRestoreRules.partnerOffset("HEAD", "NORTH");
+        check(bedFoot[0] == 0 && bedFoot[1] == 0 && bedFoot[2] == 1, "Bed HEAD facing NORTH finds FOOT at +Z");
+
+        // Updated raid protection rules: doors/switches open anytime, containers only during raid
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_DOOR", false),
+            "Doors are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_TRAPDOOR", false),
+            "Trapdoors are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_FENCE_GATE", false),
+            "Fence gates are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("STONE_BUTTON", false),
+            "Buttons are usable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("LEVER", false),
+            "Levers are usable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_DOOR", true),
+            "Doors remain openable during active raid");
+
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("CHEST", false),
+            "Chests are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("BARREL", false),
+            "Barrels are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("SHULKER_BOX", false),
+            "Shulker boxes are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("FURNACE", false),
+            "Furnaces are locked outside active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("CHEST", true),
+            "Chests unlock during active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("BARREL", true),
+            "Barrels unlock during active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("PURPLE_SHULKER_BOX", true),
+            "Shulker boxes unlock during active raid");
+
+        // Raid TNT placement restriction
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(false, false, false),
+            "Raid TNT cannot be placed in wilderness");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, true, false),
+            "Raid TNT cannot be placed in own/ally private zone");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, true, true),
+            "Raid TNT cannot be placed in own/ally zone even if breached");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, false, false),
+            "Raid TNT cannot be placed in enemy private zone before breach charge starts raid");
+        check(LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, false, true),
+            "Raid TNT allowed inside enemy private zone during active raid");
+
+        // Temporary raider block placement rules
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("DIRT"),
+            "Raider can place dirt during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("COBBLESTONE"),
+            "Raider can place cobblestone during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("LADDER"),
+            "Raider can place ladders during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("SCAFFOLDING"),
+            "Raider can place scaffolding during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("TNT"),
+            "Raider cannot place plain TNT during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("BEDROCK"),
+            "Raider cannot place bedrock during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("OBSIDIAN"),
+            "Raider cannot place obsidian during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("CHEST"),
+            "Raider cannot place chests during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("PISTON"),
+            "Raider cannot place pistons during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("RED_BED"),
+            "Raider cannot place beds during raid");
+
+        // Anti-stuck evacuation perimeter calculation (zone center (100, 200), radius 16 => [84..116] x [184..216])
+        int[] outWest = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(88, 200, 100, 200, 16, 2);
+        check(outWest[0] == 82 && outWest[1] == 200, "West evacuation moves to X=82 (2 blocks outside 84)");
+        int[] outEast = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(114, 195, 100, 200, 16, 2);
+        check(outEast[0] == 118 && outEast[1] == 195, "East evacuation moves to X=118 (2 blocks outside 116)");
+        int[] outNorth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(100, 186, 100, 200, 16, 2);
+        check(outNorth[0] == 100 && outNorth[1] == 182, "North evacuation moves to Z=182 (2 blocks outside 184)");
+        int[] outSouth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(103, 215, 100, 200, 16, 2);
+        check(outSouth[0] == 103 && outSouth[1] == 218, "South evacuation moves to Z=218 (2 blocks outside 216)");
 
         System.out.println("Inventory NBT regression checks passed");
     }
