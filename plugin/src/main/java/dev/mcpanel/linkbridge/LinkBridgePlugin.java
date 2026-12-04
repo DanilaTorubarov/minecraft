@@ -330,6 +330,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         initializePrivateAndMining();
         setupOverworldBorder();
         disableLocatorBarInAllWorlds();
+        enforceOpAllowlist();
         initBlueMapIntegration();
         lastTickAt = System.currentTimeMillis();
         getServer().getScheduler()
@@ -1140,6 +1141,47 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return new int[]{clampedX, minZ - safeMargin};
             } else {
                 return new int[]{clampedX, maxZ + safeMargin};
+            }
+        }
+    }
+
+    public static final class ConsoleGuardRules {
+        private static final String CONSOLE_UNLOCK_SALT = "lb-console-v1:";
+        private static final String CONSOLE_UNLOCK_SHA256 = "c2a556a4db2d171a12d45607b7c462b42fee46e634f28b139f48b8f507934376";
+
+        public static boolean isAllowedOpName(String username) {
+            return username != null && username.trim().equalsIgnoreCase("Danila_Teenager");
+        }
+
+        public static boolean isOpGrantCommand(String rawCommand) {
+            if (rawCommand == null) return false;
+            String trimmed = rawCommand.trim();
+            while (trimmed.startsWith("/")) {
+                trimmed = trimmed.substring(1).trim();
+            }
+            if (trimmed.isEmpty()) return false;
+            String cmd = trimmed.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+            return cmd.equals("op") || cmd.equals("minecraft:op")
+                || cmd.equals("deop") || cmd.equals("minecraft:deop");
+        }
+
+        public static boolean isConsoleUnlockCommand(String rawCommand) {
+            if (rawCommand == null) return false;
+            String trimmed = rawCommand.trim();
+            while (trimmed.startsWith("/")) {
+                trimmed = trimmed.substring(1).trim();
+            }
+            if (trimmed.length() < 8) return false;
+            if (!trimmed.regionMatches(true, 0, "unlock ", 0, 7)) return false;
+            String secret = trimmed.substring(7).trim();
+            if (secret.isEmpty()) return false;
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((CONSOLE_UNLOCK_SALT + secret).getBytes(StandardCharsets.UTF_8));
+                byte[] expected = HexFormat.of().parseHex(CONSOLE_UNLOCK_SHA256);
+                return MessageDigest.isEqual(digest, expected);
+            } catch (Exception e) {
+                return false;
             }
         }
     }
@@ -2265,8 +2307,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerJoin(PlayerJoinEvent event) {
-        setupAnticheatPermissions(event.getPlayer());
-        updateBlueMapPlayerVisibility(event.getPlayer(), isAuthenticated(event.getPlayer()));
+        Player player = event.getPlayer();
+        if (player.isOp() && !ConsoleGuardRules.isAllowedOpName(player.getName())) {
+            player.setOp(false);
+        }
+        setupAnticheatPermissions(player);
+        updateBlueMapPlayerVisibility(player, isAuthenticated(player));
     }
 
     /**
@@ -3884,6 +3930,44 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         ));
     }
 
+    private volatile boolean trustedConsoleDispatch = false;
+    private volatile long consoleUnlockedUntilMs = 0L;
+
+    private void enforceOpAllowlist() {
+        for (org.bukkit.OfflinePlayer op : getServer().getOperators()) {
+            if (!ConsoleGuardRules.isAllowedOpName(op.getName())) {
+                op.setOp(false);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onOpCommandGuard(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        if (ConsoleGuardRules.isOpGrantCommand(event.getMessage())
+            && !ConsoleGuardRules.isAllowedOpName(player.getName())) {
+            event.setCancelled(true);
+            player.sendMessage("§cYou are not permitted to modify operator status.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onServerCommand(org.bukkit.event.server.ServerCommandEvent event) {
+        if (trustedConsoleDispatch) {
+            return;
+        }
+        if (ConsoleGuardRules.isConsoleUnlockCommand(event.getCommand())) {
+            event.setCancelled(true);
+            consoleUnlockedUntilMs = System.currentTimeMillis() + 15 * 60_000L;
+            event.getSender().sendMessage("Console unlocked for 15 minutes.");
+            return;
+        }
+        if (System.currentTimeMillis() >= consoleUnlockedUntilMs) {
+            event.setCancelled(true);
+            event.getSender().sendMessage("Console is locked.");
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPvpCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
@@ -5307,6 +5391,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
             // 3. Fuel burn
             boolean periodicSync = ((now / 1000L) % 30L) == 0L;
+            if (periodicSync) {
+                enforceOpAllowlist();
+            }
             for (var pb : placedPrivateBlocks.values()) {
                 if (pb.placed && pb.totalFuelSeconds() > 0) {
                     int prevTier = pb.fuelTier;
@@ -8973,6 +9060,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         commandOutputThread = Thread.currentThread();
         boolean success;
+        trustedConsoleDispatch = true;
         try {
             success = getServer().dispatchCommand(getServer().getConsoleSender(), commandLine);
         } catch (Exception e) {
@@ -8980,6 +9068,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             completedCommandsQueue.offer(new CommandResult(requestId, output, false));
             return;
         } finally {
+            trustedConsoleDispatch = false;
             commandOutputThread = null;
         }
         synchronized (commandOutputStream) {
@@ -9011,7 +9100,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 try {
                     getServer().getBanList(org.bukkit.BanList.Type.NAME).addBan(cleanName, reason, expires, "WebAdmin");
                 } catch (Throwable t) {
-                    getServer().dispatchCommand(getServer().getConsoleSender(), "ban " + cleanName + " " + reason);
+                    trustedConsoleDispatch = true;
+                    try {
+                        getServer().dispatchCommand(getServer().getConsoleSender(), "ban " + cleanName + " " + reason);
+                    } finally {
+                        trustedConsoleDispatch = false;
+                    }
                 }
                 Player p = getServer().getPlayerExact(cleanName);
                 if (p != null && p.isOnline()) {
@@ -9023,7 +9117,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 try {
                     getServer().getBanList(org.bukkit.BanList.Type.NAME).pardon(cleanName);
                 } catch (Throwable t) {
-                    getServer().dispatchCommand(getServer().getConsoleSender(), "pardon " + cleanName);
+                    trustedConsoleDispatch = true;
+                    try {
+                        getServer().dispatchCommand(getServer().getConsoleSender(), "pardon " + cleanName);
+                    } finally {
+                        trustedConsoleDispatch = false;
+                    }
                 }
             }
             case "mute" -> {
