@@ -37,7 +37,7 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   const cells = round ? revealedCells(round) : new Map<number, OreContent>()
   const opened = round ? safeCellsOpened(round) : 0
   const preset = rules.mines.presets.find((value) => value.mines === mines) ?? rules.mines.presets[0]
-  const validBet = Number.isSafeInteger(bet) && bet >= rules.min_bet && bet <= rules.max_bet && bet <= balance
+  const validBet = Number.isSafeInteger(bet) && bet >= rules.min_bet && (rules.max_bet === null || bet <= rules.max_bet) && bet <= balance
 
   useEffect(() => {
     let active = true

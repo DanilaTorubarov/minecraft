@@ -27,6 +27,8 @@ test('a stake is clamped to the table limits and to what the payer owns', () => 
   assert.equal(clampBet(5_000, 10, 1_000, 50_000), 1_000, 'never above the table maximum')
   assert.equal(clampBet(5_000, 10, 100_000, 120), 120, 'never above the balance')
   assert.equal(clampBet(99.9, 10, 100_000, 1_000), 99, 'coins are whole')
+  assert.equal(clampBet(250_000, 10, null, 500_000), 250_000, 'unlimited max_bet allows stakes above 100k')
+  assert.equal(clampBet(750_000, 10, null, 500_000), 500_000, 'unlimited max_bet still respects balance')
 })
 
 test('a balance under the minimum leaves nothing to stake', () => {
@@ -205,7 +207,7 @@ test('the live round is unwrapped from its envelope, and rules come from the ser
     return new Response(
       JSON.stringify({
         min_bet: 10,
-        max_bet: 100_000,
+        max_bet: null,
         chest: {
           symbols: [],
           single_diamond_x100: 150,

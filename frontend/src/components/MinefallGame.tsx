@@ -85,13 +85,14 @@ function bonusBuyCost(baseBet: number, multX100: number): number {
   return Math.max(1, Math.floor((baseBet * multX100 + 50) / 100))
 }
 
-function stepStake(current: number, direction: -1 | 1, minBet: number, maxBet: number, balance: number): number {
+function stepStake(current: number, direction: -1 | 1, minBet: number, maxBet: number | null, balance: number): number {
   const ladder = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000]
   if (direction === 1) {
-    const next = ladder.find((v) => v > current) ?? Math.min(maxBet, current * 2)
-    return clampBet(next, minBet, maxBet, balance)
+    const doubled = current * 2
+    const rawNext = ladder.find((v) => v > current) ?? (maxBet === null ? doubled : Math.min(maxBet, doubled))
+    return clampBet(rawNext, minBet, maxBet, balance)
   }
-  const prev = [...ladder].reverse().find((v) => v < current) ?? minBet
+  const prev = current > 100000 ? Math.max(100000, Math.floor(current / 2)) : ([...ladder].reverse().find((v) => v < current) ?? minBet)
   return clampBet(prev, minBet, maxBet, balance)
 }
 
@@ -304,7 +305,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const currentCost = bonusTier
     ? bonusBuyCost(clampedBet, PICKAXE_CONFIGS[bonusTier].buyMultiplierX100)
     : clampedBet
-  const canAffordRound = currentCost > 0 && currentCost <= balance && clampedBet >= rules.min_bet && clampedBet <= rules.max_bet
+  const canAffordRound = currentCost > 0 && currentCost <= balance && clampedBet >= rules.min_bet && (rules.max_bet === null || clampedBet <= rules.max_bet)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -1355,7 +1356,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 type="button"
                 className="minefall-step-btn"
                 aria-label="Increase bet"
-                disabled={isActionBusy || clampedBet >= Math.min(rules.max_bet, balance)}
+                disabled={isActionBusy || clampedBet >= (rules.max_bet === null ? Math.floor(balance) : Math.min(rules.max_bet, balance))}
                 onClick={() => setBet((b) => stepStake(b, 1, rules.min_bet, rules.max_bet, balance))}
               >
                 +

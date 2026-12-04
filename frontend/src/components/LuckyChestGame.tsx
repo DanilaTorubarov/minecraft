@@ -102,7 +102,7 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
   const selectedPayer = pending ? accounts.find((account) => account.uuid === pending.uuid) ?? payer : payer
   const { balance, applySettled } = useStakedBalance('bank', bankCoins)
   const busy = phase !== 'idle'
-  const validBet = Number.isSafeInteger(bet) && bet >= rules.min_bet && bet <= rules.max_bet && bet <= balance
+  const validBet = Number.isSafeInteger(bet) && bet >= rules.min_bet && (rules.max_bet === null || bet <= rules.max_bet) && bet <= balance
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
   const spin = async () => {
