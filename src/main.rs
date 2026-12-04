@@ -111,8 +111,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/accounts", get(admin_get_accounts))
         .route("/api/admin/balance", post(admin_adjust_balance))
         .route("/api/admin/bank", post(admin_adjust_bank_balance))
+        .route("/api/admin/session", post(admin_elevate_session).delete(admin_drop_elevation))
+        .route("/api/admin/transactions", get(admin_get_transactions))
         .route("/api/admin/metrics", get(admin_get_metrics))
         .route("/api/admin/console/logs", get(admin_get_console_logs))
+        .route("/api/admin/console/history", get(admin_get_console_history))
         .route("/api/admin/console/execute", post(admin_execute_console_command))
         .route("/api/admin/moderation/kick", post(admin_moderation_kick))
         .route("/api/admin/moderation/ban", post(admin_moderation_ban))
@@ -759,9 +762,11 @@ async fn logout_user(
     headers: HeaderMap
 ) -> Result<impl IntoResponse, StatusCode> {
     if let Some(token) = session_token_from_headers(&headers) {
+        let token_hash = hash_token(&token);
+        GLOBAL_ELEVATED_SESSIONS.write().await.remove(&token_hash);
         sqlx
             ::query("DELETE FROM sessions WHERE token_hash = $1")
-            .bind(hash_token(&token))
+            .bind(token_hash)
             .execute(&pool).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
@@ -775,7 +780,31 @@ struct Me {
     email: String,
     login_displayed: String,
     is_admin: bool,
+    is_full_admin: bool,
     bank_coins: i64,
+}
+
+const DEFAULT_ADMIN_ELEVATION_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$upueB/Wo/MyP1+pY/caseg$FRQ4hZmFFKN7N2WraZ4c7miJKQeqw+JTh3oiInBhJt8";
+const ADMIN_ELEVATION_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+
+static GLOBAL_ELEVATED_SESSIONS: std::sync::LazyLock<tokio::sync::RwLock<std::collections::HashMap<String, std::time::Instant>>> =
+    std::sync::LazyLock::new(|| tokio::sync::RwLock::new(std::collections::HashMap::new()));
+
+async fn is_session_elevated(headers: &HeaderMap) -> bool {
+    let Some(token) = session_token_from_headers(headers) else {
+        return false;
+    };
+    let token_hash = hash_token(&token);
+    let map = GLOBAL_ELEVATED_SESSIONS.read().await;
+    map.get(&token_hash)
+        .is_some_and(|expires_at| *expires_at > std::time::Instant::now())
+}
+
+async fn is_user_full_admin(pool: &sqlx::PgPool, user_id: i64, headers: &HeaderMap) -> Result<bool, StatusCode> {
+    if !is_user_admin(pool, user_id).await? {
+        return Ok(false);
+    }
+    Ok(is_session_elevated(headers).await)
 }
 
 fn check_admin_env(email: &str, login: &str) -> bool {
@@ -810,6 +839,7 @@ async fn is_user_admin(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
 
 async fn current_user(
     State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<Me>, StatusCode> {
     let row = sqlx
@@ -822,6 +852,7 @@ async fn current_user(
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let is_admin = db_admin || check_admin_env(&email, &login);
+    let is_full_admin = is_admin && is_session_elevated(&headers).await;
     let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
     Ok(
         Json(Me {
@@ -832,6 +863,7 @@ async fn current_user(
                 .try_get("login_displayed")
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             is_admin,
+            is_full_admin,
             bank_coins,
         })
     )
@@ -8428,7 +8460,7 @@ async fn admin_adjust_balance(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminBalanceRequest>,
 ) -> Result<Json<AdminBalanceResponse>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_full_admin(&pool, user_id, &headers).await? {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -8538,7 +8570,7 @@ async fn admin_adjust_bank_balance(
     SessionUser { user_id: admin_id }: SessionUser,
     Json(input): Json<AdminBankRequest>,
 ) -> Result<Json<AdminBankResponse>, StatusCode> {
-    if !is_user_admin(&pool, admin_id).await? {
+    if !is_user_full_admin(&pool, admin_id, &headers).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     if input.amount < 0 || input.amount > 1_000_000_000_000 {
@@ -9079,7 +9111,7 @@ async fn admin_execute_console_command(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminConsoleExecuteRequest>,
 ) -> Result<Json<AdminConsoleExecuteResponse>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_full_admin(&pool, user_id, &headers).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let cmd = input.command.trim().trim_start_matches('/').to_string();
@@ -9135,6 +9167,216 @@ async fn admin_execute_console_command(
         output: vec!["Command queued for execution.".to_string()],
         success: true,
     }))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminElevateRequest {
+    passphrase: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminElevateResponse {
+    elevated: bool,
+}
+
+async fn admin_elevate_session(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<AdminElevateRequest>,
+) -> Result<Json<AdminElevateResponse>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let ip = client_ip(&headers);
+    let subject = format!("{ip}:{user_id}");
+    if let Ok(Some(_retry_after)) = ip_limit_exceeded(&pool, "admin_elevate", 5, 900, &subject).await {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let candidate = input.passphrase.trim();
+    let expected_hash = std::env::var("ADMIN_ELEVATION_HASH")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_ADMIN_ELEVATION_HASH.to_owned());
+
+    let matched = PasswordHash::new(&expected_hash).is_ok_and(|parsed| {
+        Argon2::default()
+            .verify_password(candidate.as_bytes(), &parsed)
+            .is_ok()
+    });
+    if !matched {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let token = session_token_from_headers(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let token_hash = hash_token(&token);
+    let mut map = GLOBAL_ELEVATED_SESSIONS.write().await;
+    let now = std::time::Instant::now();
+    map.retain(|_, exp| *exp > now);
+    map.insert(token_hash, now + ADMIN_ELEVATION_TTL);
+    drop(map);
+
+    let _ = audit(
+        &pool,
+        "admin_session_elevated",
+        Some(user_id),
+        Some("Admin session unlocked"),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminElevateResponse { elevated: true }))
+}
+
+async fn admin_drop_elevation(
+    headers: HeaderMap,
+    SessionUser { user_id: _ }: SessionUser,
+) -> Result<Json<AdminElevateResponse>, StatusCode> {
+    if let Some(token) = session_token_from_headers(&headers) {
+        GLOBAL_ELEVATED_SESSIONS.write().await.remove(&hash_token(&token));
+    }
+    Ok(Json(AdminElevateResponse { elevated: false }))
+}
+
+#[derive(serde::Serialize)]
+struct AdminConsoleHistoryEntry {
+    id: String,
+    admin_name: String,
+    command: String,
+    created_at: String,
+}
+
+async fn admin_get_console_history(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<Vec<AdminConsoleHistoryEntry>>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let rows = sqlx::query(
+        "SELECT mal.id::text AS id,
+                COALESCE(u.displayed_nickname, u.login_displayed, 'Admin') AS admin_name,
+                COALESCE(mal.reason, '') AS command,
+                to_char(mal.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at
+           FROM moderation_audit_log mal
+           LEFT JOIN users u ON u.id = mal.admin_user_id
+          WHERE mal.action = 'command'
+          ORDER BY mal.created_at DESC
+          LIMIT 100"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut history = Vec::with_capacity(rows.len());
+    for row in rows {
+        history.push(AdminConsoleHistoryEntry {
+            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            admin_name: row.try_get("admin_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            command: row.try_get("command").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+    Ok(Json(history))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminTransactionsQuery {
+    limit: Option<i64>,
+    only_admin: Option<bool>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminTransactionEntry {
+    id: String,
+    ledger: String,
+    target_name: String,
+    delta: i64,
+    balance: i64,
+    reason: String,
+    reference: String,
+    is_admin_action: bool,
+    is_admin_grant: bool,
+    created_at: String,
+}
+
+async fn admin_get_transactions(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminTransactionsQuery>,
+) -> Result<Json<Vec<AdminTransactionEntry>>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+    let only_admin = query.only_admin.unwrap_or(false);
+
+    let rows = sqlx::query(
+        "SELECT ledger, row_id, target_name, delta, balance, reason, reference,
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at
+           FROM (
+             SELECT 'pocket' AS ledger,
+                    cl.id AS row_id,
+                    COALESCE(ps.username, ma.username, cl.uuid) AS target_name,
+                    cl.delta,
+                    cl.balance,
+                    cl.reason,
+                    cl.reference,
+                    cl.created_at
+               FROM coin_ledger cl
+               LEFT JOIN player_stats ps ON ps.uuid = cl.uuid
+               LEFT JOIN minecraft_accounts ma ON ma.uuid = cl.uuid
+             UNION ALL
+             SELECT 'bank' AS ledger,
+                    bl.id AS row_id,
+                    COALESCE(ma.username, u.displayed_nickname, u.login_displayed, 'User #' || bl.user_id::text) AS target_name,
+                    bl.delta,
+                    bl.balance,
+                    bl.reason,
+                    '' AS reference,
+                    bl.created_at
+               FROM bank_ledger bl
+               LEFT JOIN users u ON u.id = bl.user_id
+               LEFT JOIN minecraft_accounts ma ON ma.uuid = bl.player_uuid
+           ) t
+          WHERE ($1 = false OR reason IN ('admin_balance_adjustment', 'administrative_adjustment', 'admin_adjustment'))
+          ORDER BY created_at DESC, row_id DESC
+          LIMIT $2"
+    )
+    .bind(only_admin)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        let ledger: String = row.try_get("ledger").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let row_id: i64 = row.try_get("row_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let delta: i64 = row.try_get("delta").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let reason: String = row.try_get("reason").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let is_admin_action = matches!(
+            reason.as_str(),
+            "admin_balance_adjustment" | "administrative_adjustment" | "admin_adjustment"
+        );
+        let is_admin_grant = is_admin_action && delta > 0;
+        entries.push(AdminTransactionEntry {
+            id: format!("{ledger}-{row_id}"),
+            ledger,
+            target_name: row.try_get("target_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            delta,
+            balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reason,
+            reference: row.try_get("reference").unwrap_or_default(),
+            is_admin_action,
+            is_admin_grant,
+            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+    Ok(Json(entries))
 }
 
 #[derive(serde::Deserialize)]
@@ -14805,6 +15047,16 @@ mod test {
             serde_json::json!({ "email": email, "password": password })
         ).await?;
         Ok(session_cookie_from(&response).expect("login should set a session cookie"))
+    }
+
+    async fn elevate_test_cookie(cookie: &str) {
+        if let Some(token) = cookie.strip_prefix("session=") {
+            let token = token.split(';').next().unwrap_or(token).trim();
+            GLOBAL_ELEVATED_SESSIONS.write().await.insert(
+                hash_token(token),
+                std::time::Instant::now() + ADMIN_ELEVATION_TTL,
+            );
+        }
     }
 
     fn set_cookie_of(response: &axum::response::Response) -> String {
@@ -21343,11 +21595,13 @@ mod test {
             .await?;
         let cookie_b = login_cookie(&pool, &email_b, "password12345").await?;
 
-        // Verify /api/me shows is_admin accurately
+        // Verify /api/me shows is_admin and un-elevated is_full_admin accurately
         let me_a = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie_a)).await?).await?;
         assert_eq!(me_a["is_admin"], false);
+        assert_eq!(me_a["is_full_admin"], false);
         let me_b = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie_b)).await?).await?;
         assert_eq!(me_b["is_admin"], true);
+        assert_eq!(me_b["is_full_admin"], false);
 
         // Link account to admin
         let uuid_b = test_uuid(&random_ip());
@@ -21356,11 +21610,17 @@ mod test {
         sqlx::query("INSERT INTO player_stats(uuid, username, coins) VALUES($1, 'AdminPlayer', 1000)")
             .bind(&uuid_b).execute(&pool).await?;
 
-        // Regular user cannot access admin accounts
+        // Regular user cannot access admin accounts or transactions/console history
         let res_acc_a = send(&pool, "GET", "/api/admin/accounts", Some(&cookie_a), None).await?;
         assert_eq!(res_acc_a.status(), StatusCode::FORBIDDEN);
+        let res_tx_a = send(&pool, "GET", "/api/admin/transactions", Some(&cookie_a), None).await?;
+        assert_eq!(res_tx_a.status(), StatusCode::FORBIDDEN);
+        let res_elev_a = send(&pool, "POST", "/api/admin/session", Some(&cookie_a), Some(serde_json::json!({
+            "passphrase": "wrong"
+        }))).await?;
+        assert_eq!(res_elev_a.status(), StatusCode::FORBIDDEN);
 
-        // Admin can access admin accounts
+        // Regular admin can access read-only admin accounts, console history, and transactions
         let res_acc_b = send(&pool, "GET", "/api/admin/accounts", Some(&cookie_b), None).await?;
         assert_eq!(res_acc_b.status(), StatusCode::OK);
         let accounts_json = body_json(res_acc_b).await?;
@@ -21371,6 +21631,27 @@ mod test {
         assert_eq!(list[0]["coins"], 1000);
         assert_eq!(list[0]["is_self"], true);
 
+        let res_hist_b = send(&pool, "GET", "/api/admin/console/history", Some(&cookie_b), None).await?;
+        assert_eq!(res_hist_b.status(), StatusCode::OK);
+        let res_tx_b = send(&pool, "GET", "/api/admin/transactions", Some(&cookie_b), None).await?;
+        assert_eq!(res_tx_b.status(), StatusCode::OK);
+
+        // Regular admin WITHOUT full-admin elevation CANNOT execute commands or adjust balances
+        let res_adj_reg = send(&pool, "POST", "/api/admin/balance", Some(&cookie_b), Some(serde_json::json!({
+            "uuid": uuid_b,
+            "operation": "add",
+            "amount": 5000
+        }))).await?;
+        assert_eq!(res_adj_reg.status(), StatusCode::FORBIDDEN);
+        let res_cmd_reg = send(&pool, "POST", "/api/admin/console/execute", Some(&cookie_b), Some(serde_json::json!({
+            "command": "list"
+        }))).await?;
+        assert_eq!(res_cmd_reg.status(), StatusCode::FORBIDDEN);
+        let res_bad_pass = send(&pool, "POST", "/api/admin/session", Some(&cookie_b), Some(serde_json::json!({
+            "passphrase": "wrong-passphrase"
+        }))).await?;
+        assert_eq!(res_bad_pass.status(), StatusCode::NOT_FOUND);
+
         // Regular user cannot adjust balance
         let res_adj_a = send(&pool, "POST", "/api/admin/balance", Some(&cookie_a), Some(serde_json::json!({
             "uuid": uuid_b,
@@ -21379,7 +21660,12 @@ mod test {
         }))).await?;
         assert_eq!(res_adj_a.status(), StatusCode::FORBIDDEN);
 
-        // Admin adds coins
+        // Elevate admin session -> is_full_admin becomes true
+        elevate_test_cookie(&cookie_b).await;
+        let me_b_full = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie_b)).await?).await?;
+        assert_eq!(me_b_full["is_full_admin"], true);
+
+        // Full admin adds coins
         let res_add = send(&pool, "POST", "/api/admin/balance", Some(&cookie_b), Some(serde_json::json!({
             "uuid": uuid_b,
             "operation": "add",
@@ -21389,6 +21675,11 @@ mod test {
         let add_json = body_json(res_add).await?;
         assert_eq!(add_json["previous_coins"], 1000);
         assert_eq!(add_json["new_coins"], 51000);
+
+        // Regular admin can see the positive admin coin grant flagged in transactions
+        let tx_admin_json = body_json(send(&pool, "GET", "/api/admin/transactions?only_admin=true", Some(&cookie_b), None).await?).await?;
+        let tx_arr = tx_admin_json.as_array().expect("transactions array");
+        assert!(tx_arr.iter().any(|row| row["delta"] == 50000 && row["is_admin_grant"] == true));
 
         let cur_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid=$1").bind(&uuid_b).fetch_one(&pool).await?;
         assert_eq!(cur_coins, 51000);
@@ -21417,6 +21708,16 @@ mod test {
 
         let final_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid=$1").bind(&uuid_b).fetch_one(&pool).await?;
         assert_eq!(final_coins, 750000);
+
+        // Dropping elevation returns session back to regular admin
+        let res_drop = send(&pool, "DELETE", "/api/admin/session", Some(&cookie_b), None).await?;
+        assert_eq!(res_drop.status(), StatusCode::OK);
+        let res_adj_after_drop = send(&pool, "POST", "/api/admin/balance", Some(&cookie_b), Some(serde_json::json!({
+            "uuid": uuid_b,
+            "operation": "add",
+            "amount": 100
+        }))).await?;
+        assert_eq!(res_adj_after_drop.status(), StatusCode::FORBIDDEN);
 
         delete_user(&pool, &email_a).await?;
         delete_user(&pool, &email_b).await?;
@@ -22155,8 +22456,15 @@ mod test {
         assert_eq!(in_game_with_body["pocket_coins"], 650);
         assert_eq!(in_game_with_body["bank_coins"], 350);
 
-        // 7. Admin adjustment
+        // 7. Admin bank adjustment requires elevated session
         sqlx::query("UPDATE users SET is_admin = true WHERE id = $1").bind(user_id).execute(&pool).await?;
+        let reg_bank_res = post_session(&pool, "/api/admin/bank", &cookie, serde_json::json!({
+            "user_id": user_id,
+            "operation": "add",
+            "amount": 650
+        })).await?;
+        assert_eq!(reg_bank_res.status(), StatusCode::FORBIDDEN);
+        elevate_test_cookie(&cookie).await;
         let admin_res = post_session(&pool, "/api/admin/bank", &cookie, serde_json::json!({
             "user_id": user_id,
             "operation": "add",

@@ -6,6 +6,7 @@ export type Me = {
   email: string
   login_displayed: string
   is_admin?: boolean
+  is_full_admin?: boolean
   bank_coins?: number
 }
 
@@ -613,6 +614,26 @@ export type AdminConsoleExecuteResult = {
   success: boolean
 }
 
+export type AdminConsoleHistoryEntry = {
+  id: string
+  admin_name: string
+  command: string
+  created_at: string
+}
+
+export type AdminTransactionEntry = {
+  id: string
+  ledger: 'pocket' | 'bank'
+  target_name: string
+  delta: number
+  balance: number
+  reason: string
+  reference: string
+  is_admin_action: boolean
+  is_admin_grant: boolean
+  created_at: string
+}
+
 export type AdminModerationItem = {
   id: string
   uuid: string | null
@@ -661,6 +682,32 @@ export async function executeAdminConsoleCommand(command: string): Promise<Admin
   const response = await send('POST', '/api/admin/console/execute', { command })
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminConsoleExecuteResult
+}
+
+export async function getAdminConsoleHistory(): Promise<AdminConsoleHistoryEntry[]> {
+  const response = await send('GET', '/api/admin/console/history')
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminConsoleHistoryEntry[]
+}
+
+export async function getAdminTransactions(onlyAdmin = false, limit = 100): Promise<AdminTransactionEntry[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (onlyAdmin) params.set('only_admin', 'true')
+  const response = await send('GET', `/api/admin/transactions?${params}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminTransactionEntry[]
+}
+
+export async function elevateAdminSession(passphrase: string): Promise<boolean> {
+  const response = await send('POST', '/api/admin/session', { passphrase })
+  if (!response.ok) throw new ApiError(response.status)
+  const data = await response.json() as { elevated: boolean }
+  return Boolean(data.elevated)
+}
+
+export async function dropAdminElevation(): Promise<void> {
+  const response = await send('DELETE', '/api/admin/session')
+  if (!response.ok) throw new ApiError(response.status)
 }
 
 export async function adminKickPlayer(input: { username: string; uuid?: string; reason?: string }): Promise<void> {
