@@ -56,7 +56,7 @@ export type MinesRules = {
 export type MinigameRules = {
   economy: { level: number; commission_bps: number; target_per_player: number }
   min_bet: number
-  max_bet: number
+  max_bet: number | null
   chest: ChestRules
   mines: MinesRules
   minefall: MinefallRules
@@ -143,8 +143,9 @@ export function formatReturn(x10000: number): string {
  * back and `canAfford` stays false: the window disables play rather than showing
  * a bet that cannot be placed.
  */
-export function clampBet(value: number, minBet: number, maxBet: number, balance: number): number {
-  const ceiling = Math.max(minBet, Math.min(maxBet, Math.floor(balance)))
+export function clampBet(value: number, minBet: number, maxBet: number | null, balance: number): number {
+  const upper = maxBet === null ? Math.floor(balance) : Math.min(maxBet, Math.floor(balance))
+  const ceiling = Math.max(minBet, upper)
   if (!Number.isFinite(value)) {
     return Math.min(minBet, ceiling)
   }

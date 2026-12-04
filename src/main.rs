@@ -3969,7 +3969,6 @@ async fn get_player_profile(
 // never drift from the return that is actually paid.
 
 const MINIGAME_MIN_BET: i64 = 10;
-const MINIGAME_MAX_BET: i64 = 100_000;
 /// An abandoned round forfeits its stake after this long. A reload restores the
 /// round, so only a tab that is really gone ever reaches this.
 const MINIGAME_ROUND_TTL_SECONDS: i64 = 900;
@@ -4288,7 +4287,7 @@ struct MinefallRulesView {
 #[derive(serde::Serialize)]
 struct MinigameConfigView {
     min_bet: i64,
-    max_bet: i64,
+    max_bet: Option<i64>,
     economy: EconomyPolicy,
     chest: ChestRulesView,
     mines: MinesRulesView,
@@ -4344,7 +4343,7 @@ async fn minigame_config(
         [(header::CACHE_CONTROL, "no-store")],
         Json(MinigameConfigView {
             min_bet: MINIGAME_MIN_BET,
-            max_bet: MINIGAME_MAX_BET,
+            max_bet: None,
             economy: policy,
             chest: ChestRulesView {
                 symbols: CHEST_SYMBOLS
@@ -4520,11 +4519,27 @@ struct MinesCashoutRequest {
 }
 
 fn validate_bet(bet: i64) -> Result<i64, StatusCode> {
-    if (MINIGAME_MIN_BET..=MINIGAME_MAX_BET).contains(&bet) {
+    if bet >= MINIGAME_MIN_BET {
         Ok(bet)
     } else {
         Err(StatusCode::BAD_REQUEST)
     }
+}
+
+fn minigame_payout_floor(bet: i64, mult_x100: i64) -> i64 {
+    if bet <= 0 || mult_x100 <= 0 {
+        return 0;
+    }
+    ((i128::from(bet) * i128::from(mult_x100)) / 100)
+        .min(i128::from(i64::MAX)) as i64
+}
+
+fn minigame_payout_round(bet: i64, mult_x100: i64) -> i64 {
+    if bet <= 0 || mult_x100 <= 0 {
+        return 0;
+    }
+    ((i128::from(bet) * i128::from(mult_x100) + 50) / 100)
+        .min(i128::from(i64::MAX)) as i64
 }
 
 /// Take a stake out of one player's balance. The `coins >=` guard and the
@@ -4725,7 +4740,7 @@ fn mines_view(round: &StoredRound, state: &MinesState, balance: i64) -> MinesRou
         mines: state.mines,
         min_safe: MINES_MIN_SAFE,
         multiplier_x100: state.mult_x100,
-        cashout: round.bet * state.mult_x100 / 100,
+        cashout: minigame_payout_floor(round.bet, state.mult_x100),
         status: round.status.clone(),
         outcome: round.outcome.clone(),
         payout: round.payout,
@@ -5552,7 +5567,7 @@ async fn play_minefall(
     }
 
     let cost = match bonus_pick {
-        Some(p) => ((base_bet.saturating_mul(p.buy_mult_x100()) + 50) / 100).max(1),
+        Some(p) => minigame_payout_round(base_bet, p.buy_mult_x100()).max(1),
         None => base_bet,
     };
 
@@ -5606,11 +5621,7 @@ async fn play_minefall(
         ),
     };
 
-    let payout = if sim.multiplier_x100 > 0 {
-        (base_bet.saturating_mul(sim.multiplier_x100) + 50) / 100
-    } else {
-        0
-    };
+    let payout = minigame_payout_round(base_bet, sim.multiplier_x100);
 
     let mut balance = debit_bank_coins(&mut tx, user_id, cost).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -cost, balance, "minigame_stake").await?;
@@ -5726,7 +5737,7 @@ async fn spin_lucky_chest(
         return Err(StatusCode::PRECONDITION_FAILED);
     }
     let spin = spin_chest_at(policy.level)?;
-    let payout = bet * spin.mult_x100 / 100;
+    let payout = minigame_payout_floor(bet, spin.mult_x100);
     let round_id = new_round_id()?;
     let state = serde_json::to_string(&ChestState {
         reels: spin.reels.iter().map(|reel| (*reel).to_owned()).collect(),
@@ -5910,7 +5921,7 @@ async fn reveal_mines(
         state.mult_x100 += mines_boost(preset, &content);
         if state.revealed.len() >= mines_safe_cells(state.mines as usize) {
             // Nothing left to find: the round pays out rather than waiting for a click.
-            let payout = round.bet * state.mult_x100 / 100;
+            let payout = minigame_payout_floor(round.bet, state.mult_x100);
             round.status = "settled".to_owned();
             round.outcome = Some("paid".to_owned());
             round.payout = payout;
@@ -5957,7 +5968,7 @@ async fn cash_out_mines(
     if (state.revealed.len() as i64) < MINES_MIN_SAFE {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let payout = round.bet * state.mult_x100 / 100;
+    let payout = minigame_payout_floor(round.bet, state.mult_x100);
     round.status = "settled".to_owned();
     round.outcome = Some("paid".to_owned());
     round.payout = payout;
@@ -19079,7 +19090,7 @@ mod test {
         assert_eq!(response.status(), StatusCode::OK);
         let config = body_json(response).await?;
         assert_eq!(config["min_bet"], serde_json::json!(MINIGAME_MIN_BET));
-        assert_eq!(config["max_bet"], serde_json::json!(MINIGAME_MAX_BET));
+        assert!(config["max_bet"].is_null());
         assert_eq!(config["chest"]["rtp_x10000"], serde_json::json!(chest_rtp_x10000()));
         assert_eq!(config["chest"]["symbols"].as_array().map(Vec::len), Some(CHEST_SYMBOLS.len()));
         assert_eq!(config["mines"]["cells"], serde_json::json!(MINES_CELLS));
@@ -23174,8 +23185,7 @@ mod economy_simulation {
                 break;
             }
             let fraction = if heavy { 10 } else { 4 };
-            let bet =
-                (agents[id].balance * fraction / 100).clamp(MINIGAME_MIN_BET, MINIGAME_MAX_BET);
+            let bet = (agents[id].balance * fraction / 100).max(MINIGAME_MIN_BET);
             agents[id].balance -= bet;
             accounting.stakes += bet;
             accounting.rounds += 1;
