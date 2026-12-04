@@ -18641,7 +18641,7 @@ mod test {
             "/api/minigames/chest/spin",
             serde_json::json!({ "uuid": owner_uuid, "bet": 50, "client_id": client_id })
         ).await?;
-        // A stake below the minimum, above the maximum, or with no usable id.
+        // A stake below the minimum, above the player's balance, or with no usable id.
         let under = post_session(
             &pool,
             "/api/minigames/chest/spin",
@@ -18681,7 +18681,7 @@ mod test {
         assert_eq!(foreign, StatusCode::NOT_FOUND, "a UUID that is not yours is not found");
         assert_eq!(anonymous, StatusCode::UNAUTHORIZED);
         assert_eq!(under, StatusCode::BAD_REQUEST);
-        assert_eq!(over, StatusCode::BAD_REQUEST);
+        assert_eq!(over, StatusCode::CONFLICT, "a large stake above the balance is refused as a conflict, not capped");
         assert_eq!(malformed, StatusCode::BAD_REQUEST);
         assert_eq!(refused, StatusCode::CONFLICT, "an unaffordable stake is a conflict");
         assert_eq!(untouched, 20, "a refused stake leaves the balance alone");
