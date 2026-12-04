@@ -398,6 +398,38 @@ public final class InventoryNbtTest {
         check(Math.abs(LinkBridgePlugin.PvpCombatRules.progressFraction(expiresAt, 85_000L, 30_000L) - 0.5f) < 0.0001f,
             "PvP progress bar halfway");
 
+        // Breach auto-restoration ordering and multi-block / floor-support rules
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("OAK_PLANKS", true) == 0,
+            "Solid floor planks restore in pass 0");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("COBBLESTONE", true) == 0,
+            "Solid cobblestone walls restore in pass 0");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("OAK_DOOR", true) == 1,
+            "Doors restore in pass 1 after floor blocks");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("YELLOW_BED", true) == 1,
+            "Beds restore in pass 1 after floor blocks");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("TORCH", false) == 1,
+            "Torches restore in pass 1 after walls/floors");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("LADDER", false) == 1,
+            "Ladders restore in pass 1 after walls");
+
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("OAK_DOOR", true),
+            "Door standing on blown-up floor is snapshotted");
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("YELLOW_BED", true),
+            "Bed resting on blown-up floor is snapshotted");
+        check(LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("WHITE_CARPET", false),
+            "Carpet on floor is snapshotted");
+        check(!LinkBridgePlugin.BreachRestoreRules.isSupportedAboveCandidate("OAK_PLANKS", true),
+            "Regular solid wall above floor is not treated as attachable");
+
+        int[] doorUp = LinkBridgePlugin.BreachRestoreRules.partnerOffset("BOTTOM", null);
+        check(doorUp[0] == 0 && doorUp[1] == 1 && doorUp[2] == 0, "Bottom door partner is UP");
+        int[] doorDown = LinkBridgePlugin.BreachRestoreRules.partnerOffset("TOP", null);
+        check(doorDown[0] == 0 && doorDown[1] == -1 && doorDown[2] == 0, "Top door partner is DOWN");
+        int[] bedHead = LinkBridgePlugin.BreachRestoreRules.partnerOffset("FOOT", "EAST");
+        check(bedHead[0] == 1 && bedHead[1] == 0 && bedHead[2] == 0, "Bed FOOT facing EAST finds HEAD at +X");
+        int[] bedFoot = LinkBridgePlugin.BreachRestoreRules.partnerOffset("HEAD", "NORTH");
+        check(bedFoot[0] == 0 && bedFoot[1] == 0 && bedFoot[2] == 1, "Bed HEAD facing NORTH finds FOOT at +Z");
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }
