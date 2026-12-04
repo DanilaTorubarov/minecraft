@@ -446,6 +446,79 @@ public final class InventoryNbtTest {
         int[] bedFoot = LinkBridgePlugin.BreachRestoreRules.partnerOffset("HEAD", "NORTH");
         check(bedFoot[0] == 0 && bedFoot[1] == 0 && bedFoot[2] == 1, "Bed HEAD facing NORTH finds FOOT at +Z");
 
+        // Updated raid protection rules: doors/switches open anytime, containers only during raid
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_DOOR", false),
+            "Doors are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_TRAPDOOR", false),
+            "Trapdoors are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_FENCE_GATE", false),
+            "Fence gates are openable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("STONE_BUTTON", false),
+            "Buttons are usable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("LEVER", false),
+            "Levers are usable in private zones without raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("OAK_DOOR", true),
+            "Doors remain openable during active raid");
+
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("CHEST", false),
+            "Chests are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("BARREL", false),
+            "Barrels are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("SHULKER_BOX", false),
+            "Shulker boxes are locked outside active raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerInteract("FURNACE", false),
+            "Furnaces are locked outside active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("CHEST", true),
+            "Chests unlock during active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("BARREL", true),
+            "Barrels unlock during active raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerInteract("PURPLE_SHULKER_BOX", true),
+            "Shulker boxes unlock during active raid");
+
+        // Raid TNT placement restriction
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(false, false, false),
+            "Raid TNT cannot be placed in wilderness");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, true, false),
+            "Raid TNT cannot be placed in own/ally private zone");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, true, true),
+            "Raid TNT cannot be placed in own/ally zone even if breached");
+        check(!LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, false, false),
+            "Raid TNT cannot be placed in enemy private zone before breach charge starts raid");
+        check(LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, false, true),
+            "Raid TNT allowed inside enemy private zone during active raid");
+
+        // Temporary raider block placement rules
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("DIRT"),
+            "Raider can place dirt during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("COBBLESTONE"),
+            "Raider can place cobblestone during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("LADDER"),
+            "Raider can place ladders during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("SCAFFOLDING"),
+            "Raider can place scaffolding during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("TNT"),
+            "Raider cannot place plain TNT during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("BEDROCK"),
+            "Raider cannot place bedrock during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("OBSIDIAN"),
+            "Raider cannot place obsidian during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("CHEST"),
+            "Raider cannot place chests during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("PISTON"),
+            "Raider cannot place pistons during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("RED_BED"),
+            "Raider cannot place beds during raid");
+
+        // Anti-stuck evacuation perimeter calculation (zone center (100, 200), radius 16 => [84..116] x [184..216])
+        int[] outWest = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(88, 200, 100, 200, 16, 2);
+        check(outWest[0] == 82 && outWest[1] == 200, "West evacuation moves to X=82 (2 blocks outside 84)");
+        int[] outEast = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(114, 195, 100, 200, 16, 2);
+        check(outEast[0] == 118 && outEast[1] == 195, "East evacuation moves to X=118 (2 blocks outside 116)");
+        int[] outNorth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(100, 186, 100, 200, 16, 2);
+        check(outNorth[0] == 100 && outNorth[1] == 182, "North evacuation moves to Z=182 (2 blocks outside 184)");
+        int[] outSouth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(103, 215, 100, 200, 16, 2);
+        check(outSouth[0] == 103 && outSouth[1] == 218, "South evacuation moves to Z=218 (2 blocks outside 216)");
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }
