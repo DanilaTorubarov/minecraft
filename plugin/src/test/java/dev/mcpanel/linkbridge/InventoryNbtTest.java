@@ -88,6 +88,22 @@ public final class InventoryNbtTest {
         check(partial.slots().containsKey(39),"Equipment replacement keeps equipment layout");
         partial.replaceMarketItem(40,null);
         check(!partial.slots().containsKey(40),"Off-hand escrow removes equipment entry");
+
+        // Delivering an item into an empty Inventory saved with TAG_End list element type (type=0)
+        // must promote the list type to TAG_Compound (type=10) instead of corrupting the .dat file.
+        var emptyBuf = new ByteArrayOutputStream();
+        try (var emptyOut = new DataOutputStream(new GZIPOutputStream(emptyBuf))) {
+            emptyOut.writeByte(10); emptyOut.writeUTF("");
+            emptyOut.writeByte(3); emptyOut.writeUTF("DataVersion"); emptyOut.writeInt(5000);
+            emptyOut.writeByte(9); emptyOut.writeUTF("Inventory"); emptyOut.writeByte(0); emptyOut.writeInt(0);
+            emptyOut.writeByte(0);
+        }
+        var emptyNbt = InventoryNbt.read(emptyBuf.toByteArray());
+        emptyNbt.replaceMarketItem(0, originalItem);
+        var roundTrip = InventoryNbt.read(emptyNbt.bytes());
+        check(roundTrip.slots().containsKey(0), "Item delivered to empty type-0 Inventory survives round-trip");
+        check(((InventoryNbt.Tags) roundTrip.root.get("Inventory").value()).type == 10,
+            "Inventory list element type promoted from 0 to 10");
         partial.marketReceipt("{\"id\":\"durable\",\"status\":\"done\",\"item_bytes\":\"saved\"}");
         var persisted=InventoryNbt.read(partial.bytes());
         check(persisted.economyReceipt().equals(nbt.economyReceipt()) && persisted.economyReceipt().contains("paid-contract"),"Economy delivery receipt survives marketplace writes and restart independently");

@@ -2420,6 +2420,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> lastCombatMillis = new ConcurrentHashMap<>();
 
     private volatile boolean pluginShuttingDown = false;
+    private volatile int lastLoggedPrivateBlockCount = -1;
     private record PvpCombatTag(long expiresAtMs, UUID opponentUuid, String opponentName) {}
     private final Map<UUID, PvpCombatTag> pvpCombatTags = new ConcurrentHashMap<>();
     private final Map<UUID, net.kyori.adventure.bossbar.BossBar> pvpBossBars = new ConcurrentHashMap<>();
@@ -4554,7 +4555,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 } catch(Exception error) {
                     // One unsupported player file must not block the rest of the batch.
-                    getLogger().warning("Could not process an inventory task: " + error.getClass().getSimpleName());
+                    Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
+                        ? error.getCause() : error;
+                    getLogger().warning("Could not process an inventory task: " + cause.getClass().getSimpleName()
+                        + (cause.getMessage() != null ? " (" + cause.getMessage() + ")" : ""));
                 }
             }
         } catch(Exception error) {
@@ -4719,7 +4723,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         if(accepted == null || accepted.statusCode()!=200) break;
                     }
                 } catch(Exception error) {
-                    getLogger().warning("Marketplace synchronization deferred: " + error.getClass().getSimpleName());
+                    Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
+                        ? error.getCause() : error;
+                    getLogger().warning("Marketplace synchronization deferred: " + cause.getClass().getSimpleName()
+                        + (cause.getMessage() != null ? " (" + cause.getMessage() + ")" : ""));
                 }
             }
         } catch(Exception error) {
@@ -5455,7 +5462,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             }
                             loaded++;
                         }
-                        getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
+                        if (loaded != lastLoggedPrivateBlockCount) {
+                            lastLoggedPrivateBlockCount = loaded;
+                            getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
+                        }
                         updateBlueMapMarkers();
                     });
                 } catch (Exception e) {
@@ -9897,7 +9907,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 case 5 -> out.writeFloat((Float)tag.value); case 6 -> out.writeDouble((Double)tag.value);
                 case 7 -> { var a=(byte[])tag.value; out.writeInt(a.length); out.write(a); }
                 case 8 -> out.writeUTF((String)tag.value);
-                case 9 -> { var a=(Tags)tag.value; out.writeByte(a.type); out.writeInt(a.values.size()); for(var t:a.values) writeTag(out,t); }
+                case 9 -> {
+                    var a=(Tags)tag.value;
+                    int elemType = (a.type == 0 && !a.values.isEmpty()) ? a.values.get(0).type : a.type;
+                    out.writeByte(elemType);
+                    out.writeInt(a.values.size());
+                    for(var t:a.values) writeTag(out,t);
+                }
                 case 10 -> {
                     for(var entry:new TreeMap<>(compound(tag)).entrySet()) {
                         out.writeByte(entry.getValue().type); out.writeUTF(entry.getKey()); writeTag(out,entry.getValue());
@@ -9994,8 +10010,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     equipment.put(EQUIPMENT[index-36],new Tag(10,copy));
                 }
             } else {
+                String invKey = (root.containsKey("inventory") && !root.containsKey("Inventory")) ? "inventory" : "Inventory";
                 Tags entries=inventory();
-                if(!root.containsKey("Inventory") && !root.containsKey("inventory")) root.put("Inventory",new Tag(9,entries));
+                if(!root.containsKey(invKey)) root.put(invKey,new Tag(9,entries));
                 entries.values.removeIf(tag -> {
                     try { return slot(compound(tag))==index; }
                     catch(IOException error) { throw new java.io.UncheckedIOException(error); }
@@ -10004,6 +10021,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     var copy=new TreeMap<>(replacement); copy.remove("DataVersion"); copy.remove("slot");
                     copy.put("Slot",new Tag(1,(byte)(index<36?index:index==40?150:index+64)));
                     entries.values.add(new Tag(10,copy));
+                    if(entries.type == 0) {
+                        root.put(invKey, new Tag(9, new Tags(10, entries.values)));
+                    }
                 }
             }
         }
