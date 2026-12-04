@@ -106,8 +106,8 @@ services:
   purpur:
     image: itzg/minecraft-server
     restart: unless-stopped
-    stdin_open: true
-    tty: true
+    stdin_open: false
+    tty: false
     environment:
       EULA: "TRUE"
       TYPE: PURPUR

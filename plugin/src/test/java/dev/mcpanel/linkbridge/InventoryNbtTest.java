@@ -519,6 +519,30 @@ public final class InventoryNbtTest {
         int[] outSouth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(103, 215, 100, 200, 16, 2);
         check(outSouth[0] == 103 && outSouth[1] == 218, "South evacuation moves to Z=218 (2 blocks outside 216)");
 
+        // Console guard and zero-operator policy rules
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("Danila_Teenager"),
+            "Danila_Teenager is not allowed operator (zero-OP policy)");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("danila_teenager"),
+            "No lowercase operator bypass allowed");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName("CyclicOFF"),
+            "CyclicOFF is not allowed operator");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isAllowedOpName(null),
+            "Null name is not allowed operator");
+
+        check(LinkBridgePlugin.ConsoleGuardRules.isOpGrantCommand("/op CyclicOFF"),
+            "/op command detected");
+        check(LinkBridgePlugin.ConsoleGuardRules.isOpGrantCommand("minecraft:op somebody"),
+            "Namespaced minecraft:op detected");
+        check(LinkBridgePlugin.ConsoleGuardRules.isOpGrantCommand("/deop Danila_Teenager"),
+            "/deop command detected");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isOpGrantCommand("/list"),
+            "/list is not an operator command");
+
+        check(!LinkBridgePlugin.ConsoleGuardRules.isConsoleUnlockCommand("unlock wrong-pass"),
+            "Wrong console unlock passphrase is rejected");
+        check(!LinkBridgePlugin.ConsoleGuardRules.isConsoleUnlockCommand("op CyclicOFF"),
+            "Non-unlock command is rejected");
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }
