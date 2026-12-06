@@ -23,6 +23,6 @@ world-settings:
       raiders: 48
       misc: 12
       water: 12
-      villagers: 24
+      villagers: 32
       flying-monsters: 24
-      tick-inactive-villagers: false
+      tick-inactive-villagers: true

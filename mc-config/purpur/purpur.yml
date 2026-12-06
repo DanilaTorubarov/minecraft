@@ -7,6 +7,6 @@ world-settings:
     mobs:
       villager:
         lobotomize:
-          enabled: true
+          enabled: false
           check-interval: 100
           wait-until-trade-locked: false
