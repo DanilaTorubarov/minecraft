@@ -383,6 +383,8 @@ export interface PrivateBlockView {
 }
 
 export interface DepositFuelResult {
+  status?: 'pending' | 'applied'
+  request_id?: string
   fuel_seconds: number
   fuel_tier: number
   tier_1_seconds?: number

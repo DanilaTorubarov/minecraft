@@ -2220,11 +2220,73 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let row = sqlx::query(
-        "UPDATE inventory_deletions SET status=$3 WHERE uuid=$1 AND request_id=$2 AND status='pending' RETURNING uuid, parcel_id::text AS parcel_id",
+        "UPDATE inventory_deletions SET status=$3 WHERE uuid=$1 AND request_id=$2 AND status='pending' RETURNING uuid, parcel_id::text AS parcel_id, fuel_block_index, fuel_tier",
     )
         .bind(&body.uuid).bind(&body.request_id).bind(&body.status).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let Some(row) = row else { return Err(StatusCode::CONFLICT); };
     let parcel_id: Option<String> = row.get("parcel_id");
+    let fuel_block_index: Option<i32> = row.get("fuel_block_index");
+    let fuel_tier: Option<i32> = row.get("fuel_tier");
+    if let (Some(block_index), Some(crystal_tier)) = (fuel_block_index, fuel_tier) {
+        if body.status == "deleted" {
+            let block_row = sqlx::query(
+                "SELECT tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds
+                   FROM private_blocks
+                  WHERE uuid=$1 AND block_index=$2
+                  FOR UPDATE",
+            )
+            .bind(&body.uuid)
+            .bind(block_index)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if let Some(br) = block_row {
+                let mut t1: i64 = br.get("tier_1_seconds");
+                let mut t2: i64 = br.get("tier_2_seconds");
+                let mut t3: i64 = br.get("tier_3_seconds");
+                let mut t4: i64 = br.get("tier_4_seconds");
+                let added = fuel_duration(crystal_tier);
+                match crystal_tier {
+                    1 => t1 = (t1 + added).min(MAX_STORED_FUEL),
+                    2 => t2 = (t2 + added).min(MAX_STORED_FUEL),
+                    3 => t3 = (t3 + added).min(MAX_STORED_FUEL),
+                    4 => t4 = (t4 + added).min(MAX_STORED_FUEL),
+                    _ => {}
+                }
+                let new_fuel_seconds = t1 + t2 + t3 + t4;
+                let new_fuel_tier = if t4 > 0 { 4 } else if t3 > 0 { 3 } else if t2 > 0 { 2 } else { 1 };
+                let new_radius = fuel_radius(new_fuel_tier);
+                sqlx::query(
+                    "UPDATE private_blocks
+                        SET fuel_seconds=$3, fuel_tier=$4, radius=$5,
+                            tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9,
+                            updated_at=now()
+                      WHERE uuid=$1 AND block_index=$2",
+                )
+                .bind(&body.uuid)
+                .bind(block_index)
+                .bind(new_fuel_seconds)
+                .bind(new_fuel_tier)
+                .bind(new_radius)
+                .bind(t1)
+                .bind(t2)
+                .bind(t3)
+                .bind(t4)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+                let _ = sqlx::query(
+                    "INSERT INTO audit_log (event, user_id, detail)
+                     VALUES ('private_fuel_deposited', (SELECT user_id FROM minecraft_accounts WHERE uuid=$1), $2)",
+                )
+                .bind(&body.uuid)
+                .bind(format!("uuid={} block={} tier={} +{}s", body.uuid, block_index, crystal_tier, added))
+                .execute(&mut *tx)
+                .await;
+            }
+        }
+    }
     if let Some(pid) = parcel_id {
         if body.status == "deleted" {
             if let Some(bytes) = body.item_bytes.as_deref() {
@@ -7689,7 +7751,22 @@ fn detect_fuel_tier(item: &serde_json::Value) -> Option<i32> {
     }
 }
 
-const MAX_STORED_FUEL: i64 = 720 * 3600;
+const MAX_STORED_FUEL: i64 = 72 * 3600;
+
+async fn has_pending_inventory_op(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: &str,
+) -> Result<bool, StatusCode> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')
+             OR EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending')
+             OR EXISTS(SELECT 1 FROM private_fuel_deliveries WHERE uuid=$1 AND status='pending')",
+    )
+    .bind(uuid)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(market_db)
+}
 
 fn fuel_duration(tier: i32) -> i64 {
     match tier {
@@ -7768,11 +7845,14 @@ async fn deposit_player_private_fuel(
     .fetch_optional(&mut *tx)
     .await
     .map_err(market_db)?;
-    let mut slots = match inv_row {
+    if has_pending_inventory_op(&mut tx, &uuid).await? {
+        return Err(StatusCode::CONFLICT);
+    }
+    let slots = match inv_row {
         Some(s) if s.is_array() => s,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    let slots_arr = slots.as_array_mut().unwrap();
+    let slots_arr = slots.as_array().unwrap();
     if body.slot >= slots_arr.len() || slots_arr[body.slot].is_null() {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -7781,112 +7861,58 @@ async fn deposit_player_private_fuel(
         Some(t) => t,
         None => return Err(StatusCode::BAD_REQUEST),
     };
+    let fp = match item["fingerprint"].as_str() {
+        Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
 
-    let mut t1: i64 = block_row.get("tier_1_seconds");
-    let mut t2: i64 = block_row.get("tier_2_seconds");
-    let mut t3: i64 = block_row.get("tier_3_seconds");
-    let mut t4: i64 = block_row.get("tier_4_seconds");
+    let current_fuel_seconds: i64 = block_row.get("fuel_seconds");
+    let current_fuel_tier: i32 = block_row.get("fuel_tier");
+    let current_radius: i32 = block_row.get("radius");
+    let t1: i64 = block_row.get("tier_1_seconds");
+    let t2: i64 = block_row.get("tier_2_seconds");
+    let t3: i64 = block_row.get("tier_3_seconds");
+    let t4: i64 = block_row.get("tier_4_seconds");
 
     let added_seconds = fuel_duration(crystal_tier);
-    match crystal_tier {
-        1 => {
-            if t1 >= MAX_STORED_FUEL {
-                return Err(StatusCode::CONFLICT);
-            }
-            t1 = (t1 + added_seconds).min(MAX_STORED_FUEL);
-        }
-        2 => {
-            if t2 >= MAX_STORED_FUEL {
-                return Err(StatusCode::CONFLICT);
-            }
-            t2 = (t2 + added_seconds).min(MAX_STORED_FUEL);
-        }
-        3 => {
-            if t3 >= MAX_STORED_FUEL {
-                return Err(StatusCode::CONFLICT);
-            }
-            t3 = (t3 + added_seconds).min(MAX_STORED_FUEL);
-        }
-        4 => {
-            if t4 >= MAX_STORED_FUEL {
-                return Err(StatusCode::CONFLICT);
-            }
-            t4 = (t4 + added_seconds).min(MAX_STORED_FUEL);
-        }
+    let tier_full = match crystal_tier {
+        1 => t1 >= MAX_STORED_FUEL,
+        2 => t2 >= MAX_STORED_FUEL,
+        3 => t3 >= MAX_STORED_FUEL,
+        4 => t4 >= MAX_STORED_FUEL,
         _ => return Err(StatusCode::BAD_REQUEST),
-    }
-
-    let new_fuel_seconds = t1 + t2 + t3 + t4;
-    let new_fuel_tier = if t4 > 0 {
-        4
-    } else if t3 > 0 {
-        3
-    } else if t2 > 0 {
-        2
-    } else if t1 > 0 {
-        1
-    } else {
-        1
     };
-    let new_radius = fuel_radius(new_fuel_tier);
+    if tier_full {
+        return Err(StatusCode::CONFLICT);
+    }
 
+    let req_id = new_session_token()?;
     sqlx::query(
-        "UPDATE private_blocks SET fuel_seconds=$3, fuel_tier=$4, radius=$5, tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9, updated_at=now() WHERE uuid=$1 AND block_index=$2",
+        "INSERT INTO inventory_deletions(uuid, request_id, slot, fingerprint, quantity, fuel_block_index, fuel_tier, status)
+         VALUES($1, $2, $3, $4, 1, $5, $6, 'pending')",
     )
     .bind(&uuid)
+    .bind(&req_id)
+    .bind(body.slot as i32)
+    .bind(fp)
     .bind(block_index)
-    .bind(new_fuel_seconds)
-    .bind(new_fuel_tier)
-    .bind(new_radius)
-    .bind(t1)
-    .bind(t2)
-    .bind(t3)
-    .bind(t4)
+    .bind(crystal_tier)
     .execute(&mut *tx)
     .await
     .map_err(market_db)?;
-
-    let amount = item["amount"].as_i64().unwrap_or(1);
-    if amount > 1 {
-        slots_arr[body.slot]["amount"] = serde_json::json!(amount - 1);
-    } else {
-        slots_arr[body.slot] = serde_json::Value::Null;
-    }
-
-    sqlx::query(
-        "UPDATE player_inventory SET slots=$2, updated_at=now() WHERE uuid=$1",
-    )
-    .bind(&uuid)
-    .bind(&slots)
-    .execute(&mut *tx)
-    .await
-    .map_err(market_db)?;
-
-    if let Some(fp) = item["fingerprint"].as_str() {
-        let req_id = new_session_token()?;
-        sqlx::query(
-            "INSERT INTO inventory_deletions(uuid, request_id, slot, fingerprint, quantity, status)
-             VALUES($1, $2, $3, $4, 1, 'pending')",
-        )
-        .bind(&uuid)
-        .bind(&req_id)
-        .bind(body.slot as i32)
-        .bind(fp)
-        .execute(&mut *tx)
-        .await
-        .map_err(market_db)?;
-    }
 
     tx.commit().await.map_err(market_db)?;
     Ok(Json(serde_json::json!({
-        "fuel_seconds": new_fuel_seconds,
-        "fuel_tier": new_fuel_tier,
+        "status": "pending",
+        "request_id": req_id,
+        "fuel_seconds": current_fuel_seconds,
+        "fuel_tier": current_fuel_tier,
         "tier_1_seconds": t1,
         "tier_2_seconds": t2,
         "tier_3_seconds": t3,
         "tier_4_seconds": t4,
-        "radius": new_radius,
-        "size": radius_to_size(new_radius),
+        "radius": current_radius,
+        "size": radius_to_size(current_radius),
         "added_seconds": added_seconds
     })))
 }
@@ -7969,11 +7995,14 @@ async fn withdraw_player_private_fuel(
     .fetch_optional(&mut *tx)
     .await
     .map_err(market_db)?;
-    let mut slots = match inv_row {
+    if has_pending_inventory_op(&mut tx, &uuid).await? {
+        return Err(StatusCode::CONFLICT);
+    }
+    let slots = match inv_row {
         Some(s) if s.is_array() => s,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    let slots_arr = slots.as_array_mut().unwrap();
+    let slots_arr = slots.as_array().unwrap();
 
     let (item_key, item_name) = match body.tier {
         1 => ("minecraft:raw_copper", "[Tier 1 Fuel: Ember Shard]"),
@@ -7983,42 +8012,22 @@ async fn withdraw_player_private_fuel(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
 
-    let mut placed_slot = None;
-    for i in 0..36.min(slots_arr.len()) {
-        if let Some(slot_obj) = slots_arr[i].as_object_mut() {
+    let has_capacity = slots_arr.iter().take(36).any(|slot| {
+        if slot.is_null() {
+            return true;
+        }
+        if let Some(slot_obj) = slot.as_object() {
             if slot_obj.get("key").and_then(|k| k.as_str()) == Some(item_key)
                 && slot_obj.get("display_name").and_then(|d| d.as_str()) == Some(item_name)
             {
                 let cur_amt = slot_obj.get("amount").and_then(|a| a.as_i64()).unwrap_or(0);
-                if cur_amt + (body.amount as i64) <= 64 {
-                    slot_obj.insert("amount".to_string(), serde_json::json!(cur_amt + (body.amount as i64)));
-                    placed_slot = Some(i);
-                    break;
-                }
+                return cur_amt + (body.amount as i64) <= 64;
             }
         }
-    }
+        false
+    });
 
-    if placed_slot.is_none() {
-        for i in 0..36.min(slots_arr.len()) {
-            if slots_arr[i].is_null() {
-                let token = new_session_token()?;
-                slots_arr[i] = serde_json::json!({
-                    "key": item_key,
-                    "amount": body.amount,
-                    "damage": null,
-                    "max_damage": null,
-                    "display_name": item_name,
-                    "enchantments": {},
-                    "fingerprint": token
-                });
-                placed_slot = Some(i);
-                break;
-            }
-        }
-    }
-
-    if placed_slot.is_none() {
+    if !has_capacity {
         return Err(StatusCode::CONFLICT);
     }
 
@@ -8056,15 +8065,6 @@ async fn withdraw_player_private_fuel(
     .bind(t2)
     .bind(t3)
     .bind(t4)
-    .execute(&mut *tx)
-    .await
-    .map_err(market_db)?;
-
-    sqlx::query(
-        "UPDATE player_inventory SET slots=$2, updated_at=now() WHERE uuid=$1",
-    )
-    .bind(&uuid)
-    .bind(&slots)
     .execute(&mut *tx)
     .await
     .map_err(market_db)?;
@@ -21551,25 +21551,72 @@ mod test {
         let fuel_dep1 = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
         assert_eq!(fuel_dep1.status(), StatusCode::OK);
         let dep1_json = body_json(fuel_dep1).await?;
+        assert_eq!(dep1_json["status"], "pending");
         assert_eq!(dep1_json["added_seconds"], 10800);
-        assert_eq!(dep1_json["fuel_seconds"], 32400);
+        assert_eq!(dep1_json["fuel_seconds"], 21600, "fuel is not credited before in-game deletion completes");
+        let req1 = dep1_json["request_id"].as_str().unwrap().to_owned();
 
+        // Another deposit while the first deletion is still pending is rejected cleanly
+        let fuel_dep_busy = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
+        assert_eq!(fuel_dep_busy.status(), StatusCode::CONFLICT);
+
+        // If the crystal moved/disappeared in-game (conflict), ZERO fuel may be credited
+        let conflict_report = post_internal(&pool, "/internal/inventory/deletions/report", Some(&token), serde_json::json!({
+            "uuid": uuid,
+            "request_id": req1,
+            "status": "conflict",
+            "slots": test_slots
+        }), &ip).await?;
+        assert_eq!(conflict_report.status(), StatusCode::OK);
+        let priv_after_conflict = body_json(send(&pool, "GET", &format!("/api/players/{uuid}/privates"), Some(&cookie), None).await?).await?;
+        assert_eq!(priv_after_conflict[0]["fuel_seconds"], 21600);
+        assert_eq!(priv_after_conflict[0]["tier_2_seconds"], 0);
+
+        // Now queue and confirm the first real deletion
+        let fuel_dep2 = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
+        assert_eq!(fuel_dep2.status(), StatusCode::OK);
+        let req2 = body_json(fuel_dep2).await?["request_id"].as_str().unwrap().to_owned();
+        let mut slots_one = test_slots.clone();
+        slots_one[0]["amount"] = serde_json::json!(1);
+        slots_one[0]["fingerprint"] = serde_json::json!("2222222222222222222222222222222222222222222222222222222222222222");
+        let deleted_report1 = post_internal(&pool, "/internal/inventory/deletions/report", Some(&token), serde_json::json!({
+            "uuid": uuid,
+            "request_id": req2,
+            "status": "deleted",
+            "slots": slots_one
+        }), &ip).await?;
+        assert_eq!(deleted_report1.status(), StatusCode::OK);
+
+        let priv_after_del1 = body_json(send(&pool, "GET", &format!("/api/players/{uuid}/privates"), Some(&cookie), None).await?).await?;
+        assert_eq!(priv_after_del1[0]["fuel_seconds"], 32400);
+        assert_eq!(priv_after_del1[0]["tier_2_seconds"], 10800);
         let inv1: serde_json::Value = sqlx::query_scalar("SELECT slots FROM player_inventory WHERE uuid=$1").bind(&uuid).fetch_one(&pool).await?;
         assert_eq!(inv1[0]["amount"], 1);
 
-        let fuel_dep2 = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
-        assert_eq!(fuel_dep2.status(), StatusCode::OK);
-        let dep2_json = body_json(fuel_dep2).await?;
-        assert_eq!(dep2_json["added_seconds"], 10800);
-        assert_eq!(dep2_json["fuel_seconds"], 43200);
+        // Queue and confirm the second deletion
+        let fuel_dep3 = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
+        assert_eq!(fuel_dep3.status(), StatusCode::OK);
+        let req3 = body_json(fuel_dep3).await?["request_id"].as_str().unwrap().to_owned();
+        let mut slots_empty = test_slots.clone();
+        slots_empty[0] = serde_json::Value::Null;
+        let deleted_report2 = post_internal(&pool, "/internal/inventory/deletions/report", Some(&token), serde_json::json!({
+            "uuid": uuid,
+            "request_id": req3,
+            "status": "deleted",
+            "slots": slots_empty
+        }), &ip).await?;
+        assert_eq!(deleted_report2.status(), StatusCode::OK);
 
+        let priv_after_del2 = body_json(send(&pool, "GET", &format!("/api/players/{uuid}/privates"), Some(&cookie), None).await?).await?;
+        assert_eq!(priv_after_del2[0]["fuel_seconds"], 43200);
+        assert_eq!(priv_after_del2[0]["tier_2_seconds"], 21600);
         let inv2: serde_json::Value = sqlx::query_scalar("SELECT slots FROM player_inventory WHERE uuid=$1").bind(&uuid).fetch_one(&pool).await?;
         assert!(inv2[0].is_null());
 
-        let fuel_dep3 = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
-        assert_eq!(fuel_dep3.status(), StatusCode::BAD_REQUEST);
+        let fuel_dep_empty = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
+        assert_eq!(fuel_dep_empty.status(), StatusCode::BAD_REQUEST);
 
-        // Withdraw 1 Tier 2 crystal
+        // Withdraw 1 Tier 2 crystal (does not inject fake inventory fingerprints)
         let withdraw_res = send(
             &pool,
             "POST",
@@ -21584,13 +21631,27 @@ mod test {
         assert_eq!(withdraw_json["tier_2_seconds"], 10800);
         assert_eq!(withdraw_json["withdrawn_crystals"], 1);
 
-        // Verify inventory has received the crystal back
-        let inv_withdrawn: serde_json::Value = sqlx::query_scalar("SELECT slots FROM player_inventory WHERE uuid=$1")
+        let inv_after_withdraw: serde_json::Value = sqlx::query_scalar("SELECT slots FROM player_inventory WHERE uuid=$1")
             .bind(&uuid)
             .fetch_one(&pool)
             .await?;
-        assert_eq!(inv_withdrawn[0]["key"], "minecraft:prismarine_crystals");
-        assert_eq!(inv_withdrawn[0]["amount"], 1);
+        assert!(inv_after_withdraw[0].is_null(), "withdraw queues real in-game delivery without forging inventory items");
+
+        // Second immediate withdraw while delivery is pending is rejected cleanly
+        let withdraw_busy = send(
+            &pool,
+            "POST",
+            &format!("/api/players/{uuid}/privates/1/withdraw"),
+            Some(&cookie),
+            Some(serde_json::json!({"tier": 2, "amount": 1})),
+        )
+        .await?;
+        assert_eq!(withdraw_busy.status(), StatusCode::CONFLICT);
+
+        let deliveries = body_json(post_internal(&pool, "/internal/private/fuel-deliveries", Some(&token), serde_json::json!({"uuids": [uuid]}), &ip).await?).await?;
+        let delivery_id = deliveries[0]["id"].as_str().unwrap().to_owned();
+        let ack_res = post_internal(&pool, "/internal/private/fuel-deliveries/ack", Some(&token), serde_json::json!({"ids": [delivery_id]}), &ip).await?;
+        assert_eq!(ack_res.status(), StatusCode::OK);
 
         // Trying to withdraw more crystals than available fails
         let withdraw_fail = send(

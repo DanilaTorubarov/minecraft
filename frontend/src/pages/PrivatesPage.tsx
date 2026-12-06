@@ -98,6 +98,9 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     }
   }, [uuid, visible])
 
+  const hasPendingSync = inventory?.deletion?.status === 'pending' || inventory?.marketplace?.status === 'pending'
+  const syncBusy = hasPendingSync || submittingSlot !== null || withdrawingKey !== null
+
   // Extract all fuel crystals currently present in the player's inventory
   const fuelCrystals: InventoryCrystal[] = []
   if (inventory?.slots) {
@@ -113,7 +116,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   }
 
   const handleDeposit = async (blockIndex: number, slotIndex: number, crystalName: string, hours: number) => {
-    if (submittingSlot !== null) return
+    if (syncBusy) return
     setSubmittingSlot(slotIndex)
     setActionError('')
     setActionMessage('')
@@ -121,19 +124,27 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       const result = await depositPrivateFuel(uuid, blockIndex, slotIndex)
       playSound('done')
       invalidateServerData('stats')
-      setActionMessage(
-        `Successfully deposited ${crystalName} into Protection Core #${blockIndex}! Added ${hours} hours of fuel (+${Math.round(result.added_seconds / 3600)}h). Active size: ${result.size}×${result.size}.`
-      )
+      if (result.status === 'pending') {
+        setActionMessage(
+          `Fuel deposit queued for ${crystalName} (+${hours}h) into Protection Core #${blockIndex}. Waiting for the game server to confirm crystal removal…`
+        )
+        window.setTimeout(() => { void refreshData() }, 2500)
+      } else {
+        setActionMessage(
+          `Successfully deposited ${crystalName} into Protection Core #${blockIndex}! Added ${hours} hours of fuel (+${Math.round(result.added_seconds / 3600)}h). Active size: ${result.size}×${result.size}.`
+        )
+      }
       await refreshData()
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError('This Protection Core tier tank is already at maximum capacity.')
+        setActionError('Another inventory or fuel sync is already in progress, or this tier tank is full (72h max). Wait a few seconds and try again.')
       } else if (err instanceof ApiError && err.status === 400) {
         setActionError('The selected slot no longer contains a valid fuel crystal or the core is not placed.')
       } else {
         setActionError('Failed to deposit fuel. Please try again.')
       }
+      await refreshData()
     } finally {
       setSubmittingSlot(null)
     }
@@ -141,7 +152,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
   const handleWithdraw = async (blockIndex: number, tier: number, crystalName: string, hours: number) => {
     const key = `${blockIndex}-${tier}`
-    if (withdrawingKey !== null) return
+    if (syncBusy) return
     setWithdrawingKey(key)
     setActionError('')
     setActionMessage('')
@@ -156,7 +167,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError('Inventory is full! Free up a slot in Minecraft or web inventory first.')
+        setActionError('Inventory is full or another sync is still pending. Free up a slot or wait a few seconds.')
       } else if (err instanceof ApiError && err.status === 400) {
         setActionError(`Not enough Tier ${tier} fuel remaining to withdraw a crystal.`)
       } else {
@@ -223,6 +234,12 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             ))}
           </ul>
         </section>
+      )}
+
+      {hasPendingSync && (
+        <div className="note" role="status" style={{ margin: 0 }}>
+          <p>Syncing item with the game server… Fuel will update automatically in a few seconds.</p>
+        </div>
       )}
 
       {actionMessage && (
@@ -429,7 +446,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                               <button
                                 type="button"
                                 className="btn btn-quiet"
-                                disabled={withdrawingKey !== null}
+                                disabled={syncBusy}
                                 onClick={() => void handleWithdraw(block.block_index, t, info.name, info.hours)}
                                 style={{ minHeight: '24px', padding: '2px 8px', fontSize: '11px' }}
                                 title={`Withdraw 1 ${info.name} (-${info.hours}h) back to inventory`}
@@ -462,7 +479,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           <button
                             key={slot}
                             className="btn btn-quiet"
-                            disabled={submittingSlot !== null}
+                            disabled={syncBusy}
                             onClick={() => void handleDeposit(block.block_index, slot, info.name, info.hours)}
                             style={{
                               display: 'flex',
