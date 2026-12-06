@@ -57,17 +57,33 @@ test('formatFuelTime renders depleted state and formatted hours, minutes, second
 })
 
 test('radiusToSize accurately maps protection radius to square block diameter', () => {
-  assert.equal(radiusToSize(16), 32) // Tier 1: 32x32
-  assert.equal(radiusToSize(40), 80) // Tier 2: 80x80
-  assert.equal(radiusToSize(80), 160) // Tier 3: 160x160
-  assert.equal(radiusToSize(128), 256) // Tier 4: 256x256
+  assert.equal(radiusToSize(8), 16)
+  assert.equal(radiusToSize(16), 32)
+  assert.equal(radiusToSize(32), 64)
+  assert.equal(radiusToSize(48), 96)
+  assert.equal(radiusToSize(40), 80)
+  assert.equal(radiusToSize(64), 128)
+  assert.equal(radiusToSize(96), 192)
+  assert.equal(radiusToSize(128), 256)
+  assert.equal(radiusToSize(120), 240)
+  assert.equal(radiusToSize(160), 320)
+  assert.equal(radiusToSize(200), 400)
+  assert.equal(radiusToSize(240), 480)
 })
 
 test('radiusToChunks accurately maps protection radius to chunk dimensions', () => {
-  assert.equal(radiusToChunks(16), 2) // Tier 1: 2x2 chunks
-  assert.equal(radiusToChunks(40), 5) // Tier 2: 5x5 chunks
-  assert.equal(radiusToChunks(80), 10) // Tier 3: 10x10 chunks
-  assert.equal(radiusToChunks(128), 16) // Tier 4: 16x16 chunks
+  assert.equal(radiusToChunks(8), 1)
+  assert.equal(radiusToChunks(16), 2)
+  assert.equal(radiusToChunks(32), 4)
+  assert.equal(radiusToChunks(48), 6)
+  assert.equal(radiusToChunks(40), 5)
+  assert.equal(radiusToChunks(64), 8)
+  assert.equal(radiusToChunks(96), 12)
+  assert.equal(radiusToChunks(128), 16)
+  assert.equal(radiusToChunks(120), 15)
+  assert.equal(radiusToChunks(160), 20)
+  assert.equal(radiusToChunks(200), 25)
+  assert.equal(radiusToChunks(240), 30)
 })
 
 test('PRIVATE_BLOCK_PRICES matches the server prices for cores 1, 2, and 3', () => {

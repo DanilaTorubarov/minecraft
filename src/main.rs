@@ -7605,7 +7605,7 @@ async fn sync_private_block(
     require_service_token(&headers)?;
     if !is_uuid(&body.uuid)
         || !(1..=3).contains(&body.block_index)
-        || !matches!(body.radius, 16 | 40 | 80 | 128)
+        || !matches!(body.radius, 8 | 16 | 32 | 40 | 48 | 64 | 80 | 96 | 120 | 128 | 160 | 200 | 240)
         || !(1..=4).contains(&body.fuel_tier)
         || body.fuel_seconds < 0
         || body.tier_1_seconds < 0
@@ -7778,24 +7778,30 @@ fn fuel_duration(tier: i32) -> i64 {
     }
 }
 
-fn fuel_radius(tier: i32) -> i32 {
-    match tier {
-        1 => 16,
-        2 => 40,
-        3 => 80,
-        4 => 128,
-        _ => 16,
+fn fuel_radius_for_cores(core_count: usize, tier: i32) -> i32 {
+    match (core_count.clamp(1, 3), tier) {
+        (1, 1) => 8,
+        (1, 2) => 16,
+        (1, 3) => 32,
+        (1, 4) => 48,
+        (2, 1) => 40,
+        (2, 2) => 64,
+        (2, 3) => 96,
+        (2, 4) => 128,
+        (3, 1) => 120,
+        (3, 2) => 160,
+        (3, 3) => 200,
+        (3, 4) => 240,
+        _ => 8,
     }
 }
 
+fn fuel_radius(tier: i32) -> i32 {
+    fuel_radius_for_cores(1, tier)
+}
+
 fn radius_to_size(radius: i32) -> i32 {
-    match radius {
-        16 => 32,
-        40 => 80,
-        80 => 160,
-        128 => 256,
-        r => 2 * r,
-    }
+    2 * radius
 }
 
 async fn deposit_player_private_fuel(
@@ -21426,7 +21432,7 @@ mod test {
             "y": 64,
             "z": 200,
             "placed": true,
-            "radius": 128,
+            "radius": 48,
             "fuel_seconds": 21600,
             "fuel_tier": 4,
             "members": [test_uuid(&random_ip())]
@@ -21436,7 +21442,7 @@ mod test {
 
         let list_res2 = get_internal(&pool, &format!("/internal/private/list?uuid={uuid}"), Some(&token), &ip).await?;
         let list2 = body_json(list_res2).await?;
-        assert_eq!(list2[0]["size"], 256);
+        assert_eq!(list2[0]["size"], 96);
         assert_eq!(list2[0]["fuel_tier"], 4);
         assert_eq!(list2[0]["fuel_seconds"], 21600);
 
@@ -21532,8 +21538,8 @@ mod test {
         assert_eq!(priv_arr.as_array().unwrap().len(), 3);
         assert_eq!(priv_arr[0]["block_index"], 1);
         assert_eq!(priv_arr[0]["placed"], true);
-        assert_eq!(priv_arr[0]["radius"], 128);
-        assert_eq!(priv_arr[0]["size"], 256);
+        assert_eq!(priv_arr[0]["radius"], 48);
+        assert_eq!(priv_arr[0]["size"], 96);
 
         let mut test_slots = vec![serde_json::Value::Null; 41];
         test_slots[0] = serde_json::json!({

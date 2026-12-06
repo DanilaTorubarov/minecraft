@@ -237,11 +237,14 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PrivateRules.radiusToSize(16) == 32, "Radius 16 is size 32x32 (2x2 chunks)");
         check(LinkBridgePlugin.PrivateRules.radiusToSize(40) == 80, "Radius 40 is size 80x80 (5x5 chunks)");
         check(LinkBridgePlugin.PrivateRules.radiusToSize(80) == 160, "Radius 80 is size 160x160 (10x10 chunks)");
-        check(LinkBridgePlugin.PrivateRules.radiusToSize(128) == 256, "Radius 128 is size 256x256 (16x16 chunks)");
+        check(LinkBridgePlugin.PrivateRules.radiusToSize(240) == 480, "Radius 240 is size 480x480 (30x30 chunks)");
+        check(LinkBridgePlugin.PrivateRules.radiusToChunks(8) == 1, "Radius 8 is 1x1 chunks");
         check(LinkBridgePlugin.PrivateRules.radiusToChunks(16) == 2, "Radius 16 is 2x2 chunks");
         check(LinkBridgePlugin.PrivateRules.radiusToChunks(40) == 5, "Radius 40 is 5x5 chunks");
+        check(LinkBridgePlugin.PrivateRules.radiusToChunks(48) == 6, "Radius 48 is 6x6 chunks");
         check(LinkBridgePlugin.PrivateRules.radiusToChunks(80) == 10, "Radius 80 is 10x10 chunks");
         check(LinkBridgePlugin.PrivateRules.radiusToChunks(128) == 16, "Radius 128 is 16x16 chunks");
+        check(LinkBridgePlugin.PrivateRules.radiusToChunks(240) == 30, "Radius 240 is 30x30 chunks");
         check(LinkBridgePlugin.PrivateRules.sizeToRadius(256) == 128, "Size 256 has radius 128");
         check(LinkBridgePlugin.PrivateRules.isInside(228, 328, 100, 200, 128), "Coordinate inside 256x256 boundary");
         check(!LinkBridgePlugin.PrivateRules.isInside(229, 200, 100, 200, 128), "Coordinate outside 256x256 boundary");
@@ -255,8 +258,20 @@ public final class InventoryNbtTest {
         // Fuel rules
         check(LinkBridgePlugin.FuelRules.fuelDuration(1) == 7200L, "Tier 1 fuel gives 2 hours");
         check(LinkBridgePlugin.FuelRules.fuelDuration(4) == 21600L, "Tier 4 fuel gives 6 hours");
-        check(LinkBridgePlugin.FuelRules.fuelRadius(1) == 16, "Tier 1 fuel gives radius 16 (2x2 chunks / 32x32)");
-        check(LinkBridgePlugin.FuelRules.fuelRadius(4) == 128, "Tier 4 fuel gives radius 128 (16x16 chunks / 256x256)");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1) == 8, "Tier 1 fuel gives radius 8 (1x1 chunks / 16x16)");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(4) == 48, "Tier 4 fuel gives radius 48 (6x6 chunks / 96x96)");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 1) == 8, "1 core Tier 1 = 1 chunk");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 2) == 16, "1 core Tier 2 = 2 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 3) == 32, "1 core Tier 3 = 4 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 4) == 48, "1 core Tier 4 = 6 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2, 1) == 40, "2 cores Tier 1 = 5 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2, 2) == 64, "2 cores Tier 2 = 8 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2, 3) == 96, "2 cores Tier 3 = 12 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2, 4) == 128, "2 cores Tier 4 = 16 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(3, 1) == 120, "3 cores Tier 1 = 15 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(3, 2) == 160, "3 cores Tier 2 = 20 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(3, 3) == 200, "3 cores Tier 3 = 25 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(3, 4) == 240, "3 cores Tier 4 = 30 chunks");
         check(LinkBridgePlugin.FuelRules.calculateNewTier(1, 4) == 4, "Higher crystal tier upgrades zone tier");
         check(LinkBridgePlugin.FuelRules.calculateNewTier(4, 2) == 4, "Lower crystal tier retains existing higher tier");
         check(LinkBridgePlugin.FuelRules.calculateNewFuel(1000L, 1) == 8200L, "Fuel addition accumulates duration");
@@ -287,7 +302,7 @@ public final class InventoryNbtTest {
         check(pbTest.tier4Seconds == 21600L, "Tier 4 seconds initialized");
         check(pbTest.totalFuelSeconds() == 39600L, "Total fuel is sum of all tier seconds");
         check(pbTest.activeTier() == 4, "Active tier is highest tier with time > 0 (Tier 4)");
-        check(pbTest.radius == 128, "Active radius is Tier 4 radius (128)");
+        check(pbTest.radius == 48, "Active radius is 1-core Tier 4 radius (48)");
 
         // Withdrawal test
         check(pbTest.withdrawFuel(1, 1), "Can withdraw 1 Tier 1 crystal (7200s)");
@@ -300,7 +315,12 @@ public final class InventoryNbtTest {
         pbTest.tickSecond();
         check(pbTest.tier4Seconds == 0L, "Tier 4 seconds reached 0");
         check(pbTest.activeTier() == 2, "Active tier transitioned to Tier 2 (since Tier 3 and 1 are 0)");
-        check(pbTest.radius == 40, "Radius updated to Tier 2 radius (40)");
+        check(pbTest.radius == 16, "Radius updated to 1-core Tier 2 radius (16)");
+        pbTest.clusterCoreCount = 3;
+        pbTest.updateComputedRadius();
+        check(pbTest.radius == 160, "Radius updated to 3-core Tier 2 radius (160 / 20x20 chunks)");
+        pbTest.addFuel(4, 3600L);
+        check(pbTest.radius == 240, "3-core Tier 4 reaches 30x30 chunks (radius 240)");
 
         // Prospector pickaxe rules
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(1) == 150L, "Tier 1 pickaxe price is 150");

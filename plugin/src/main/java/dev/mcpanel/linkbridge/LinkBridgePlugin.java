@@ -81,10 +81,12 @@ import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.enchantment.EnchantItemEvent;
 import org.bukkit.event.entity.EntityBreedEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
@@ -1006,33 +1008,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         public static int radiusToSize(int radius) {
-            return switch (radius) {
-                case 16 -> 32;
-                case 40 -> 80;
-                case 80 -> 160;
-                case 128 -> 256;
-                default -> radius * 2;
-            };
+            return Math.max(16, radius * 2);
         }
 
         public static int radiusToChunks(int radius) {
-            return switch (radius) {
-                case 16 -> 2;
-                case 40 -> 5;
-                case 80 -> 10;
-                case 128 -> 16;
-                default -> Math.max(1, (radius * 2) / 16);
-            };
+            return Math.max(1, (radius * 2) / 16);
         }
 
         public static int sizeToRadius(int size) {
-            return switch (size) {
-                case 32 -> 16;
-                case 80 -> 40;
-                case 160 -> 80;
-                case 256 -> 128;
-                default -> size / 2;
-            };
+            return Math.max(8, size / 2);
         }
 
         public static boolean isInside(int x, int z, int coreX, int coreZ, int radius) {
@@ -1199,14 +1183,36 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             };
         }
 
-        public static int fuelRadius(int tier) {
-            return switch (tier) {
-                case 1 -> 16;
-                case 2 -> 40;
-                case 3 -> 80;
-                case 4 -> 128;
-                default -> 16;
+        public static int fuelRadius(int coreCount, int tier) {
+            int cores = Math.max(1, Math.min(3, coreCount));
+            return switch (cores) {
+                case 1 -> switch (tier) {
+                    case 1 -> 8;
+                    case 2 -> 16;
+                    case 3 -> 32;
+                    case 4 -> 48;
+                    default -> 8;
+                };
+                case 2 -> switch (tier) {
+                    case 1 -> 40;
+                    case 2 -> 64;
+                    case 3 -> 96;
+                    case 4 -> 128;
+                    default -> 40;
+                };
+                case 3 -> switch (tier) {
+                    case 1 -> 120;
+                    case 2 -> 160;
+                    case 3 -> 200;
+                    case 4 -> 240;
+                    default -> 120;
+                };
+                default -> 8;
             };
+        }
+
+        public static int fuelRadius(int tier) {
+            return fuelRadius(1, tier);
         }
 
         public static int calculateNewTier(int currentTier, int crystalTier) {
@@ -1492,6 +1498,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public long tier2Seconds;
         public long tier3Seconds;
         public long tier4Seconds;
+        public volatile int dbLoadedRadius;
+        public volatile int clusterCoreCount = 1;
+        public volatile boolean isClusterPrimary = true;
+        public volatile PlacedPrivateBlock clusterPrimary = this;
         public volatile long lastSyncedDbFuel;
         public List<UUID> members = new CopyOnWriteArrayList<>();
 
@@ -1509,6 +1519,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             this.y = y;
             this.z = z;
             this.placed = placed;
+            this.dbLoadedRadius = Math.max(8, radius);
             this.tier1Seconds = Math.max(0L, tier1Seconds);
             this.tier2Seconds = Math.max(0L, tier2Seconds);
             this.tier3Seconds = Math.max(0L, tier3Seconds);
@@ -1522,9 +1533,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     default -> this.tier1Seconds = fuelSeconds;
                 }
             }
-            this.fuelTier = activeTier();
-            this.radius = FuelRules.fuelRadius(this.fuelTier);
-            this.fuelSeconds = totalFuelSeconds();
+            updateComputedRadius();
             this.lastSyncedDbFuel = this.fuelSeconds;
             if (members != null) this.members.addAll(members);
         }
@@ -1563,6 +1572,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             };
         }
 
+        public void updateComputedRadius() {
+            this.fuelTier = activeTier();
+            this.fuelSeconds = totalFuelSeconds();
+            this.radius = this.isClusterPrimary
+                ? FuelRules.fuelRadius(this.clusterCoreCount, this.fuelTier)
+                : FuelRules.fuelRadius(1, this.fuelTier);
+        }
+
         public void tickSecond() {
             if (tier4Seconds > 0) {
                 tier4Seconds--;
@@ -1573,9 +1590,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             } else if (tier1Seconds > 0) {
                 tier1Seconds--;
             }
-            this.fuelTier = activeTier();
-            this.radius = FuelRules.fuelRadius(this.fuelTier);
-            this.fuelSeconds = totalFuelSeconds();
+            updateComputedRadius();
         }
 
         public void addFuel(int tier, long seconds) {
@@ -1585,9 +1600,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 case 3 -> tier3Seconds = Math.max(0L, tier3Seconds + seconds);
                 case 4 -> tier4Seconds = Math.max(0L, tier4Seconds + seconds);
             }
-            this.fuelTier = activeTier();
-            this.radius = FuelRules.fuelRadius(this.fuelTier);
-            this.fuelSeconds = totalFuelSeconds();
+            updateComputedRadius();
         }
 
         public boolean withdrawFuel(int tier, int crystalCount) {
@@ -1601,9 +1614,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 case 3 -> tier3Seconds -= needed;
                 case 4 -> tier4Seconds -= needed;
             }
-            this.fuelTier = activeTier();
-            this.radius = FuelRules.fuelRadius(this.fuelTier);
-            this.fuelSeconds = totalFuelSeconds();
+            updateComputedRadius();
             return true;
         }
     }
@@ -2527,6 +2538,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, net.kyori.adventure.bossbar.BossBar> expeditionBossBars = new ConcurrentHashMap<>();
     private final Map<Location, RegeneratingOreNode> regeneratingNodes = new ConcurrentHashMap<>();
     private final Map<UUID, PlacedPrivateBlock> activeCoreGuis = new ConcurrentHashMap<>();
+    private final Map<UUID, PlacedPrivateBlock> activeGuiClickedCores = new ConcurrentHashMap<>();
     private final Map<String, ActiveBreach> activeBreaches = new ConcurrentHashMap<>();
     private final List<PrimedCharge> primedCharges = new CopyOnWriteArrayList<>();
     private NamespacedKey creeperTriggerKey;
@@ -5400,7 +5412,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 enforceOpAllowlist();
             }
             for (var pb : placedPrivateBlocks.values()) {
-                if (pb.placed && pb.totalFuelSeconds() > 0) {
+                if (!pb.placed) continue;
+                if (pb.isClusterPrimary && pb.totalFuelSeconds() > 0) {
                     int prevTier = pb.fuelTier;
                     pb.tickSecond();
                     if (pb.fuelTier != prevTier) {
@@ -5414,6 +5427,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     } else if (periodicSync) {
                         syncPrivateBlockAsync(pb);
                     }
+                } else if (periodicSync) {
+                    syncPrivateBlockAsync(pb);
                 }
             }
 
@@ -5497,6 +5512,149 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         }
         return null;
+    }
+
+    private PlacedPrivateBlock findSameOwnerCoreAtPlacement(UUID ownerUuid, Location loc) {
+        if (ownerUuid == null || loc == null || loc.getWorld() == null) return null;
+        String world = loc.getWorld().getName();
+        int x = loc.getBlockX();
+        int z = loc.getBlockZ();
+        for (PlacedPrivateBlock pb : placedPrivateBlocks.values()) {
+            if (pb.placed && pb.ownerUuid.equals(ownerUuid) && pb.world.equals(world)) {
+                int range = Math.max(8, pb.radius);
+                if (PrivateRules.isInside(x, z, pb.x, pb.z, range)) {
+                    return pb.clusterPrimary != null ? pb.clusterPrimary : pb;
+                }
+            }
+        }
+        return null;
+    }
+
+    private List<PlacedPrivateBlock> recomputePrivateClusters() {
+        Map<String, List<PlacedPrivateBlock>> byOwnerWorld = new HashMap<>();
+        for (PlacedPrivateBlock pb : placedPrivateBlocks.values()) {
+            if (!pb.placed) continue;
+            byOwnerWorld.computeIfAbsent(pb.ownerUuid + ":" + pb.world, k -> new ArrayList<>()).add(pb);
+        }
+
+        List<PlacedPrivateBlock> changed = new ArrayList<>();
+        for (List<PlacedPrivateBlock> group : byOwnerWorld.values()) {
+            group.sort(Comparator.comparingInt(c -> c.blockIndex));
+            int n = group.size();
+            boolean[] visited = new boolean[n];
+            for (int i = 0; i < n; i++) {
+                if (visited[i]) continue;
+                List<PlacedPrivateBlock> comp = new ArrayList<>();
+                java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+                queue.add(i);
+                visited[i] = true;
+                while (!queue.isEmpty()) {
+                    int cur = queue.poll();
+                    PlacedPrivateBlock a = group.get(cur);
+                    comp.add(a);
+                    int rangeA = Math.max(8, Math.max(a.radius, a.dbLoadedRadius));
+                    for (int j = 0; j < n; j++) {
+                        if (visited[j]) continue;
+                        PlacedPrivateBlock b = group.get(j);
+                        int rangeB = Math.max(8, Math.max(b.radius, b.dbLoadedRadius));
+                        if (PrivateRules.isInside(b.x, b.z, a.x, a.z, rangeA)
+                                || PrivateRules.isInside(a.x, a.z, b.x, b.z, rangeB)) {
+                            visited[j] = true;
+                            queue.add(j);
+                        }
+                    }
+                }
+
+                comp.sort(Comparator.comparingInt(c -> c.blockIndex));
+                PlacedPrivateBlock primary = comp.get(0);
+                int coreCount = Math.min(3, comp.size());
+
+                boolean primaryChanged = primary.clusterCoreCount != coreCount || !primary.isClusterPrimary;
+                int prevRadius = primary.radius;
+
+                for (int k = 1; k < comp.size(); k++) {
+                    PlacedPrivateBlock sec = comp.get(k);
+                    if (sec.totalFuelSeconds() > 0) {
+                        if (sec.tier1Seconds > 0) primary.tier1Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier1Seconds + sec.tier1Seconds);
+                        if (sec.tier2Seconds > 0) primary.tier2Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier2Seconds + sec.tier2Seconds);
+                        if (sec.tier3Seconds > 0) primary.tier3Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier3Seconds + sec.tier3Seconds);
+                        if (sec.tier4Seconds > 0) primary.tier4Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier4Seconds + sec.tier4Seconds);
+                        sec.tier1Seconds = 0L;
+                        sec.tier2Seconds = 0L;
+                        sec.tier3Seconds = 0L;
+                        sec.tier4Seconds = 0L;
+                        primaryChanged = true;
+                        changed.add(sec);
+                    }
+                    int secPrevRadius = sec.radius;
+                    sec.isClusterPrimary = false;
+                    sec.clusterCoreCount = coreCount;
+                    sec.clusterPrimary = primary;
+                    sec.updateComputedRadius();
+                    sec.dbLoadedRadius = sec.radius;
+                    if (sec.radius != secPrevRadius && !changed.contains(sec)) {
+                        changed.add(sec);
+                    }
+                }
+
+                primary.isClusterPrimary = true;
+                primary.clusterCoreCount = coreCount;
+                primary.clusterPrimary = primary;
+                primary.updateComputedRadius();
+                primary.dbLoadedRadius = primary.radius;
+                if (primaryChanged || primary.radius != prevRadius) {
+                    if (!changed.contains(primary)) changed.add(primary);
+                }
+            }
+        }
+        return changed;
+    }
+
+    private void dismantlePrivateCore(Player player, PlacedPrivateBlock core, Location loc) {
+        if (core == null || loc == null) return;
+        PlacedPrivateBlock nextPrimary = null;
+        if (core.isClusterPrimary) {
+            nextPrimary = placedPrivateBlocks.values().stream()
+                .filter(pb -> pb != core && pb.placed && pb.clusterPrimary == core)
+                .min(Comparator.comparingInt(pb -> pb.blockIndex))
+                .orElse(null);
+        }
+        if (nextPrimary != null && core.totalFuelSeconds() > 0) {
+            nextPrimary.tier1Seconds = core.tier1Seconds;
+            nextPrimary.tier2Seconds = core.tier2Seconds;
+            nextPrimary.tier3Seconds = core.tier3Seconds;
+            nextPrimary.tier4Seconds = core.tier4Seconds;
+            core.tier1Seconds = 0L;
+            core.tier2Seconds = 0L;
+            core.tier3Seconds = 0L;
+            core.tier4Seconds = 0L;
+            nextPrimary.updateComputedRadius();
+        }
+        placedPrivateBlocks.remove(blockKey(loc));
+        core.placed = false;
+        core.clusterCoreCount = 1;
+        core.isClusterPrimary = true;
+        core.clusterPrimary = core;
+        core.updateComputedRadius();
+        core.dbLoadedRadius = core.radius;
+
+        List<PlacedPrivateBlock> changed = recomputePrivateClusters();
+        syncPrivateBlockAsync(core);
+        if (nextPrimary != null && !changed.contains(nextPrimary)) {
+            syncPrivateBlockAsync(nextPrimary);
+        }
+        for (PlacedPrivateBlock other : changed) {
+            if (other != core) {
+                syncPrivateBlockAsync(other);
+            }
+        }
+        var leftovers = player.getInventory().addItem(createProtectionCoreItem(core.blockIndex));
+        if (!leftovers.isEmpty()) {
+            for (ItemStack leftover : leftovers.values()) {
+                loc.getWorld().dropItemNaturally(loc.clone().add(0.5, 0.5, 0.5), leftover);
+            }
+        }
+        player.sendMessage("§a[Private] Protection core dismantled and returned to inventory.");
     }
 
     private void syncPrivateBlockAsync(PlacedPrivateBlock pb) {
@@ -5613,9 +5771,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     existing.tier2Seconds = t2;
                                     existing.tier3Seconds = t3;
                                     existing.tier4Seconds = t4;
-                                    existing.fuelSeconds = existing.totalFuelSeconds();
-                                    existing.fuelTier = existing.activeTier();
-                                    existing.radius = FuelRules.fuelRadius(existing.fuelTier);
+                                    existing.updateComputedRadius();
                                     existing.lastSyncedDbFuel = totalLoaded;
                                 }
                                 existing.members.clear();
@@ -5629,6 +5785,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             }
                             loaded++;
                         }
+                        recomputePrivateClusters();
                         if (loaded != lastLoggedPrivateBlockCount) {
                             lastLoggedPrivateBlockCount = loaded;
                             getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
@@ -5707,7 +5864,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         .build();
 
                 for (PlacedPrivateBlock pb : placedPrivateBlocks.values()) {
-                    if (!pb.placed) continue;
+                    if (!pb.placed || !pb.isClusterPrimary) continue;
                     String markerId = "core_" + pb.id;
                     String shapeId = "zone_" + pb.id;
 
@@ -5716,7 +5873,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     String fuelText = pb.fuelSeconds > 0 ? "<span style='color:#16a34a'>ACTIVE</span>" : "<span style='color:#ef4444'>DEPLETED</span>";
 
                     String detail = "<div style='font-family:sans-serif;padding:6px;min-width:180px;'>"
-                            + "<b style='color:#0284c7;font-size:1.1em;'>Protection Core #" + pb.blockIndex + "</b><br>"
+                            + "<b style='color:#0284c7;font-size:1.1em;'>Protection Core #" + pb.blockIndex + " (" + pb.clusterCoreCount + "/3 cores)</b><br>"
                             + "<b>Owner:</b> " + pb.ownerName + "<br>"
                             + "<b>Shield Area:</b> " + size + "×" + size + " (" + chunks + "×" + chunks + " chunks, Full Height)<br>"
                             + "<b>Shield Status:</b> " + fuelText + "<br>"
@@ -6052,7 +6209,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             meta.displayName(Component.text(String.format(Locale.ROOT, "§7Protection Core #%d §8[Locked]", idx)));
                             List<Component> lore = new ArrayList<>();
                             lore.add(Component.text(String.format(Locale.ROOT, "§7Purchase Cost: §6%,d coins", price)));
-                            lore.add(Component.text("§7Territory: 2x2 up to 16x16 chunks, full world height"));
+                            lore.add(Component.text("§7Territory: 1x1 up to 30x30 chunks (stack up to 3 cores), full height"));
                             lore.add(Component.text(""));
                             if (isNextInQueue) {
                                 if (canAfford) {
@@ -6332,14 +6489,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             int size = PrivateRules.radiusToSize(pb.radius);
             int chunks = PrivateRules.radiusToChunks(pb.radius);
+            int cores = pb.clusterCoreCount;
+            int c1 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 1));
+            int c2 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 2));
+            int c3 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 3));
+            int c4 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 4));
             player.sendMessage("§6=== Protection Zone Info ===");
-            player.sendMessage("§7Owner: §f" + pb.ownerName);
+            player.sendMessage("§7Owner: §f" + pb.ownerName + " §7| Linked Cores: §e" + cores + "/3");
             player.sendMessage(String.format(Locale.ROOT, "§7Size: §e%dx%d blocks §7(%dx%d chunks, Full World Height)", size, size, chunks, chunks));
-            player.sendMessage("§7Fuel Queue:");
-            player.sendMessage("  §d• Tier 4 (16x16): §f" + ExpeditionRules.formatDuration(pb.tier4Seconds) + (pb.tier4Seconds > 0 ? " §a[ACTIVE]" : ""));
-            player.sendMessage("  §c• Tier 3 (10x10): §f" + ExpeditionRules.formatDuration(pb.tier3Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds > 0 ? " §a[ACTIVE]" : ""));
-            player.sendMessage("  §b• Tier 2 (5x5):   §f" + ExpeditionRules.formatDuration(pb.tier2Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds == 0 && pb.tier2Seconds > 0 ? " §a[ACTIVE]" : ""));
-            player.sendMessage("  §6• Tier 1 (2x2):   §f" + ExpeditionRules.formatDuration(pb.tier1Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds == 0 && pb.tier2Seconds == 0 && pb.tier1Seconds > 0 ? " §a[ACTIVE]" : ""));
+            player.sendMessage("§7Fuel Queue (Shared):");
+            player.sendMessage("  §d• Tier 4 (" + c4 + "x" + c4 + "): §f" + ExpeditionRules.formatDuration(pb.tier4Seconds) + (pb.tier4Seconds > 0 ? " §a[ACTIVE]" : ""));
+            player.sendMessage("  §c• Tier 3 (" + c3 + "x" + c3 + "): §f" + ExpeditionRules.formatDuration(pb.tier3Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds > 0 ? " §a[ACTIVE]" : ""));
+            player.sendMessage("  §b• Tier 2 (" + c2 + "x" + c2 + "): §f" + ExpeditionRules.formatDuration(pb.tier2Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds == 0 && pb.tier2Seconds > 0 ? " §a[ACTIVE]" : ""));
+            player.sendMessage("  §6• Tier 1 (" + c1 + "x" + c1 + "): §f" + ExpeditionRules.formatDuration(pb.tier1Seconds) + (pb.tier4Seconds == 0 && pb.tier3Seconds == 0 && pb.tier2Seconds == 0 && pb.tier1Seconds > 0 ? " §a[ACTIVE]" : ""));
             player.sendMessage("§7Total Fuel: " + (pb.fuelSeconds > 0 ? "§a" + ExpeditionRules.formatDuration(pb.fuelSeconds) : "§c00:00 (Inactive)"));
             player.sendMessage("§7Members: §f" + (pb.members.isEmpty() ? "None" : pb.members.size() + " players"));
             return;
@@ -7457,23 +7619,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         player.sendMessage("[Miners] Usage: /minershop or /minershop buy <1-4>");
     }
 
-    private void openCoreGui(Player player, PlacedPrivateBlock core) {
+    private void openCoreGui(Player player, PlacedPrivateBlock clickedCore) {
+        PlacedPrivateBlock core = clickedCore.clusterPrimary != null ? clickedCore.clusterPrimary : clickedCore;
         int chunks = PrivateRules.radiusToChunks(core.radius);
-        String title = "Core #" + core.blockIndex + " (" + chunks + "x" + chunks + " chunks)";
+        String title = "Core #" + core.blockIndex + " (" + core.clusterCoreCount + "/3 cores, " + chunks + "x" + chunks + " chunks)";
         org.bukkit.inventory.Inventory inv = org.bukkit.Bukkit.createInventory(null, 27, Component.text(title));
+        activeCoreGuis.put(player.getUniqueId(), core);
+        activeGuiClickedCores.put(player.getUniqueId(), clickedCore);
         updateCoreGuiItems(inv, core);
         player.openInventory(inv);
-        activeCoreGuis.put(player.getUniqueId(), core);
     }
 
     private void updateCoreGuiItems(org.bukkit.inventory.Inventory inv, PlacedPrivateBlock core) {
         int size = PrivateRules.radiusToSize(core.radius);
         int chunks = PrivateRules.radiusToChunks(core.radius);
+        int cores = core.clusterCoreCount;
+        int r1 = FuelRules.fuelRadius(cores, 1), c1 = PrivateRules.radiusToChunks(r1), s1 = PrivateRules.radiusToSize(r1);
+        int r2 = FuelRules.fuelRadius(cores, 2), c2 = PrivateRules.radiusToChunks(r2), s2 = PrivateRules.radiusToSize(r2);
+        int r3 = FuelRules.fuelRadius(cores, 3), c3 = PrivateRules.radiusToChunks(r3), s3 = PrivateRules.radiusToSize(r3);
+        int r4 = FuelRules.fuelRadius(cores, 4), c4 = PrivateRules.radiusToChunks(r4), s4 = PrivateRules.radiusToSize(r4);
         ItemStack info = new ItemStack(Material.LODESTONE);
         ItemMeta im = info.getItemMeta();
         im.displayName(Component.text("§6§lProtection Core Info"));
         im.lore(List.of(
-            Component.text("§7Owner: §f" + core.ownerName),
+            Component.text("§7Owner: §f" + core.ownerName + " §7| Cores: §e" + cores + "/3 (Shared Fuel)"),
             Component.text(String.format(Locale.ROOT, "§7Active Size: §e%dx%d blocks §7(%dx%d chunks, Full Height)", size, size, chunks, chunks)),
             Component.text("§7Active Tier: §bTier " + core.fuelTier),
             Component.text("§7Total Fuel: " + (core.fuelSeconds > 0 ? "§a" + ExpeditionRules.formatDuration(core.fuelSeconds) : "§c00:00 (Inactive)")),
@@ -7490,7 +7659,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Tier 1: Ember Shard (Slot 10)
         ItemStack t1 = new ItemStack(Material.RAW_COPPER);
         ItemMeta t1m = t1.getItemMeta();
-        t1m.displayName(Component.text("§6§lTier 1: Ember Shard (2x2 Chunks)"));
+        t1m.displayName(Component.text(String.format(Locale.ROOT, "§6§lTier 1: Ember Shard (%dx%d Chunks)", c1, c1)));
         boolean t1Active = core.tier4Seconds == 0 && core.tier3Seconds == 0 && core.tier2Seconds == 0 && core.tier1Seconds > 0;
         t1m.lore(List.of(
             Component.text("§7Queued Time: §f" + ExpeditionRules.formatDuration(core.tier1Seconds) + (t1Active ? " §a[ACTIVE]" : (core.tier1Seconds > 0 ? " §e[QUEUED]" : " §8[EMPTY]"))),
@@ -7505,7 +7674,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Tier 2: Cobalt Crystal (Slot 11)
         ItemStack t2 = new ItemStack(Material.PRISMARINE_CRYSTALS);
         ItemMeta t2m = t2.getItemMeta();
-        t2m.displayName(Component.text("§b§lTier 2: Cobalt Crystal (5x5 Chunks)"));
+        t2m.displayName(Component.text(String.format(Locale.ROOT, "§b§lTier 2: Cobalt Crystal (%dx%d Chunks)", c2, c2)));
         boolean t2Active = core.tier4Seconds == 0 && core.tier3Seconds == 0 && core.tier2Seconds > 0;
         t2m.lore(List.of(
             Component.text("§7Queued Time: §f" + ExpeditionRules.formatDuration(core.tier2Seconds) + (t2Active ? " §a[ACTIVE]" : (core.tier2Seconds > 0 ? " §e[QUEUED]" : " §8[EMPTY]"))),
@@ -7520,7 +7689,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Tier 3: Crimson Core (Slot 12)
         ItemStack t3 = new ItemStack(Material.REDSTONE);
         ItemMeta t3m = t3.getItemMeta();
-        t3m.displayName(Component.text("§c§lTier 3: Crimson Core (10x10 Chunks)"));
+        t3m.displayName(Component.text(String.format(Locale.ROOT, "§c§lTier 3: Crimson Core (%dx%d Chunks)", c3, c3)));
         boolean t3Active = core.tier4Seconds == 0 && core.tier3Seconds > 0;
         t3m.lore(List.of(
             Component.text("§7Queued Time: §f" + ExpeditionRules.formatDuration(core.tier3Seconds) + (t3Active ? " §a[ACTIVE]" : (core.tier3Seconds > 0 ? " §e[QUEUED]" : " §8[EMPTY]"))),
@@ -7535,7 +7704,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Tier 4: Astral Void Crystal (Slot 13)
         ItemStack t4 = new ItemStack(Material.ECHO_SHARD);
         ItemMeta t4m = t4.getItemMeta();
-        t4m.displayName(Component.text("§d§lTier 4: Astral Void Crystal (16x16 Chunks)"));
+        t4m.displayName(Component.text(String.format(Locale.ROOT, "§d§lTier 4: Astral Void Crystal (%dx%d Chunks)", c4, c4)));
         boolean t4Active = core.tier4Seconds > 0;
         t4m.lore(List.of(
             Component.text("§7Queued Time: §f" + ExpeditionRules.formatDuration(core.tier4Seconds) + (t4Active ? " §a[ACTIVE]" : (core.tier4Seconds > 0 ? " §e[QUEUED]" : " §8[EMPTY]"))),
@@ -7556,11 +7725,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             Component.text("§7• Or click this hopper to use one from inventory"),
             Component.text("§7• Or shift-click any fuel crystal in your inventory"),
             Component.text(""),
-            Component.text("§7Available Tiers:"),
-            Component.text("§6  - Ember Shard (T1): §7+2h (2x2 chunks / 32x32)"),
-            Component.text("§b  - Cobalt Crystal (T2): §7+3h (5x5 chunks / 80x80)"),
-            Component.text("§c  - Crimson Core (T3): §7+4h (10x10 chunks / 160x160)"),
-            Component.text("§d  - Astral Void Crystal (T4): §7+6h (16x16 chunks / 256x256)")
+            Component.text(String.format(Locale.ROOT, "§7Available Tiers (%d/3 cores):", cores)),
+            Component.text(String.format(Locale.ROOT, "§6  - Ember Shard (T1): §7+2h (%dx%d chunks / %dx%d)", c1, c1, s1, s1)),
+            Component.text(String.format(Locale.ROOT, "§b  - Cobalt Crystal (T2): §7+3h (%dx%d chunks / %dx%d)", c2, c2, s2, s2)),
+            Component.text(String.format(Locale.ROOT, "§c  - Crimson Core (T3): §7+4h (%dx%d chunks / %dx%d)", c3, c3, s3, s3)),
+            Component.text(String.format(Locale.ROOT, "§d  - Astral Void Crystal (T4): §7+6h (%dx%d chunks / %dx%d)", c4, c4, s4, s4))
         ));
         fuelSlot.setItemMeta(fm);
         inv.setItem(15, fuelSlot);
@@ -7928,16 +8097,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             event.setCancelled(true);
             block.setType(Material.AIR);
-            placedPrivateBlocks.remove(blockKey(block.getLocation()));
-            core.placed = false;
-            syncPrivateBlockAsync(core);
-            var leftovers = player.getInventory().addItem(createProtectionCoreItem(core.blockIndex));
-            if (!leftovers.isEmpty()) {
-                for (ItemStack leftover : leftovers.values()) {
-                    block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), leftover);
-                }
-            }
-            player.sendMessage("§a[Private] Protection core dismantled and returned to inventory.");
+            dismantlePrivateCore(player, core, block.getLocation());
             return;
         }
 
@@ -8022,18 +8182,31 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     loc.getBlockY(),
                     loc.getBlockZ(),
                     true,
-                    16,
+                    8,
                     0L,
                     1,
                     new ArrayList<>()
                 );
                 placedPrivateBlocks.put(blockKey(loc), pb);
+                List<PlacedPrivateBlock> changed = recomputePrivateClusters();
                 syncPrivateBlockAsync(pb);
+                for (PlacedPrivateBlock other : changed) {
+                    if (!other.id.equals(pb.id)) {
+                        syncPrivateBlockAsync(other);
+                    }
+                }
                 questProgress(player, "starter_private", 8, 1);
                 block.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0.5, 0.5, 0.5), 25);
                 player.playSound(loc, org.bukkit.Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.0f);
-                player.sendMessage("§6[Private] Protection core placed!");
-                player.sendMessage("§eRight-click the core to deposit fuel crystals and expand your zone.");
+                if (pb.clusterCoreCount > 1 && pb.clusterPrimary != null) {
+                    int chunks = PrivateRules.radiusToChunks(pb.clusterPrimary.radius);
+                    player.sendMessage(String.format(Locale.ROOT,
+                        "§a[Private] Linked Protection Core #%d (%d/3 cores)! Shared zone expanded to %dx%d chunks.",
+                        blockIndex, pb.clusterCoreCount, chunks, chunks));
+                } else {
+                    player.sendMessage("§6[Private] Protection core placed!");
+                    player.sendMessage("§eRight-click the core to deposit fuel crystals and expand your zone.");
+                }
                 return;
             }
         }
@@ -8055,6 +8228,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 return;
             }
+            org.bukkit.block.BlockState replacedState = event.getBlockReplacedState();
+            if (replacedState != null) {
+                Material replacedType = replacedState.getType();
+                if (!replacedType.isAir() && replacedType != Material.CAVE_AIR && replacedType != Material.VOID_AIR
+                        && !isProtectedContainerOrCoreMaterial(replacedType)) {
+                    ActiveBreach tntBreach = activeBreaches.get(pb.id);
+                    if (tntBreach != null) {
+                        tntBreach.recordIfAbsent(blockKey(block.getLocation()),
+                            new BreachedBlock(block.getLocation().clone(), replacedState.getBlockData().clone()));
+                    }
+                }
+            }
             activeRaidTntBlocks.put(blockKey(block.getLocation()), pb.id);
             return;
         }
@@ -8070,6 +8255,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 if (PrivateRules.canStrangerPlaceRaidBlock(block.getType().name())) {
                     String key = blockKey(block.getLocation());
+                    org.bukkit.block.BlockState replacedState = event.getBlockReplacedState();
+                    if (replacedState != null) {
+                        Material replacedType = replacedState.getType();
+                        if (!replacedType.isAir() && replacedType != Material.CAVE_AIR && replacedType != Material.VOID_AIR
+                                && !isProtectedContainerOrCoreMaterial(replacedType)) {
+                            breach.recordIfAbsent(key, new BreachedBlock(block.getLocation().clone(), replacedState.getBlockData().clone()));
+                        }
+                    }
                     breach.raiderPlacedBlocks.put(key, block.getLocation().clone());
                     breach.raiderPlacedBy.put(key, player.getUniqueId());
                     return;
@@ -8082,6 +8275,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             event.setCancelled(true);
             resyncBlockNextTick(player, block);
             player.sendActionBar(Component.text("§c[Protected] Zone owned by " + pb.ownerName + "! Cannot build or place blocks without a raid."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onPrivateFarmlandTrample(PlayerInteractEvent event) {
+        if (event.getAction() != org.bukkit.event.block.Action.PHYSICAL) return;
+        Block block = event.getClickedBlock();
+        if (block == null || block.getType() != Material.FARMLAND) return;
+        if (getProtectingBlock(block.getLocation()) != null) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onPrivateEntityFarmlandTrample(EntityInteractEvent event) {
+        Block block = event.getBlock();
+        if (block.getType() != Material.FARMLAND) return;
+        if (getProtectingBlock(block.getLocation()) != null) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onPrivateEntityChangeFarmland(EntityChangeBlockEvent event) {
+        Block block = event.getBlock();
+        if (block.getType() == Material.FARMLAND && event.getTo() == Material.DIRT) {
+            if (getProtectingBlock(block.getLocation()) != null) {
+                event.setCancelled(true);
+            }
         }
     }
 
@@ -8175,14 +8397,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         PlacedPrivateBlock core = getPlacedCoreAt(block.getLocation());
         if (core != null) {
             event.setCancelled(true);
+            PlacedPrivateBlock displayCore = core.clusterPrimary != null ? core.clusterPrimary : core;
             if (core.ownerUuid.equals(player.getUniqueId())) {
                 openCoreGui(player, core);
             } else {
-                int size = PrivateRules.radiusToSize(core.radius);
-                int chunks = PrivateRules.radiusToChunks(core.radius);
+                int size = PrivateRules.radiusToSize(displayCore.radius);
+                int chunks = PrivateRules.radiusToChunks(displayCore.radius);
                 player.sendMessage(String.format(Locale.ROOT,
-                    "§6[Protected] §7Owner: §f%s §7| Size: §e%dx%d blocks (%dx%d chunks, Full Height) §7| Protection: %s",
-                    core.ownerName, size, size, chunks, chunks, core.fuelSeconds > 0 ? "§aActive" : "§cDormant (No Fuel)"));
+                    "§6[Protected] §7Owner: §f%s §7| Size: §e%dx%d blocks (%dx%d chunks, %d/3 cores, Full Height) §7| Protection: %s",
+                    displayCore.ownerName, size, size, chunks, chunks, displayCore.clusterCoreCount, displayCore.fuelSeconds > 0 ? "§aActive" : "§cDormant (No Fuel)"));
             }
             return;
         }
@@ -8284,21 +8507,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage("§e[Private] Pick up a fuel crystal (Ember, Cobalt, Crimson, Void) or have one in inventory, then click the hopper!");
                 player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
             } else if (slot == 22) {
+                PlacedPrivateBlock clicked = activeGuiClickedCores.getOrDefault(player.getUniqueId(), core);
                 player.closeInventory();
-                Location loc = new Location(getServer().getWorld(core.world), core.x, core.y, core.z);
+                Location loc = new Location(getServer().getWorld(clicked.world), clicked.x, clicked.y, clicked.z);
                 if (loc.getBlock().getType() == Material.LODESTONE) {
                     loc.getBlock().setType(Material.AIR);
                 }
-                placedPrivateBlocks.remove(blockKey(loc));
-                core.placed = false;
-                syncPrivateBlockAsync(core);
-                var leftovers = player.getInventory().addItem(createProtectionCoreItem(core.blockIndex));
-                if (!leftovers.isEmpty()) {
-                    for (ItemStack leftover : leftovers.values()) {
-                        player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                    }
-                }
-                player.sendMessage("§a[Private] Protection core dismantled and returned to inventory.");
+                dismantlePrivateCore(player, clicked, loc);
             }
         }
     }
@@ -8615,6 +8830,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler
     public void onPrivateGuiClose(org.bukkit.event.inventory.InventoryCloseEvent event) {
         activeCoreGuis.remove(event.getPlayer().getUniqueId());
+        activeGuiClickedCores.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
