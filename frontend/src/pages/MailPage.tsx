@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   ApiError,
+  claimAllParcels,
+  claimParcel,
   getParcels,
   sendParcel,
+  type ClaimParcelsResult,
   type Parcel,
 } from '../lib/api'
 import { parcelSummary } from '../lib/parcels'
@@ -27,6 +30,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
   const [coins, setCoins] = useState('')
   const [message, setMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [claimingId, setClaimingId] = useState<string | 'all' | null>(null)
   const [actionSuccess, setActionSuccess] = useState('')
   const [actionError, setActionError] = useState('')
 
@@ -106,6 +110,63 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
     }
   }
 
+  const formatClaimSummary = (res: ClaimParcelsResult) => {
+    if (res.claimed_count === 0) {
+      return 'No ready parcels to claim right now (items may still be preparing from the sender).'
+    }
+    const parts: string[] = []
+    if (res.coins_claimed > 0) parts.push(`${res.coins_claimed.toLocaleString()} coins credited to your balance`)
+    if (res.items_queued > 0) parts.push(`${res.items_queued} item delivery queued (will arrive automatically in-game)`)
+    return `Claimed ${res.claimed_count} parcel${res.claimed_count === 1 ? '' : 's'}: ${parts.join(', ') || 'done'}.`
+  }
+
+  const handleClaimParcel = async (parcelId: string) => {
+    setClaimingId(parcelId)
+    setActionError('')
+    setActionSuccess('')
+    try {
+      const res = await claimParcel(parcelId)
+      playSound('done')
+      invalidateServerData('stats')
+      setActionSuccess(formatClaimSummary(res))
+      await refresh()
+    } catch (err) {
+      playSound('click')
+      if (err instanceof ApiError && err.status === 409) {
+        setActionError("Item is still being prepared from the sender's inventory — try again in a few seconds.")
+      } else if (err instanceof ApiError && err.status === 404) {
+        setActionError('This parcel was already claimed.')
+        await refresh()
+      } else {
+        setActionError('Failed to claim parcel. Check connection and try again.')
+      }
+    } finally {
+      setClaimingId(null)
+    }
+  }
+
+  const handleClaimAll = async () => {
+    setClaimingId('all')
+    setActionError('')
+    setActionSuccess('')
+    try {
+      const res = await claimAllParcels(uuid)
+      playSound('done')
+      invalidateServerData('stats')
+      setActionSuccess(formatClaimSummary(res))
+      await refresh()
+    } catch (err) {
+      playSound('click')
+      if (err instanceof ApiError && err.status === 409) {
+        setActionError("Some items are still being prepared from the sender's inventory — try again in a few seconds.")
+      } else {
+        setActionError('Failed to claim parcels. Check connection and try again.')
+      }
+    } finally {
+      setClaimingId(null)
+    }
+  }
+
   const myReceived = parcels?.received.filter((p) => p.recipient_uuid === uuid) ?? []
   const mySent = parcels?.sent.filter((p) => p.sender_uuid === uuid) ?? []
   const pendingReceived = myReceived.filter((p) => p.status === 'pending')
@@ -119,7 +180,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
             Offline Mail & Delivery Parcels
           </h2>
           <p className="page-sub" style={{ marginTop: 4 }}>
-            Send items or currency to players even when they are offline. Deliveries are collected in game with <code>/mail claim</code>.
+            Send and receive items or coins even while offline. Claim transfers right here on the website or type <code>/mail claim</code> in game.
           </p>
         </div>
         <span className="aero-badge" data-tone={pendingReceived.length > 0 ? 'info' : undefined}>
@@ -149,11 +210,21 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       <section className="aero-card">
         <div className="aero-card-head">
           <h3>Incoming Deliveries ({pendingReceived.length} Pending)</h3>
+          {pendingReceived.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={claimingId !== null}
+              onClick={() => void handleClaimAll()}
+            >
+              {claimingId === 'all' ? 'Claiming…' : 'Claim All'}
+            </button>
+          )}
         </div>
         {pendingReceived.length > 0 ? (
           <>
             <p className="note" style={{ marginBottom: 12 }}>
-              <strong>How to claim:</strong> Log into Minecraft as <strong>{username}</strong> and type <code>/mail claim</code> in chat to collect your items and coins.
+              <strong>How to claim:</strong> Click <strong>Claim</strong> here to credit coins immediately and queue items for automatic in-game delivery to <strong>{username}</strong>, or type <code>/mail claim</code> in Minecraft.
             </p>
             <ul className="aero-list">
               {pendingReceived.map((p) => (
@@ -166,13 +237,21 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
                   <div className="aero-item-main">
                     <div className="aero-item-title">
                       <strong>{parcelSummary(p)}</strong>
-                      <span className="aero-badge" data-tone="warn">Ready to claim in-game</span>
+                      <span className="aero-badge" data-tone="warn">Ready to claim</span>
                     </div>
                     <div className="aero-item-meta">
                       From <strong>{displayPlayerName(p.sender_username)}</strong> · Sent {new Date(p.created_at).toLocaleString()}
                       {p.message && <span> — "{p.message}"</span>}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={claimingId !== null}
+                    onClick={() => void handleClaimParcel(p.id)}
+                  >
+                    {claimingId === p.id ? 'Claiming…' : 'Claim'}
+                  </button>
                 </li>
               ))}
             </ul>

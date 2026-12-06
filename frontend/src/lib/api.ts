@@ -954,10 +954,28 @@ export async function sendParcel(input: SendParcelInput): Promise<Parcel> {
   return (await response.json()) as Parcel
 }
 
+export type ClaimParcelsResult = {
+  claimed_count: number
+  coins_claimed: number
+  items_queued: number
+}
+
 export async function getParcels(): Promise<{ received: Parcel[]; sent: Parcel[] }> {
   const response = await send('GET', '/api/parcels')
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as { received: Parcel[]; sent: Parcel[] }
+}
+
+export async function claimParcel(id: string): Promise<ClaimParcelsResult> {
+  const response = await send('POST', `/api/parcels/${encodeURIComponent(id)}/claim`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ClaimParcelsResult
+}
+
+export async function claimAllParcels(uuid: string): Promise<ClaimParcelsResult> {
+  const response = await send('POST', '/api/parcels/claim', { uuid })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ClaimParcelsResult
 }
 
 export async function giftMarketListing(id: string, input: MarketGiftInput): Promise<void> {

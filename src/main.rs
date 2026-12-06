@@ -180,6 +180,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/bank/status", post(internal_bank_status))
         .route("/internal/bank/action", post(internal_bank_action))
         .route("/api/parcels", get(get_parcels))
+        .route("/api/parcels/claim", post(claim_all_parcels))
+        .route("/api/parcels/{id}/claim", post(claim_parcel))
         .route("/api/parcels/send", post(send_parcel))
         .route("/api/marketplace/{id}/gift", post(gift_market_listing))
         .route("/internal/mail/pending", post(internal_mail_pending))
@@ -13885,6 +13887,210 @@ async fn get_parcels(
     Ok(Json(ParcelsResponse { received, sent }))
 }
 
+#[derive(serde::Deserialize, Default)]
+struct ClaimAllParcelsInput {
+    uuid: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ClaimParcelsResponse {
+    claimed_count: usize,
+    coins_claimed: i64,
+    items_queued: usize,
+}
+
+async fn execute_claim_parcels(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    rows: &[sqlx::postgres::PgRow],
+) -> Result<ClaimParcelsResponse, StatusCode> {
+    let mut ids: Vec<String> = Vec::with_capacity(rows.len());
+    let mut coins_claimed: i64 = 0;
+    let mut items_queued: usize = 0;
+
+    for r in rows {
+        let id: String = r.get("id");
+        let recipient_uuid: String = r.get("recipient_uuid");
+        let recipient_username: String = r.get("recipient_username");
+        let coins: i64 = r.get("coins");
+        let quantity: i32 = r.get("quantity");
+        let item_bytes: Option<String> = r.get("item_bytes");
+
+        if coins > 0 {
+            coin_reason(tx, "mail_claim", &id).await?;
+            sqlx::query(
+                "INSERT INTO player_stats(uuid, username) VALUES($1, $2) ON CONFLICT (uuid) DO NOTHING",
+            )
+            .bind(&recipient_uuid)
+            .bind(&recipient_username)
+            .execute(&mut **tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query("UPDATE player_stats SET coins = coins + $2 WHERE uuid = $1")
+                .bind(&recipient_uuid)
+                .bind(coins)
+                .execute(&mut **tx)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            coins_claimed += coins;
+        }
+
+        if quantity > 0 {
+            let bytes = item_bytes.ok_or(StatusCode::CONFLICT)?;
+            let task_id = new_session_token()?;
+            sqlx::query(
+                "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
+                 VALUES($1, NULL, $2, $3, 'deliver', $4, $5)",
+            )
+            .bind(&task_id)
+            .bind(&recipient_uuid)
+            .bind(&recipient_username)
+            .bind(quantity)
+            .bind(&bytes)
+            .execute(&mut **tx)
+            .await
+            .map_err(market_db)?;
+            items_queued += 1;
+        }
+
+        ids.push(id);
+    }
+
+    if !ids.is_empty() {
+        sqlx::query(
+            "UPDATE mail_parcels SET status = 'claimed', claimed_at = now() WHERE id = ANY($1::uuid[])",
+        )
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    Ok(ClaimParcelsResponse {
+        claimed_count: ids.len(),
+        coins_claimed,
+        items_queued,
+    })
+}
+
+async fn claim_parcel(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(id): Path<String>,
+) -> Result<Json<ClaimParcelsResponse>, StatusCode> {
+    let parcel_id = id.trim().to_lowercase();
+    if !is_uuid(&parcel_id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let uuids: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if uuids.is_empty() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "SELECT id::text AS id, recipient_uuid, recipient_username, coins, quantity, item_bytes
+         FROM mail_parcels
+         WHERE id = $1::uuid AND recipient_uuid = ANY($2::text[]) AND status = 'pending'
+         FOR UPDATE",
+    )
+    .bind(&parcel_id)
+    .bind(&uuids)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let quantity: i32 = row.get("quantity");
+    let item_bytes: Option<String> = row.get("item_bytes");
+    if quantity > 0 && item_bytes.is_none() {
+        return Err(StatusCode::CONFLICT);
+    }
+
+    let result = execute_claim_parcels(&mut tx, &[row]).await?;
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(result))
+}
+
+async fn claim_all_parcels(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    body: Option<Json<ClaimAllParcelsInput>>,
+) -> Result<Json<ClaimParcelsResponse>, StatusCode> {
+    let uuids: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let target_uuids = match body.and_then(|Json(b)| b.uuid) {
+        Some(requested) => {
+            let trimmed = requested.trim().to_lowercase();
+            if !is_uuid(&trimmed) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            if !uuids.iter().any(|u| u == &trimmed) {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            vec![trimmed]
+        }
+        None => uuids,
+    };
+
+    if target_uuids.is_empty() {
+        return Ok(Json(ClaimParcelsResponse {
+            claimed_count: 0,
+            coins_claimed: 0,
+            items_queued: 0,
+        }));
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = sqlx::query(
+        "SELECT id::text AS id, recipient_uuid, recipient_username, coins, quantity, item_bytes
+         FROM mail_parcels
+         WHERE recipient_uuid = ANY($1::text[]) AND status = 'pending'
+         ORDER BY created_at ASC
+         FOR UPDATE",
+    )
+    .bind(&target_uuids)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let claimable: Vec<sqlx::postgres::PgRow> = rows
+        .into_iter()
+        .filter(|r| {
+            let quantity: i32 = r.get("quantity");
+            let item_bytes: Option<String> = r.get("item_bytes");
+            quantity <= 0 || item_bytes.is_some()
+        })
+        .collect();
+
+    if claimable.is_empty() {
+        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Ok(Json(ClaimParcelsResponse {
+            claimed_count: 0,
+            coins_claimed: 0,
+            items_queued: 0,
+        }));
+    }
+
+    let result = execute_claim_parcels(&mut tx, &claimable).await?;
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(result))
+}
+
 async fn internal_mail_pending(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
@@ -22209,6 +22415,63 @@ mod test {
         assert_eq!(parcels_b["received"].as_array().unwrap().len(), 1);
         assert_eq!(parcels_b["received"][0]["sender_username"], "SteveSender");
         assert_eq!(parcels_b["received"][0]["status"], "claimed");
+
+        // 7. Claiming coin-only parcel from the website credits coins & prevents double claim
+        let web_coin_send = send(&pool, "POST", "/api/parcels/send", Some(&cookie_a), Some(serde_json::json!({
+            "sender_uuid": sender_uuid,
+            "recipient_username": "AlexRecip",
+            "coins": 120,
+            "message": "Web claim coins"
+        }))).await?;
+        assert_eq!(web_coin_send.status(), StatusCode::CREATED);
+        let web_coin_id = body_json(web_coin_send).await?["id"].as_str().unwrap().to_string();
+
+        let web_coin_claim = send(&pool, "POST", &format!("/api/parcels/{web_coin_id}/claim"), Some(&cookie_b), None).await?;
+        assert_eq!(web_coin_claim.status(), StatusCode::OK);
+        let web_coin_json = body_json(web_coin_claim).await?;
+        assert_eq!(web_coin_json["claimed_count"], 1);
+        assert_eq!(web_coin_json["coins_claimed"], 120);
+        assert_eq!(web_coin_json["items_queued"], 0);
+
+        let recip_coins_after_web: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1")
+            .bind(&recip_uuid).fetch_one(&pool).await?;
+        assert_eq!(recip_coins_after_web, 370);
+
+        let double_claim = send(&pool, "POST", &format!("/api/parcels/{web_coin_id}/claim"), Some(&cookie_b), None).await?;
+        assert_eq!(double_claim.status(), StatusCode::NOT_FOUND);
+
+        // 8. Item parcel without item_bytes returns 409 Conflict; once withdrawn, web claim queues market_tasks delivery
+        let unready_item_id: String = sqlx::query_scalar(
+            "INSERT INTO mail_parcels (sender_user_id, sender_uuid, sender_username, recipient_uuid, recipient_username, coins, item, quantity, message, status, source)
+             VALUES ($1, $2, 'SteveSender', $3, 'AlexRecip', 0, $4, 1, 'Pending item', 'pending', 'inventory')
+             RETURNING id::text",
+        )
+        .bind(user_a_id)
+        .bind(&sender_uuid)
+        .bind(&recip_uuid)
+        .bind(serde_json::json!({"key": "minecraft:diamond_pickaxe", "amount": 1}))
+        .fetch_one(&pool)
+        .await?;
+
+        let unready_claim = send(&pool, "POST", &format!("/api/parcels/{unready_item_id}/claim"), Some(&cookie_b), None).await?;
+        assert_eq!(unready_claim.status(), StatusCode::CONFLICT);
+        let still_pending: String = sqlx::query_scalar("SELECT status FROM mail_parcels WHERE id = $1::uuid")
+            .bind(&unready_item_id).fetch_one(&pool).await?;
+        assert_eq!(still_pending, "pending");
+
+        sqlx::query("UPDATE mail_parcels SET item_bytes = 'c2F2ZWQtaXRlbQ==' WHERE id = $1::uuid")
+            .bind(&unready_item_id).execute(&pool).await?;
+        let ready_claim = send(&pool, "POST", &format!("/api/parcels/{unready_item_id}/claim"), Some(&cookie_b), None).await?;
+        assert_eq!(ready_claim.status(), StatusCode::OK);
+        let ready_json = body_json(ready_claim).await?;
+        assert_eq!(ready_json["claimed_count"], 1);
+        assert_eq!(ready_json["items_queued"], 1);
+
+        let queued_deliveries: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM market_tasks WHERE uuid = $1 AND kind = 'deliver' AND listing_id IS NULL AND item_bytes = 'c2F2ZWQtaXRlbQ=='",
+        )
+        .bind(&recip_uuid).fetch_one(&pool).await?;
+        assert_eq!(queued_deliveries, 1);
 
         delete_user(&pool, &email_a).await?;
         delete_user(&pool, &email_b).await?;

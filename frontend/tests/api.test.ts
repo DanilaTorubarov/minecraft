@@ -553,3 +553,23 @@ test('elevateAdminSession and dropAdminElevation call /api/admin/session', async
   assert.equal(seen[1].url, '/api/admin/session')
 })
 
+test('claimParcel and claimAllParcels call mail parcel claim endpoints', async () => {
+  const { claimParcel, claimAllParcels } = await import('../src/lib/api.ts')
+  const seen: { method: string; url: string; body?: string }[] = []
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ method: init?.method ?? 'GET', url: String(input), body: typeof init?.body === 'string' ? init.body : undefined })
+    return new Response(JSON.stringify({ claimed_count: 1, coins_claimed: 250, items_queued: 1 }), { status: 200 })
+  }
+  const single = await claimParcel('parcel-1')
+  const bulk = await claimAllParcels('00000000-0000-0000-0000-000000000001')
+  assert.equal(single.claimed_count, 1)
+  assert.equal(single.coins_claimed, 250)
+  assert.equal(single.items_queued, 1)
+  assert.equal(bulk.claimed_count, 1)
+  assert.equal(seen[0].method, 'POST')
+  assert.equal(seen[0].url, '/api/parcels/parcel-1/claim')
+  assert.equal(seen[1].method, 'POST')
+  assert.equal(seen[1].url, '/api/parcels/claim')
+  assert.equal(seen[1].body, JSON.stringify({ uuid: '00000000-0000-0000-0000-000000000001' }))
+})
+
