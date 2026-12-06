@@ -347,6 +347,13 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.ExpeditionRules.formatDuration(300L).equals("05:00"), "5 minutes formats as 05:00");
         check(LinkBridgePlugin.ExpeditionRules.formatDuration(45L).equals("00:45"), "45 seconds formats as 00:45");
 
+        // Scoreboard formatting rules
+        check(LinkBridgePlugin.ScoreboardRules.formatCoins(0L).equals("0"), "Zero coins formats cleanly");
+        check(LinkBridgePlugin.ScoreboardRules.formatCoins(12450L).equals("12 450"), "Thousands separate with spaces");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(0L).equals("Готово"), "Zero cooldown shows Готово");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(25L).equals("25s"), "Sub-minute cooldown shows seconds");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(125L).equals("2m 05s"), "Multi-minute cooldown formats mm ss");
+
         // Raid rules
         check(LinkBridgePlugin.RaidRules.BREACH_DURATION_SECONDS == 300L, "Breach lasts 5 minutes");
         check(LinkBridgePlugin.RaidRules.BREACH_RADIUS == 3, "Breach radius is 3 blocks");

@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.16.8'
+version: '1.16.9'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -72,7 +72,15 @@ commands:
         description: Report a bug, a player, or anything else to the operators.
         usage: /report bug <text>, /report player <name> <text>, /report other <text>
         permission: linkbridge.report
+    scoreboard:
+        description: Toggle the Frutiger Aero HUD sidebar scoreboard on or off.
+        usage: /scoreboard [on|off]
+        aliases: [sb, hud, board]
+        permission: linkbridge.scoreboard
 permissions:
+    linkbridge.scoreboard:
+        description: Toggle the personal HUD scoreboard after authentication.
+        default: true
     linkbridge.report:
         description: Use /report to send a bug or player report after authentication.
         default: true

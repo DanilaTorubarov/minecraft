@@ -323,6 +323,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return List.of("bug", "player", "other").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
+        if (getCommand("scoreboard") != null) {
+            getCommand("scoreboard").setExecutor(this);
+            getCommand("scoreboard").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return List.of("on", "off").stream().filter(value -> value.startsWith(prefix)).toList();
+            });
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -349,10 +358,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
         setupAdminLogCapture();
+        scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateTabList, 10L, 3L);
+        getServer().getScheduler()
+            .runTaskTimer(this, this::updateAeroScoreboards, 20L, 20L);
+        getServer().getScheduler()
+            .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 200L);
         getServer().getScheduler()
             .runTaskTimer(this, this::tickPvpCombat, 5L, 5L);
     }
@@ -502,6 +516,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("report")) {
             reportCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("scoreboard")) {
+            scoreboardCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("sell")) {
@@ -1348,6 +1366,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static String formatDuration(long seconds) {
             long s = Math.max(0L, seconds);
             return String.format("%02d:%02d", s / 60, s % 60);
+        }
+    }
+
+    public static final class ScoreboardRules {
+        public static String formatCoins(long coins) {
+            return String.format(Locale.US, "%,d", coins).replace(',', ' ');
+        }
+
+        public static String formatCooldown(long seconds) {
+            if (seconds <= 0L) return "Готово";
+            if (seconds < 60L) return seconds + "s";
+            long mins = seconds / 60L;
+            long secs = seconds % 60L;
+            return String.format(Locale.ROOT, "%dm %02ds", mins, secs);
         }
     }
 
@@ -2324,6 +2356,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         setupAnticheatPermissions(player);
         updateBlueMapPlayerVisibility(player, isAuthenticated(player));
+        if (scoreboardOffKey != null && player.getPersistentDataContainer().has(scoreboardOffKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
+            scoreboardDisabled.add(player.getUniqueId());
+        } else {
+            scoreboardDisabled.remove(player.getUniqueId());
+            if (isAuthenticated(player)) {
+                refreshBalanceForPlayerAsync(player.getUniqueId());
+            }
+        }
     }
 
     /**
@@ -2338,6 +2378,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
+        if (!scoreboardDisabled.contains(event.getPlayer().getUniqueId())) {
+            refreshBalanceForPlayerAsync(event.getPlayer().getUniqueId());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -2347,6 +2390,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
+        if (!scoreboardDisabled.contains(event.getPlayer().getUniqueId())) {
+            refreshBalanceForPlayerAsync(event.getPlayer().getUniqueId());
+        }
     }
 
     private void updateBlueMapPlayerVisibility(Player player, boolean visible) {
@@ -5923,6 +5969,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private long tabTick = 0;
+    private long scoreboardTick = 0;
+    private NamespacedKey scoreboardOffKey;
+    private final Map<UUID, org.bukkit.scoreboard.Scoreboard> playerScoreboards = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> cachedBalances = new ConcurrentHashMap<>();
+    private final Set<UUID> scoreboardDisabled = ConcurrentHashMap.newKeySet();
 
     private static final String[] AERO_PALETTE = {
         "#38bdf8", "#0ea5e9", "#0284c7", "#2563eb",
@@ -6035,6 +6086,214 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
             String nameFormat = "<color:#38bdf8>" + playerStar + "</color> <color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + "ms</color><color:#475569>]</color>";
             p.playerListName(mm.deserialize(nameFormat));
+        }
+    }
+
+    private void scoreboardCommand(Player player, String[] args) {
+        UUID uuid = player.getUniqueId();
+        boolean enable;
+        if (args.length == 0) {
+            enable = scoreboardDisabled.contains(uuid);
+        } else if (args.length == 1 && args[0].equalsIgnoreCase("on")) {
+            enable = true;
+        } else if (args.length == 1 && args[0].equalsIgnoreCase("off")) {
+            enable = false;
+        } else {
+            player.sendMessage("§b[HUD] §7Использование: §f/scoreboard [on|off] §7(или §f/sb§7)");
+            return;
+        }
+
+        if (enable) {
+            scoreboardDisabled.remove(uuid);
+            if (scoreboardOffKey != null) {
+                player.getPersistentDataContainer().remove(scoreboardOffKey);
+            }
+            refreshBalanceForPlayerAsync(uuid);
+            updatePlayerAeroScoreboard(player, net.kyori.adventure.text.minimessage.MiniMessage.miniMessage());
+            player.sendMessage("§b[HUD] §aБоковая панель (Scoreboard) включена.");
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.4f);
+        } else {
+            scoreboardDisabled.add(uuid);
+            if (scoreboardOffKey != null) {
+                player.getPersistentDataContainer().set(scoreboardOffKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+            }
+            playerScoreboards.remove(uuid);
+            var mgr = getServer().getScoreboardManager();
+            if (mgr != null) {
+                player.setScoreboard(mgr.getMainScoreboard());
+            }
+            player.sendMessage("§b[HUD] §eБоковая панель (Scoreboard) скрыта. §7Вернуть: §f/sb");
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
+        }
+    }
+
+    private void refreshBalanceForPlayerAsync(UUID uuid) {
+        if (uuid == null || !isEnabled() || balanceUrl.isBlank()) return;
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = post(balanceUrl, "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
+            if (response != null && response.statusCode() == 200) {
+                try {
+                    long coins = Long.parseLong(response.body().trim());
+                    if (coins >= 0) {
+                        cachedBalances.put(uuid, coins);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        });
+    }
+
+    private void refreshScoreboardBalances() {
+        if (!isEnabled() || balanceUrl.isBlank()) return;
+        List<UUID> targets = new ArrayList<>();
+        for (Player p : getServer().getOnlinePlayers()) {
+            UUID uuid = p.getUniqueId();
+            if (isAuthenticated(p) && !scoreboardDisabled.contains(uuid)) {
+                targets.add(uuid);
+            }
+        }
+        for (UUID uuid : targets) {
+            if (!isEnabled()) return;
+            HttpResponse<String> response = post(balanceUrl, "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
+            if (response != null && response.statusCode() == 200) {
+                try {
+                    long coins = Long.parseLong(response.body().trim());
+                    if (coins >= 0) {
+                        cachedBalances.put(uuid, coins);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+    }
+
+    private void updateAeroScoreboards() {
+        if (!isEnabled()) return;
+        scoreboardTick++;
+        var players = getServer().getOnlinePlayers();
+        if (players.isEmpty()) return;
+        net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
+        for (Player p : players) {
+            UUID uuid = p.getUniqueId();
+            if (!isAuthenticated(p) || scoreboardDisabled.contains(uuid)) {
+                if (playerScoreboards.remove(uuid) != null) {
+                    var mgr = getServer().getScoreboardManager();
+                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                }
+                continue;
+            }
+            updatePlayerAeroScoreboard(p, mm);
+        }
+    }
+
+    private static final String[] SCOREBOARD_ENTRIES = {
+        "§0§r", "§1§r", "§2§r", "§3§r", "§4§r", "§5§r", "§6§r", "§7§r", "§8§r"
+    };
+
+    private void updatePlayerAeroScoreboard(Player player, net.kyori.adventure.text.minimessage.MiniMessage mm) {
+        var mgr = getServer().getScoreboardManager();
+        if (mgr == null) return;
+        UUID uuid = player.getUniqueId();
+
+        org.bukkit.scoreboard.Scoreboard board = playerScoreboards.computeIfAbsent(uuid, k -> {
+            org.bukkit.scoreboard.Scoreboard b = mgr.getNewScoreboard();
+            org.bukkit.scoreboard.Objective obj = b.registerNewObjective(
+                "oasis_aero",
+                org.bukkit.scoreboard.Criteria.DUMMY,
+                mm.deserialize("<gradient:#38bdf8:#2563eb><bold>✦ OASIS AERO ✦</bold></gradient>")
+            );
+            obj.setDisplaySlot(org.bukkit.scoreboard.DisplaySlot.SIDEBAR);
+            obj.numberFormat(io.papermc.paper.scoreboard.numbers.NumberFormat.blank());
+            for (int i = 0; i < SCOREBOARD_ENTRIES.length; i++) {
+                org.bukkit.scoreboard.Team team = b.registerNewTeam("aero_" + i);
+                String entry = SCOREBOARD_ENTRIES[i];
+                team.addEntry(entry);
+                obj.getScore(entry).setScore(SCOREBOARD_ENTRIES.length - i);
+            }
+            return b;
+        });
+
+        org.bukkit.scoreboard.Objective obj = board.getObjective("oasis_aero");
+        if (obj == null) return;
+
+        int cIdx1 = (int) (scoreboardTick % AERO_PALETTE.length);
+        int cIdx2 = (int) ((scoreboardTick + 4) % AERO_PALETTE.length);
+        String sparkL = SPARKLES[(int) (scoreboardTick % SPARKLES.length)];
+        String sparkR = SPARKLES[(int) ((scoreboardTick + 4) % SPARKLES.length)];
+        obj.displayName(mm.deserialize(
+            "<gradient:" + AERO_PALETTE[cIdx1] + ":" + AERO_PALETTE[cIdx2] + "><bold>" + sparkL + " OASIS AERO " + sparkR + "</bold></gradient>"
+        ));
+
+        String divider = buildAeroDivider(scoreboardTick, 20);
+
+        Long bal = cachedBalances.get(uuid);
+        String balLine = bal != null
+            ? "<color:#38bdf8>●</color> <color:#cbd5e1>Баланс:</color> <color:#fde047><bold>" + ScoreboardRules.formatCoins(bal) + " ⛁</bold></color>"
+            : "<color:#38bdf8>●</color> <color:#cbd5e1>Баланс:</color> <color:#94a3b8>...</color>";
+
+        long nowMs = System.currentTimeMillis();
+        PvpCombatTag tag = pvpCombatTags.get(uuid);
+        long pvpLeft = tag != null ? PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs, nowMs) : 0L;
+        String pvpLine = pvpLeft > 0
+            ? "<color:#f87171>⚔ PvP:</color> <color:#fca5a5><bold>" + ScoreboardRules.formatCooldown(pvpLeft) + "</bold></color>"
+            : "<color:#4ade80>✔</color> <color:#cbd5e1>PvP:</color> <color:#86efac>Мирно</color>";
+
+        long tpUntil = teleportCooldowns.getOrDefault(uuid, 0L);
+        long tpLeft = tpUntil > nowMs ? (tpUntil - nowMs + 999L) / 1000L : 0L;
+        String tpLine = tpLeft > 0
+            ? "<color:#fbbf24>✦ ТП КД:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>"
+            : "<color:#4ade80>✔</color> <color:#cbd5e1>ТП:</color> <color:#86efac>Готово</color>";
+
+        int pearlTicks = player.getCooldown(Material.ENDER_PEARL);
+        long pearlSec = pearlTicks > 0 ? (pearlTicks + 19L) / 20L : 0L;
+        Long mineExp = activeMineExpeditions.get(uuid);
+        long mineLeft = mineExp != null && mineExp > nowMs ? (mineExp - nowMs + 999L) / 1000L : 0L;
+        String pearlOrMineLine;
+        if (pearlSec > 0) {
+            pearlOrMineLine = "<color:#c084fc>◎ Пёрл:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>";
+        } else if (mineLeft > 0) {
+            pearlOrMineLine = "<color:#38bdf8>⛏ Шахта:</color> <color:#7dd3fc><bold>" + ExpeditionRules.formatDuration(mineLeft) + "</bold></color>";
+        } else {
+            pearlOrMineLine = "<color:#38bdf8>◎</color> <color:#cbd5e1>Пёрл:</color> <color:#86efac>Готово</color>";
+        }
+
+        PlacedPrivateBlock zone = getProtectingBlock(player.getLocation());
+        String zoneLine;
+        if (zone != null) {
+            if (canAccessZone(uuid, zone)) {
+                zoneLine = "<color:#4ade80>🛡 Приват:</color> <color:#bbf7d0>" + zone.ownerName + "</color>";
+            } else {
+                zoneLine = "<color:#38bdf8>🛡 Приват:</color> <color:#bae6fd>" + zone.ownerName + "</color>";
+            }
+        } else {
+            zoneLine = "<color:#94a3b8>○ Дикие земли</color>";
+        }
+
+        int online = getServer().getOnlinePlayers().size();
+        int ping = player.getPing();
+        String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
+        String statusLine = "<color:#4ade80>●</color> <color:#cbd5e1>Онлайн:</color> <color:#38bdf8>" + online + "</color> <color:#475569>·</color> <color:" + pingColor + ">" + ping + "ms</color>";
+
+        String footerLine = "<gradient:#bae6fd:#38bdf8>✦ /sb — скрыть ✦</gradient>";
+
+        String[] lines = {
+            divider,
+            balLine,
+            pvpLine,
+            tpLine,
+            pearlOrMineLine,
+            zoneLine,
+            statusLine,
+            divider,
+            footerLine
+        };
+
+        for (int i = 0; i < lines.length; i++) {
+            org.bukkit.scoreboard.Team team = board.getTeam("aero_" + i);
+            if (team != null) {
+                team.prefix(mm.deserialize(lines[i]));
+            }
+        }
+        if (player.getScoreboard() != board) {
+            player.setScoreboard(board);
         }
     }
 
@@ -8836,7 +9095,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler
     public void onMinePlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
-        if (activeMineExpeditions.containsKey(player.getUniqueId())) {
+        UUID uuid = player.getUniqueId();
+        playerScoreboards.remove(uuid);
+        cachedBalances.remove(uuid);
+        scoreboardDisabled.remove(uuid);
+        if (activeMineExpeditions.containsKey(uuid)) {
             endMineExpedition(player, null);
         }
         for (ActiveBreach breach : activeBreaches.values()) {
