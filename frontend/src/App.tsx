@@ -5,6 +5,7 @@ import Shell from './components/Shell'
 import { AuthProvider } from './lib/AuthProvider'
 import CabinetPage from './pages/CabinetPage'
 import LoginPage from './pages/LoginPage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import RegisterPage from './pages/RegisterPage'
 import SecurityPage from './pages/SecurityPage'
 import ConfirmEmailPage from './pages/ConfirmEmailPage'
@@ -17,6 +18,7 @@ function App() {
           <Route path="/" element={<Navigate to="/cabinet" replace />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/account/confirm-email" element={<ConfirmEmailPage />} />
           <Route path="/cabinet/security" element={<RequireAuth><SecurityPage /></RequireAuth>} />
           <Route

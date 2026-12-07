@@ -166,6 +166,22 @@ export async function confirmRegistration(challenge: string, code: string): Prom
   if (!response.ok) throw new ApiError(response.status)
 }
 
+export async function startPasswordReset(identifier: string): Promise<RegistrationChallenge> {
+  const response = await send('POST', '/api/password-reset/start', { identifier })
+  if (response.status !== 202) throw new ApiError(response.status)
+  return await response.json() as RegistrationChallenge
+}
+
+export async function confirmPasswordReset(
+  challenge: string,
+  code: string,
+  new_password?: string,
+): Promise<void> {
+  const payload = new_password ? { challenge, code, new_password } : { challenge, code }
+  const response = await send('POST', '/api/password-reset/confirm', payload)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 export async function logOut(): Promise<void> {
   const response = await send('POST', '/api/logout')
   if (!response.ok) {

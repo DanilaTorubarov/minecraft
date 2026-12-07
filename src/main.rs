@@ -61,6 +61,10 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/register/confirm", post(confirm_registration).layer(
             middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/login", login)
+        .route("/api/password-reset/start", post(start_password_reset).layer(
+            middleware::from_fn_with_state(pool.clone(), rate_limit_login_ip)))
+        .route("/api/password-reset/confirm", post(confirm_password_reset).layer(
+            middleware::from_fn_with_state(pool.clone(), rate_limit_login_ip)))
         .route("/api/logout", post(logout_user))
         .route("/api/me", get(current_user))
         .route("/api/security", get(account_security))
@@ -696,6 +700,232 @@ async fn confirm_registration(
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::CREATED)
+}
+
+#[derive(serde::Deserialize)]
+struct PasswordResetStart {
+    identifier: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PasswordResetConfirm {
+    challenge: String,
+    code: String,
+    new_password: Option<String>,
+}
+
+async fn start_password_reset(
+    State(pool): State<sqlx::PgPool>,
+    Json(input): Json<PasswordResetStart>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let identifier = input.identifier.trim().to_lowercase();
+    if identifier.is_empty() || identifier.chars().count() > 254 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if smtp_mode() == "unavailable" {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    let challenge = new_session_token()?;
+    let row = sqlx::query(
+        "SELECT id, email FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1",
+    )
+    .bind(&identifier)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut expires_in = 900_i64;
+    if let Some(user_row) = row {
+        let user_id: i64 = user_row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let code = registration_code()?;
+
+        let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        sqlx::query("DELETE FROM password_reset_codes WHERE expires_at <= now()")
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let updated = sqlx::query(
+            "INSERT INTO password_reset_codes (user_id, challenge_hash, code_hash, expires_at)
+             VALUES ($1, $2, $3, now() + interval '15 minutes')
+             ON CONFLICT (user_id) DO UPDATE
+               SET challenge_hash = EXCLUDED.challenge_hash,
+                   code_hash = EXCLUDED.code_hash,
+                   created_at = now(),
+                   expires_at = EXCLUDED.expires_at,
+                   failed_attempts = 0
+             WHERE password_reset_codes.created_at <= now() - interval '60 seconds'",
+        )
+        .bind(user_id)
+        .bind(hash_token(&challenge))
+        .bind(hash_token(&format!("{challenge}:{code}")))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        if updated.rows_affected() == 0 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+
+        if ip_limit_exceeded(&pool, "reset_email", 5, 3600, &hash_token(&email))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .is_some()
+        {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+
+        let text_body = format!(
+            "Your Oasis Aero account recovery code is: {code}\n\n\
+             Enter this six-digit code on {} to sign in to your account and optionally set a new password. \
+             It expires in 15 minutes and can be used once.\n\n\
+             If you did not request a password reset on Oasis Aero, you can safely ignore this message.",
+            site_origin()
+        );
+        let html_body = wrap_account_html(
+            "Account recovery code",
+            &[
+                "Enter the six-digit code below on Oasis Aero to sign in to your account and set a new password.".to_owned(),
+                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+                "If you did not request this recovery code, you can safely ignore this message.".to_owned(),
+            ],
+            Some(&code),
+            None,
+        );
+        send_account_mail(&email, "Oasis Aero - Account recovery code", text_body, html_body).await?;
+
+        expires_in = sqlx::query_scalar(
+            "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
+             FROM password_reset_codes WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(RegistrationChallenge {
+            challenge,
+            expires_in: expires_in.min(900) as u32,
+            email_delivery: smtp_mode(),
+        }),
+    ))
+}
+
+async fn confirm_password_reset(
+    State(pool): State<sqlx::PgPool>,
+    Json(input): Json<PasswordResetConfirm>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if input.challenge.len() != 64
+        || !input.challenge.bytes().all(|b| b.is_ascii_hexdigit())
+        || input.code.len() != 6
+        || !input.code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let next_password = input.new_password.as_deref().filter(|s| !s.is_empty());
+    if let Some(pw) = next_password {
+        if !(6..=128).contains(&pw.chars().count()) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+
+    let challenge_hash = hash_token(&input.challenge);
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "SELECT user_id, code_hash, expires_at <= now() AS expired, failed_attempts
+         FROM password_reset_codes
+         WHERE challenge_hash = $1
+         FOR UPDATE",
+    )
+    .bind(&challenge_hash)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::BAD_REQUEST)?;
+
+    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let stored: String = row.try_get("code_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let expired: bool = row.try_get("expired").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let failed_attempts: i16 = row.try_get("failed_attempts").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if expired || failed_attempts >= 5 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let supplied = hash_token(&format!("{}:{}", input.challenge, input.code));
+    if !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
+        sqlx::query("UPDATE password_reset_codes SET failed_attempts = failed_attempts + 1 WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    sqlx::query("DELETE FROM password_reset_codes WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    sqlx::query("DELETE FROM login_failures WHERE email = $1")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if let Some(pw) = next_password {
+        let next_pw = pw.to_owned();
+        let new_hash = tokio::task::spawn_blocking(move || {
+            Argon2::default().hash_password(next_pw.as_bytes()).map(|h| h.to_string())
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+            .bind(new_hash)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        revoke_account_credentials(&mut tx, user_id).await?;
+    }
+
+    let token = new_session_token()?;
+    sqlx::query(
+        "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))",
+    )
+    .bind(user_id)
+    .bind(hash_token(&token))
+    .bind(SESSION_TTL_HOURS)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let audit_event = if next_password.is_some() { "password_reset" } else { "password_reset_login" };
+    let _ = audit(&pool, audit_event, Some(user_id), None, None).await;
+
+    Ok(([(header::SET_COOKIE, session_cookie(&token))], StatusCode::OK))
 }
 
 async fn login_user(
@@ -15266,6 +15496,70 @@ mod test {
         }.await;
         clean_signup(&pool, &email).await?;
         assert_eq!(result?, (StatusCode::TOO_MANY_REQUESTS, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn password_reset_code_logs_in_and_updates_password() -> TestResult {
+        let pool = connect().await?;
+        let id = random_id().to_lowercase();
+        let email = format!("reset_{id}@example.com");
+        let login = format!("reset_{id}");
+
+        let reg_status = register_request(&pool, "Reset User", &login, &email, "initial-secret").await?;
+        assert_eq!(reg_status, StatusCode::CREATED);
+
+        // Unknown identifier still answers 202 without revealing account existence
+        let unknown_res = post_json_response(
+            &pool,
+            "/api/password-reset/start",
+            serde_json::json!({ "identifier": format!("missing_{id}@example.com") }),
+        ).await?;
+        assert_eq!(unknown_res.status(), StatusCode::ACCEPTED);
+
+        // Start recovery by login (not only email)
+        let start_res = post_json_response(
+            &pool,
+            "/api/password-reset/start",
+            serde_json::json!({ "identifier": login }),
+        ).await?;
+        assert_eq!(start_res.status(), StatusCode::ACCEPTED);
+        let challenge = body_json(start_res).await?["challenge"].as_str().unwrap().to_owned();
+
+        // Install known test code hash without modifying production code paths
+        sqlx::query("UPDATE password_reset_codes SET code_hash = $1 WHERE challenge_hash = $2")
+            .bind(hash_token(&format!("{challenge}:654321")))
+            .bind(hash_token(&challenge))
+            .execute(&pool)
+            .await?;
+
+        let wrong_code = post_json(
+            &pool,
+            "/api/password-reset/confirm",
+            serde_json::json!({ "challenge": challenge, "code": "000000", "new_password": "new-secret-pw" }),
+        ).await?;
+        assert_eq!(wrong_code, StatusCode::BAD_REQUEST);
+
+        let confirm_res = post_json_response(
+            &pool,
+            "/api/password-reset/confirm",
+            serde_json::json!({ "challenge": challenge, "code": "654321", "new_password": "new-secret-pw" }),
+        ).await?;
+        assert_eq!(confirm_res.status(), StatusCode::OK);
+        let cookie = session_cookie_from(&confirm_res).expect("password reset confirm sets session cookie");
+
+        let me_res = send(&pool, "GET", "/api/me", Some(&cookie), None).await?;
+        assert_eq!(me_res.status(), StatusCode::OK);
+        assert_eq!(body_json(me_res).await?["email"], email);
+
+        let old_login = login_request(&pool, &email, "initial-secret").await?;
+        assert_eq!(old_login, StatusCode::UNAUTHORIZED);
+        let new_login = login_request(&pool, &login, "new-secret-pw").await?;
+        assert_eq!(new_login, StatusCode::OK);
+
+        clean_signup(&pool, &email).await?;
+        sqlx::query("DELETE FROM auth_rate_limits WHERE scope = 'reset_email' AND subject = $1")
+            .bind(hash_token(&email)).execute(&pool).await?;
         Ok(())
     }
 

@@ -573,3 +573,25 @@ test('claimParcel and claimAllParcels call mail parcel claim endpoints', async (
   assert.equal(seen[1].body, JSON.stringify({ uuid: '00000000-0000-0000-0000-000000000001' }))
 })
 
+test('startPasswordReset and confirmPasswordReset call password reset endpoints', async () => {
+  const { startPasswordReset, confirmPasswordReset } = await import('../src/lib/api.ts')
+  const seen: { method: string; url: string; body?: string }[] = []
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ method: init?.method ?? 'GET', url: String(input), body: typeof init?.body === 'string' ? init.body : undefined })
+    if (String(input) === '/api/password-reset/start') {
+      return new Response(JSON.stringify({ challenge: 'c'.repeat(64), expires_in: 900, email_delivery: 'smtp' }), { status: 202 })
+    }
+    return new Response(null, { status: 200 })
+  }
+  const chal = await startPasswordReset('PlayerOne')
+  assert.equal(chal.expires_in, 900)
+  await confirmPasswordReset('c'.repeat(64), '123456', 'new-secret-pw')
+  await confirmPasswordReset('c'.repeat(64), '654321')
+  assert.equal(seen[0].method, 'POST')
+  assert.equal(seen[0].url, '/api/password-reset/start')
+  assert.equal(seen[0].body, JSON.stringify({ identifier: 'PlayerOne' }))
+  assert.equal(seen[1].url, '/api/password-reset/confirm')
+  assert.equal(seen[1].body, JSON.stringify({ challenge: 'c'.repeat(64), code: '123456', new_password: 'new-secret-pw' }))
+  assert.equal(seen[2].body, JSON.stringify({ challenge: 'c'.repeat(64), code: '654321' }))
+})
+

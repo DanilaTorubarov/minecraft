@@ -99,6 +99,9 @@ function LoginPage() {
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? 'Logging in…' : 'Log in'}
           </button>
+          <Link to="/forgot-password" className="btn btn-quiet">
+            Forgot password?
+          </Link>
         </div>
       </form>
 
