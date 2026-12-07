@@ -332,6 +332,26 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return List.of("on", "off").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
+        if (getCommand("tell") != null) {
+            getCommand("tell").setExecutor(this);
+            getCommand("tell").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                List<String> names = new ArrayList<>();
+                for (Player online : getServer().getOnlinePlayers()) {
+                    if (!online.getUniqueId().equals(player.getUniqueId())
+                            && online.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                        names.add(online.getName());
+                    }
+                }
+                return names;
+            });
+        }
+        if (getCommand("reply") != null) {
+            getCommand("reply").setExecutor(this);
+            getCommand("reply").setTabCompleter((sender, command, alias, args) -> List.of());
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -520,6 +540,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("scoreboard")) {
             scoreboardCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("tell")) {
+            tellCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("reply")) {
+            replyCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("sell")) {
@@ -6169,11 +6197,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!isEnabled()) return;
         scoreboardTick++;
         var players = getServer().getOnlinePlayers();
-        if (players.isEmpty()) return;
+        if (players.isEmpty()) {
+            cachedOnlineAuthUuids = List.of();
+            return;
+        }
+        List<String> onlineAuth = new ArrayList<>();
         net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
         for (Player p : players) {
             UUID uuid = p.getUniqueId();
-            if (!isAuthenticated(p) || scoreboardDisabled.contains(uuid)) {
+            if (!isAuthenticated(p)) {
+                if (playerScoreboards.remove(uuid) != null) {
+                    var mgr = getServer().getScoreboardManager();
+                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                }
+                continue;
+            }
+            onlineAuth.add(uuid.toString());
+            if (scoreboardDisabled.contains(uuid)) {
                 if (playerScoreboards.remove(uuid) != null) {
                     var mgr = getServer().getScoreboardManager();
                     if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
@@ -6182,6 +6222,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             updatePlayerAeroScoreboard(p, mm);
         }
+        cachedOnlineAuthUuids = List.copyOf(onlineAuth);
     }
 
     private static final String[] SCOREBOARD_ENTRIES = {
@@ -9099,6 +9140,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         playerScoreboards.remove(uuid);
         cachedBalances.remove(uuid);
         scoreboardDisabled.remove(uuid);
+        lastDmPartner.remove(uuid);
         if (activeMineExpeditions.containsKey(uuid)) {
             endMineExpedition(player, null);
         }
@@ -9119,8 +9161,99 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     // --- Live Web & In-Game Chat Integration ---
 
     private final java.util.concurrent.ConcurrentLinkedQueue<ChatSyncItem> outgoingChatQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.concurrent.ConcurrentLinkedQueue<DmSyncItem> outgoingDmQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final Map<UUID, String> lastDmPartner = new ConcurrentHashMap<>();
+    private volatile List<String> cachedOnlineAuthUuids = List.of();
 
     record ChatSyncItem(String senderName, String uuid, String text) {}
+    record DmSyncItem(String senderName, String senderUuid, String recipientName, String text) {}
+
+    private void tellCommand(Player player, String[] args) {
+        if (args.length < 2) {
+            player.sendMessage("§b[ЛС] §7Использование: §f/tell <игрок> <сообщение> §7(или §f/msg§7, §f/w§7)");
+            return;
+        }
+        String targetName = args[0].trim();
+        String message = String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length)).trim();
+        dispatchPrivateMessage(player, targetName, message);
+    }
+
+    private void replyCommand(Player player, String[] args) {
+        if (args.length < 1) {
+            player.sendMessage("§b[ЛС] §7Использование: §f/r <сообщение>");
+            return;
+        }
+        String partner = lastDmPartner.get(player.getUniqueId());
+        if (partner == null || partner.isBlank()) {
+            player.sendMessage("§c[ЛС] Вам ещё никто не писал личных сообщений.");
+            return;
+        }
+        String message = String.join(" ", args).trim();
+        dispatchPrivateMessage(player, partner, message);
+    }
+
+    private void dispatchPrivateMessage(Player sender, String targetName, String rawText) {
+        String cleanText = rawText.replace("§", "").trim();
+        if (cleanText.isEmpty()) {
+            sender.sendMessage("§c[ЛС] Сообщение не может быть пустым.");
+            return;
+        }
+        if (cleanText.length() > 256) {
+            sender.sendMessage("§c[ЛС] Сообщение слишком длинное (макс. 256 символов).");
+            return;
+        }
+        if (targetName.isEmpty() || targetName.length() > 64) {
+            sender.sendMessage("§c[ЛС] Укажите корректное имя получателя.");
+            return;
+        }
+        if (targetName.equalsIgnoreCase(sender.getName())) {
+            sender.sendMessage("§c[ЛС] Нельзя отправить сообщение самому себе.");
+            return;
+        }
+
+        Player target = getServer().getPlayerExact(targetName);
+        if (target == null) {
+            for (Player online : getServer().getOnlinePlayers()) {
+                if (online.getName().equalsIgnoreCase(targetName)) {
+                    target = online;
+                    break;
+                }
+            }
+        }
+
+        String resolvedRecipient = target != null ? target.getName() : targetName;
+        if (target != null && isAuthenticated(target)) {
+            Component toRecipient = Component.text("[", NamedTextColor.DARK_GRAY)
+                .append(Component.text("ЛС", NamedTextColor.AQUA))
+                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(sender.getName(), NamedTextColor.WHITE))
+                .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
+                .append(Component.text(cleanText, NamedTextColor.AQUA))
+                .append(Component.text(" (/r ответ)", NamedTextColor.DARK_GRAY));
+            target.sendMessage(toRecipient);
+            target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
+            lastDmPartner.put(target.getUniqueId(), sender.getName());
+
+            Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
+                .append(Component.text("ЛС", NamedTextColor.AQUA))
+                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                .append(Component.text("Вы → " + resolvedRecipient + ": ", NamedTextColor.GRAY))
+                .append(Component.text(cleanText, NamedTextColor.WHITE));
+            sender.sendMessage(toSender);
+        } else {
+            Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
+                .append(Component.text("ЛС · Сайт", NamedTextColor.AQUA))
+                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                .append(Component.text("Вы → " + resolvedRecipient + ": ", NamedTextColor.GRAY))
+                .append(Component.text(cleanText, NamedTextColor.WHITE));
+            sender.sendMessage(toSender);
+        }
+
+        lastDmPartner.put(sender.getUniqueId(), resolvedRecipient);
+        if (outgoingDmQueue.size() < 200) {
+            outgoingDmQueue.add(new DmSyncItem(sender.getName(), sender.getUniqueId().toString(), resolvedRecipient, cleanText));
+        }
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerChat(io.papermc.paper.event.player.AsyncChatEvent event) {
@@ -9141,6 +9274,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         while ((item = outgoingChatQueue.poll()) != null && batch.size() < 50) {
             batch.add(item);
         }
+        List<DmSyncItem> dmBatch = new ArrayList<>();
+        DmSyncItem dmItem;
+        while ((dmItem = outgoingDmQueue.poll()) != null && dmBatch.size() < 50) {
+            dmBatch.add(dmItem);
+        }
 
         com.google.gson.JsonObject root = new com.google.gson.JsonObject();
         com.google.gson.JsonArray incomingArr = new com.google.gson.JsonArray();
@@ -9153,37 +9291,88 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         root.add("incoming", incomingArr);
 
+        com.google.gson.JsonArray onlineArr = new com.google.gson.JsonArray();
+        for (String u : cachedOnlineAuthUuids) {
+            onlineArr.add(u);
+        }
+        root.add("online_uuids", onlineArr);
+
+        com.google.gson.JsonArray dmArr = new com.google.gson.JsonArray();
+        for (DmSyncItem d : dmBatch) {
+            com.google.gson.JsonObject obj = new com.google.gson.JsonObject();
+            obj.addProperty("sender_name", d.senderName());
+            obj.addProperty("sender_uuid", d.senderUuid());
+            obj.addProperty("recipient_name", d.recipientName());
+            obj.addProperty("text", d.text());
+            dmArr.add(obj);
+        }
+        root.add("incoming_dms", dmArr);
+
         try {
             HttpResponse<String> response = post(internalBase + "/chat/sync", root.toString(), requestTimeout);
             if (response != null && response.statusCode() == 200) {
                 com.google.gson.JsonObject resObj = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                if (resObj.has("outgoing")) {
-                    com.google.gson.JsonArray outgoingArr = resObj.getAsJsonArray("outgoing");
-                    if (outgoingArr.size() > 0) {
-                        getServer().getScheduler().runTask(this, () -> {
-                            for (com.google.gson.JsonElement el : outgoingArr) {
-                                com.google.gson.JsonObject m = el.getAsJsonObject();
-                                String senderName = m.get("sender_name").getAsString().replace("§", "");
-                                String text = m.get("text").getAsString().replace("§", "");
-                                Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                    .append(Component.text("Web", NamedTextColor.AQUA))
-                                    .append(Component.text("] ", NamedTextColor.DARK_GRAY))
-                                    .append(Component.text(senderName, NamedTextColor.WHITE))
-                                    .append(Component.text(": ", NamedTextColor.GRAY))
-                                    .append(Component.text(text, NamedTextColor.WHITE));
-                                getServer().broadcast(comp);
+                com.google.gson.JsonArray outgoingArr = resObj.has("outgoing") && resObj.get("outgoing").isJsonArray()
+                    ? resObj.getAsJsonArray("outgoing") : new com.google.gson.JsonArray();
+                com.google.gson.JsonArray outgoingDmsArr = resObj.has("outgoing_dms") && resObj.get("outgoing_dms").isJsonArray()
+                    ? resObj.getAsJsonArray("outgoing_dms") : new com.google.gson.JsonArray();
+
+                if (outgoingArr.size() > 0 || outgoingDmsArr.size() > 0) {
+                    getServer().getScheduler().runTask(this, () -> {
+                        for (com.google.gson.JsonElement el : outgoingArr) {
+                            com.google.gson.JsonObject m = el.getAsJsonObject();
+                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String text = m.get("text").getAsString().replace("§", "");
+                            Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
+                                .append(Component.text("Web", NamedTextColor.AQUA))
+                                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                                .append(Component.text(senderName, NamedTextColor.WHITE))
+                                .append(Component.text(": ", NamedTextColor.GRAY))
+                                .append(Component.text(text, NamedTextColor.WHITE));
+                            getServer().broadcast(comp);
+                        }
+
+                        for (com.google.gson.JsonElement el : outgoingDmsArr) {
+                            com.google.gson.JsonObject m = el.getAsJsonObject();
+                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String text = m.get("text").getAsString().replace("§", "");
+                            com.google.gson.JsonArray recips = m.getAsJsonArray("recipient_uuids");
+                            if (recips == null) continue;
+                            Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
+                                .append(Component.text("ЛС · Web", NamedTextColor.AQUA))
+                                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                                .append(Component.text(senderName, NamedTextColor.WHITE))
+                                .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
+                                .append(Component.text(text, NamedTextColor.AQUA))
+                                .append(Component.text(" (/r ответ)", NamedTextColor.DARK_GRAY));
+                            for (com.google.gson.JsonElement rEl : recips) {
+                                try {
+                                    UUID recipUuid = UUID.fromString(rEl.getAsString());
+                                    Player target = getServer().getPlayer(recipUuid);
+                                    if (target != null && target.isOnline() && isAuthenticated(target)) {
+                                        target.sendMessage(comp);
+                                        target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
+                                        lastDmPartner.put(recipUuid, senderName);
+                                    }
+                                } catch (IllegalArgumentException ignored) {}
                             }
-                        });
-                    }
+                        }
+                    });
                 }
             } else {
                 if (outgoingChatQueue.size() < 100) {
                     outgoingChatQueue.addAll(batch);
                 }
+                if (outgoingDmQueue.size() < 100) {
+                    outgoingDmQueue.addAll(dmBatch);
+                }
             }
         } catch (Exception e) {
             if (outgoingChatQueue.size() < 100) {
                 outgoingChatQueue.addAll(batch);
+            }
+            if (outgoingDmQueue.size() < 100) {
+                outgoingDmQueue.addAll(dmBatch);
             }
         }
     }

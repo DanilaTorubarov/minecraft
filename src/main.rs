@@ -12623,6 +12623,10 @@ struct SendChatMessageInput {
 struct InternalChatSyncRequest {
     #[serde(default)]
     incoming: Vec<InternalIncomingChatMessage>,
+    #[serde(default)]
+    online_uuids: Vec<String>,
+    #[serde(default)]
+    incoming_dms: Vec<InternalIncomingDm>,
 }
 
 #[derive(serde::Deserialize)]
@@ -12632,15 +12636,32 @@ struct InternalIncomingChatMessage {
     text: String,
 }
 
+#[derive(serde::Deserialize)]
+struct InternalIncomingDm {
+    sender_name: String,
+    sender_uuid: String,
+    recipient_name: String,
+    text: String,
+}
+
 #[derive(serde::Serialize)]
 struct InternalChatSyncResponse {
     outgoing: Vec<InternalOutgoingChatMessage>,
+    outgoing_dms: Vec<InternalOutgoingDm>,
 }
 
 #[derive(serde::Serialize)]
 struct InternalOutgoingChatMessage {
     id: i64,
     sender_name: String,
+    text: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalOutgoingDm {
+    id: i64,
+    sender_name: String,
+    recipient_uuids: Vec<String>,
     text: String,
 }
 
@@ -12816,6 +12837,104 @@ async fn sync_chat_messages(
         .await;
     }
 
+    // Store in-game direct messages (/tell, /r) into the matching web DM thread
+    for dm in input.incoming_dms {
+        let Some(text) = valid_chat_text(&dm.text) else {
+            continue;
+        };
+        let sender_name = dm.sender_name.trim();
+        let sender_uuid = dm.sender_uuid.trim().to_lowercase();
+        let recipient_name = dm.recipient_name.trim().to_lowercase();
+        if sender_name.is_empty()
+            || sender_name.len() > 32
+            || !is_uuid(&sender_uuid)
+            || recipient_name.is_empty()
+            || recipient_name.len() > 64
+        {
+            continue;
+        }
+
+        let sender_uid: Option<i64> = sqlx::query_scalar(
+            "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+        )
+        .bind(&sender_uuid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let recipient_uid: Option<i64> = sqlx::query_scalar(
+            "SELECT u.id
+             FROM users u
+             LEFT JOIN minecraft_accounts m ON m.user_id = u.id
+             WHERE lower(m.username) = $1 OR lower(u.login) = $1 OR lower(u.displayed_nickname) = $1
+             ORDER BY (lower(m.username) = $1) DESC, (lower(u.login) = $1) DESC
+             LIMIT 1",
+        )
+        .bind(&recipient_name)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        if let (Some(s_uid), Some(r_uid)) = (sender_uid, recipient_uid) {
+            if s_uid == r_uid {
+                continue;
+            }
+            let dm_key = format!("{}:{}", s_uid.min(r_uid), s_uid.max(r_uid));
+            let conv_id: String = if let Some(inserted_id) = sqlx::query_scalar::<_, String>(
+                "INSERT INTO chat_conversations (kind, dm_key, created_by)
+                 VALUES ('dm', $1, $2)
+                 ON CONFLICT (dm_key) DO NOTHING
+                 RETURNING id::text",
+            )
+            .bind(&dm_key)
+            .bind(s_uid)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            {
+                inserted_id
+            } else {
+                sqlx::query_scalar("SELECT id::text FROM chat_conversations WHERE dm_key = $1")
+                    .bind(&dm_key)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            };
+
+            sqlx::query(
+                "INSERT INTO chat_participants (conversation_id, user_id)
+                 VALUES ($1::uuid, $2), ($1::uuid, $3)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&conv_id)
+            .bind(s_uid)
+            .bind(r_uid)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query(
+                "INSERT INTO chat_messages
+                     (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id)
+                 VALUES ($1, $2, $3, $4, 'game', TRUE, $5::uuid)",
+            )
+            .bind(sender_name)
+            .bind(&sender_uuid)
+            .bind(s_uid)
+            .bind(text)
+            .bind(&conv_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
+                .bind(&conv_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+
     // Fetch up to 50 pending web messages to broadcast in-game
     let rows = sqlx::query(
         "SELECT id, sender_name, text
@@ -12855,9 +12974,89 @@ async fn sync_chat_messages(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
+    // Deliver pending website DMs to recipients currently online in Minecraft
+    let online: Vec<String> = input
+        .online_uuids
+        .into_iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| is_uuid(s))
+        .collect();
+
+    let mut outgoing_dms = Vec::new();
+    if !online.is_empty() {
+        let dm_rows = sqlx::query(
+            "SELECT m.id, m.sender_name, m.text, p.user_id AS recipient_user_id
+             FROM chat_messages m
+             JOIN chat_conversations c ON c.id = m.conversation_id
+             JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id <> m.user_id
+             WHERE c.kind = 'dm'
+               AND m.source = 'web'
+               AND m.broadcasted_in_game = FALSE
+               AND EXISTS (
+                   SELECT 1 FROM minecraft_accounts ma
+                   WHERE ma.user_id = p.user_id AND ma.uuid = ANY($1::text[])
+               )
+             ORDER BY m.id ASC
+             LIMIT 50
+             FOR UPDATE OF m",
+        )
+        .bind(&online)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        if !dm_rows.is_empty() {
+            let mut dm_ids: Vec<i64> = Vec::with_capacity(dm_rows.len());
+            let mut recip_user_ids: Vec<i64> = Vec::with_capacity(dm_rows.len());
+            for row in &dm_rows {
+                dm_ids.push(row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+                recip_user_ids.push(row.try_get("recipient_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+            }
+
+            let acct_rows = sqlx::query(
+                "SELECT user_id, uuid FROM minecraft_accounts WHERE user_id = ANY($1::bigint[]) AND uuid = ANY($2::text[])",
+            )
+            .bind(&recip_user_ids)
+            .bind(&online)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            let mut uuids_by_user: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+            for row in acct_rows {
+                let uid: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                uuids_by_user.entry(uid).or_default().push(uuid);
+            }
+
+            for row in dm_rows {
+                let id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let sender_name: String = row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let text: String = row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let uid: i64 = row.try_get("recipient_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                if let Some(recips) = uuids_by_user.get(&uid) {
+                    if !recips.is_empty() {
+                        outgoing_dms.push(InternalOutgoingDm {
+                            id,
+                            sender_name,
+                            recipient_uuids: recips.clone(),
+                            text,
+                        });
+                    }
+                }
+            }
+
+            sqlx::query("UPDATE chat_messages SET broadcasted_in_game = TRUE WHERE id = ANY($1)")
+                .bind(&dm_ids)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    Ok(Json(InternalChatSyncResponse { outgoing }))
+    Ok(Json(InternalChatSyncResponse { outgoing, outgoing_dms }))
 }
 
 // --- Direct Messages & Group Conversations ---------------------------------
@@ -13279,16 +13478,20 @@ async fn send_conversation_message(
     if user_is_chat_restricted(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
-    if !is_uuid(&id) || chat_membership(&pool, &id, user_id).await?.is_none() {
+    if !is_uuid(&id) {
         return Err(StatusCode::NOT_FOUND);
     }
+    let Some(kind) = chat_membership(&pool, &id, user_id).await? else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    let broadcasted_in_game = kind != "dm";
     let (sender_name, sender_uuid) = resolve_chat_sender(&pool, user_id).await?;
 
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let row = sqlx::query(
         "INSERT INTO chat_messages
              (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id)
-         VALUES ($1, $2, $3, $4, 'web', TRUE, $5::uuid)
+         VALUES ($1, $2, $3, $4, 'web', $6, $5::uuid)
          RETURNING id, sender_name, sender_uuid, text, source, created_at::text AS created_at"
     )
     .bind(&sender_name)
@@ -13296,6 +13499,7 @@ async fn send_conversation_message(
     .bind(user_id)
     .bind(text)
     .bind(&id)
+    .bind(broadcasted_in_game)
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -22518,7 +22722,63 @@ mod test {
         assert!(global_messages.as_array().unwrap().iter().all(|m| m["id"] != dm_message_id));
         let sync = post_internal(&pool, "/internal/chat/sync", Some(&token), serde_json::json!({"incoming": []}), &random_ip()).await?;
         assert_eq!(sync.status(), StatusCode::OK);
-        assert_eq!(body_json(sync).await?["outgoing"].as_array().unwrap().len(), 0);
+        let sync_json = body_json(sync).await?;
+        assert_eq!(sync_json["outgoing"].as_array().unwrap().len(), 0);
+        assert_eq!(sync_json["outgoing_dms"].as_array().unwrap().len(), 0);
+
+        // Link both A and B so we can test bidirectional web <-> in-game DM sync.
+        let uuid_a = test_uuid(&random_ip());
+        let uuid_b = test_uuid(&random_ip());
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, $3), ($4, $5, $6)")
+            .bind(id_a).bind(&uuid_a).bind(&name_a)
+            .bind(id_b).bind(&uuid_b).bind(&name_b)
+            .execute(&pool).await?;
+
+        // When B is online in-game, sync delivers the pending web DM in outgoing_dms (never global outgoing)
+        let sync_online = post_internal(
+            &pool,
+            "/internal/chat/sync",
+            Some(&token),
+            serde_json::json!({"incoming": [], "online_uuids": [uuid_b]}),
+            &random_ip(),
+        ).await?;
+        assert_eq!(sync_online.status(), StatusCode::OK);
+        let sync_online_json = body_json(sync_online).await?;
+        assert_eq!(sync_online_json["outgoing"].as_array().unwrap().len(), 0);
+        assert_eq!(sync_online_json["outgoing_dms"].as_array().unwrap().len(), 1);
+        assert_eq!(sync_online_json["outgoing_dms"][0]["sender_name"], name_a);
+        assert_eq!(sync_online_json["outgoing_dms"][0]["text"], "Private hello");
+        assert_eq!(sync_online_json["outgoing_dms"][0]["recipient_uuids"][0], uuid_b);
+
+        // Subsequent sync sees no duplicate outgoing_dms, and B's in-game reply arrives on the website DM thread
+        let sync_reply = post_internal(
+            &pool,
+            "/internal/chat/sync",
+            Some(&token),
+            serde_json::json!({
+                "incoming": [],
+                "online_uuids": [uuid_b],
+                "incoming_dms": [{
+                    "sender_name": name_b,
+                    "sender_uuid": uuid_b,
+                    "recipient_name": name_a,
+                    "text": "Hey back from Minecraft!"
+                }]
+            }),
+            &random_ip(),
+        ).await?;
+        assert_eq!(sync_reply.status(), StatusCode::OK);
+        let sync_reply_json = body_json(sync_reply).await?;
+        assert_eq!(sync_reply_json["outgoing_dms"].as_array().unwrap().len(), 0);
+
+        let a_inbox = send(&pool, "GET", &format!("/api/chat/conversations/{dm_id}/messages"), Some(&cookie_a), None).await?;
+        assert_eq!(a_inbox.status(), StatusCode::OK);
+        let a_msgs = body_json(a_inbox).await?;
+        let a_arr = a_msgs.as_array().unwrap();
+        assert_eq!(a_arr.len(), 2);
+        assert_eq!(a_arr[1]["text"], "Hey back from Minecraft!");
+        assert_eq!(a_arr[1]["source"], "game");
+        assert_eq!(a_arr[1]["sender_name"], name_b);
 
         // B sees one unread message and can clear it.
         let b_list = send(&pool, "GET", "/api/chat/conversations", Some(&cookie_b), None).await?;

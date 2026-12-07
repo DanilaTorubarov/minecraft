@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.16.9'
+version: '1.16.10'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -77,7 +77,20 @@ commands:
         usage: /scoreboard [on|off]
         aliases: [sb, hud, board]
         permission: linkbridge.scoreboard
+    tell:
+        description: Send a private message to a player (delivered in-game and to website DMs).
+        usage: /tell <player> <message>
+        aliases: [msg, w, dm, pm]
+        permission: linkbridge.tell
+    reply:
+        description: Reply to the last player or web user who sent you a private message.
+        usage: /reply <message>
+        aliases: [r]
+        permission: linkbridge.tell
 permissions:
+    linkbridge.tell:
+        description: Send private messages and reply to web DMs after authentication.
+        default: true
     linkbridge.scoreboard:
         description: Toggle the personal HUD scoreboard after authentication.
         default: true
