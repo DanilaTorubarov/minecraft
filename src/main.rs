@@ -181,6 +181,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/bank/deposit", post(api_bank_deposit))
         .route("/api/bank/withdraw", post(api_bank_withdraw))
         .route("/api/bank/ledger", get(api_bank_ledger))
+        .route("/api/economy/history", get(economy_history))
         .route("/internal/bank/status", post(internal_bank_status))
         .route("/internal/bank/action", post(internal_bank_action))
         .route("/api/parcels", get(get_parcels))
@@ -11434,6 +11435,96 @@ async fn api_bank_ledger(
         });
     }
     Ok(Json(entries))
+}
+
+#[derive(serde::Deserialize)]
+struct EconomyHistoryQuery {
+    limit: Option<i64>,
+    ledger: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct EconomyHistoryEntry {
+    id: String,
+    ledger: String,
+    account_name: String,
+    delta: i64,
+    balance: i64,
+    reason: String,
+    reference: String,
+    created_at: String,
+}
+
+async fn economy_history(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<EconomyHistoryQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let ledger_filter = match query.ledger.as_deref().map(str::trim) {
+        Some("pocket") => "pocket",
+        Some("bank") => "bank",
+        _ => "all",
+    };
+
+    let rows = sqlx::query(
+        "SELECT ledger, row_id, account_name, delta, balance, reason, reference, created_at
+           FROM (
+             SELECT 'pocket' AS ledger,
+                    cl.id AS row_id,
+                    COALESCE(ps.username, ma.username, cl.uuid) AS account_name,
+                    cl.delta,
+                    cl.balance,
+                    cl.reason,
+                    cl.reference,
+                    to_char(cl.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at,
+                    cl.created_at AS sort_ts
+               FROM coin_ledger cl
+               JOIN minecraft_accounts ma ON ma.uuid = cl.uuid AND ma.user_id = $1
+               LEFT JOIN player_stats ps ON ps.uuid = cl.uuid
+             UNION ALL
+             SELECT 'bank' AS ledger,
+                    bl.id AS row_id,
+                    COALESCE(ma.username, u.displayed_nickname, u.login_displayed, 'Web Bank') AS account_name,
+                    bl.delta,
+                    bl.balance,
+                    bl.reason,
+                    '' AS reference,
+                    to_char(bl.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at,
+                    bl.created_at AS sort_ts
+               FROM bank_ledger bl
+               LEFT JOIN users u ON u.id = bl.user_id
+               LEFT JOIN minecraft_accounts ma ON ma.uuid = bl.player_uuid
+              WHERE bl.user_id = $1
+           ) t
+          WHERE ($2 = 'all' OR ledger = $2)
+          ORDER BY sort_ts DESC, row_id DESC
+          LIMIT $3",
+    )
+    .bind(user_id)
+    .bind(ledger_filter)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        let ledger: String = row.try_get("ledger").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let row_id: i64 = row.try_get("row_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        entries.push(EconomyHistoryEntry {
+            id: format!("{ledger}-{row_id}"),
+            ledger,
+            account_name: row.try_get("account_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            delta: row.try_get("delta").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reason: row.try_get("reason").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reference: row.try_get("reference").unwrap_or_default(),
+            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(entries)))
 }
 
 #[derive(serde::Deserialize)]

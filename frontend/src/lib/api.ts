@@ -1340,3 +1340,27 @@ export async function getPlayerProfile(identifier: string): Promise<PlayerProfil
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }
+
+export interface EconomyHistoryEntry {
+  id: string
+  ledger: 'pocket' | 'bank'
+  account_name: string
+  delta: number
+  balance: number
+  reason: string
+  reference: string
+  created_at: string
+}
+
+export async function getEconomyHistory(options?: {
+  limit?: number
+  ledger?: 'all' | 'pocket' | 'bank'
+}): Promise<EconomyHistoryEntry[]> {
+  const params = new URLSearchParams()
+  if (options?.limit !== undefined) params.set('limit', String(options.limit))
+  if (options?.ledger && options.ledger !== 'all') params.set('ledger', options.ledger)
+  const suffix = params.toString()
+  const response = await send('GET', `/api/economy/history${suffix ? `?${suffix}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}

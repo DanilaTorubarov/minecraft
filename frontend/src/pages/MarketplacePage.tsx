@@ -1,10 +1,37 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, buyMarketListing, cancelMarketListing, getMarketplace, giftMarketListing, type MarketListing, type MarketPurchase, type MarketView, type StatsAccount } from '../lib/api'
+import {
+  ApiError,
+  buyMarketListing,
+  cancelMarketListing,
+  getEconomyHistory,
+  getMarketplace,
+  giftMarketListing,
+  type EconomyHistoryEntry,
+  type MarketListing,
+  type MarketPurchase,
+  type MarketView,
+  type StatsAccount,
+} from '../lib/api'
+import {
+  filterAndSortListings,
+  formatEconomyReason,
+  type MarketCategory,
+  type MarketSort,
+} from '../lib/marketplace'
 import ItemBubble from '../components/ItemBubble'
 import { durabilityText, itemName, slotDescription } from '../lib/inventory'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+
+const CATEGORY_OPTIONS: { id: MarketCategory; label: string }[] = [
+  { id: 'all', label: 'All items' },
+  { id: 'fuel', label: 'Fuel & Cores' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'armor', label: 'Armor' },
+  { id: 'blocks', label: 'Resources' },
+  { id: 'other', label: 'Other' },
+]
 
 export default function MarketplacePage({
   visible,
@@ -25,11 +52,20 @@ export default function MarketplacePage({
   const [search, setSearch] = useState(initialSearch?.query ?? '')
   const [cursors, setCursors] = useState<string[]>([])
   const cursor = cursors.at(-1)
-  const [mine, setMine] = useState(false)
+  const [viewMode, setViewMode] = useState<'all' | 'mine' | 'history'>('all')
+  const mine = viewMode === 'mine'
+  const [category, setCategory] = useState<MarketCategory>('all')
+  const [sort, setSort] = useState<MarketSort>('newest')
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'pocket' | 'bank'>('all')
+  const [history, setHistory] = useState<EconomyHistoryEntry[] | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0)
   const [seenSearchActivation, setSeenSearchActivation] = useState(initialSearch?.activation ?? 0)
   if (initialSearch && initialSearch.activation !== seenSearchActivation) {
     setSeenSearchActivation(initialSearch.activation)
-    setMine(false)
+    setViewMode('all')
+    setCategory('all')
     setCursors([])
     setSearch(initialSearch.query)
   }
@@ -67,6 +103,25 @@ export default function MarketplacePage({
     document.addEventListener('visibilitychange', focus)
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus) }
   }, [visible, version, mine, search, cursor])
+
+  useEffect(() => {
+    if (!visible || viewMode !== 'history') return
+    let active = true
+    const load = async () => {
+      try {
+        const entries = await getEconomyHistory({ limit: 50, ledger: ledgerFilter })
+        if (!active) return
+        setHistory(entries)
+        setHistoryError('')
+      } catch {
+        if (active) setHistoryError('Could not load balance history. Try again.')
+      } finally {
+        if (active) setHistoryLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [visible, viewMode, ledgerFilter, historyRefreshKey, version])
   const selected = purchase ? selection : market?.listings.find((listing) => listing.id === selection?.id) ?? selection
   const buyerAccount = accounts.find((account) => account.uuid === buyer) ?? accounts[0]
   const buyerPending = market?.deliveries.filter((d) => d.username === buyerAccount?.username && d.status === 'pending').length ?? 0
@@ -132,124 +187,257 @@ export default function MarketplacePage({
       )
     } finally { setBusy(false); setVersion((value) => value + 1) }
   }
-  const listings = market?.listings ?? []
+  const rawListings = market?.listings ?? []
+  const listings = filterAndSortListings(rawListings, category, sort)
   return <>
     <div className="page-head"><h1>Marketplace</h1><p className="page-sub">Trade items with other players for coins. Every listing is backed by items the game server has received.</p></div>
     {market && <p className="note">Commission on new listings: {market.commission_bps / 100}%. Sellers keep their accepted rate for the life of each listing. Buyers pay the displayed price.</p>}
     <div className="market-toolbar">
-      <label className="market-search">Find items or sellers<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder="Search Marketplace" /></label>
-      <div className="inv-actions" role="group" aria-label="Listings">
-        <button className="btn" aria-pressed={!mine} onClick={() => { setMine(false); setCursors([]) }}>Browse</button>
-        <button className="btn" aria-pressed={mine} onClick={() => { setMine(true); setCursors([]) }}>My listings</button>
+      {viewMode !== 'history' && (
+        <label className="market-search">Find items or sellers<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder="Search Marketplace" /></label>
+      )}
+      <div className="inv-actions" role="group" aria-label="Marketplace view">
+        <button className="btn" aria-pressed={viewMode === 'all'} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>Browse</button>
+        <button className="btn" aria-pressed={viewMode === 'mine'} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>My listings</button>
+        <button className="btn" aria-pressed={viewMode === 'history'} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>Balance history</button>
       </div>
     </div>
-    {accounts.length > 0 ? <details className="market-sell"><summary>Sell items from your inventory</summary><p>Open a player’s Inventory, select a bubble, then choose Send to Marketplace.</p><div className="inv-actions">{accounts.map((account) => <button key={account.uuid} className="btn" onClick={() => onOpenInventory(account.uuid)}>{displayPlayerName(account.username)}’s inventory</button>)}</div></details> : <p className="note">Link a Minecraft account in Account to sell items or buy with its coins.</p>}
-    {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>Retry loading Marketplace</button></div>}
-    {message && <p className="note" data-tone="success" role="status">{message}</p>}
-    {selected && <section key={selected.id} className="note inv-selection" aria-labelledby={formId} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); dismiss() } }}>
-      <h2 ref={heading} tabIndex={-1} id={formId}>{itemName(selected.item)}</h2>
-      <p>
-        {slotDescription(selected.item)} · Seller:{' '}
-        {onOpenProfile ? (
-          <button
-            type="button"
-            className="btn btn-quiet"
-            style={{ padding: '1px 6px', minHeight: 0, fontSize: 'inherit', textDecoration: 'underline' }}
-            onClick={() => onOpenProfile(selected.seller)}
+    {viewMode !== 'history' && (
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Item categories">
+          {CATEGORY_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={category === opt.id ? 'btn btn-primary' : 'btn btn-quiet'}
+              aria-pressed={category === opt.id}
+              onClick={() => {
+                playSound('click')
+                setCategory(opt.id)
+              }}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+          <span>Sort:</span>
+          <select
+            aria-label="Sort listings"
+            value={sort}
+            onChange={(event) => {
+              playSound('click')
+              setSort(event.target.value as MarketSort)
+            }}
           >
-            {displayPlayerName(selected.seller)}
-          </button>
-        ) : (
-          displayPlayerName(selected.seller)
+            <option value="newest">Newest first</option>
+            <option value="price_asc">Cheapest first</option>
+            <option value="price_desc">Most expensive</option>
+          </select>
+        </label>
+      </div>
+    )}
+    {viewMode === 'history' ? (
+      <section className="aero-card" style={{ padding: 16, display: 'grid', gap: 12 }} aria-label="Balance history">
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Recent Balance History</h2>
+            <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
+              Latest pocket and Web Bank transactions across your linked accounts.
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {(['all', 'pocket', 'bank'] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className={ledgerFilter === kind ? 'btn btn-primary' : 'btn btn-quiet'}
+                aria-pressed={ledgerFilter === kind}
+                onClick={() => {
+                  playSound('click')
+                  setHistoryLoading(true)
+                  setLedgerFilter(kind)
+                }}
+                style={{ fontSize: 12, padding: '4px 10px' }}
+              >
+                {kind === 'all' ? 'All ledgers' : kind === 'pocket' ? 'Pocket' : 'Web Bank'}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => { setHistoryLoading(true); setHistoryRefreshKey((k) => k + 1) }}
+              disabled={historyLoading}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              {historyLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+        </div>
+
+        {historyError && (
+          <div className="note" data-tone="error" role="alert">
+            <p>{historyError}</p>
+          </div>
         )}
-      </p>
-      <p>Seller commission: {selected.commission_bps / 100}%, included in the displayed price. {selected.mine && `${selected.gross_sold.toLocaleString()} coins sold · ${selected.fee_paid.toLocaleString()} coins commission charged.`}</p>
-      {selected.status !== 'active' ? <p>{selected.status === 'pending' ? 'Waiting for the game server to transfer these items.' : selected.status === 'conflict' ? 'The stack changed or could not be transferred. Nothing was listed.' : 'This listing is closed.'}</p>
-        : selected.mine ? <><p>{selected.remaining} unsold items. Cancel this listing to return them to {displayPlayerName(selected.seller)}’s inventory. Delivery waits for an empty storage slot.</p>
-          {sellerQueueFull && <p className="note" data-tone="error" role="alert">{displayPlayerName(selected.seller)} already has 5 items queued for delivery. Free inventory space in-game before returning more items.</p>}
-          <button className="btn" disabled={busy || sellerQueueFull} onClick={() => { void trade(true) }}>{busy ? 'Cancelling…' : 'Cancel listing & return items'}</button></>
-        : <form onSubmit={(event) => { event.preventDefault(); void trade() }}>
-          <fieldset disabled={busy || purchase !== null} className="market-buy-fields">
-            <div className="market-fields">
-              <label>Buy as<select value={buyerAccount?.uuid ?? ''} onChange={(event) => setBuyer(event.target.value)} required><option value="" disabled>Choose a linked player</option>{accounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)} · {account.coins.toLocaleString()} coins</option>)}</select></label>
-              <label>Price option<select value={pricing} onChange={(event) => setPricing(event.target.value as 'unit' | 'lot')}>
-                {selected.unit_price !== null && <option value="unit">Per item · {selected.unit_price.toLocaleString()} coins each</option>}
-                {selected.lot_price !== null && <option value="lot">Whole lot · {selected.lot_price.toLocaleString()} coins</option>}
-              </select></label>
-              {pricing === 'unit' && <label>Quantity<input type="number" min="1" max={selected.remaining} step="1" required value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>}
-            </div>
-            <div className="field" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' }}>
-              <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
-                <input type="checkbox" checked={isGift} onChange={(e) => setIsGift(e.target.checked)} style={{ width: 'auto' }} />
-                <span>Deliver as Parcel to another player (/mail claim)</span>
-              </label>
-              {isGift && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginTop: '8px' }}>
-                  <label className="field" style={{ fontSize: '12px' }}>
-                    Recipient Player Username
-                    <input type="text" required placeholder="e.g. Danila" value={giftRecipient} onChange={(e) => setGiftRecipient(e.target.value)} />
-                  </label>
-                  <label className="field" style={{ fontSize: '12px' }}>
-                    Gift Note / Message (optional)
-                    <input type="text" maxLength={256} placeholder="e.g. Enjoy this item!" value={giftMessage} onChange={(e) => setGiftMessage(e.target.value)} />
-                  </label>
-                </div>
-              )}
-            </div>
-          </fieldset>
-          <p className="market-total">{purchase ? `Retrying the same purchase: ${purchase.body.quantity} items for ${purchase.body.expected_total.toLocaleString()} coins.` : valid ? `${amount} ${amount === 1 ? 'item' : 'items'} · ${total?.toLocaleString()} coins total` : 'Choose a valid quantity.'}</p>
-          <p className="muted">{isGift ? `Coins debit from ${displayPlayerName(buyerAccount?.username) || 'your account'}. The recipient will receive an alert in Minecraft: "You received a delivery from ${displayPlayerName(buyerAccount?.username) || 'you'}! Type /mail claim."` : `Coins transfer immediately after purchase. Items arrive in ${displayPlayerName(buyerAccount?.username) || 'your player'}’s inventory once a storage slot is free, online or offline.`}</p>
-          {buyerQueueFull && <p className="note" data-tone="error" role="alert">{displayPlayerName(buyerAccount?.username)} already has 5 items queued for delivery. Free inventory space in-game before buying more.</p>}
-          <button className="btn btn-primary" type="submit" disabled={busy || buyerQueueFull || (!purchase && (!valid || !buyerAccount || (isGift && !giftRecipient.trim())))}>{busy ? 'Confirming…' : isGift ? 'Dispatch Parcel Gift' : purchase ? 'Retry purchase' : 'Confirm purchase'}</button>
-        </form>}
-      <button className="btn btn-secondary market-dismiss" disabled={busy} onClick={dismiss}>Close details</button>
-      {error && <p className="note" data-tone="error" role="alert">{error}</p>}
-    </section>}
-    {market === null && !loadError && <p className="loading">Loading Marketplace…</p>}
-    {market && listings.length === 0 && <p className="note">{search ? 'No listings match your search.' : mine ? 'You have no listings yet. Send items from a player’s Inventory to start selling.' : 'No items are for sale yet. Send items from your Inventory to make the first listing.'}</p>}
-    <ul className="market-listings" aria-label={mine ? 'Your listings' : 'Items for sale'}>
-      {listings.map((listing) => <li className="market-listing" key={listing.id}>
-        <ItemBubble slot={listing.item} onSelect={() => choose(listing)} />
-        <div className="market-listing-copy">
-          <button className="market-item-name" onClick={() => choose(listing)}>
-            {itemName(listing.item)}
-            {listing.item.damage !== null && listing.item.damage > 0 && durabilityText(listing.item) !== null && (
-              <span className="market-durability-pill"> ({durabilityText(listing.item)} durability)</span>
-            )}
-          </button>
-          <span>
-            {listing.remaining} available ·{' '}
-            {listing.mine ? (
-              'Your listing'
-            ) : onOpenProfile ? (
+        {historyLoading && history === null && <p className="loading">Loading balance history…</p>}
+        {history && history.length === 0 && !historyLoading && (
+          <p className="note" style={{ margin: 0 }}>
+            No coin or bank transactions recorded yet for your linked accounts.
+          </p>
+        )}
+        {history && history.length > 0 && (
+          <ul className="rows" style={{ margin: 0 }}>
+            {history.map((entry) => {
+              const positive = entry.delta >= 0
+              const formattedDate = new Date(entry.created_at).toLocaleString()
+              return (
+                <li
+                  className="row"
+                  key={entry.id}
+                  style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+                >
+                  <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{formatEconomyReason(entry.reason)}</strong>
+                      <span className="aero-badge" style={{ fontSize: 11 }}>
+                        {entry.ledger === 'bank' ? 'Web Bank' : 'Pocket'}
+                      </span>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {displayPlayerName(entry.account_name)}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                      {formattedDate}
+                      {entry.reference ? ` · Ref: ${entry.reference}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <strong style={{ color: positive ? '#16a34a' : '#dc2626', fontSize: 14 }}>
+                      {positive ? '+' : ''}{entry.delta.toLocaleString()} coins
+                    </strong>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      Balance: {entry.balance.toLocaleString()}
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+    ) : (
+      <>
+        {accounts.length > 0 ? <details className="market-sell"><summary>Sell items from your inventory</summary><p>Open a player’s Inventory, select a bubble, then choose Send to Marketplace.</p><div className="inv-actions">{accounts.map((account) => <button key={account.uuid} className="btn" onClick={() => onOpenInventory(account.uuid)}>{displayPlayerName(account.username)}’s inventory</button>)}</div></details> : <p className="note">Link a Minecraft account in Account to sell items or buy with its coins.</p>}
+        {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>Retry loading Marketplace</button></div>}
+        {message && <p className="note" data-tone="success" role="status">{message}</p>}
+        {selected && <section key={selected.id} className="note inv-selection" aria-labelledby={formId} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); dismiss() } }}>
+          <h2 ref={heading} tabIndex={-1} id={formId}>{itemName(selected.item)}</h2>
+          <p>
+            {slotDescription(selected.item)} · Seller:{' '}
+            {onOpenProfile ? (
               <button
                 type="button"
-                onClick={() => onOpenProfile(listing.seller)}
-                style={{
-                  background: 'none',
-                  border: 0,
-                  padding: 0,
-                  color: 'var(--link)',
-                  cursor: 'pointer',
-                  font: 'inherit',
-                  textDecoration: 'underline',
-                }}
-                title={`View ${displayPlayerName(listing.seller)}'s profile`}
+                className="btn btn-quiet"
+                style={{ padding: '1px 6px', minHeight: 0, fontSize: 'inherit', textDecoration: 'underline' }}
+                onClick={() => onOpenProfile(selected.seller)}
               >
-                {displayPlayerName(listing.seller)}
+                {displayPlayerName(selected.seller)}
               </button>
             ) : (
-              displayPlayerName(listing.seller)
+              displayPlayerName(selected.seller)
             )}
-          </span>
-          {listing.status === 'active' ? <span className="market-prices">{listing.unit_price !== null && <span>{listing.unit_price.toLocaleString()} coins / item</span>}{listing.lot_price !== null && <span>{listing.lot_price.toLocaleString()} coins / whole lot</span>}</span> : <span>{listing.status === 'pending' ? 'Awaiting server transfer' : listing.status === 'conflict' ? 'Transfer unsuccessful' : 'Closed'}</span>}
-        </div>
-      </li>)}
-    </ul>
-    {market && (cursors.length > 0 || market.next_cursor) && <nav className="inv-actions" aria-label="Marketplace pages">
-      <button className="btn" disabled={cursors.length === 0} onClick={() => setCursors((pages) => pages.slice(0, -1))}>Previous listings</button>
-      <button className="btn" disabled={!market.next_cursor} onClick={() => { if (market.next_cursor) setCursors((pages) => [...pages, market.next_cursor!]) }}>More listings</button>
-    </nav>}
-    {market && market.deliveries.length > 0 && <section className="market-deliveries"><h2>Deliveries & returns</h2><p className="page-sub">Pending items wait safely for an empty storage slot. You can stay offline.</p><ul className="rows">{market.deliveries.map((delivery) => <li className="row" key={delivery.id}><span>{delivery.quantity} × {itemName(delivery.item)} → {displayPlayerName(delivery.username)}</span><strong>{delivery.status === 'done' ? 'Delivered' : 'Waiting for inventory space / server'}</strong></li>)}</ul></section>}
+          </p>
+          <p>Seller commission: {selected.commission_bps / 100}%, included in the displayed price. {selected.mine && `${selected.gross_sold.toLocaleString()} coins sold · ${selected.fee_paid.toLocaleString()} coins commission charged.`}</p>
+          {selected.status !== 'active' ? <p>{selected.status === 'pending' ? 'Waiting for the game server to transfer these items.' : selected.status === 'conflict' ? 'The stack changed or could not be transferred. Nothing was listed.' : 'This listing is closed.'}</p>
+            : selected.mine ? <><p>{selected.remaining} unsold items. Cancel this listing to return them to {displayPlayerName(selected.seller)}’s inventory. Delivery waits for an empty storage slot.</p>
+              {sellerQueueFull && <p className="note" data-tone="error" role="alert">{displayPlayerName(selected.seller)} already has 5 items queued for delivery. Free inventory space in-game before returning more items.</p>}
+              <button className="btn" disabled={busy || sellerQueueFull} onClick={() => { void trade(true) }}>{busy ? 'Cancelling…' : 'Cancel listing & return items'}</button></>
+            : <form onSubmit={(event) => { event.preventDefault(); void trade() }}>
+              <fieldset disabled={busy || purchase !== null} className="market-buy-fields">
+                <div className="market-fields">
+                  <label>Buy as<select value={buyerAccount?.uuid ?? ''} onChange={(event) => setBuyer(event.target.value)} required><option value="" disabled>Choose a linked player</option>{accounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)} · {account.coins.toLocaleString()} coins</option>)}</select></label>
+                  <label>Price option<select value={pricing} onChange={(event) => setPricing(event.target.value as 'unit' | 'lot')}>
+                    {selected.unit_price !== null && <option value="unit">Per item · {selected.unit_price.toLocaleString()} coins each</option>}
+                    {selected.lot_price !== null && <option value="lot">Whole lot · {selected.lot_price.toLocaleString()} coins</option>}
+                  </select></label>
+                  {pricing === 'unit' && <label>Quantity<input type="number" min="1" max={selected.remaining} step="1" required value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>}
+                </div>
+                <div className="field" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' }}>
+                  <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
+                    <input type="checkbox" checked={isGift} onChange={(e) => setIsGift(e.target.checked)} style={{ width: 'auto' }} />
+                    <span>Deliver as Parcel to another player (/mail claim)</span>
+                  </label>
+                  {isGift && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginTop: '8px' }}>
+                      <label className="field" style={{ fontSize: '12px' }}>
+                        Recipient Player Username
+                        <input type="text" required placeholder="e.g. Danila" value={giftRecipient} onChange={(e) => setGiftRecipient(e.target.value)} />
+                      </label>
+                      <label className="field" style={{ fontSize: '12px' }}>
+                        Gift Note / Message (optional)
+                        <input type="text" maxLength={256} placeholder="e.g. Enjoy this item!" value={giftMessage} onChange={(e) => setGiftMessage(e.target.value)} />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </fieldset>
+              <p className="market-total">{purchase ? `Retrying the same purchase: ${purchase.body.quantity} items for ${purchase.body.expected_total.toLocaleString()} coins.` : valid ? `${amount} ${amount === 1 ? 'item' : 'items'} · ${total?.toLocaleString()} coins total` : 'Choose a valid quantity.'}</p>
+              <p className="muted">{isGift ? `Coins debit from ${displayPlayerName(buyerAccount?.username) || 'your account'}. The recipient will receive an alert in Minecraft: "You received a delivery from ${displayPlayerName(buyerAccount?.username) || 'you'}! Type /mail claim."` : `Coins transfer immediately after purchase. Items arrive in ${displayPlayerName(buyerAccount?.username) || 'your player'}’s inventory once a storage slot is free, online or offline.`}</p>
+              {buyerQueueFull && <p className="note" data-tone="error" role="alert">{displayPlayerName(buyerAccount?.username)} already has 5 items queued for delivery. Free inventory space in-game before buying more.</p>}
+              <button className="btn btn-primary" type="submit" disabled={busy || buyerQueueFull || (!purchase && (!valid || !buyerAccount || (isGift && !giftRecipient.trim())))}>{busy ? 'Confirming…' : isGift ? 'Dispatch Parcel Gift' : purchase ? 'Retry purchase' : 'Confirm purchase'}</button>
+            </form>}
+          <button className="btn btn-secondary market-dismiss" disabled={busy} onClick={dismiss}>Close details</button>
+          {error && <p className="note" data-tone="error" role="alert">{error}</p>}
+        </section>}
+        {market === null && !loadError && <p className="loading">Loading Marketplace…</p>}
+        {market && listings.length === 0 && <p className="note">{rawListings.length > 0 && category !== 'all' ? 'No listings on this page match the selected category filter.' : search ? 'No listings match your search.' : mine ? 'You have no listings yet. Send items from a player’s Inventory to start selling.' : 'No items are for sale yet. Send items from your Inventory to make the first listing.'}</p>}
+        <ul className="market-listings" aria-label={mine ? 'Your listings' : 'Items for sale'}>
+          {listings.map((listing) => <li className="market-listing" key={listing.id}>
+            <ItemBubble slot={listing.item} onSelect={() => choose(listing)} />
+            <div className="market-listing-copy">
+              <button className="market-item-name" onClick={() => choose(listing)}>
+                {itemName(listing.item)}
+                {listing.item.damage !== null && listing.item.damage > 0 && durabilityText(listing.item) !== null && (
+                  <span className="market-durability-pill"> ({durabilityText(listing.item)} durability)</span>
+                )}
+              </button>
+              <span>
+                {listing.remaining} available ·{' '}
+                {listing.mine ? (
+                  'Your listing'
+                ) : onOpenProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfile(listing.seller)}
+                    style={{
+                      background: 'none',
+                      border: 0,
+                      padding: 0,
+                      color: 'var(--link)',
+                      cursor: 'pointer',
+                      font: 'inherit',
+                      textDecoration: 'underline',
+                    }}
+                    title={`View ${displayPlayerName(listing.seller)}'s profile`}
+                  >
+                    {displayPlayerName(listing.seller)}
+                  </button>
+                ) : (
+                  displayPlayerName(listing.seller)
+                )}
+              </span>
+              {listing.status === 'active' ? <span className="market-prices">{listing.unit_price !== null && <span>{listing.unit_price.toLocaleString()} coins / item</span>}{listing.lot_price !== null && <span>{listing.lot_price.toLocaleString()} coins / whole lot</span>}</span> : <span>{listing.status === 'pending' ? 'Awaiting server transfer' : listing.status === 'conflict' ? 'Transfer unsuccessful' : 'Closed'}</span>}
+            </div>
+          </li>)}
+        </ul>
+        {market && (cursors.length > 0 || market.next_cursor) && <nav className="inv-actions" aria-label="Marketplace pages">
+          <button className="btn" disabled={cursors.length === 0} onClick={() => setCursors((pages) => pages.slice(0, -1))}>Previous listings</button>
+          <button className="btn" disabled={!market.next_cursor} onClick={() => { if (market.next_cursor) setCursors((pages) => [...pages, market.next_cursor!]) }}>More listings</button>
+        </nav>}
+        {market && market.deliveries.length > 0 && <section className="market-deliveries"><h2>Deliveries & returns</h2><p className="page-sub">Pending items wait safely for an empty storage slot. You can stay offline.</p><ul className="rows">{market.deliveries.map((delivery) => <li className="row" key={delivery.id}><span>{delivery.quantity} × {itemName(delivery.item)} → {displayPlayerName(delivery.username)}</span><strong>{delivery.status === 'done' ? 'Delivered' : 'Waiting for inventory space / server'}</strong></li>)}</ul></section>}
+      </>
+    )}
   </>
 }
