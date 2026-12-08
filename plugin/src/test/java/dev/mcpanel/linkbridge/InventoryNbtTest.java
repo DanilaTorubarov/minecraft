@@ -660,8 +660,14 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.DmRules.isValidTarget("Steve", ""), "Empty DM target rejected");
         check(!LinkBridgePlugin.DmRules.isValidTarget("Steve", "a".repeat(65)), "Too long DM target rejected");
         check(LinkBridgePlugin.DmRules.isValidTarget("Steve", "Alex"), "Valid DM target accepted");
+        check(!LinkBridgePlugin.DmRules.isValidTarget(".BedrockUser", ".bedrockuser"),
+            "Bedrock self DM rejected case-insensitively");
+        check(LinkBridgePlugin.DmRules.isValidTarget("JavaPlayer", ".BedrockUser"),
+            "Java -> Bedrock dotted DM target accepted");
         check(LinkBridgePlugin.ScoreboardRules.truncateOwner("Danila_Teenager", 12).equals("Danila_Teena"),
             "Long owner names truncate cleanly for narrow scoreboard");
+        check(LinkBridgePlugin.ScoreboardRules.truncateOwner(".BedrockLongName", 12).equals(".BedrockLong"),
+            "Bedrock dotted owner name truncates cleanly for narrow scoreboard");
         check(LinkBridgePlugin.ScoreboardRules.truncateOwner("Steve", 12).equals("Steve"),
             "Short owner names remain unchanged");
         check(LinkBridgePlugin.ScoreboardRules.formatCoins(1_000_000L).equals("1 000 000"),

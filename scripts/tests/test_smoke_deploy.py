@@ -58,7 +58,7 @@ class SmokeDeployTests(unittest.TestCase):
             "    print('db Up 5 minutes (healthy)')\n"
             "    print('app Up 1 minute')\n"
             "    print('proxy Up 1 minute')\n"
-            "    print('purpur Up 1 minute (healthy)')\n"
+            "    print(os.environ.get('FAKE_PURPUR_LINE', 'purpur Up 1 minute (healthy)'))\n"
             "    print('velocity Up 5 minutes (healthy)')\n"
         )
         fake_docker.chmod(0o755)
@@ -120,6 +120,16 @@ class SmokeDeployTests(unittest.TestCase):
         result = self.run_smoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Missing installed plugin jar', result.stderr)
+
+    def test_unhealthy_purpur_times_out_and_fails(self):
+        result = self.run_smoke(
+            SMOKE_WAIT_SECONDS='1',
+            SMOKE_SLEEP_SECONDS='1',
+            FAKE_PURPUR_LINE='purpur Up 10 seconds (health: starting)',
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('health: starting', result.stderr)
+        self.assertIn('Not all required Docker services are healthy/Up', result.stderr)
 
 
 if __name__ == '__main__':
