@@ -42,7 +42,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Sound;
@@ -352,6 +355,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("reply").setExecutor(this);
             getCommand("reply").setTabCompleter((sender, command, alias, args) -> List.of());
         }
+        if (getCommand("help") != null) {
+            getCommand("help").setExecutor(this);
+            getCommand("help").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return List.of("basics", "privates", "economy", "clans", "chat").stream()
+                        .filter(topic -> topic.startsWith(prefix))
+                        .toList();
+            });
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -503,6 +517,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // authorisation decision must never rest on a config file alone.
         if (!isAuthenticated(player)) {
             player.sendMessage(PREFIX + "Log in first, then try again.");
+            return true;
+        }
+
+        if (command.getName().equalsIgnoreCase("help")) {
+            helpCommand(player, args);
             return true;
         }
 
@@ -2536,6 +2555,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
+        sendHelpWelcomeTip(event.getPlayer());
         if (!scoreboardDisabled.contains(event.getPlayer().getUniqueId())) {
             refreshBalanceForPlayerAsync(event.getPlayer().getUniqueId());
         }
@@ -2548,6 +2568,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         countLogin(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
+        sendHelpWelcomeTip(event.getPlayer());
         if (!scoreboardDisabled.contains(event.getPlayer().getUniqueId())) {
             refreshBalanceForPlayerAsync(event.getPlayer().getUniqueId());
         }
@@ -6190,6 +6211,118 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage("§b[HUD] §eБоковая панель (Scoreboard) скрыта. §7Вернуть: §f/sb");
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
         }
+    }
+
+    private void sendHelpWelcomeTip(Player player) {
+        if (!isEnabled() || player == null || !player.isOnline()) return;
+        Component tip = Component.text("[Oasis Guide] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("New here or need a refresher? Click ", NamedTextColor.GRAY))
+                .append(Component.text("/help", NamedTextColor.WHITE, TextDecoration.UNDERLINED)
+                        .clickEvent(ClickEvent.runCommand("/help"))
+                        .hoverEvent(HoverEvent.showText(Component.text("Open the interactive server guide", NamedTextColor.AQUA))))
+                .append(Component.text(" for the interactive guide.", NamedTextColor.GRAY));
+        player.sendMessage(tip);
+    }
+
+    private Component helpTabButton(String label, String topic, boolean active) {
+        Component base = active
+                ? Component.text("[" + label + "] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                : Component.text("[" + label + "] ", NamedTextColor.AQUA);
+        return base
+                .clickEvent(ClickEvent.runCommand(topic == null ? "/help" : "/help " + topic))
+                .hoverEvent(HoverEvent.showText(Component.text(
+                        topic == null ? "Show overview" : "Open " + label + " section",
+                        NamedTextColor.AQUA)));
+    }
+
+    private Component helpCmdLine(String cmd, String description, boolean runImmediately) {
+        ClickEvent click = runImmediately
+                ? ClickEvent.runCommand(cmd)
+                : ClickEvent.suggestCommand(cmd + " ");
+        String hint = runImmediately ? "Click to run " + cmd : "Click to fill " + cmd + " in chat";
+        return Component.text("  • ", NamedTextColor.DARK_AQUA)
+                .append(Component.text(cmd, NamedTextColor.WHITE, TextDecoration.BOLD)
+                        .clickEvent(click)
+                        .hoverEvent(HoverEvent.showText(Component.text(hint, NamedTextColor.AQUA))))
+                .append(Component.text(" — " + description, NamedTextColor.GRAY));
+    }
+
+    private void helpCommand(Player player, String[] args) {
+        String topic = args.length == 0 ? "overview" : args[0].toLowerCase(Locale.ROOT);
+        if (!List.of("overview", "basics", "privates", "economy", "clans", "chat").contains(topic)) {
+            player.sendMessage(Component.text("[Oasis Guide] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text("Unknown section. Use: /help [basics|privates|economy|clans|chat]", NamedTextColor.RED)));
+            return;
+        }
+
+        player.sendMessage(Component.text(""));
+        player.sendMessage(Component.text("━━━ ", NamedTextColor.DARK_AQUA)
+                .append(Component.text("Oasis Aero · Interactive Guide", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(Component.text(" ━━━", NamedTextColor.DARK_AQUA)));
+
+        switch (topic) {
+            case "basics" -> {
+                player.sendMessage(Component.text("Basics · Account, Quests & HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/website link", "link this Minecraft account using your web panel code", false));
+                player.sendMessage(helpCmdLine("/quests", "open daily contracts and starter quests GUI", true));
+                player.sendMessage(helpCmdLine("/sb", "toggle the compact Aero HUD sidebar on or off", true));
+                player.sendMessage(helpCmdLine("/services", "repair iron gear or fast-travel options", true));
+                player.sendMessage(helpCmdLine("/report", "send a bug or player report to moderators", false));
+            }
+            case "privates" -> {
+                player.sendMessage(Component.text("Privates · Territory Cores, Fuel & Raids:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/ps buy", "unlock a Protection Core (up to 3 cores, 1x1..30x30 chunks)", true));
+                player.sendMessage(helpCmdLine("/ps gui", "open the Protection Core & members manager", true));
+                player.sendMessage(helpCmdLine("/home", "teleport to your placed & fueled Protection Core", true));
+                player.sendMessage(helpCmdLine("/mine", "enter the 5-min Mining Dimension to mine fuel crystals", true));
+                player.sendMessage(helpCmdLine("/minershop", "buy Prospector Pickaxes for tiered crystals", true));
+                player.sendMessage(helpCmdLine("/raid", "view siege Breach Charges & Raid TNT rules", true));
+            }
+            case "economy" -> {
+                player.sendMessage(Component.text("Economy · Coins, Marketplace & Mail:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/bal", "check your in-game coin balance", true));
+                player.sendMessage(helpCmdLine("/bank", "open the Web Bank to move coins safely", true));
+                player.sendMessage(helpCmdLine("/ah", "open the cross-server Marketplace auction house", true));
+                player.sendMessage(helpCmdLine("/sell", "list the item in your hand (/sell <price>)", false));
+                player.sendMessage(helpCmdLine("/mail", "open offline mail & web parcel deliveries", true));
+            }
+            case "clans" -> {
+                player.sendMessage(Component.text("Clans · Factions, Diplomacy & Treasury:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/clan create", "found a new clan (/clan create <tag> <name>)", false));
+                player.sendMessage(helpCmdLine("/clan invite", "invite an online player (/clan invite <player>)", false));
+                player.sendMessage(helpCmdLine("/clan home", "teleport to your clan base", true));
+                player.sendMessage(helpCmdLine("/clan bank", "deposit coins into the clan treasury", true));
+                player.sendMessage(helpCmdLine("/clan info", "inspect members, allies, enemies & stats", true));
+            }
+            case "chat" -> {
+                player.sendMessage(Component.text("Chat · Cross-Platform DMs & HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/tell", "whisper a player or web user (/tell <player> <msg>)", false));
+                player.sendMessage(helpCmdLine("/r", "reply to your latest in-game or web DM (/r <msg>)", false));
+                player.sendMessage(helpCmdLine("/sb", "toggle the sidebar scoreboard", true));
+                if (!panelUrl.isBlank() && !panelUrl.contains("${")) {
+                    player.sendMessage(Component.text("  • Web Panel & Map: ", NamedTextColor.GRAY)
+                            .append(Component.text(panelUrl, NamedTextColor.AQUA)));
+                }
+            }
+            default -> {
+                player.sendMessage(Component.text("Quick Start (click any highlighted command):", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine("/website link", "1. Link your web account & claim 10% web bonuses", false));
+                player.sendMessage(helpCmdLine("/quests", "2. Complete starter quests for early coins & gear", true));
+                player.sendMessage(helpCmdLine("/ps buy", "3. Claim a Protection Core & fuel crystals via /mine", true));
+                player.sendMessage(helpCmdLine("/ah", "4. Trade items on the web/in-game Marketplace", true));
+                player.sendMessage(helpCmdLine("/tell", "5. Message players between game and website", false));
+            }
+        }
+
+        Component nav = Component.text("Sections: ", NamedTextColor.DARK_GRAY)
+                .append(helpTabButton("Overview", null, "overview".equals(topic)))
+                .append(helpTabButton("Basics", "basics", "basics".equals(topic)))
+                .append(helpTabButton("Privates", "privates", "privates".equals(topic)))
+                .append(helpTabButton("Economy", "economy", "economy".equals(topic)))
+                .append(helpTabButton("Clans", "clans", "clans".equals(topic)))
+                .append(helpTabButton("Chat", "chat", "chat".equals(topic)));
+        player.sendMessage(nav);
+        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.5f, 1.35f);
     }
 
     private void refreshBalanceForPlayerAsync(UUID uuid) {

@@ -28,6 +28,7 @@ Catalog: https://frutigeraeroarchive.org/icons
 | vista-movie.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_movie.ico |
 | vista-pc-2.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_2.ico |
 | vista-sidebar-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sidebar_1.ico |
+| vista-accessibility.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_accessibility.ico |
 | game-lucky-chest.png | https://icons.iconarchive.com/icons/iconarchive/seaside/256/Treasure-Chest-icon.png |
 | game-minesweeper.png | https://icons.iconarchive.com/icons/everaldo/crystal-clear/128/App-core-bomb-icon.png |
 | game-minefall.png | Sourced Minecraft Diamond Pickaxe texture, integer 16x upscale (256x256) |

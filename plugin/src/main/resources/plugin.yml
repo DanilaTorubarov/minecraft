@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.16.11'
+version: '1.16.12'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -87,7 +87,15 @@ commands:
         usage: /reply <message>
         aliases: [r]
         permission: linkbridge.tell
+    help:
+        description: Show the interactive server newcomer guide and command reference.
+        usage: /help [basics|privates|economy|clans|chat]
+        aliases: [guide, start, newbie]
+        permission: linkbridge.help
 permissions:
+    linkbridge.help:
+        description: Open the interactive server newcomer guide and command reference.
+        default: true
     linkbridge.tell:
         description: Send private messages and reply to web DMs after authentication.
         default: true

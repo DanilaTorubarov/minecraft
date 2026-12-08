@@ -24,6 +24,7 @@ import warningIcon from '../assets/icons/vista-warning.png'
 import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import pcIcon from '../assets/icons/vista-pc-1.png'
 import adminIcon from '../assets/icons/vista-firewall-1.png'
+import guideIcon from '../assets/icons/vista-accessibility.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
@@ -37,6 +38,8 @@ import ClanPage from '../pages/ClanPage'
 import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
+import GuidePage from '../pages/GuidePage'
+import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
 import { getTerritoryAlerts, markTerritoryAlertsRead, type TerritoryAlert } from '../lib/api'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
@@ -71,6 +74,7 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   reports: 0,
   player: 0,
   profile: 0,
+  guide: 0,
 }
 
 function Shell() {
@@ -102,6 +106,10 @@ function Shell() {
   const reportsOpen = isWindowOpen(openWindows, 'reports')
   const playerOpen = isWindowOpen(openWindows, 'player')
   const profileOpen = isWindowOpen(openWindows, 'profile')
+  const guideOpen = isWindowOpen(openWindows, 'guide')
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
+    () => readOnboardingState().bannerDismissed,
+  )
   const [mobileAppsOpen, setMobileAppsOpen] = useState(false)
   const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
@@ -146,6 +154,7 @@ function Shell() {
   const leaderboardsDock = useRef<HTMLButtonElement>(null)
   const reportsDock = useRef<HTMLButtonElement>(null)
   const profileDock = useRef<HTMLButtonElement>(null)
+  const guideDock = useRef<HTMLButtonElement>(null)
 
   function openWindow(id: DesktopWindowId) {
     setOpenWindows((stack) => openWindowInStack(stack, id))
@@ -186,6 +195,7 @@ function Shell() {
   function openClan() { openWindow('clan') }
   function openLeaderboards() { openWindow('leaderboards') }
   function openReports() { openWindow('reports') }
+  function openGuide() { openWindow('guide') }
   function hideAccount() { hideWindow('account', accountDock) }
   function hideSettings() { hideWindow('settings', settingsDock) }
   function hideStats() { hideWindow('stats', statsDock) }
@@ -196,6 +206,7 @@ function Shell() {
   function hideClan() { hideWindow('clan', clanDock) }
   function hideLeaderboards() { hideWindow('leaderboards', leaderboardsDock) }
   function hideReports() { hideWindow('reports', reportsDock) }
+  function hideGuide() { hideWindow('guide', guideDock) }
   function openProfile(identifier?: string) {
     if (identifier) {
       setProfileTarget((current) => ({
@@ -342,6 +353,14 @@ function Shell() {
       windowId: 'settings-window',
       action: openSettings,
     },
+    {
+      id: 'guide',
+      title: 'Guide',
+      icon: <img src={guideIcon} alt="" />,
+      isOpen: guideOpen,
+      windowId: 'guide-window',
+      action: openGuide,
+    },
     ...(user?.is_admin
       ? [
           {
@@ -379,6 +398,7 @@ function Shell() {
           <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">Reports</button>
           <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">Live Map</button>
           <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">Player Controls</button>
+          <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">Guide</button>
           <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">Settings</button>
           {user?.is_admin && (
             <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">Admin Panel</button>
@@ -556,6 +576,44 @@ function Shell() {
               <div className="scene-caption"><img src={firewallOnIcon} alt="" /><div><strong>Your game password stays in the game.</strong><span>Link securely with a single-use code.</span></div></div>
             </aside>}
             <main className="main" id="main-content" tabIndex={-1}>
+              {user !== null && stats !== null && statsAccounts.length === 0 && !onboardingDismissed && (
+                <div
+                  className="note"
+                  role="region"
+                  aria-label="Newcomer onboarding"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <img src={guideIcon} alt="" style={{ width: 26, height: 26, objectFit: 'contain' }} />
+                    <div>
+                      <strong>New here?</strong>{' '}
+                      <span>Open the interactive guide for a 5-step setup &amp; <code>/help</code> commands.</span>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn btn-primary" onClick={openGuide}>
+                      Open Guide
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      onClick={() => {
+                        setOnboardingDismissed(true)
+                        writeOnboardingState(dismissOnboardingBanner(readOnboardingState()))
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
               {logoutError !== '' && <p className="note" data-tone="error" role="alert">{logoutError}</p>}
               <Outlet />
             </main>
@@ -660,6 +718,19 @@ function Shell() {
             onOpenAccount={openAccount}
           />
         </DesktopWindow>
+        <DesktopWindow id="guide-window" title="Server Guide" icon={guideIcon} kind="guide" open={guideOpen} activation={activations.guide} active={active === 'guide'} onFocus={() => focusWindow('guide')} onClose={hideGuide} onMinimize={hideGuide}>
+          <GuidePage
+            linkedCount={statsAccounts.length}
+            onOpenAccount={openAccount}
+            onOpenPlayer={() => openPlayer()}
+            onOpenMarket={openMarket}
+            onOpenClan={openClan}
+            onOpenChat={openChat}
+            onOpenMap={openMap}
+            onOpenCasino={openCasino}
+            onOpenLeaderboards={openLeaderboards}
+          />
+        </DesktopWindow>
       </div>
       <nav className="desktop-dock" aria-label="Dock">
         <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>Account</span></button>
@@ -677,6 +748,7 @@ function Shell() {
           <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>Admin Panel</span></button>
         )}
         <span className="dock-divider" />
+        <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>Guide</span></button>
         <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>Settings</span></button>
       </nav>
 
