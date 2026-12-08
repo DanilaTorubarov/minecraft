@@ -40,6 +40,7 @@ import ReportsPage from '../pages/ReportsPage'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
+import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import { getTerritoryAlerts, markTerritoryAlertsRead, type TerritoryAlert } from '../lib/api'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
@@ -92,6 +93,8 @@ function Shell() {
   const [chatLaunch, setChatLaunch] = useState<{ id: string; activation: number } | null>(null)
   const [marketSearchLaunch, setMarketSearchLaunch] = useState<{ query: string; activation: number } | null>(null)
   const [reportPlayerLaunch, setReportPlayerLaunch] = useState<{ username: string; activation: number } | null>(null)
+  const [mapFocusTarget, setMapFocusTarget] = useState<MapFocusTarget | null>(null)
+  const [copiedAlertCoords, setCopiedAlertCoords] = useState(false)
   const active = activeWindowInStack(openWindows)
   const accountOpen = isWindowOpen(openWindows, 'account')
   const settingsOpen = isWindowOpen(openWindows, 'settings')
@@ -192,6 +195,13 @@ function Shell() {
   function openAdmin() { openWindow('admin') }
   function openChat() { openWindow('chat') }
   function openMap() { openWindow('map') }
+  function openMapAt(target: Omit<MapFocusTarget, 'activation'>) {
+    setMapFocusTarget((current) => ({
+      ...target,
+      activation: (current?.activation ?? 0) + 1,
+    }))
+    openWindow('map')
+  }
   function openClan() { openWindow('clan') }
   function openLeaderboards() { openWindow('leaderboards') }
   function openReports() { openWindow('reports') }
@@ -548,7 +558,38 @@ function Shell() {
             <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.4, color: 'var(--text)' }}>
               {activeAlerts[0].message}
             </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+              {activeAlerts[0].x !== undefined && activeAlerts[0].z !== undefined && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() => {
+                      const a = activeAlerts[0]
+                      void navigator.clipboard.writeText(formatCoordinates(a.x!, a.y ?? 70, a.z!))
+                        .then(() => {
+                          setCopiedAlertCoords(true)
+                          window.setTimeout(() => setCopiedAlertCoords(false), 1800)
+                        })
+                        .catch(() => {})
+                    }}
+                    style={{ fontSize: '12px', padding: '4px 8px' }}
+                  >
+                    {copiedAlertCoords ? 'Copied!' : 'Copy coords'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const a = activeAlerts[0]
+                      openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: a.title })
+                    }}
+                    style={{ fontSize: '12px', padding: '4px 8px' }}
+                  >
+                    Show on Map
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="btn btn-primary"
@@ -669,7 +710,8 @@ function Shell() {
             : selectedPlayer ? statsAccounts.map((account) => <div key={`${user.id}-${account.uuid}`} className="player-account-content" hidden={account.uuid !== selectedPlayer.uuid}>
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
                 onGoToAccount={() => { navigate('/cabinet', { replace: true }); openAccount() }}
-                onOpenMarketplace={openMarket} />
+                onOpenMarketplace={openMarket}
+                onOpenMapAt={openMapAt} />
             </div>)
             : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>Retry loading players</button></div>
               : stats === null ? <p className="loading">Loading your linked players…</p>
@@ -696,7 +738,7 @@ function Shell() {
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} initialPlayerTarget={reportPlayerLaunch} />
         </DesktopWindow>
         <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
-          <MapPage visible={mapOpen} />
+          <MapPage visible={mapOpen} focusTarget={mapFocusTarget} />
         </DesktopWindow>
         <DesktopWindow id="clan-window" title="Clans & Factions" icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
           <ClanPage visible={clanOpen} onOpenMap={openMap} onOpenProfile={openProfile} />

@@ -1,5 +1,13 @@
 import { useState, useRef, useEffect } from 'react'
-import { mapUrl, spawnView, type MapCamera as CameraMode, type MapViewMode as ViewMode } from '../lib/mapViews'
+import {
+  formatCoordinates,
+  mapTargetUrl,
+  mapUrl,
+  spawnView,
+  type MapCamera as CameraMode,
+  type MapFocusTarget,
+  type MapViewMode as ViewMode,
+} from '../lib/mapViews'
 
 interface BlueMapBridge {
   setPerspectiveView?: (animationDuration: number) => void
@@ -29,15 +37,24 @@ type BlueMapWindow = Window & {
 
 type Props = {
   visible: boolean
+  focusTarget?: MapFocusTarget | null
 }
 
-export default function MapPage({ visible }: Props) {
+export default function MapPage({ visible, focusTarget = null }: Props) {
   const [iframeKey, setIframeKey] = useState(0)
   const [src, setSrc] = useState(mapUrl('3d', 'perspective'))
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<ViewMode>('3d')
   const [camera, setCamera] = useState<CameraMode>('perspective')
+  const [copiedTarget, setCopiedTarget] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const [seenFocusActivation, setSeenFocusActivation] = useState(focusTarget?.activation ?? 0)
+  if (focusTarget && focusTarget.activation !== seenFocusActivation) {
+    setSeenFocusActivation(focusTarget.activation)
+    setLoading(true)
+    setSrc(mapTargetUrl(focusTarget, view, camera))
+    setIframeKey((k) => k + 1)
+  }
 
   const applyView = (nextView: ViewMode, nextCamera: CameraMode = camera) => {
     const leaving2d = view === '2d'
@@ -135,7 +152,20 @@ export default function MapPage({ visible }: Props) {
   }
 
   const handlePopout = () => {
-    window.open(mapUrl(view, camera), '_blank', 'noopener,noreferrer')
+    const url = focusTarget ? mapTargetUrl(focusTarget, view, camera) : mapUrl(view, camera)
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  const handleCopyFocus = async () => {
+    if (!focusTarget) return
+    const text = formatCoordinates(focusTarget.x, focusTarget.y ?? 70, focusTarget.z)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedTarget(true)
+      window.setTimeout(() => setCopiedTarget(false), 1800)
+    } catch {
+      /* clipboard unsupported */
+    }
   }
 
   useEffect(() => {
@@ -235,6 +265,27 @@ export default function MapPage({ visible }: Props) {
         </div>
 
         <div className="map-hud-badges">
+          {focusTarget && (
+            <span
+              className="aero-badge"
+              data-tone="ok"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              title="Focused map coordinates"
+            >
+              <span>
+                {focusTarget.label ? `${focusTarget.label}: ` : ''}
+                {formatCoordinates(focusTarget.x, focusTarget.y ?? 70, focusTarget.z)}
+              </span>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={() => { void handleCopyFocus() }}
+                style={{ padding: '1px 6px', minHeight: 0, fontSize: 11 }}
+              >
+                {copiedTarget ? 'Copied!' : 'Copy'}
+              </button>
+            </span>
+          )}
           <span className="aero-badge" data-tone="info" title="BlueMap renders the central 2000x2000 blocks">
             {view === '2d' ? '2D' : '3D'} Area: 2000×2000
           </span>

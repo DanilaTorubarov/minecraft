@@ -8,9 +8,10 @@ import InventoryPage from '../pages/InventoryPage'
 import SkinPage from '../pages/SkinPage'
 import PrivatesPage from '../pages/PrivatesPage'
 import MailPage from '../pages/MailPage'
+import type { MapFocusTarget } from '../lib/mapViews'
 
-type Props = { account: StatsAccount; stats: StatsView | null; loadError: string; onRetry: () => void; onSelectAccount: (uuid: string) => void; onGoToAccount: () => void; open: boolean; inventoryLaunch?: number; onOpenMarketplace?: () => void }
-export default function PlayerApp({ account, stats, loadError, onRetry, onSelectAccount, onGoToAccount, open, inventoryLaunch = 0, onOpenMarketplace }: Props) {
+type Props = { account: StatsAccount; stats: StatsView | null; loadError: string; onRetry: () => void; onSelectAccount: (uuid: string) => void; onGoToAccount: () => void; open: boolean; inventoryLaunch?: number; onOpenMarketplace?: () => void; onOpenMapAt?: (target: Omit<MapFocusTarget, 'activation'>) => void }
+export default function PlayerApp({ account, stats, loadError, onRetry, onSelectAccount, onGoToAccount, open, inventoryLaunch = 0, onOpenMarketplace, onOpenMapAt }: Props) {
   const { presence } = usePresence(open)
   const accPresence = presence?.accounts.find((a) => a.uuid.toLowerCase() === account.uuid.toLowerCase())
   const [seenLaunch, setSeenLaunch] = useState(inventoryLaunch)
@@ -50,7 +51,7 @@ export default function PlayerApp({ account, stats, loadError, onRetry, onSelect
     <div className="workspace stats-workspace"><main className="main">
       <div hidden={page !== 'statistics'}><StatisticsPage scope={account.uuid} stats={stats} loadError={loadError} onRetry={onRetry} onSelectAccount={onSelectAccount} onGoToAccount={onGoToAccount} /></div>
       {inventoryVisited && <div hidden={page !== 'inventory'}><InventoryPage uuid={account.uuid} username={playerName} visible={open && page === 'inventory'} /></div>}
-      {privatesVisited && <div hidden={page !== 'privates'}><PrivatesPage uuid={account.uuid} username={playerName} visible={open && page === 'privates'} onOpenMarketplace={onOpenMarketplace} /></div>}
+      {privatesVisited && <div hidden={page !== 'privates'}><PrivatesPage uuid={account.uuid} username={playerName} visible={open && page === 'privates'} onOpenMarketplace={onOpenMarketplace} onOpenMapAt={onOpenMapAt} /></div>}
       {mailVisited && <div hidden={page !== 'mail'}><MailPage uuid={account.uuid} username={playerName} visible={open && page === 'mail'} onOpenInventory={() => { setPage('inventory'); setInventoryVisited(true) }} /></div>}
       {skinVisited && <div hidden={page !== 'skin'}><SkinPage uuid={account.uuid} username={playerName} visible={open && page === 'skin'} /></div>}
     </main></div>

@@ -24,16 +24,19 @@ import { isFuelCriticallyLow } from '../lib/parcels'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIconSources'
+import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallOffIcon from '../assets/icons/vista-firewall-off.png'
 import marketplaceIcon from '../assets/icons/vista-marketplace.png'
+import globeIcon from '../assets/icons/vista-search-globe.png'
 
 interface Props {
   uuid: string
   username: string
   visible: boolean
   onOpenMarketplace?: () => void
+  onOpenMapAt?: (target: Omit<MapFocusTarget, 'activation'>) => void
 }
 
 interface InventoryCrystal {
@@ -42,7 +45,7 @@ interface InventoryCrystal {
   info: FuelCrystalInfo
 }
 
-export default function PrivatesPage({ uuid, username, visible, onOpenMarketplace }: Props) {
+export default function PrivatesPage({ uuid, username, visible, onOpenMarketplace, onOpenMapAt }: Props) {
   const [blocks, setBlocks] = useState<PrivateBlockView[] | null>(null)
   const [inventory, setInventory] = useState<InventoryView | null>(null)
   const [alerts, setAlerts] = useState<TerritoryAlert[]>([])
@@ -51,6 +54,20 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   const [actionMessage, setActionMessage] = useState('')
   const [submittingSlot, setSubmittingSlot] = useState<number | null>(null)
   const [withdrawingKey, setWithdrawingKey] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const handleCopyCoords = async (key: string, x: number, y: number, z: number) => {
+    playSound('click')
+    try {
+      await navigator.clipboard.writeText(formatCoordinates(x, y, z))
+      setCopiedKey(key)
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? null : cur))
+      }, 1800)
+    } catch {
+      /* clipboard unsupported */
+    }
+  }
 
   const refreshData = async () => {
     try {
@@ -221,15 +238,43 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           </h3>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
             {alerts.map((al) => (
-              <li key={al.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '13px', background: 'rgba(0, 0, 0, 0.2)', padding: '8px 12px', borderRadius: '6px' }}>
+              <li key={al.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '13px', background: 'rgba(0, 0, 0, 0.2)', padding: '8px 12px', borderRadius: '6px' }}>
                 <div>
                   <strong>{al.title}:</strong> {al.message}
                 </div>
-                {al.fuel_seconds !== undefined && isFuelCriticallyLow(al.fuel_seconds) && (
-                  <span style={{ background: '#ef4444', color: '#fff', fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
-                    &lt; 2h Fuel!
-                  </span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  {al.fuel_seconds !== undefined && isFuelCriticallyLow(al.fuel_seconds) && (
+                    <span style={{ background: '#ef4444', color: '#fff', fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                      &lt; 2h Fuel!
+                    </span>
+                  )}
+                  {al.x !== undefined && al.z !== undefined && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-quiet"
+                        onClick={() => { void handleCopyCoords(`alert-${al.id}`, al.x!, al.y ?? 70, al.z!) }}
+                        style={{ fontSize: '11px', padding: '2px 8px' }}
+                      >
+                        {copiedKey === `alert-${al.id}` ? 'Copied!' : 'Copy coords'}
+                      </button>
+                      {onOpenMapAt && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            playSound('click')
+                            onOpenMapAt({ world: al.world, x: al.x!, y: al.y ?? 70, z: al.z!, label: al.title })
+                          }}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', padding: '2px 8px' }}
+                        >
+                          <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
+                          <span>Map</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -354,8 +399,40 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                   </dd>
 
                   <dt style={{ color: 'var(--muted)' }}>Location:</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    {isPlaced ? `${block.world} (${block.x}, ${block.y}, ${block.z})` : 'In Inventory or Unplaced'}
+                  <dd style={{ margin: 0, wordBreak: 'break-all', display: 'grid', gap: '6px' }}>
+                    <span>{isPlaced ? `${block.world} (${block.x}, ${block.y}, ${block.z})` : 'In Inventory or Unplaced'}</span>
+                    {isPlaced && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-quiet"
+                          onClick={() => { void handleCopyCoords(`core-${index}`, block.x, block.y, block.z) }}
+                          style={{ fontSize: '11px', padding: '2px 8px' }}
+                        >
+                          {copiedKey === `core-${index}` ? 'Copied coords!' : 'Copy coords'}
+                        </button>
+                        {onOpenMapAt && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => {
+                              playSound('click')
+                              onOpenMapAt({
+                                world: block.world,
+                                x: block.x,
+                                y: block.y,
+                                z: block.z,
+                                label: `Protection Core #${index}`,
+                              })
+                            }}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', padding: '2px 8px' }}
+                          >
+                            <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
+                            <span>Show on Map</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </dd>
 
                   <dt style={{ color: 'var(--muted)' }}>Members:</dt>
