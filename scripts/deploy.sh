@@ -87,6 +87,9 @@ compose up -d --no-deps --force-recreate proxy
 # Plugin jars are bind-mounted; Compose does not detect changes to their contents.
 compose restart purpur
 compose ps
+if [[ -x ./scripts/smoke-deploy.sh ]]; then
+  ./scripts/smoke-deploy.sh "$1"
+fi
 
 # Clean up replaced images
 docker image prune -f || true
