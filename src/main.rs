@@ -112,6 +112,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates", get(get_player_privates))
         .route("/api/players/{uuid}/privates/{block_index}/fuel", post(deposit_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/withdraw", post(withdraw_player_private_fuel))
+        .route("/api/players/{uuid}/privates/{block_index}/members", post(update_player_private_members))
         .route("/api/admin/accounts", get(admin_get_accounts))
         .route("/api/admin/balance", post(admin_adjust_balance))
         .route("/api/admin/bank", post(admin_adjust_bank_balance))
@@ -7901,6 +7902,44 @@ async fn sync_private_block(
     Ok(StatusCode::OK)
 }
 
+async fn resolve_member_profiles(
+    pool: &sqlx::PgPool,
+    member_uuids: &[String],
+) -> Result<Vec<serde_json::Value>, StatusCode> {
+    if member_uuids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut name_map = std::collections::HashMap::<String, String>::new();
+    let rows = sqlx::query(
+        "SELECT u.member_uuid, COALESCE(ps.username, ma.username, u.member_uuid) AS username
+           FROM unnest($1::text[]) AS u(member_uuid)
+           LEFT JOIN player_stats ps ON lower(ps.uuid) = lower(u.member_uuid)
+           LEFT JOIN minecraft_accounts ma ON lower(ma.uuid) = lower(u.member_uuid)",
+    )
+    .bind(member_uuids)
+    .fetch_all(pool)
+    .await
+    .map_err(market_db)?;
+    for row in rows {
+        let mu: String = row.get("member_uuid");
+        let uname: String = row.get("username");
+        name_map.insert(mu.to_lowercase(), uname);
+    }
+    Ok(member_uuids
+        .iter()
+        .map(|mu| {
+            let username = name_map
+                .get(&mu.to_lowercase())
+                .cloned()
+                .unwrap_or_else(|| mu.clone());
+            serde_json::json!({
+                "uuid": mu,
+                "username": username,
+            })
+        })
+        .collect())
+}
+
 async fn get_player_privates(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -7934,6 +7973,16 @@ async fn get_player_privates(
     for r in rows {
         let radius: i32 = r.get("radius");
         let size = radius_to_size(radius);
+        let members_val = r.get::<serde_json::Value, _>("members");
+        let member_uuids: Vec<String> = members_val
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let member_profiles = resolve_member_profiles(&pool, &member_uuids).await?;
         blocks.push(serde_json::json!({
             "id": r.get::<String, _>("id"),
             "block_index": r.get::<i32, _>("block_index"),
@@ -7950,11 +7999,132 @@ async fn get_player_privates(
             "tier_2_seconds": r.get::<i64, _>("tier_2_seconds"),
             "tier_3_seconds": r.get::<i64, _>("tier_3_seconds"),
             "tier_4_seconds": r.get::<i64, _>("tier_4_seconds"),
-            "members": r.get::<serde_json::Value, _>("members"),
+            "members": members_val,
+            "member_profiles": member_profiles,
             "updated_at": r.get::<String, _>("updated_at")
         }));
     }
     Ok(Json(serde_json::Value::Array(blocks)))
+}
+
+#[derive(serde::Deserialize)]
+struct UpdatePrivateMembersInput {
+    action: String,
+    #[serde(alias = "username")]
+    target: String,
+}
+
+async fn update_player_private_members(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path((uuid, block_index)): Path<(String, i32)>,
+    Json(input): Json<UpdatePrivateMembersInput>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let uuid = uuid.to_lowercase();
+    if !is_uuid(&uuid) || !(1..=3).contains(&block_index) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let action = input.action.trim().to_ascii_lowercase();
+    if action != "add" && action != "remove" {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let target = input.target.trim();
+    if target.is_empty() || target.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let owns_account: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2)",
+    )
+    .bind(&uuid)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(market_db)?;
+    if !owns_account {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let target_uuid: Option<String> = if is_uuid(&target.to_lowercase()) {
+        Some(target.to_lowercase())
+    } else {
+        let stripped = target.trim_start_matches('.').to_lowercase();
+        sqlx::query_scalar(
+            "SELECT uuid FROM (
+               SELECT uuid FROM player_stats
+                WHERE lower(username) = lower($1) OR lower(ltrim(username, '.')) = $2
+               UNION ALL
+               SELECT uuid FROM minecraft_accounts
+                WHERE lower(username) = lower($1) OR lower(ltrim(username, '.')) = $2
+             ) m
+             LIMIT 1",
+        )
+        .bind(target)
+        .bind(&stripped)
+        .fetch_optional(&pool)
+        .await
+        .map_err(market_db)?
+        .map(|s: String| s.to_lowercase())
+    };
+
+    let Some(target_uuid) = target_uuid else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    if target_uuid == uuid {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let row = sqlx::query(
+        "SELECT members FROM private_blocks WHERE uuid=$1 AND block_index=$2",
+    )
+    .bind(&uuid)
+    .bind(block_index)
+    .fetch_optional(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let Some(row) = row else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let current_val: serde_json::Value = row.get("members");
+    let mut members: Vec<String> = current_val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if action == "add" {
+        if !members.iter().any(|m| m.eq_ignore_ascii_case(&target_uuid)) {
+            if members.len() >= 20 {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            members.push(target_uuid);
+        }
+    } else {
+        members.retain(|m| !m.eq_ignore_ascii_case(&target_uuid));
+    }
+
+    let next_json = serde_json::to_value(&members).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query(
+        "UPDATE private_blocks SET members=$1, updated_at=now() WHERE uuid=$2 AND block_index=$3",
+    )
+    .bind(&next_json)
+    .bind(&uuid)
+    .bind(block_index)
+    .execute(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let profiles = resolve_member_profiles(&pool, &members).await?;
+    Ok(Json(serde_json::json!({
+        "members": members,
+        "member_profiles": profiles,
+    })))
 }
 
 #[derive(serde::Deserialize)]

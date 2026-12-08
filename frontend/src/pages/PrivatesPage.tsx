@@ -3,6 +3,7 @@ import {
   ApiError,
   depositPrivateFuel,
   withdrawPrivateFuel,
+  updatePrivateMembers,
   getPlayerInventory,
   getPlayerPrivates,
   getTerritoryAlerts,
@@ -11,6 +12,7 @@ import {
   type PrivateBlockView,
   type TerritoryAlert,
 } from '../lib/api'
+import { clusterExpansionHint, groupPrivateClusters } from '../lib/privateClusters'
 import {
   detectFuelCrystal,
   formatFuelTime,
@@ -55,6 +57,52 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   const [submittingSlot, setSubmittingSlot] = useState<number | null>(null)
   const [withdrawingKey, setWithdrawingKey] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [memberInputs, setMemberInputs] = useState<Record<number, string>>({})
+  const [memberBusyKey, setMemberBusyKey] = useState<string | null>(null)
+
+  const handleMemberAction = async (blockIndex: number, action: 'add' | 'remove', target: string) => {
+    const trimmed = target.trim()
+    if (!trimmed) return
+    playSound('click')
+    setActionError('')
+    setActionMessage('')
+    const key = `${blockIndex}-${action}-${trimmed.toLowerCase()}`
+    setMemberBusyKey(key)
+    try {
+      const res = await updatePrivateMembers(uuid, blockIndex, action, trimmed)
+      setBlocks((prev) =>
+        prev
+          ? prev.map((b) =>
+              b.block_index === blockIndex
+                ? { ...b, members: res.members, member_profiles: res.member_profiles }
+                : b,
+            )
+          : prev,
+      )
+      if (action === 'add') {
+        setMemberInputs((prev) => ({ ...prev, [blockIndex]: '' }))
+      }
+      playSound('done')
+      setActionMessage(
+        action === 'add'
+          ? `Added trusted player to Protection Core #${blockIndex}.`
+          : `Removed player from Protection Core #${blockIndex}.`,
+      )
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0
+      setActionError(
+        status === 404
+          ? `Player '${trimmed}' was not found. Make sure they have joined the server at least once.`
+          : status === 422
+            ? `Protection Core #${blockIndex} has reached the maximum of 20 trusted members.`
+            : status === 400
+              ? 'Enter a valid other player username.'
+              : 'Could not update trusted members. Try again.',
+      )
+    } finally {
+      setMemberBusyKey(null)
+    }
+  }
 
   const handleCopyCoords = async (key: string, x: number, y: number, z: number) => {
     playSound('click')
@@ -212,6 +260,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   for (const b of blocks) {
     ownedMap.set(b.block_index, b)
   }
+  const clusters = groupPrivateClusters(blocks)
 
   return (
     <div className="privates-page" style={{ display: 'grid', gap: '20px', paddingBottom: '24px' }}>
@@ -350,6 +399,60 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         )}
       </section>
 
+      {/* Multi-Core Clusters Overview */}
+      {clusters.length > 0 && (
+        <section
+          className="aero-card"
+          aria-label="Multi-core clusters"
+          style={{ padding: '14px 16px', display: 'grid', gap: '10px' }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <strong style={{ fontSize: '14px' }}>
+              Multi-Core Clusters ({clusters.length})
+            </strong>
+            <span className="muted" style={{ fontSize: '12px' }}>
+              Place 2 or 3 Protection Cores close together to merge them into one shared-fuel zone.
+            </span>
+          </div>
+          <div style={{ display: 'grid', gap: '8px' }}>
+            {clusters.map((c) => (
+              <div
+                key={`${c.world}-${c.primaryIndex}`}
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '6px',
+                  background: 'var(--surface-soft)',
+                  border: '1px solid var(--line)',
+                  fontSize: '12px',
+                }}
+              >
+                <div>
+                  <strong>
+                    {c.coreIndices.length > 1
+                      ? `Merged Cluster (Cores #${c.coreIndices.join(' + #')})`
+                      : `Standalone Zone (Core #${c.primaryIndex})`}
+                  </strong>{' '}
+                  <span className="muted">
+                    · {c.world} · {radiusToChunks(c.maxRadius)}×{radiusToChunks(c.maxRadius)} chunks ({c.maxSize}×{c.maxSize} blocks)
+                  </span>
+                  <div className="muted" style={{ fontSize: '11px', marginTop: '2px' }}>
+                    {clusterExpansionHint(c.coreIndices.length)}
+                  </div>
+                </div>
+                <span className="aero-badge" data-tone={c.totalFuelSeconds > 0 ? 'ok' : 'danger'}>
+                  Shared Fuel: {c.totalFuelSeconds > 0 ? formatFuelTime(c.totalFuelSeconds) : '00:00 (Dormant)'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Private Blocks Slots 1, 2, 3 */}
       <section className="private-blocks-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
         {[1, 2, 3].map((index) => {
@@ -436,10 +539,74 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                   </dd>
 
                   <dt style={{ color: 'var(--muted)' }}>Members:</dt>
-                  <dd style={{ margin: 0, color: 'var(--muted)' }}>
-                    {Array.isArray(block.members) && block.members.length > 0
-                      ? `${block.members.length} trusted player(s)`
-                      : 'None (Owner only)'}
+                  <dd style={{ margin: 0, display: 'grid', gap: '8px' }}>
+                    {(() => {
+                      const profiles =
+                        block.member_profiles && block.member_profiles.length > 0
+                          ? block.member_profiles
+                          : (Array.isArray(block.members) ? block.members : []).map((u) => ({ uuid: u, username: u }))
+                      return (
+                        <>
+                          {profiles.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              {profiles.map((m) => (
+                                <span
+                                  key={m.uuid}
+                                  className="aero-badge"
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px' }}
+                                >
+                                  <span>{m.username}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${m.username}`}
+                                    disabled={memberBusyKey !== null}
+                                    onClick={() => { void handleMemberAction(index, 'remove', m.uuid) }}
+                                    style={{
+                                      background: 'none',
+                                      border: 0,
+                                      padding: '0 2px',
+                                      color: 'inherit',
+                                      cursor: 'pointer',
+                                      fontWeight: 700,
+                                      lineHeight: 1,
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--muted)' }}>None (Owner only)</span>
+                          )}
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              void handleMemberAction(index, 'add', memberInputs[index] ?? '')
+                            }}
+                            style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}
+                          >
+                            <input
+                              type="text"
+                              placeholder="Add trusted player…"
+                              maxLength={32}
+                              value={memberInputs[index] ?? ''}
+                              onChange={(e) => setMemberInputs((prev) => ({ ...prev, [index]: e.target.value }))}
+                              disabled={memberBusyKey !== null}
+                              style={{ flex: '1 1 140px', minHeight: '28px', padding: '3px 8px', fontSize: '12px' }}
+                            />
+                            <button
+                              type="submit"
+                              className="btn btn-secondary"
+                              disabled={memberBusyKey !== null || !(memberInputs[index] ?? '').trim()}
+                              style={{ fontSize: '11px', padding: '3px 10px' }}
+                            >
+                              {memberBusyKey === `${index}-add-${(memberInputs[index] ?? '').trim().toLowerCase()}` ? 'Adding…' : 'Add'}
+                            </button>
+                          </form>
+                        </>
+                      )
+                    })()}
                   </dd>
 
                   {isPlaced && (

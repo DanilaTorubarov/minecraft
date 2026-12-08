@@ -5514,10 +5514,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("ps").setExecutor(this);
             getCommand("ps").setTabCompleter((sender, cmd, alias, args) -> {
                 if (args.length == 1) {
-                    return List.of("buy", "list", "claim", "tp", "home", "add", "remove", "info", "raid").stream()
+                    return List.of("buy", "list", "claim", "tp", "home", "border", "add", "remove", "info", "raid").stream()
                         .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
                 }
-                if (args.length == 2 && (args[0].equalsIgnoreCase("tp") || args[0].equalsIgnoreCase("home"))) {
+                if (args.length == 2 && (args[0].equalsIgnoreCase("tp") || args[0].equalsIgnoreCase("home") || args[0].equalsIgnoreCase("border"))) {
                     return List.of("1", "2", "3").stream()
                         .filter(s -> s.startsWith(args[1])).toList();
                 }
@@ -6972,6 +6972,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage("§7Members: §f" + (pb.members.isEmpty() ? "None" : pb.members.size() + " players"));
             return;
         }
+        if (args[0].equalsIgnoreCase("border")) {
+            handlePrivateBorder(player, args);
+            return;
+        }
         if (args[0].equalsIgnoreCase("add")) {
             if (args.length < 2) {
                 player.sendMessage("[Private] Usage: /ps add <player>");
@@ -7022,6 +7026,111 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
         player.sendMessage("[Private] Unknown subcommand. Use /ps for help.");
+    }
+
+    private void handlePrivateBorder(Player player, String[] args) {
+        int requestedIndex = -1;
+        if (args.length >= 2) {
+            try {
+                requestedIndex = Integer.parseInt(args[1]);
+                if (requestedIndex < 1 || requestedIndex > 3) {
+                    player.sendMessage("§c[Private] Core index must be 1, 2, or 3.");
+                    return;
+                }
+            } catch (NumberFormatException e) {
+                player.sendMessage("§c[Private] Usage: /ps border [1|2|3]");
+                return;
+            }
+        }
+
+        String worldName = player.getWorld().getName();
+        PlacedPrivateBlock pb;
+        if (requestedIndex > 0) {
+            pb = getPlacedBlockByUserAndIndex(player.getUniqueId(), requestedIndex);
+        } else {
+            pb = getProtectingBlock(player.getLocation());
+            if (pb != null && !pb.ownerUuid.equals(player.getUniqueId()) && !pb.members.contains(player.getUniqueId())) {
+                pb = null;
+            }
+            if (pb == null) {
+                double bestDist = Double.MAX_VALUE;
+                for (PlacedPrivateBlock cand : placedPrivateBlocks.values()) {
+                    if (!cand.placed || !cand.ownerUuid.equals(player.getUniqueId()) || !cand.world.equals(worldName)) {
+                        continue;
+                    }
+                    double dx = cand.x - player.getLocation().getX();
+                    double dz = cand.z - player.getLocation().getZ();
+                    double distSq = dx * dx + dz * dz;
+                    if (distSq < bestDist) {
+                        bestDist = distSq;
+                        pb = cand;
+                    }
+                }
+            }
+            if (pb != null && pb.clusterPrimary != null) {
+                pb = pb.clusterPrimary;
+            }
+        }
+
+        if (pb == null || !pb.placed) {
+            player.sendMessage("§c[Private] No placed Protection Core found in this world. Buy & place one with /ps buy.");
+            return;
+        }
+        if (!pb.world.equals(worldName)) {
+            player.sendMessage("§c[Private] Protection Core #" + pb.blockIndex + " is in world '" + pb.world + "'.");
+            return;
+        }
+
+        int effectiveRadius = Math.max(8, pb.radius);
+        int minX = pb.x - effectiveRadius;
+        int maxX = pb.x + effectiveRadius;
+        int minZ = pb.z - effectiveRadius;
+        int maxZ = pb.z + effectiveRadius;
+        int size = PrivateRules.radiusToSize(effectiveRadius);
+        int chunks = PrivateRules.radiusToChunks(effectiveRadius);
+
+        player.sendMessage(String.format(
+            Locale.ROOT,
+            "§b[Private] Showing §fCore #%d §bperimeter (§f%dx%d blocks / %dx%d chunks§b) for 20s.",
+            pb.blockIndex, size, size, chunks, chunks
+        ));
+        player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.3f);
+
+        final World world = player.getWorld();
+        final Particle.DustOptions dust = new Particle.DustOptions(Color.fromRGB(0, 229, 255), 1.4f);
+        final int[] remainingTicks = {40};
+        getServer().getScheduler().runTaskTimer(this, task -> {
+            if (!isEnabled() || !player.isOnline() || !player.getWorld().equals(world) || remainingTicks[0]-- <= 0) {
+                task.cancel();
+                return;
+            }
+            Location pLoc = player.getLocation();
+            double px = pLoc.getX();
+            double py = pLoc.getY() + 1.1;
+            double pz = pLoc.getZ();
+            int maxDist = 64;
+
+            for (int x = minX; x <= maxX; x += 2) {
+                if (Math.abs(x - px) <= maxDist) {
+                    if (Math.abs(minZ - pz) <= maxDist) {
+                        player.spawnParticle(Particle.DUST, x + 0.5, py, minZ + 0.5, 1, 0, 0.25, 0, 0, dust);
+                    }
+                    if (Math.abs(maxZ - pz) <= maxDist) {
+                        player.spawnParticle(Particle.DUST, x + 0.5, py, maxZ + 0.5, 1, 0, 0.25, 0, 0, dust);
+                    }
+                }
+            }
+            for (int z = minZ; z <= maxZ; z += 2) {
+                if (Math.abs(z - pz) <= maxDist) {
+                    if (Math.abs(minX - px) <= maxDist) {
+                        player.spawnParticle(Particle.DUST, minX + 0.5, py, z + 0.5, 1, 0, 0.25, 0, 0, dust);
+                    }
+                    if (Math.abs(maxX - px) <= maxDist) {
+                        player.spawnParticle(Particle.DUST, maxX + 0.5, py, z + 0.5, 1, 0, 0.25, 0, 0, dust);
+                    }
+                }
+            }
+        }, 0L, 10L);
     }
 
     private void handlePrivateTeleport(Player player, int targetIndex) {

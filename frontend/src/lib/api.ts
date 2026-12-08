@@ -395,7 +395,13 @@ export interface PrivateBlockView {
   tier_3_seconds?: number
   tier_4_seconds?: number
   members: string[]
+  member_profiles?: { uuid: string; username: string }[]
   updated_at: string
+}
+
+export interface UpdatePrivateMembersResult {
+  members: string[]
+  member_profiles: { uuid: string; username: string }[]
 }
 
 export interface DepositFuelResult {
@@ -445,6 +451,21 @@ export async function withdrawPrivateFuel(
   const response = await send('POST', `/api/players/${encodeURIComponent(uuid)}/privates/${blockIndex}/withdraw`, { tier, amount })
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as WithdrawFuelResult
+}
+
+export async function updatePrivateMembers(
+  uuid: string,
+  blockIndex: number,
+  action: 'add' | 'remove',
+  target: string,
+): Promise<UpdatePrivateMembersResult> {
+  const response = await send(
+    'POST',
+    `/api/players/${encodeURIComponent(uuid)}/privates/${blockIndex}/members`,
+    { action, target },
+  )
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as UpdatePrivateMembersResult
 }
 export async function getPlayerSkin(uuid: string): Promise<SkinView> {
   const response = await send('GET', `/api/players/${encodeURIComponent(uuid)}/skin`)
