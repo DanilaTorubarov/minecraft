@@ -366,6 +366,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         .toList();
             });
         }
+        if (getCommand("lang") != null) {
+            getCommand("lang").setExecutor(this);
+            getCommand("lang").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return List.of("ru", "en").stream().filter(code -> code.startsWith(prefix)).toList();
+            });
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -393,6 +402,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
+        playerLangKey = new NamespacedKey(this, "player_lang");
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
@@ -522,6 +532,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         if (command.getName().equalsIgnoreCase("help")) {
             helpCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("lang")) {
+            langCommand(player, args);
             return true;
         }
 
@@ -2533,6 +2547,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         setupAnticheatPermissions(player);
         updateBlueMapPlayerVisibility(player, isAuthenticated(player));
+        if (playerLangKey != null) {
+            String savedLang = player.getPersistentDataContainer().get(playerLangKey, org.bukkit.persistence.PersistentDataType.STRING);
+            if ("en".equalsIgnoreCase(savedLang)) {
+                playerLanguage.put(player.getUniqueId(), "en");
+            } else {
+                playerLanguage.put(player.getUniqueId(), "ru");
+            }
+        }
         if (scoreboardOffKey != null && player.getPersistentDataContainer().has(scoreboardOffKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
             scoreboardDisabled.add(player.getUniqueId());
         } else {
@@ -2673,8 +2695,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         // The client turns a bare http(s) URL in chat into a link, so this needs no
         // click-event machinery and no dependency beyond the game itself.
-        player.sendMessage(PREFIX + "This Minecraft account is not linked to a website account yet.");
-        player.sendMessage(PREFIX + "Get a code at " + panelUrl + ", then type /website link <code> here.");
+        player.sendMessage(tr(
+            player,
+            "§b[Oasis] §7Этот Minecraft-аккаунт ещё не привязан к сайту.",
+            PREFIX + "This Minecraft account is not linked to a website account yet."
+        ));
+        player.sendMessage(tr(
+            player,
+            "§b[Oasis] §7Получите код на §f" + panelUrl + "§7 и введите §f/website link <код>§7.",
+            PREFIX + "Get a code at " + panelUrl + ", then type /website link <code> here."
+        ));
     }
 
     // --- Economy: independent durable outbox; never reuses statistics as money. ---
@@ -6057,6 +6087,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private long tabTick = 0;
     private long scoreboardTick = 0;
     private NamespacedKey scoreboardOffKey;
+    private NamespacedKey playerLangKey;
+    private final Map<UUID, String> playerLanguage = new ConcurrentHashMap<>();
     private final Map<UUID, org.bukkit.scoreboard.Scoreboard> playerScoreboards = new ConcurrentHashMap<>();
     private final Map<UUID, Long> cachedBalances = new ConcurrentHashMap<>();
     private final Set<UUID> scoreboardDisabled = ConcurrentHashMap.newKeySet();
@@ -6185,7 +6217,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         } else if (args.length == 1 && args[0].equalsIgnoreCase("off")) {
             enable = false;
         } else {
-            player.sendMessage("§b[HUD] §7Использование: §f/scoreboard [on|off] §7(или §f/sb§7)");
+            player.sendMessage(tr(player,
+                "§b[HUD] §7Использование: §f/scoreboard [on|off] §7(или §f/sb§7)",
+                "§b[HUD] §7Usage: §f/scoreboard [on|off] §7(or §f/sb§7)"));
             return;
         }
 
@@ -6196,7 +6230,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             refreshBalanceForPlayerAsync(uuid);
             updatePlayerAeroScoreboard(player, net.kyori.adventure.text.minimessage.MiniMessage.miniMessage());
-            player.sendMessage("§b[HUD] §aБоковая панель (Scoreboard) включена.");
+            player.sendMessage(tr(player,
+                "§b[HUD] §aБоковая панель (Scoreboard) включена.",
+                "§b[HUD] §aHUD Scoreboard enabled."));
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.4f);
         } else {
             scoreboardDisabled.add(uuid);
@@ -6208,38 +6244,101 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (mgr != null) {
                 player.setScoreboard(mgr.getMainScoreboard());
             }
-            player.sendMessage("§b[HUD] §eБоковая панель (Scoreboard) скрыта. §7Вернуть: §f/sb");
+            player.sendMessage(tr(player,
+                "§b[HUD] §eБоковая панель (Scoreboard) скрыта. §7Вернуть: §f/sb",
+                "§b[HUD] §eHUD Scoreboard hidden. §7Restore: §f/sb"));
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
         }
     }
 
+    private String getPlayerLang(Player player) {
+        if (player == null) return "ru";
+        return "en".equals(playerLanguage.get(player.getUniqueId())) ? "en" : "ru";
+    }
+
+    private boolean isEnglish(Player player) {
+        return "en".equals(getPlayerLang(player));
+    }
+
+    private String tr(Player player, String ru, String en) {
+        return isEnglish(player) ? en : ru;
+    }
+
+    private void langCommand(Player player, String[] args) {
+        if (args.length == 0) {
+            String cur = getPlayerLang(player);
+            player.sendMessage(Component.text(tr(player, "[Язык] Текущий язык сервера: ", "[Language] Current server language: "), NamedTextColor.AQUA)
+                .append(Component.text("en".equals(cur) ? "English (EN)" : "Русский (RU)", NamedTextColor.WHITE, TextDecoration.BOLD)));
+            Component switcher = Component.text(tr(player, "Переключить: ", "Switch: "), NamedTextColor.GRAY)
+                .append(Component.text("[Русский (RU)] ", "ru".equals(cur) ? NamedTextColor.YELLOW : NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .clickEvent(ClickEvent.runCommand("/lang ru"))
+                    .hoverEvent(HoverEvent.showText(Component.text("Включить русский язык", NamedTextColor.AQUA))))
+                .append(Component.text("[English (EN)]", "en".equals(cur) ? NamedTextColor.YELLOW : NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .clickEvent(ClickEvent.runCommand("/lang en"))
+                    .hoverEvent(HoverEvent.showText(Component.text("Switch server messages to English", NamedTextColor.AQUA))));
+            player.sendMessage(switcher);
+            return;
+        }
+        String choice = args[0].trim().toLowerCase(Locale.ROOT);
+        if (!choice.equals("ru") && !choice.equals("en")) {
+            player.sendMessage(tr(player,
+                "§c[Язык] Использование: /lang [ru|en]",
+                "§c[Language] Usage: /lang [ru|en]"));
+            return;
+        }
+        playerLanguage.put(player.getUniqueId(), choice);
+        if (playerLangKey != null) {
+            player.getPersistentDataContainer().set(playerLangKey, org.bukkit.persistence.PersistentDataType.STRING, choice);
+        }
+        if (!scoreboardDisabled.contains(player.getUniqueId())) {
+            updatePlayerAeroScoreboard(player, net.kyori.adventure.text.minimessage.MiniMessage.miniMessage());
+        }
+        if ("en".equals(choice)) {
+            player.sendMessage("§b[Language] §aServer language set to §fEnglish (EN)§a.");
+        } else {
+            player.sendMessage("§b[Язык] §aЯзык сервера установлен: §fРусский (RU)§a.");
+        }
+        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.35f);
+    }
+
     private void sendHelpWelcomeTip(Player player) {
         if (!isEnabled() || player == null || !player.isOnline()) return;
-        Component tip = Component.text("[Oasis Guide] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                .append(Component.text("New here or need a refresher? Click ", NamedTextColor.GRAY))
+        Component tip = Component.text(tr(player, "[Гайд Oasis] ", "[Oasis Guide] "), NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text(tr(player, "Новичок или нужна подсказка? Нажмите ", "New here or need a refresher? Click "), NamedTextColor.GRAY))
                 .append(Component.text("/help", NamedTextColor.WHITE, TextDecoration.UNDERLINED)
                         .clickEvent(ClickEvent.runCommand("/help"))
-                        .hoverEvent(HoverEvent.showText(Component.text("Open the interactive server guide", NamedTextColor.AQUA))))
-                .append(Component.text(" for the interactive guide.", NamedTextColor.GRAY));
+                        .hoverEvent(HoverEvent.showText(Component.text(
+                                tr(player, "Открыть интерактивный гайд сервера", "Open the interactive server guide"),
+                                NamedTextColor.AQUA))))
+                .append(Component.text(tr(player, ", а язык меняется через ", " — or switch language with "), NamedTextColor.GRAY))
+                .append(Component.text("/lang", NamedTextColor.WHITE, TextDecoration.UNDERLINED)
+                        .clickEvent(ClickEvent.runCommand("/lang"))
+                        .hoverEvent(HoverEvent.showText(Component.text(
+                                tr(player, "Выбрать язык (RU / EN)", "Select language (RU / EN)"),
+                                NamedTextColor.AQUA))));
         player.sendMessage(tip);
     }
 
-    private Component helpTabButton(String label, String topic, boolean active) {
+    private Component helpTabButton(Player player, String label, String topic, boolean active) {
         Component base = active
                 ? Component.text("[" + label + "] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
                 : Component.text("[" + label + "] ", NamedTextColor.AQUA);
         return base
                 .clickEvent(ClickEvent.runCommand(topic == null ? "/help" : "/help " + topic))
                 .hoverEvent(HoverEvent.showText(Component.text(
-                        topic == null ? "Show overview" : "Open " + label + " section",
+                        topic == null
+                                ? tr(player, "Показать обзор", "Show overview")
+                                : tr(player, "Открыть раздел: " + label, "Open " + label + " section"),
                         NamedTextColor.AQUA)));
     }
 
-    private Component helpCmdLine(String cmd, String description, boolean runImmediately) {
+    private Component helpCmdLine(Player player, String cmd, String description, boolean runImmediately) {
         ClickEvent click = runImmediately
                 ? ClickEvent.runCommand(cmd)
                 : ClickEvent.suggestCommand(cmd + " ");
-        String hint = runImmediately ? "Click to run " + cmd : "Click to fill " + cmd + " in chat";
+        String hint = runImmediately
+                ? tr(player, "Нажмите, чтобы выполнить " + cmd, "Click to run " + cmd)
+                : tr(player, "Нажмите, чтобы подставить " + cmd + " в чат", "Click to fill " + cmd + " in chat");
         return Component.text("  • ", NamedTextColor.DARK_AQUA)
                 .append(Component.text(cmd, NamedTextColor.WHITE, TextDecoration.BOLD)
                         .clickEvent(click)
@@ -6250,77 +6349,81 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void helpCommand(Player player, String[] args) {
         String topic = args.length == 0 ? "overview" : args[0].toLowerCase(Locale.ROOT);
         if (!List.of("overview", "basics", "privates", "economy", "clans", "chat").contains(topic)) {
-            player.sendMessage(Component.text("[Oasis Guide] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                    .append(Component.text("Unknown section. Use: /help [basics|privates|economy|clans|chat]", NamedTextColor.RED)));
+            player.sendMessage(Component.text(tr(player, "[Гайд Oasis] ", "[Oasis Guide] "), NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text(
+                            tr(player, "Неизвестный раздел. Используйте: /help [basics|privates|economy|clans|chat]", "Unknown section. Use: /help [basics|privates|economy|clans|chat]"),
+                            NamedTextColor.RED)));
             return;
         }
 
+        boolean en = isEnglish(player);
         player.sendMessage(Component.text(""));
         player.sendMessage(Component.text("━━━ ", NamedTextColor.DARK_AQUA)
-                .append(Component.text("Oasis Aero · Interactive Guide", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(Component.text(en ? "Oasis Aero · Interactive Guide" : "Oasis Aero · Интерактивный гайд", NamedTextColor.AQUA, TextDecoration.BOLD))
                 .append(Component.text(" ━━━", NamedTextColor.DARK_AQUA)));
 
         switch (topic) {
             case "basics" -> {
-                player.sendMessage(Component.text("Basics · Account, Quests & HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/website link", "link this Minecraft account using your web panel code", false));
-                player.sendMessage(helpCmdLine("/quests", "open daily contracts and starter quests GUI", true));
-                player.sendMessage(helpCmdLine("/sb", "toggle the compact Aero HUD sidebar on or off", true));
-                player.sendMessage(helpCmdLine("/services", "repair iron gear or fast-travel options", true));
-                player.sendMessage(helpCmdLine("/report", "send a bug or player report to moderators", false));
+                player.sendMessage(Component.text(en ? "Basics · Account, Quests & HUD:" : "Основы · Аккаунт, квесты и HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/website link", en ? "link this Minecraft account using your web panel code" : "привязать аккаунт к сайту по одноразовому коду", false));
+                player.sendMessage(helpCmdLine(player, "/quests", en ? "open daily contracts and starter quests GUI" : "открыть стартовые главы и ежедневные квесты", true));
+                player.sendMessage(helpCmdLine(player, "/sb", en ? "toggle the compact Aero HUD sidebar on or off" : "включить или скрыть компактный HUD справа", true));
+                player.sendMessage(helpCmdLine(player, "/lang", en ? "switch server language (RU / EN)" : "переключить язык сообщений сервера (RU / EN)", true));
+                player.sendMessage(helpCmdLine(player, "/report", en ? "send a bug or player report to moderators" : "отправить жалобу на игрока или баг-репорт", false));
             }
             case "privates" -> {
-                player.sendMessage(Component.text("Privates · Territory Cores, Fuel & Raids:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/ps buy", "unlock a Protection Core (up to 3 cores, 1x1..30x30 chunks)", true));
-                player.sendMessage(helpCmdLine("/ps gui", "open the Protection Core & members manager", true));
-                player.sendMessage(helpCmdLine("/home", "teleport to your placed & fueled Protection Core", true));
-                player.sendMessage(helpCmdLine("/mine", "enter the 5-min Mining Dimension to mine fuel crystals", true));
-                player.sendMessage(helpCmdLine("/minershop", "buy Prospector Pickaxes for tiered crystals", true));
-                player.sendMessage(helpCmdLine("/raid", "view siege Breach Charges & Raid TNT rules", true));
+                player.sendMessage(Component.text(en ? "Privates · Territory Cores, Fuel & Raids:" : "Приваты · Ядра защиты, топливо и рейды:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "unlock a Protection Core (up to 3 cores, 1x1..30x30 chunks)" : "купить Ядро привата (до 3 ядер, кластеры до 30x30 чанков)", true));
+                player.sendMessage(helpCmdLine(player, "/ps gui", en ? "open the Protection Core & members manager" : "открыть меню управления ядрами привата", true));
+                player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter with particles" : "подсветить границы вашего привата частицами на 20с", true));
+                player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled Protection Core" : "телепорт к активному ядру привата", true));
+                player.sendMessage(helpCmdLine(player, "/mine", en ? "enter the 5-min Mining Dimension to mine fuel crystals" : "шахта на 5 минут для добычи кристаллов топлива", true));
+                player.sendMessage(helpCmdLine(player, "/minershop", en ? "buy Prospector Pickaxes for tiered crystals" : "купить кирки для добычи кристаллов разных уровней", true));
+                player.sendMessage(helpCmdLine(player, "/raid", en ? "view siege Breach Charges & Raid TNT rules" : "информация о рейдах и пробойных зарядах", true));
             }
             case "economy" -> {
-                player.sendMessage(Component.text("Economy · Coins, Marketplace & Mail:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/bal", "check your in-game coin balance", true));
-                player.sendMessage(helpCmdLine("/bank", "open the Web Bank to move coins safely", true));
-                player.sendMessage(helpCmdLine("/ah", "open the cross-server Marketplace auction house", true));
-                player.sendMessage(helpCmdLine("/sell", "list the item in your hand (/sell <price>)", false));
-                player.sendMessage(helpCmdLine("/mail", "open offline mail & web parcel deliveries", true));
+                player.sendMessage(Component.text(en ? "Economy · Coins, Marketplace & Mail:" : "Экономика · Монеты, маркетплейс и почта:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/bal", en ? "check your in-game coin balance" : "проверить текущий баланс монет", true));
+                player.sendMessage(helpCmdLine(player, "/bank", en ? "open the Web Bank to move coins safely" : "открыть Web-банк для хранения и перевода монет", true));
+                player.sendMessage(helpCmdLine(player, "/ah", en ? "open the cross-server Marketplace auction house" : "открыть аукцион / маркетплейс сервера", true));
+                player.sendMessage(helpCmdLine(player, "/sell", en ? "list the item in your hand (/sell <price>)" : "выставить предмет из руки на маркет (/sell <цена>)", false));
+                player.sendMessage(helpCmdLine(player, "/mail", en ? "open offline mail & web parcel deliveries" : "проверить и забрать посылки с сайта (/mail)", true));
             }
             case "clans" -> {
-                player.sendMessage(Component.text("Clans · Factions, Diplomacy & Treasury:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/clan create", "found a new clan (/clan create <tag> <name>)", false));
-                player.sendMessage(helpCmdLine("/clan invite", "invite an online player (/clan invite <player>)", false));
-                player.sendMessage(helpCmdLine("/clan home", "teleport to your clan base", true));
-                player.sendMessage(helpCmdLine("/clan bank", "deposit coins into the clan treasury", true));
-                player.sendMessage(helpCmdLine("/clan info", "inspect members, allies, enemies & stats", true));
+                player.sendMessage(Component.text(en ? "Clans · Factions, Diplomacy & Treasury:" : "Кланы · Фракции, дипломатия и казна:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/clan create", en ? "found a new clan (/clan create <tag> <name>)" : "создать свой клан (/clan create <тег> <название>)", false));
+                player.sendMessage(helpCmdLine(player, "/clan invite", en ? "invite an online player (/clan invite <player>)" : "пригласить игрока в клан (/clan invite <ник>)", false));
+                player.sendMessage(helpCmdLine(player, "/clan home", en ? "teleport to your clan base" : "телепорт на клановую базу", true));
+                player.sendMessage(helpCmdLine(player, "/clan bank", en ? "deposit coins into the clan treasury" : "пополнить казну клана", true));
+                player.sendMessage(helpCmdLine(player, "/clan info", en ? "inspect members, allies, enemies & stats" : "информация о клане, союзниках и врагах", true));
             }
             case "chat" -> {
-                player.sendMessage(Component.text("Chat · Cross-Platform DMs & HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/tell", "whisper a player or web user (/tell <player> <msg>)", false));
-                player.sendMessage(helpCmdLine("/r", "reply to your latest in-game or web DM (/r <msg>)", false));
-                player.sendMessage(helpCmdLine("/sb", "toggle the sidebar scoreboard", true));
+                player.sendMessage(Component.text(en ? "Chat · Cross-Platform DMs & HUD:" : "Чат · Личные сообщения и HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/tell", en ? "whisper a player or web user (/tell <player> <msg>)" : "написать ЛС игроку в игру или на сайт (/tell <ник> <текст>)", false));
+                player.sendMessage(helpCmdLine(player, "/r", en ? "reply to your latest in-game or web DM (/r <msg>)" : "быстро ответить на последнее ЛС (/r <текст>)", false));
+                player.sendMessage(helpCmdLine(player, "/sb", en ? "toggle the sidebar scoreboard" : "переключить боковой HUD", true));
                 if (!panelUrl.isBlank() && !panelUrl.contains("${")) {
-                    player.sendMessage(Component.text("  • Web Panel & Map: ", NamedTextColor.GRAY)
+                    player.sendMessage(Component.text(en ? "  • Web Panel & Map: " : "  • Сайт и 3D-карта: ", NamedTextColor.GRAY)
                             .append(Component.text(panelUrl, NamedTextColor.AQUA)));
                 }
             }
             default -> {
-                player.sendMessage(Component.text("Quick Start (click any highlighted command):", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine("/website link", "1. Link your web account & claim 10% web bonuses", false));
-                player.sendMessage(helpCmdLine("/quests", "2. Complete starter quests for early coins & gear", true));
-                player.sendMessage(helpCmdLine("/ps buy", "3. Claim a Protection Core & fuel crystals via /mine", true));
-                player.sendMessage(helpCmdLine("/ah", "4. Trade items on the web/in-game Marketplace", true));
-                player.sendMessage(helpCmdLine("/tell", "5. Message players between game and website", false));
+                player.sendMessage(Component.text(en ? "Quick Start (click any highlighted command):" : "Быстрый старт (нажмите на любую команду):", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/website link", en ? "1. Link your web account & claim 10% web bonuses" : "1. Привяжите аккаунт к сайту и получите бонусы", false));
+                player.sendMessage(helpCmdLine(player, "/quests", en ? "2. Complete starter quests for early coins & gear" : "2. Выполните стартовые квесты для монет и ресурсов", true));
+                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "3. Claim a Protection Core & fuel crystals via /mine" : "3. Купите ядро привата и добудьте кристаллы в /mine", true));
+                player.sendMessage(helpCmdLine(player, "/ah", en ? "4. Trade items on the web/in-game Marketplace" : "4. Торгуйте предметами на маркетплейсе", true));
+                player.sendMessage(helpCmdLine(player, "/tell", en ? "5. Message players between game and website" : "5. Общайтесь между игрой и сайтом через ЛС", false));
             }
         }
 
-        Component nav = Component.text("Sections: ", NamedTextColor.DARK_GRAY)
-                .append(helpTabButton("Overview", null, "overview".equals(topic)))
-                .append(helpTabButton("Basics", "basics", "basics".equals(topic)))
-                .append(helpTabButton("Privates", "privates", "privates".equals(topic)))
-                .append(helpTabButton("Economy", "economy", "economy".equals(topic)))
-                .append(helpTabButton("Clans", "clans", "clans".equals(topic)))
-                .append(helpTabButton("Chat", "chat", "chat".equals(topic)));
+        Component nav = Component.text(en ? "Sections: " : "Разделы: ", NamedTextColor.DARK_GRAY)
+                .append(helpTabButton(player, en ? "Overview" : "Обзор", null, "overview".equals(topic)))
+                .append(helpTabButton(player, en ? "Basics" : "Основы", "basics", "basics".equals(topic)))
+                .append(helpTabButton(player, en ? "Privates" : "Приваты", "privates", "privates".equals(topic)))
+                .append(helpTabButton(player, en ? "Economy" : "Экономика", "economy", "economy".equals(topic)))
+                .append(helpTabButton(player, en ? "Clans" : "Кланы", "clans", "clans".equals(topic)))
+                .append(helpTabButton(player, en ? "Chat" : "Чат", "chat", "chat".equals(topic)));
         player.sendMessage(nav);
         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.5f, 1.35f);
     }
@@ -6451,13 +6554,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         long tpUntil = teleportCooldowns.getOrDefault(uuid, 0L);
         long tpLeft = tpUntil > nowMs ? (tpUntil - nowMs + 999L) / 1000L : 0L;
         if (tpLeft > 0) {
-            lines.add("<color:#fbbf24>✦ ТП:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>");
+            lines.add(tr(player,
+                "<color:#fbbf24>✦ ТП:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>",
+                "<color:#fbbf24>✦ TP:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>"));
         }
 
         int pearlTicks = player.getCooldown(Material.ENDER_PEARL);
         long pearlSec = pearlTicks > 0 ? (pearlTicks + 19L) / 20L : 0L;
         if (pearlSec > 0) {
-            lines.add("<color:#c084fc>◎ Пёрл:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>");
+            lines.add(tr(player,
+                "<color:#c084fc>◎ Пёрл:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>",
+                "<color:#c084fc>◎ Pearl:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>"));
         }
 
         Long mineExp = activeMineExpeditions.get(uuid);
@@ -7091,7 +7198,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         player.sendMessage(String.format(
             Locale.ROOT,
-            "§b[Private] Showing §fCore #%d §bperimeter (§f%dx%d blocks / %dx%d chunks§b) for 20s.",
+            tr(
+                player,
+                "§b[Приват] Показываем границы §fЯдра #%d §b(§f%dx%d блоков / %dx%d чанков§b) на 20 сек.",
+                "§b[Private] Showing §fCore #%d §bperimeter (§f%dx%d blocks / %dx%d chunks§b) for 20s."
+            ),
             pb.blockIndex, size, size, chunks, chunks
         ));
         player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.3f);
@@ -9445,7 +9556,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void tellCommand(Player player, String[] args) {
         if (args.length < 2) {
-            player.sendMessage("§b[ЛС] §7Использование: §f/tell <игрок> <сообщение> §7(или §f/msg§7, §f/w§7)");
+            player.sendMessage(tr(player,
+                "§b[ЛС] §7Использование: §f/tell <игрок> <сообщение> §7(или §f/msg§7, §f/w§7)",
+                "§b[DM] §7Usage: §f/tell <player> <message> §7(or §f/msg§7, §f/w§7)"));
             return;
         }
         String targetName = args[0].trim();
@@ -9455,40 +9568,55 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void replyCommand(Player player, String[] args) {
         if (args.length < 1) {
-            player.sendMessage("§b[ЛС] §7Использование: §f/r <сообщение>");
+            player.sendMessage(tr(player,
+                "§b[ЛС] §7Использование: §f/r <сообщение>",
+                "§b[DM] §7Usage: §f/r <message>"));
             return;
         }
         String partner = lastDmPartner.get(player.getUniqueId());
         if (partner == null || partner.isBlank()) {
-            player.sendMessage("§c[ЛС] Вам ещё никто не писал личных сообщений.");
+            player.sendMessage(tr(player,
+                "§c[ЛС] Вам ещё никто не писал личных сообщений.",
+                "§c[DM] Nobody has sent you a direct message yet."));
             return;
         }
         String message = String.join(" ", args).trim();
         dispatchPrivateMessage(player, partner, message);
     }
 
-    private Component replyHintButton() {
-        return Component.text(" [Ответить]", NamedTextColor.YELLOW, TextDecoration.BOLD)
+    private Component replyHintButton(Player player) {
+        return Component.text(tr(player, " [Ответить]", " [Reply]"), NamedTextColor.YELLOW, TextDecoration.BOLD)
                 .clickEvent(ClickEvent.suggestCommand("/r "))
-                .hoverEvent(HoverEvent.showText(Component.text("Нажмите, чтобы ответить через /r", NamedTextColor.AQUA)));
+                .hoverEvent(HoverEvent.showText(Component.text(
+                    tr(player, "Нажмите, чтобы ответить через /r", "Click to reply via /r"),
+                    NamedTextColor.AQUA
+                )));
     }
 
     private void dispatchPrivateMessage(Player sender, String targetName, String rawText) {
         String cleanText = DmRules.sanitizeMessage(rawText);
         if (!DmRules.isValidMessage(cleanText)) {
             if (cleanText.isEmpty()) {
-                sender.sendMessage("§c[ЛС] Сообщение не может быть пустым.");
+                sender.sendMessage(tr(sender,
+                    "§c[ЛС] Сообщение не может быть пустым.",
+                    "§c[DM] Message cannot be empty."));
             } else {
-                sender.sendMessage("§c[ЛС] Сообщение слишком длинное (макс. 256 символов).");
+                sender.sendMessage(tr(sender,
+                    "§c[ЛС] Сообщение слишком длинное (макс. 256 символов).",
+                    "§c[DM] Message is too long (max 256 chars)."));
             }
             return;
         }
         if (targetName.isEmpty() || targetName.length() > 64) {
-            sender.sendMessage("§c[ЛС] Укажите корректное имя получателя.");
+            sender.sendMessage(tr(sender,
+                "§c[ЛС] Укажите корректное имя получателя.",
+                "§c[DM] Please specify a valid recipient name."));
             return;
         }
         if (!DmRules.isValidTarget(sender.getName(), targetName)) {
-            sender.sendMessage("§c[ЛС] Нельзя отправить сообщение самому себе.");
+            sender.sendMessage(tr(sender,
+                "§c[ЛС] Нельзя отправить сообщение самому себе.",
+                "§c[DM] You cannot send a direct message to yourself."));
             return;
         }
 
@@ -9505,27 +9633,27 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String resolvedRecipient = target != null ? target.getName() : targetName;
         if (target != null && isAuthenticated(target)) {
             Component toRecipient = Component.text("[", NamedTextColor.DARK_GRAY)
-                .append(Component.text("ЛС", NamedTextColor.AQUA))
+                .append(Component.text(tr(target, "ЛС", "DM"), NamedTextColor.AQUA))
                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                 .append(Component.text(sender.getName(), NamedTextColor.WHITE))
-                .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
+                .append(Component.text(tr(target, " → Вы: ", " → You: "), NamedTextColor.GRAY))
                 .append(Component.text(cleanText, NamedTextColor.AQUA))
-                .append(replyHintButton());
+                .append(replyHintButton(target));
             target.sendMessage(toRecipient);
             target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
             lastDmPartner.put(target.getUniqueId(), sender.getName());
 
             Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
-                .append(Component.text("ЛС", NamedTextColor.AQUA))
+                .append(Component.text(tr(sender, "ЛС", "DM"), NamedTextColor.AQUA))
                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
-                .append(Component.text("Вы → " + resolvedRecipient + ": ", NamedTextColor.GRAY))
+                .append(Component.text(tr(sender, "Вы → ", "You → ") + resolvedRecipient + ": ", NamedTextColor.GRAY))
                 .append(Component.text(cleanText, NamedTextColor.WHITE));
             sender.sendMessage(toSender);
         } else {
             Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
-                .append(Component.text("ЛС · Сайт", NamedTextColor.AQUA))
+                .append(Component.text(tr(sender, "ЛС · Сайт", "DM · Web"), NamedTextColor.AQUA))
                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
-                .append(Component.text("Вы → " + resolvedRecipient + ": ", NamedTextColor.GRAY))
+                .append(Component.text(tr(sender, "Вы → ", "You → ") + resolvedRecipient + ": ", NamedTextColor.GRAY))
                 .append(Component.text(cleanText, NamedTextColor.WHITE));
             sender.sendMessage(toSender);
         }
@@ -9619,18 +9747,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             String text = m.get("text").getAsString().replace("§", "");
                             com.google.gson.JsonArray recips = m.getAsJsonArray("recipient_uuids");
                             if (recips == null) continue;
-                            Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                .append(Component.text("ЛС · Web", NamedTextColor.AQUA))
-                                .append(Component.text("] ", NamedTextColor.DARK_GRAY))
-                                .append(Component.text(senderName, NamedTextColor.WHITE))
-                                .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
-                                .append(Component.text(text, NamedTextColor.AQUA))
-                                .append(replyHintButton());
                             for (com.google.gson.JsonElement rEl : recips) {
                                 try {
                                     UUID recipUuid = UUID.fromString(rEl.getAsString());
                                     Player target = getServer().getPlayer(recipUuid);
                                     if (target != null && target.isOnline() && isAuthenticated(target)) {
+                                        Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
+                                            .append(Component.text(tr(target, "ЛС · Web", "DM · Web"), NamedTextColor.AQUA))
+                                            .append(Component.text("] ", NamedTextColor.DARK_GRAY))
+                                            .append(Component.text(senderName, NamedTextColor.WHITE))
+                                            .append(Component.text(tr(target, " → Вы: ", " → You: "), NamedTextColor.GRAY))
+                                            .append(Component.text(text, NamedTextColor.AQUA))
+                                            .append(replyHintButton(target));
                                         target.sendMessage(comp);
                                         target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
                                         lastDmPartner.put(recipUuid, senderName);

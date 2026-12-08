@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth-context'
 import ThemeControl from './ThemeControl'
+import LanguageControl from './LanguageControl'
 import PerformanceControl from './PerformanceControl'
 import SoundControl from './SoundControl'
+import { useI18n } from '../lib/useI18n'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
 import MusicPlayer from './MusicPlayer'
 import DesktopWindow from './DesktopWindow'
@@ -93,7 +95,11 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
 
 function Shell() {
   const { user, signOut } = useAuth()
+  const { locale, setLocale, t } = useI18n()
   const navigate = useNavigate()
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
   const location = useLocation()
   const authPage = location.pathname === '/login' || location.pathname === '/register'
   const [leaving, setLeaving] = useState(false)
@@ -338,7 +344,7 @@ function Shell() {
   const mobileApps = [
     {
       id: 'account',
-      title: 'Account',
+      title: t('app.account'),
       icon: <img src={getStartedIcon} alt="" />,
       isOpen: accountOpen,
       windowId: 'account-window',
@@ -346,7 +352,7 @@ function Shell() {
     },
     {
       id: 'stats',
-      title: 'Global Statistics',
+      title: t('app.stats'),
       icon: <img src={perfCenterIcon} alt="" />,
       isOpen: statsOpen,
       windowId: 'stats-window',
@@ -354,7 +360,7 @@ function Shell() {
     },
     {
       id: 'leaderboards',
-      title: 'Leaderboard Tables',
+      title: t('app.leaderboards'),
       icon: <img src={bookIcon} alt="" />,
       isOpen: leaderboardsOpen,
       windowId: 'leaderboards-window',
@@ -362,7 +368,7 @@ function Shell() {
     },
     {
       id: 'profile',
-      title: 'Players',
+      title: t('app.profile'),
       icon: <img src={collabIcon} alt="" />,
       isOpen: profileOpen,
       windowId: 'profile-window',
@@ -370,7 +376,7 @@ function Shell() {
     },
     {
       id: 'casino',
-      title: 'Minigames',
+      title: t('app.casino'),
       icon: <img src={minigamesIcon} alt="" />,
       isOpen: casinoOpen,
       windowId: 'casino-window',
@@ -378,7 +384,7 @@ function Shell() {
     },
     {
       id: 'market',
-      title: 'Marketplace',
+      title: t('app.market'),
       icon: <img src={marketplaceIcon} alt="" />,
       isOpen: marketOpen,
       windowId: 'marketplace-window',
@@ -386,7 +392,7 @@ function Shell() {
     },
     {
       id: 'chat',
-      title: 'Server Chat',
+      title: t('app.chatWindow'),
       icon: <img src={messengerIcon} alt="" />,
       badge: unreadChatBadge,
       isOpen: chatOpen,
@@ -395,7 +401,7 @@ function Shell() {
     },
     {
       id: 'reports',
-      title: 'Reports',
+      title: t('app.reports'),
       icon: <img src={warningIcon} alt="" />,
       isOpen: reportsOpen,
       windowId: 'reports-window',
@@ -403,7 +409,7 @@ function Shell() {
     },
     {
       id: 'map',
-      title: 'Live Map',
+      title: t('app.map'),
       icon: <img src={globeIcon} alt="" />,
       isOpen: mapOpen,
       windowId: 'map-window',
@@ -411,7 +417,7 @@ function Shell() {
     },
     {
       id: 'clan',
-      title: 'Clans',
+      title: t('app.clan'),
       icon: <img src={netcenterIcon} alt="" />,
       isOpen: clanOpen,
       windowId: 'clan-window',
@@ -419,7 +425,7 @@ function Shell() {
     },
     {
       id: 'player',
-      title: 'Player Controls',
+      title: t('app.player'),
       icon: selectedPlayer ? (
         <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} />
       ) : (
@@ -432,7 +438,7 @@ function Shell() {
     },
     {
       id: 'settings',
-      title: 'Settings',
+      title: t('app.settings'),
       icon: <img src={personalizationIcon} alt="" />,
       isOpen: settingsOpen,
       windowId: 'settings-window',
@@ -440,7 +446,7 @@ function Shell() {
     },
     {
       id: 'guide',
-      title: 'Guide',
+      title: t('app.guide'),
       icon: <img src={guideIcon} alt="" />,
       isOpen: guideOpen,
       windowId: 'guide-window',
@@ -450,7 +456,7 @@ function Shell() {
       ? [
           {
             id: 'admin',
-            title: 'Admin Panel',
+            title: t('app.admin'),
             icon: <img src={adminIcon} alt="" />,
             isOpen: adminOpen,
             windowId: 'admin-window',
@@ -471,22 +477,22 @@ function Shell() {
       }}>Skip to content</a>
       <header className="desktop-menubar">
         <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
-        <nav className="desktop-menu" aria-label="Applications">
-          <button onClick={openAccount} data-ui-sound={accountOpen ? 'click' : 'open'} aria-controls="account-window">Account</button>
-          <button onClick={openStats} data-ui-sound={statsOpen ? 'click' : 'open'} aria-controls="stats-window">Global Statistics</button>
-          <button onClick={openLeaderboards} data-ui-sound={leaderboardsOpen ? 'click' : 'open'} aria-controls="leaderboards-window">Leaderboard Tables</button>
-          <button onClick={() => openProfile()} data-ui-sound={profileOpen ? 'click' : 'open'} aria-controls="profile-window">Players</button>
-          <button onClick={openCasino} data-ui-sound={casinoOpen ? 'click' : 'open'} aria-controls="casino-window">Minigames</button>
-          <button onClick={openMarket} data-ui-sound={marketOpen ? 'click' : 'open'} aria-controls="marketplace-window">Marketplace</button>
-          <button onClick={openClan} data-ui-sound={clanOpen ? 'click' : 'open'} aria-controls="clan-window">Clans & Factions</button>
-          <button onClick={openChat} data-ui-sound={chatOpen ? 'click' : 'open'} aria-controls="chat-window">Chat</button>
-          <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">Reports</button>
-          <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">Live Map</button>
-          <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">Player Controls</button>
-          <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">Guide</button>
-          <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">Settings</button>
+        <nav className="desktop-menu" aria-label={t('nav.applications')}>
+          <button onClick={openAccount} data-ui-sound={accountOpen ? 'click' : 'open'} aria-controls="account-window">{t('app.account')}</button>
+          <button onClick={openStats} data-ui-sound={statsOpen ? 'click' : 'open'} aria-controls="stats-window">{t('app.stats')}</button>
+          <button onClick={openLeaderboards} data-ui-sound={leaderboardsOpen ? 'click' : 'open'} aria-controls="leaderboards-window">{t('app.leaderboards')}</button>
+          <button onClick={() => openProfile()} data-ui-sound={profileOpen ? 'click' : 'open'} aria-controls="profile-window">{t('app.profile')}</button>
+          <button onClick={openCasino} data-ui-sound={casinoOpen ? 'click' : 'open'} aria-controls="casino-window">{t('app.casino')}</button>
+          <button onClick={openMarket} data-ui-sound={marketOpen ? 'click' : 'open'} aria-controls="marketplace-window">{t('app.market')}</button>
+          <button onClick={openClan} data-ui-sound={clanOpen ? 'click' : 'open'} aria-controls="clan-window">{t('app.clanWindow')}</button>
+          <button onClick={openChat} data-ui-sound={chatOpen ? 'click' : 'open'} aria-controls="chat-window">{t('app.chat')}</button>
+          <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">{t('app.reports')}</button>
+          <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">{t('app.map')}</button>
+          <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">{t('app.player')}</button>
+          <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">{t('app.guide')}</button>
+          <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">{t('app.settings')}</button>
           {user?.is_admin && (
-            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">Admin Panel</button>
+            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">{t('app.admin')}</button>
           )}
         </nav>
         {activeAlerts.length > 0 && (
@@ -514,7 +520,7 @@ function Shell() {
             }}
           >
             <img src={firewallWarningIcon} alt="" style={{ width: '16px', height: '16px' }} />
-            <span>{activeAlerts.length} Alert{activeAlerts.length === 1 ? '' : 's'}</span>
+            <span>{activeAlerts.length === 1 ? t('alerts.badgeSingle') : t('alerts.badge', { count: activeAlerts.length })}</span>
           </button>
         )}
         {presence && user !== null && (
@@ -571,20 +577,33 @@ function Shell() {
             </span>
           </button>
         )}
-        <span className="desktop-menu-caption">Your world, connected.</span>
+        <span className="desktop-menu-caption">{t('brand.caption')}</span>
+        <button
+          type="button"
+          className="menu-logout"
+          onClick={() => {
+            playSound('click')
+            setLocale(locale === 'ru' ? 'en' : 'ru')
+          }}
+          title={t('settings.languageLabel')}
+          aria-label={t('settings.languageLabel')}
+          style={{ minWidth: 38, fontWeight: 700 }}
+        >
+          {locale.toUpperCase()}
+        </button>
         {openWindows.length > 0 && (
           <button
             type="button"
             className="menu-logout"
             data-ui-sound="close"
             onClick={handleCloseAllWindows}
-            title="Close all open windows"
+            title={t('nav.closeAll')}
             style={{ whiteSpace: 'nowrap' }}
           >
-            Close all
+            {t('nav.closeAll')}
           </button>
         )}
-        {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? 'Logging out…' : 'Log out'}</button>}
+        {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? t('nav.loggingOut') : t('nav.logout')}</button>}
       </header>
 
       <div className="desktop-stage">
@@ -627,7 +646,7 @@ function Shell() {
                 }}
                 style={{ fontSize: '11px', padding: '2px 6px' }}
               >
-                Dismiss
+                {t('alerts.dismiss')}
               </button>
             </div>
             <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.4, color: 'var(--text)' }}>
@@ -650,7 +669,7 @@ function Shell() {
                     }}
                     style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
-                    {copiedAlertCoords ? 'Copied!' : 'Copy coords'}
+                    {copiedAlertCoords ? t('alerts.copied') : t('alerts.copyCoords')}
                   </button>
                   <button
                     type="button"
@@ -661,7 +680,7 @@ function Shell() {
                     }}
                     style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
-                    Show on Map
+                    {t('alerts.showOnMap')}
                   </button>
                 </>
               )}
@@ -673,30 +692,30 @@ function Shell() {
                 }}
                 style={{ fontSize: '12px', padding: '4px 10px' }}
               >
-                View in Player Controls →
+                {t('alerts.openPlayer')}
               </button>
             </div>
           </aside>
         )}
-        <DesktopWindow id="account-window" title="Account" icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
+        <DesktopWindow id="account-window" title={t('app.account')} icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
-            <span>{user === null ? 'Welcome to your account' : 'Your Minecraft identity'}</span>
-            <nav className="nav" aria-label="Account">
-              {user === null ? <><NavLink to="/register" className="btn btn-quiet">Register</NavLink><NavLink to="/login" className="btn btn-quiet">Log in</NavLink></> : <><NavLink to="/cabinet" end className="btn btn-quiet">Overview</NavLink><NavLink to="/cabinet/security" className="btn btn-quiet">Security</NavLink></>}
+            <span>{user === null ? t('account.welcomeTitle') : t('account.identityTitle')}</span>
+            <nav className="nav" aria-label={t('app.account')}>
+              {user === null ? <><NavLink to="/register" className="btn btn-quiet">{t('account.register')}</NavLink><NavLink to="/login" className="btn btn-quiet">{t('account.login')}</NavLink></> : <><NavLink to="/cabinet" end className="btn btn-quiet">{t('account.overview')}</NavLink><NavLink to="/cabinet/security" className="btn btn-quiet">{t('account.security')}</NavLink></>}
             </nav>
           </div>
           <div className={`workspace ${authPage ? 'workspace-auth' : ''}`}>
-            {authPage && <aside className="welcome-scene" aria-label="Welcome">
+            {authPage && <aside className="welcome-scene" aria-label={t('account.welcomeTitle')}>
               <img className="welcome-icon" src={globeIcon} alt="" />
-              <div><h2>Welcome to Oasis Aero.</h2><p>Connect your Minecraft account. Keep your next adventure close.</p></div>
-              <div className="scene-caption"><img src={firewallOnIcon} alt="" /><div><strong>Your game password stays in the game.</strong><span>Link securely with a single-use code.</span></div></div>
+              <div><h2>{t('account.sceneTitle')}</h2><p>{t('account.sceneBody')}</p></div>
+              <div className="scene-caption"><img src={firewallOnIcon} alt="" /><div><strong>{t('account.sceneSecurityTitle')}</strong><span>{t('account.sceneSecurityBody')}</span></div></div>
             </aside>}
             <main className="main" id="main-content" tabIndex={-1}>
               {user !== null && stats !== null && statsAccounts.length === 0 && !onboardingDismissed && (
                 <div
                   className="note"
                   role="region"
-                  aria-label="Newcomer onboarding"
+                  aria-label={t('app.guideWindow')}
                   style={{
                     display: 'flex',
                     flexWrap: 'wrap',
@@ -709,13 +728,13 @@ function Shell() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <img src={guideIcon} alt="" style={{ width: 26, height: 26, objectFit: 'contain' }} />
                     <div>
-                      <strong>New here?</strong>{' '}
-                      <span>Open the interactive guide for a 5-step setup &amp; <code>/help</code> commands.</span>
+                      <strong>{t('account.onboardingTitle')}</strong>{' '}
+                      <span>{t('account.onboardingBody')}</span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="btn btn-primary" onClick={openGuide}>
-                      Open Guide
+                      {t('account.onboardingOpen')}
                     </button>
                     <button
                       type="button"
@@ -725,7 +744,7 @@ function Shell() {
                         writeOnboardingState(dismissOnboardingBanner(readOnboardingState()))
                       }}
                     >
-                      Dismiss
+                      {t('account.onboardingDismiss')}
                     </button>
                   </div>
                 </div>
@@ -735,7 +754,7 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="stats-window" title="Global Statistics" icon={perfCenterIcon} kind="stats" open={statsOpen} activation={activations.stats} active={active === 'stats'} onFocus={() => focusWindow('stats')} onClose={hideStats} onMinimize={hideStats}>
+        <DesktopWindow id="stats-window" title={t('app.stats')} icon={perfCenterIcon} kind="stats" open={statsOpen} activation={activations.stats} active={active === 'stats'} onFocus={() => focusWindow('stats')} onClose={hideStats} onMinimize={hideStats}>
           <div className="workspace stats-workspace">
             <main className="main" id="stats-content">
               {user === null ? (
@@ -762,20 +781,20 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="marketplace-window" title="Marketplace" icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
+        <DesktopWindow id="marketplace-window" title={t('app.market')} icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
             {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} initialSearch={marketSearchLaunch} onOpenProfile={openProfile} />}
           </main></div>
         </DesktopWindow>
-        <DesktopWindow id="casino-window" title="Minigames" icon={minigamesIcon} kind="casino" open={casinoOpen} activation={activations.casino} active={active === 'casino'} onFocus={() => focusWindow('casino')} onClose={hideCasino} onMinimize={hideCasino}>
+        <DesktopWindow id="casino-window" title={t('app.casino')} icon={minigamesIcon} kind="casino" open={casinoOpen} activation={activations.casino} active={active === 'casino'} onFocus={() => focusWindow('casino')} onClose={hideCasino} onMinimize={hideCasino}>
           <div className="workspace stats-workspace">
             <main className="main" id="casino-content">
               <MinigamesPage onGoToAccount={() => { navigate(user === null ? '/login' : '/cabinet', { replace: true }); openAccount() }} />
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title="Player Controls" icon={pcIcon} kind="player"
+        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title={t('app.player')} icon={pcIcon} kind="player"
           titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
@@ -792,36 +811,37 @@ function Shell() {
               : stats === null ? <p className="loading">Loading your linked players…</p>
               : <div className="note"><p>Link a Minecraft account to use Player Controls. You can link up to four accounts.</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>Link an account</button></div>}</main></div>}
         </DesktopWindow>
-        <DesktopWindow id="settings-window" title="Settings" icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
+        <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
-            <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>Settings</h1><p>Make this desktop yours.</p></div></div>
-            <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">Appearance</h2><p>Choose a theme for the website. System follows your device’s appearance.</p><ThemeControl /></section>
-            <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">Performance</h2><p>Optimize for gaming while Minecraft is running by pausing live WebGL shaders and disabling heavy blurs.</p><PerformanceControl /></section>
-            <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">Sound</h2><p>Small interface sounds for windows, buttons, and confirmations. The music player beside the dock keeps its own volume.</p><SoundControl /></section>
-            <p className="settings-footnote">Your choices are saved automatically in this browser.</p>
+            <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
+            <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
+            <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
+            <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
+            <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
+            <p className="settings-footnote">{t('settings.footnote')}</p>
           </div>
         </DesktopWindow>
         {user?.is_admin && (
-          <DesktopWindow id="admin-window" title="Admin Panel" icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+          <DesktopWindow id="admin-window" title={t('app.admin')} icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
-        <DesktopWindow id="chat-window" title="Server Chat" icon={messengerIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
+        <DesktopWindow id="chat-window" title={t('app.chatWindow')} icon={messengerIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
           <ChatPage visible={chatOpen} onOpenAccount={openAccount} initialConversation={chatLaunch} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="reports-window" title="Reports" icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
+        <DesktopWindow id="reports-window" title={t('app.reports')} icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} initialPlayerTarget={reportPlayerLaunch} />
         </DesktopWindow>
-        <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
+        <DesktopWindow id="map-window" title={t('app.mapWindow')} icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} focusTarget={mapFocusTarget} />
         </DesktopWindow>
-        <DesktopWindow id="clan-window" title="Clans & Factions" icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
+        <DesktopWindow id="clan-window" title={t('app.clanWindow')} icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
           <ClanPage visible={clanOpen} onOpenMap={openMap} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="leaderboards-window" title="Leaderboard Tables" icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
+        <DesktopWindow id="leaderboards-window" title={t('app.leaderboards')} icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
           <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} onOpenProfile={openProfile} linkedUuids={statsAccounts.map((a) => a.uuid)} />
         </DesktopWindow>
-        <DesktopWindow id="profile-window" title="Player Profile" icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
+        <DesktopWindow id="profile-window" title={t('app.profile')} icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
           <PlayerProfilePage
             visible={profileOpen}
             target={profileTarget}
@@ -835,7 +855,7 @@ function Shell() {
             onOpenAccount={openAccount}
           />
         </DesktopWindow>
-        <DesktopWindow id="guide-window" title="Server Guide" icon={guideIcon} kind="guide" open={guideOpen} activation={activations.guide} active={active === 'guide'} onFocus={() => focusWindow('guide')} onClose={hideGuide} onMinimize={hideGuide}>
+        <DesktopWindow id="guide-window" title={t('app.guideWindow')} icon={guideIcon} kind="guide" open={guideOpen} activation={activations.guide} active={active === 'guide'} onFocus={() => focusWindow('guide')} onClose={hideGuide} onMinimize={hideGuide}>
           <GuidePage
             linkedCount={statsAccounts.length}
             onOpenAccount={openAccount}
@@ -850,23 +870,23 @@ function Shell() {
         </DesktopWindow>
       </div>
       <nav className="desktop-dock" aria-label="Dock">
-        <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>Account</span></button>
-        <button ref={statsDock} className="dock-app" data-ui-sound={statsOpen ? active === 'stats' ? 'close' : 'click' : 'open'} onClick={statsOpen && active === 'stats' ? hideStats : openStats} aria-controls="stats-window" aria-expanded={statsOpen} data-open={statsOpen}><img src={perfCenterIcon} alt="" /><span>Global Statistics</span></button>
-        <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={bookIcon} alt="" /><span>Leaderboard Tables</span></button>
-        <button ref={profileDock} className="dock-app" data-ui-sound={profileOpen ? active === 'profile' ? 'close' : 'click' : 'open'} onClick={profileOpen && active === 'profile' ? hideProfile : () => openProfile()} aria-controls="profile-window" aria-expanded={profileOpen} data-open={profileOpen}><img src={collabIcon} alt="" /><span>Players</span></button>
-        <button ref={casinoDock} className="dock-app" data-ui-sound={casinoOpen ? active === 'casino' ? 'close' : 'click' : 'open'} onClick={casinoOpen && active === 'casino' ? hideCasino : openCasino} aria-controls="casino-window" aria-expanded={casinoOpen} data-open={casinoOpen}><img src={minigamesIcon} alt="" /><span>Minigames</span></button>
-        <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={marketplaceIcon} alt="" /><span>Marketplace</span></button>
-        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen} title={unreadChatBadge ? `${unreadChatCount} unread messages` : 'Chat'}><img src={messengerIcon} alt="" />{unreadChatBadge && <em className="dock-badge">{unreadChatBadge}</em>}<span>Chat</span></button>
-        <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>Reports</span></button>
-        <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>Live Map</span></button>
-        <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>Clans</span></button>
-        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount} pending mail parcels` : 'Player Controls'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>Player Controls</span></button>
+        <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>{t('app.account')}</span></button>
+        <button ref={statsDock} className="dock-app" data-ui-sound={statsOpen ? active === 'stats' ? 'close' : 'click' : 'open'} onClick={statsOpen && active === 'stats' ? hideStats : openStats} aria-controls="stats-window" aria-expanded={statsOpen} data-open={statsOpen}><img src={perfCenterIcon} alt="" /><span>{t('app.stats')}</span></button>
+        <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={bookIcon} alt="" /><span>{t('app.leaderboards')}</span></button>
+        <button ref={profileDock} className="dock-app" data-ui-sound={profileOpen ? active === 'profile' ? 'close' : 'click' : 'open'} onClick={profileOpen && active === 'profile' ? hideProfile : () => openProfile()} aria-controls="profile-window" aria-expanded={profileOpen} data-open={profileOpen}><img src={collabIcon} alt="" /><span>{t('app.profile')}</span></button>
+        <button ref={casinoDock} className="dock-app" data-ui-sound={casinoOpen ? active === 'casino' ? 'close' : 'click' : 'open'} onClick={casinoOpen && active === 'casino' ? hideCasino : openCasino} aria-controls="casino-window" aria-expanded={casinoOpen} data-open={casinoOpen}><img src={minigamesIcon} alt="" /><span>{t('app.casino')}</span></button>
+        <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={marketplaceIcon} alt="" /><span>{t('app.market')}</span></button>
+        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen} title={unreadChatBadge ? `${unreadChatCount}` : t('app.chat')}><img src={messengerIcon} alt="" />{unreadChatBadge && <em className="dock-badge">{unreadChatBadge}</em>}<span>{t('app.chat')}</span></button>
+        <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>{t('app.reports')}</span></button>
+        <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>{t('app.map')}</span></button>
+        <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>{t('app.clan')}</span></button>
+        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount}` : t('app.player')}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>{t('app.player')}</span></button>
         {user?.is_admin && (
-          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>Admin Panel</span></button>
+          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{t('app.admin')}</span></button>
         )}
         <span className="dock-divider" />
-        <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>Guide</span></button>
-        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>Settings</span></button>
+        <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
+        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>{t('app.settings')}</span></button>
       </nav>
 
       <div className="mobile-bottom-bar">
@@ -886,7 +906,7 @@ function Shell() {
             <span />
             <span />
           </span>
-          <span className="mobile-apps-label">Apps</span>
+          <span className="mobile-apps-label">{t('nav.apps')}</span>
         </button>
 
         <button
@@ -897,11 +917,11 @@ function Shell() {
             setMobileMusicOpen((prev) => !prev)
             setMobileAppsOpen(false)
           }}
-          aria-label="Music player"
+          aria-label={t('nav.music')}
           aria-expanded={mobileMusicOpen}
         >
           <span className="mobile-music-icon" aria-hidden="true">♫</span>
-          <span>{mobileMusicOpen ? 'Hide music' : 'Music'}</span>
+          <span>{mobileMusicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
         </button>
       </div>
 
@@ -923,7 +943,7 @@ function Shell() {
                   <span />
                   <span />
                 </span>
-                <span>Applications</span>
+                <span>{t('nav.applications')}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 {openWindows.length > 0 && (
@@ -937,7 +957,7 @@ function Shell() {
                     }}
                     style={{ fontSize: '12px', padding: '4px 10px' }}
                   >
-                    Close all
+                    {t('nav.closeAll')}
                   </button>
                 )}
                 <button

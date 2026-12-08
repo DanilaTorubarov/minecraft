@@ -13,6 +13,7 @@ import {
   type OnboardingState,
 } from '../lib/onboarding'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 import guideIcon from '../assets/icons/vista-accessibility.png'
 
 interface Props {
@@ -78,13 +79,13 @@ const STEP_SPECS: readonly GuideStepSpec[] = [
   },
 ]
 
-const CATEGORY_LABELS: { id: 'all' | GuideCommandCategory; label: string }[] = [
-  { id: 'all', label: 'All commands' },
-  { id: 'basics', label: 'Basics' },
-  { id: 'privates', label: 'Privates' },
-  { id: 'economy', label: 'Economy' },
-  { id: 'clans', label: 'Clans' },
-  { id: 'chat', label: 'Chat & HUD' },
+const CATEGORY_LABEL_KEYS: { id: 'all' | GuideCommandCategory; key: string }[] = [
+  { id: 'all', key: 'guide.cat.all' },
+  { id: 'basics', key: 'guide.cat.basics' },
+  { id: 'privates', key: 'guide.cat.privates' },
+  { id: 'economy', key: 'guide.cat.economy' },
+  { id: 'clans', key: 'guide.cat.clans' },
+  { id: 'chat', key: 'guide.cat.chat' },
 ]
 
 export default function GuidePage({
@@ -98,6 +99,7 @@ export default function GuidePage({
   onOpenCasino,
   onOpenLeaderboards,
 }: Props) {
+  const { t } = useI18n()
   const [state, setState] = useState<OnboardingState>(() => readOnboardingState())
   const [category, setCategory] = useState<'all' | GuideCommandCategory>('all')
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null)
@@ -211,21 +213,21 @@ export default function GuidePage({
             />
             <div>
               <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                Newcomer Interactive Guide
+                {t('guide.title')}
               </h1>
               <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-                Follow the 5 steps below or type <strong>/help</strong> in Minecraft for interactive chat commands.
+                {t('guide.subtitle')}
               </p>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="aero-badge" data-tone={progress.done === progress.total ? 'ok' : undefined}>
-              {progress.done} / {progress.total} completed ({progress.percent}%)
+              {t('guide.progress', { done: progress.done, total: progress.total, percent: progress.percent })}
             </span>
             {(state.completedSteps.length > 0 || state.bannerDismissed) && (
               <button type="button" className="btn btn-quiet" onClick={handleReset}>
-                Reset checklist
+                {t('guide.reset')}
               </button>
             )}
           </div>
@@ -292,7 +294,7 @@ export default function GuidePage({
                       disabled={isAutoLinked}
                       onChange={() => handleToggle(step.id)}
                     />
-                    <span>{isAutoLinked ? 'Linked' : checked ? 'Done' : 'Mark done'}</span>
+                    <span>{isAutoLinked ? t('guide.status.linked') : checked ? t('guide.status.done') : t('guide.status.markDone')}</span>
                   </label>
                 </div>
 
@@ -329,14 +331,14 @@ export default function GuidePage({
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <div>
               <h2 id="guide-commands-heading" style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                In-Game Command Reference ({ALL_GUIDE_STEP_IDS.length} categories)
+                {t('guide.commandsTitle', { count: ALL_GUIDE_STEP_IDS.length })}
               </h2>
               <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-                Click any command to copy it to your clipboard, or type <strong>/help</strong> inside Minecraft.
+                {t('guide.commandsSubtitle')}
               </p>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {CATEGORY_LABELS.map((item) => (
+              {CATEGORY_LABEL_KEYS.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -348,7 +350,7 @@ export default function GuidePage({
                   }}
                   style={{ fontSize: 12, padding: '4px 10px' }}
                 >
-                  {item.label}
+                  {t(item.key)}
                 </button>
               ))}
             </div>
@@ -382,7 +384,7 @@ export default function GuidePage({
                   onClick={() => { void handleCopyCommand(entry.command) }}
                   style={{ fontSize: 12, padding: '4px 10px', flexShrink: 0 }}
                 >
-                  {copiedCmd === entry.command ? 'Copied!' : 'Copy'}
+                  {copiedCmd === entry.command ? t('guide.copied') : t('guide.copy')}
                 </button>
               </div>
             ))}

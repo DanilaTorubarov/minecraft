@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.16.12'
+version: '1.16.13'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -92,7 +92,15 @@ commands:
         usage: /help [basics|privates|economy|clans|chat]
         aliases: [guide, start, newbie]
         permission: linkbridge.help
+    lang:
+        description: Switch your personal server language (Russian by default, or English).
+        usage: /lang [ru|en]
+        aliases: [language, язык]
+        permission: linkbridge.lang
 permissions:
+    linkbridge.lang:
+        description: Choose personal server message language (RU/EN).
+        default: true
     linkbridge.help:
         description: Open the interactive server newcomer guide and command reference.
         default: true

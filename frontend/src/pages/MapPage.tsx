@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { useI18n } from '../lib/useI18n'
 import {
   formatCoordinates,
   mapTargetUrl,
@@ -41,6 +42,7 @@ type Props = {
 }
 
 export default function MapPage({ visible, focusTarget = null }: Props) {
+  const { t } = useI18n()
   const [iframeKey, setIframeKey] = useState(0)
   const [src, setSrc] = useState(mapUrl('3d', 'perspective'))
   const [loading, setLoading] = useState(true)
@@ -179,7 +181,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
       {/* Top Aero HUD Toolbar */}
       <div className="map-hud-bar">
         <div className="map-hud-group" role="group" aria-label="Map view">
-          <span className="map-hud-label">View:</span>
+          <span className="map-hud-label">{t('map.view')}</span>
           <div className="aero-tabs" style={{ marginBottom: 0 }}>
             <button
               type="button"
@@ -208,7 +210,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
           <>
             <div className="map-hud-divider" />
             <div className="map-hud-group" role="group" aria-label="3D camera">
-              <span className="map-hud-label">Camera:</span>
+              <span className="map-hud-label">{t('map.camera')}</span>
               <div className="aero-tabs" style={{ marginBottom: 0 }}>
                 <button
                   type="button"
@@ -218,7 +220,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
                   onClick={() => applyView('3d', 'perspective')}
                   title="3D perspective view with a horizon"
                 >
-                  Perspective
+                  {t('map.perspective')}
                 </button>
                 <button
                   type="button"
@@ -228,7 +230,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
                   onClick={() => applyView('3d', 'free')}
                   title="Fly the camera freely around the world"
                 >
-                  Free-Flight
+                  {t('map.free')}
                 </button>
               </div>
             </div>
@@ -244,7 +246,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             onClick={handleCenter}
             title="Reset camera to world spawn (0, 0)"
           >
-            Center Spawn
+            {t('map.centerSpawn')}
           </button>
           <button
             type="button"
@@ -252,7 +254,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             onClick={handleRefresh}
             title="Reload live map tiles and player markers"
           >
-            Refresh
+            {t('map.refresh')}
           </button>
           <button
             type="button"
@@ -260,7 +262,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             onClick={handlePopout}
             title="Open the current map view in a full browser window"
           >
-            Full Window
+            {t('map.fullWindow')}
           </button>
         </div>
 

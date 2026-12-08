@@ -25,6 +25,7 @@ import {
 import { isFuelCriticallyLow } from '../lib/parcels'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIconSources'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
@@ -48,6 +49,7 @@ interface InventoryCrystal {
 }
 
 export default function PrivatesPage({ uuid, username, visible, onOpenMarketplace, onOpenMapAt }: Props) {
+  const { t } = useI18n()
   const [blocks, setBlocks] = useState<PrivateBlockView[] | null>(null)
   const [inventory, setInventory] = useState<InventoryView | null>(null)
   const [alerts, setAlerts] = useState<TerritoryAlert[]>([])
@@ -268,10 +270,10 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         <div>
           <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <img src={firewallOnIcon} alt="" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
-            Private Territory Cores
+            {t('privates.title')}
           </h2>
           <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13px' }}>
-            Manage private zones, boundaries, and fuel levels for <strong>{username}</strong>.
+            {t('privates.subtitle', { username })}
           </p>
         </div>
         <div style={{ padding: '6px 14px', background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '20px', fontWeight: 600, fontSize: '13px' }}>
@@ -408,10 +410,10 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
             <strong style={{ fontSize: '14px' }}>
-              Multi-Core Clusters ({clusters.length})
+              {t('privates.clustersTitle', { count: clusters.length })}
             </strong>
             <span className="muted" style={{ fontSize: '12px' }}>
-              Place 2 or 3 Protection Cores close together to merge them into one shared-fuel zone.
+              {t('privates.clustersHint')}
             </span>
           </div>
           <div style={{ display: 'grid', gap: '8px' }}>
@@ -512,7 +514,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           onClick={() => { void handleCopyCoords(`core-${index}`, block.x, block.y, block.z) }}
                           style={{ fontSize: '11px', padding: '2px 8px' }}
                         >
-                          {copiedKey === `core-${index}` ? 'Copied coords!' : 'Copy coords'}
+                          {copiedKey === `core-${index}` ? t('privates.copiedCoords') : t('privates.copyCoords')}
                         </button>
                         {onOpenMapAt && (
                           <button
@@ -531,14 +533,14 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', padding: '2px 8px' }}
                           >
                             <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
-                            <span>Show on Map</span>
+                            <span>{t('privates.showOnMap')}</span>
                           </button>
                         )}
                       </div>
                     )}
                   </dd>
 
-                  <dt style={{ color: 'var(--muted)' }}>Members:</dt>
+                  <dt style={{ color: 'var(--muted)' }}>{t('privates.membersLabel')}</dt>
                   <dd style={{ margin: 0, display: 'grid', gap: '8px' }}>
                     {(() => {
                       const profiles =
@@ -577,7 +579,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                               ))}
                             </div>
                           ) : (
-                            <span style={{ color: 'var(--muted)' }}>None (Owner only)</span>
+                            <span style={{ color: 'var(--muted)' }}>{t('privates.membersNone')}</span>
                           )}
                           <form
                             onSubmit={(e) => {
@@ -588,7 +590,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           >
                             <input
                               type="text"
-                              placeholder="Add trusted player…"
+                              placeholder={t('privates.addMemberPlaceholder')}
                               maxLength={32}
                               value={memberInputs[index] ?? ''}
                               onChange={(e) => setMemberInputs((prev) => ({ ...prev, [index]: e.target.value }))}
@@ -601,7 +603,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                               disabled={memberBusyKey !== null || !(memberInputs[index] ?? '').trim()}
                               style={{ fontSize: '11px', padding: '3px 10px' }}
                             >
-                              {memberBusyKey === `${index}-add-${(memberInputs[index] ?? '').trim().toLowerCase()}` ? 'Adding…' : 'Add'}
+                              {memberBusyKey === `${index}-add-${(memberInputs[index] ?? '').trim().toLowerCase()}` ? t('privates.addingMemberBtn') : t('privates.addMemberBtn')}
                             </button>
                           </form>
                         </>

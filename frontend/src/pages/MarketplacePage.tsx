@@ -23,14 +23,15 @@ import { durabilityText, itemName, slotDescription } from '../lib/inventory'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 
-const CATEGORY_OPTIONS: { id: MarketCategory; label: string }[] = [
-  { id: 'all', label: 'All items' },
-  { id: 'fuel', label: 'Fuel & Cores' },
-  { id: 'tools', label: 'Tools' },
-  { id: 'armor', label: 'Armor' },
-  { id: 'blocks', label: 'Resources' },
-  { id: 'other', label: 'Other' },
+const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
+  { id: 'all', key: 'market.cat.all' },
+  { id: 'fuel', key: 'market.cat.fuel' },
+  { id: 'tools', key: 'market.cat.tools' },
+  { id: 'armor', key: 'market.cat.armor' },
+  { id: 'blocks', key: 'market.cat.blocks' },
+  { id: 'other', key: 'market.cat.other' },
 ]
 
 export default function MarketplacePage({
@@ -46,6 +47,7 @@ export default function MarketplacePage({
   initialSearch?: { query: string; activation: number } | null
   onOpenProfile?: (identifier: string) => void
 }) {
+  const { t } = useI18n()
   const [market, setMarket] = useState<MarketView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [version, setVersion] = useState(0)
@@ -190,21 +192,21 @@ export default function MarketplacePage({
   const rawListings = market?.listings ?? []
   const listings = filterAndSortListings(rawListings, category, sort)
   return <>
-    <div className="page-head"><h1>Marketplace</h1><p className="page-sub">Trade items with other players for coins. Every listing is backed by items the game server has received.</p></div>
+    <div className="page-head"><h1>{t('market.title')}</h1><p className="page-sub">{t('market.subtitle')}</p></div>
     {market && <p className="note">Commission on new listings: {market.commission_bps / 100}%. Sellers keep their accepted rate for the life of each listing. Buyers pay the displayed price.</p>}
     <div className="market-toolbar">
       {viewMode !== 'history' && (
-        <label className="market-search">Find items or sellers<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder="Search Marketplace" /></label>
+        <label className="market-search">{t('market.searchLabel')}<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder={t('market.searchPlaceholder')} /></label>
       )}
-      <div className="inv-actions" role="group" aria-label="Marketplace view">
-        <button className="btn" aria-pressed={viewMode === 'all'} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>Browse</button>
-        <button className="btn" aria-pressed={viewMode === 'mine'} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>My listings</button>
-        <button className="btn" aria-pressed={viewMode === 'history'} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>Balance history</button>
+      <div className="inv-actions" role="group" aria-label={t('market.title')}>
+        <button className="btn" aria-pressed={viewMode === 'all'} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
+        <button className="btn" aria-pressed={viewMode === 'mine'} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
+        <button className="btn" aria-pressed={viewMode === 'history'} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
       </div>
     </div>
     {viewMode !== 'history' && (
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Item categories">
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label={t('market.title')}>
           {CATEGORY_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -217,34 +219,34 @@ export default function MarketplacePage({
               }}
               style={{ fontSize: 12, padding: '4px 10px' }}
             >
-              {opt.label}
+              {t(opt.key)}
             </button>
           ))}
         </div>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
-          <span>Sort:</span>
+          <span>{t('market.sortLabel')}</span>
           <select
-            aria-label="Sort listings"
+            aria-label={t('market.sortLabel')}
             value={sort}
             onChange={(event) => {
               playSound('click')
               setSort(event.target.value as MarketSort)
             }}
           >
-            <option value="newest">Newest first</option>
-            <option value="price_asc">Cheapest first</option>
-            <option value="price_desc">Most expensive</option>
+            <option value="newest">{t('market.sort.newest')}</option>
+            <option value="price_asc">{t('market.sort.price_asc')}</option>
+            <option value="price_desc">{t('market.sort.price_desc')}</option>
           </select>
         </label>
       </div>
     )}
     {viewMode === 'history' ? (
-      <section className="aero-card" style={{ padding: 16, display: 'grid', gap: 12 }} aria-label="Balance history">
+      <section className="aero-card" style={{ padding: 16, display: 'grid', gap: 12 }} aria-label={t('market.historyTitle')}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Recent Balance History</h2>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t('market.historyTitle')}</h2>
             <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-              Latest pocket and Web Bank transactions across your linked accounts.
+              {t('market.historySubtitle')}
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
@@ -261,7 +263,7 @@ export default function MarketplacePage({
                 }}
                 style={{ fontSize: 12, padding: '4px 10px' }}
               >
-                {kind === 'all' ? 'All ledgers' : kind === 'pocket' ? 'Pocket' : 'Web Bank'}
+                {kind === 'all' ? t('market.historyAll') : kind === 'pocket' ? t('market.historyPocket') : t('market.historyBank')}
               </button>
             ))}
             <button
@@ -271,7 +273,7 @@ export default function MarketplacePage({
               disabled={historyLoading}
               style={{ fontSize: 12, padding: '4px 10px' }}
             >
-              {historyLoading ? 'Refreshing…' : 'Refresh'}
+              {historyLoading ? t('market.historyRefreshing') : t('market.historyRefresh')}
             </button>
           </div>
         </div>

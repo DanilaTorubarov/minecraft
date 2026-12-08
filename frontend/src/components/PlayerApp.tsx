@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { StatsAccount, StatsView } from '../lib/api'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
+import { useI18n } from '../lib/useI18n'
 import StatusBadge from './StatusBadge'
 import StatisticsPage from '../pages/StatisticsPage'
 import InventoryPage from '../pages/InventoryPage'
@@ -12,6 +13,7 @@ import type { MapFocusTarget } from '../lib/mapViews'
 
 type Props = { account: StatsAccount; stats: StatsView | null; loadError: string; onRetry: () => void; onSelectAccount: (uuid: string) => void; onGoToAccount: () => void; open: boolean; inventoryLaunch?: number; onOpenMarketplace?: () => void; onOpenMapAt?: (target: Omit<MapFocusTarget, 'activation'>) => void }
 export default function PlayerApp({ account, stats, loadError, onRetry, onSelectAccount, onGoToAccount, open, inventoryLaunch = 0, onOpenMarketplace, onOpenMapAt }: Props) {
+  const { t } = useI18n()
   const { presence } = usePresence(open)
   const accPresence = presence?.accounts.find((a) => a.uuid.toLowerCase() === account.uuid.toLowerCase())
   const [seenLaunch, setSeenLaunch] = useState(inventoryLaunch)
@@ -42,11 +44,11 @@ export default function PlayerApp({ account, stats, loadError, onRetry, onSelect
         )}
       </div>
       <nav className="nav" aria-label={`${playerName} pages`}>
-      <button className="btn btn-quiet" aria-current={page === 'statistics' ? 'page' : undefined} onClick={() => setPage('statistics')}>Statistics</button>
-      <button className="btn btn-quiet" aria-current={page === 'inventory' ? 'page' : undefined} onClick={() => { setPage('inventory'); setInventoryVisited(true) }}>Inventory</button>
-      <button className="btn btn-quiet" aria-current={page === 'privates' ? 'page' : undefined} onClick={() => { setPage('privates'); setPrivatesVisited(true) }}>Privates</button>
-      <button className="btn btn-quiet" aria-current={page === 'mail' ? 'page' : undefined} onClick={() => { setPage('mail'); setMailVisited(true) }}>Mail</button>
-      <button className="btn btn-quiet" aria-current={page === 'skin' ? 'page' : undefined} onClick={() => { setPage('skin'); setSkinVisited(true) }}>Skin</button>
+      <button className="btn btn-quiet" aria-current={page === 'statistics' ? 'page' : undefined} onClick={() => setPage('statistics')}>{t('player.tab.statistics')}</button>
+      <button className="btn btn-quiet" aria-current={page === 'inventory' ? 'page' : undefined} onClick={() => { setPage('inventory'); setInventoryVisited(true) }}>{t('player.tab.inventory')}</button>
+      <button className="btn btn-quiet" aria-current={page === 'privates' ? 'page' : undefined} onClick={() => { setPage('privates'); setPrivatesVisited(true) }}>{t('player.tab.privates')}</button>
+      <button className="btn btn-quiet" aria-current={page === 'mail' ? 'page' : undefined} onClick={() => { setPage('mail'); setMailVisited(true) }}>{t('player.tab.mail')}</button>
+      <button className="btn btn-quiet" aria-current={page === 'skin' ? 'page' : undefined} onClick={() => { setPage('skin'); setSkinVisited(true) }}>{t('player.tab.skin')}</button>
     </nav></div>
     <div className="workspace stats-workspace"><main className="main">
       <div hidden={page !== 'statistics'}><StatisticsPage scope={account.uuid} stats={stats} loadError={loadError} onRetry={onRetry} onSelectAccount={onSelectAccount} onGoToAccount={onGoToAccount} /></div>

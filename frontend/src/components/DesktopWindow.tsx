@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { fitWindow, initialWindow, type WindowKind, type WindowRect } from '../lib/windowGeometry'
+import { useI18n } from '../lib/useI18n'
 
 type Props = {
   id: string; title: string; icon: string | ReactNode; open: boolean; activation: number; active: boolean; kind?: WindowKind
@@ -48,6 +49,7 @@ function wobbleTransform(x: number, y: number, scale = 1.001): string {
 }
 
 export default function DesktopWindow({ id, title, icon, open, activation, active, kind = 'account', onFocus, onClose, onMinimize, titlebarExtra, titleContent, children }: Props) {
+  const { t } = useI18n()
   const [area, setArea] = useState(desktopSize)
   const [rect, setRect] = useState(() => initialWindow(desktopSize(), kind))
   const [maximized, setMaximized] = useState(false)
@@ -197,7 +199,8 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
       : { ...fitted, x: fitted.x + dx, y: fitted.y + dy }, area, minimum))
   }
 
-  const [footerLeft, footerRight] = FOOTER[kind]
+  const footerLeft = t(`footer.${kind}.0`) || FOOTER[kind][0]
+  const footerRight = t(`footer.${kind}.1`) || FOOTER[kind][1]
 
   return (
     <section ref={windowRef} id={id} className={`desktop-window ${kind}-window${dragging ? ' dragging' : ''}`}
