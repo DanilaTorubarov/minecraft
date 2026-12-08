@@ -570,6 +570,109 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.ConsoleGuardRules.isConsoleUnlockCommand("op CyclicOFF"),
             "Non-unlock command is rejected");
 
+        // Multi-core private zone clustering, fuel merging & primary dismantle handoff
+        var clusterOwner = UUID.randomUUID();
+        var otherOwner = UUID.randomUUID();
+        var core1 = new LinkBridgePlugin.PlacedPrivateBlock(
+            "c1", clusterOwner, "ClusterOwner", 1, "world", 0, 64, 0, true,
+            48, 0L, 4, 0L, 0L, 0L, 21600L, List.of()
+        );
+        var core2 = new LinkBridgePlugin.PlacedPrivateBlock(
+            "c2", clusterOwner, "ClusterOwner", 2, "world", 20, 64, 15, true,
+            8, 0L, 1, 7200L, 0L, 0L, 0L, List.of()
+        );
+        var core3Distant = new LinkBridgePlugin.PlacedPrivateBlock(
+            "c3", clusterOwner, "ClusterOwner", 3, "world", 500, 64, 500, true,
+            8, 0L, 1, 3600L, 0L, 0L, 0L, List.of()
+        );
+        var neighborOtherOwner = new LinkBridgePlugin.PlacedPrivateBlock(
+            "other", otherOwner, "Neighbor", 1, "world", 5, 64, 5, true,
+            8, 0L, 1, 3600L, 0L, 0L, 0L, List.of()
+        );
+
+        var allCores = new ArrayList<>(List.of(core1, core2, core3Distant, neighborOtherOwner));
+        LinkBridgePlugin.PrivateClusterRules.recomputeClusters(allCores);
+        check(core1.isClusterPrimary && core1.clusterCoreCount == 2,
+            "Nearby core 1 and core 2 form 2-core cluster with smallest blockIndex as primary");
+        check(!core2.isClusterPrimary && core2.clusterPrimary == core1 && core2.totalFuelSeconds() == 0L,
+            "Secondary core merges its fuel into primary and zeros own fuel");
+        check(core1.tier4Seconds == 21600L && core1.tier1Seconds == 7200L && core1.radius == 128,
+            "2-core cluster at Tier 4 expands radius to 128 (16x16 chunks)");
+        check(core3Distant.isClusterPrimary && core3Distant.clusterCoreCount == 1 && core3Distant.radius == 8,
+            "Distant core of same owner stays independent");
+        check(neighborOtherOwner.isClusterPrimary && neighborOtherOwner.clusterCoreCount == 1,
+            "Different owner core stays independent even nearby");
+
+        // Move core 3 inside expanded 2-core cluster radius (radius 128 -> x=90)
+        core3Distant.x = 90;
+        core3Distant.z = 90;
+        LinkBridgePlugin.PrivateClusterRules.recomputeClusters(allCores);
+        check(core1.clusterCoreCount == 3 && core1.radius == 240,
+            "3rd core inside expanded zone grows cluster to 3 cores and radius 240 (30x30 chunks)");
+        check(core1.tier1Seconds == 10800L && core3Distant.totalFuelSeconds() == 0L,
+            "3rd core fuel merges into shared cluster tank");
+
+        // Dismantle primary core #1 -> fuel must transfer to remaining core #2 and radius shrink to 2-core Tier 4 (128)
+        var nextPrimary = LinkBridgePlugin.PrivateClusterRules.preparePrimaryDismantle(core1, allCores);
+        check(nextPrimary == core2, "Dismantling primary core hands cluster off to smallest remaining core #2");
+        core1.placed = false;
+        LinkBridgePlugin.PrivateClusterRules.recomputeClusters(allCores);
+        check(core2.isClusterPrimary && core2.clusterCoreCount == 2 && core2.radius == 128,
+            "Remaining cluster keeps 2 cores and shrinks radius cleanly to 128");
+        check(core2.tier4Seconds == 21600L && core2.tier1Seconds == 10800L && core1.totalFuelSeconds() == 0L,
+            "Shared fuel preserved on new primary and cleared on dismantled core");
+
+        // Dismantling a solo core must keep its own fuel untouched
+        var soloNext = LinkBridgePlugin.PrivateClusterRules.preparePrimaryDismantle(neighborOtherOwner, allCores);
+        check(soloNext == null && neighborOtherOwner.tier1Seconds == 3600L,
+            "Dismantling solo core preserves its fuel on itself");
+
+        // Fuel cap check during merge
+        core2.tier4Seconds = LinkBridgePlugin.FuelRules.MAX_STORED_FUEL - 100L;
+        core3Distant.placed = true;
+        core3Distant.tier4Seconds = 5000L;
+        LinkBridgePlugin.PrivateClusterRules.recomputeClusters(allCores);
+        check(core2.tier4Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL,
+            "Cluster fuel merge respects MAX_STORED_FUEL cap");
+
+        // Raid restoration & water preservation invariants
+        var breach = new LinkBridgePlugin.ActiveBreach("zone-1", System.currentTimeMillis() + 60_000L);
+        var originalWater = new LinkBridgePlugin.BreachedBlock(null, null);
+        var replacedLater = new LinkBridgePlugin.BreachedBlock(null, null);
+        check(breach.recordIfAbsent("world:10:64:20", originalWater),
+            "First replaced block (e.g. WATER under raider block) is recorded");
+        check(!breach.recordIfAbsent("world:10:64:20", replacedLater),
+            "Subsequent explosion/replacement on same key cannot overwrite original saved block");
+        check(breach.restoredBlocksByKey.get("world:10:64:20") == originalWater,
+            "Original water record survives intact for post-raid restoration");
+        check(LinkBridgePlugin.BreachRestoreRules.restorePassPriority("STONE", true)
+            < LinkBridgePlugin.BreachRestoreRules.restorePassPriority("TORCH", false),
+            "Solid blocks restore before non-solid attachments");
+
+        // DM rules & Scoreboard helpers
+        check(LinkBridgePlugin.DmRules.sanitizeMessage("  §hello §world  ").equals("hello world"),
+            "DM sanitizer strips section signs and trims whitespace");
+        check(!LinkBridgePlugin.DmRules.isValidMessage(""), "Empty DM rejected");
+        check(!LinkBridgePlugin.DmRules.isValidMessage("x".repeat(257)), "Overlong DM rejected");
+        check(LinkBridgePlugin.DmRules.isValidMessage("x".repeat(256)), "256-char DM accepted");
+        check(!LinkBridgePlugin.DmRules.isValidTarget("Danila_Teenager", "danila_teenager"),
+            "Self DM rejected case-insensitively");
+        check(!LinkBridgePlugin.DmRules.isValidTarget("Steve", ""), "Empty DM target rejected");
+        check(!LinkBridgePlugin.DmRules.isValidTarget("Steve", "a".repeat(65)), "Too long DM target rejected");
+        check(LinkBridgePlugin.DmRules.isValidTarget("Steve", "Alex"), "Valid DM target accepted");
+        check(LinkBridgePlugin.ScoreboardRules.truncateOwner("Danila_Teenager", 12).equals("Danila_Teena"),
+            "Long owner names truncate cleanly for narrow scoreboard");
+        check(LinkBridgePlugin.ScoreboardRules.truncateOwner("Steve", 12).equals("Steve"),
+            "Short owner names remain unchanged");
+        check(LinkBridgePlugin.ScoreboardRules.formatCoins(1_000_000L).equals("1 000 000"),
+            "Million coins formats cleanly with space grouping");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(-5L).equals("Готово"),
+            "Negative cooldown renders Готово");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(59L).equals("59s"),
+            "59s formats in seconds");
+        check(LinkBridgePlugin.ScoreboardRules.formatCooldown(60L).equals("1m 00s"),
+            "60s formats as 1m 00s");
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }

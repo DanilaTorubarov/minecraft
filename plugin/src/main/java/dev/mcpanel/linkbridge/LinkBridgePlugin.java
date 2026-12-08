@@ -1409,6 +1409,136 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long secs = seconds % 60L;
             return String.format(Locale.ROOT, "%dm %02ds", mins, secs);
         }
+
+        public static String truncateOwner(String ownerName, int maxLen) {
+            if (ownerName == null) return "";
+            if (maxLen <= 0 || ownerName.length() <= maxLen) return ownerName;
+            return ownerName.substring(0, maxLen);
+        }
+    }
+
+    public static final class PrivateClusterRules {
+        public static List<PlacedPrivateBlock> recomputeClusters(java.util.Collection<PlacedPrivateBlock> allBlocks) {
+            Map<String, List<PlacedPrivateBlock>> byOwnerWorld = new HashMap<>();
+            for (PlacedPrivateBlock pb : allBlocks) {
+                if (pb == null || !pb.placed) continue;
+                byOwnerWorld.computeIfAbsent(pb.ownerUuid + ":" + pb.world, k -> new ArrayList<>()).add(pb);
+            }
+
+            List<PlacedPrivateBlock> changed = new ArrayList<>();
+            for (List<PlacedPrivateBlock> group : byOwnerWorld.values()) {
+                group.sort(Comparator.comparingInt(c -> c.blockIndex));
+                int n = group.size();
+                boolean[] visited = new boolean[n];
+                for (int i = 0; i < n; i++) {
+                    if (visited[i]) continue;
+                    List<PlacedPrivateBlock> comp = new ArrayList<>();
+                    java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+                    queue.add(i);
+                    visited[i] = true;
+                    while (!queue.isEmpty()) {
+                        int cur = queue.poll();
+                        PlacedPrivateBlock a = group.get(cur);
+                        comp.add(a);
+                        int rangeA = Math.max(8, Math.max(a.radius, a.dbLoadedRadius));
+                        for (int j = 0; j < n; j++) {
+                            if (visited[j]) continue;
+                            PlacedPrivateBlock b = group.get(j);
+                            int rangeB = Math.max(8, Math.max(b.radius, b.dbLoadedRadius));
+                            if (PrivateRules.isInside(b.x, b.z, a.x, a.z, rangeA)
+                                    || PrivateRules.isInside(a.x, a.z, b.x, b.z, rangeB)) {
+                                visited[j] = true;
+                                queue.add(j);
+                            }
+                        }
+                    }
+
+                    comp.sort(Comparator.comparingInt(c -> c.blockIndex));
+                    PlacedPrivateBlock primary = comp.get(0);
+                    int coreCount = Math.min(3, comp.size());
+
+                    boolean primaryChanged = primary.clusterCoreCount != coreCount || !primary.isClusterPrimary;
+                    int prevRadius = primary.radius;
+
+                    for (int k = 1; k < comp.size(); k++) {
+                        PlacedPrivateBlock sec = comp.get(k);
+                        if (sec.totalFuelSeconds() > 0) {
+                            if (sec.tier1Seconds > 0) primary.tier1Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier1Seconds + sec.tier1Seconds);
+                            if (sec.tier2Seconds > 0) primary.tier2Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier2Seconds + sec.tier2Seconds);
+                            if (sec.tier3Seconds > 0) primary.tier3Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier3Seconds + sec.tier3Seconds);
+                            if (sec.tier4Seconds > 0) primary.tier4Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier4Seconds + sec.tier4Seconds);
+                            sec.tier1Seconds = 0L;
+                            sec.tier2Seconds = 0L;
+                            sec.tier3Seconds = 0L;
+                            sec.tier4Seconds = 0L;
+                            primaryChanged = true;
+                            changed.add(sec);
+                        }
+                        int secPrevRadius = sec.radius;
+                        sec.isClusterPrimary = false;
+                        sec.clusterCoreCount = coreCount;
+                        sec.clusterPrimary = primary;
+                        sec.updateComputedRadius();
+                        sec.dbLoadedRadius = sec.radius;
+                        if (sec.radius != secPrevRadius && !changed.contains(sec)) {
+                            changed.add(sec);
+                        }
+                    }
+
+                    primary.isClusterPrimary = true;
+                    primary.clusterCoreCount = coreCount;
+                    primary.clusterPrimary = primary;
+                    primary.updateComputedRadius();
+                    primary.dbLoadedRadius = primary.radius;
+                    if (primaryChanged || primary.radius != prevRadius) {
+                        if (!changed.contains(primary)) changed.add(primary);
+                    }
+                }
+            }
+            return changed;
+        }
+
+        public static PlacedPrivateBlock preparePrimaryDismantle(PlacedPrivateBlock core, java.util.Collection<PlacedPrivateBlock> allBlocks) {
+            if (core == null || !core.isClusterPrimary) return null;
+            PlacedPrivateBlock nextPrimary = allBlocks.stream()
+                .filter(pb -> pb != null && pb != core && pb.placed && pb.clusterPrimary == core)
+                .min(Comparator.comparingInt(pb -> pb.blockIndex))
+                .orElse(null);
+            if (nextPrimary != null) {
+                nextPrimary.isClusterPrimary = true;
+                nextPrimary.dbLoadedRadius = Math.max(nextPrimary.dbLoadedRadius, core.radius);
+                if (core.totalFuelSeconds() > 0) {
+                    nextPrimary.tier1Seconds = core.tier1Seconds;
+                    nextPrimary.tier2Seconds = core.tier2Seconds;
+                    nextPrimary.tier3Seconds = core.tier3Seconds;
+                    nextPrimary.tier4Seconds = core.tier4Seconds;
+                    core.tier1Seconds = 0L;
+                    core.tier2Seconds = 0L;
+                    core.tier3Seconds = 0L;
+                    core.tier4Seconds = 0L;
+                }
+                nextPrimary.updateComputedRadius();
+            }
+            return nextPrimary;
+        }
+    }
+
+    public static final class DmRules {
+        public static String sanitizeMessage(String raw) {
+            if (raw == null) return "";
+            return raw.replace("§", "").trim();
+        }
+
+        public static boolean isValidMessage(String sanitized) {
+            return sanitized != null && !sanitized.isEmpty() && sanitized.length() <= 256;
+        }
+
+        public static boolean isValidTarget(String senderName, String targetName) {
+            if (targetName == null) return false;
+            String trimmed = targetName.trim();
+            if (trimmed.isEmpty() || trimmed.length() > 64) return false;
+            return senderName == null || !trimmed.equalsIgnoreCase(senderName.trim());
+        }
     }
 
     public static final class RaidRules {
@@ -5605,105 +5735,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private List<PlacedPrivateBlock> recomputePrivateClusters() {
-        Map<String, List<PlacedPrivateBlock>> byOwnerWorld = new HashMap<>();
-        for (PlacedPrivateBlock pb : placedPrivateBlocks.values()) {
-            if (!pb.placed) continue;
-            byOwnerWorld.computeIfAbsent(pb.ownerUuid + ":" + pb.world, k -> new ArrayList<>()).add(pb);
-        }
-
-        List<PlacedPrivateBlock> changed = new ArrayList<>();
-        for (List<PlacedPrivateBlock> group : byOwnerWorld.values()) {
-            group.sort(Comparator.comparingInt(c -> c.blockIndex));
-            int n = group.size();
-            boolean[] visited = new boolean[n];
-            for (int i = 0; i < n; i++) {
-                if (visited[i]) continue;
-                List<PlacedPrivateBlock> comp = new ArrayList<>();
-                java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
-                queue.add(i);
-                visited[i] = true;
-                while (!queue.isEmpty()) {
-                    int cur = queue.poll();
-                    PlacedPrivateBlock a = group.get(cur);
-                    comp.add(a);
-                    int rangeA = Math.max(8, Math.max(a.radius, a.dbLoadedRadius));
-                    for (int j = 0; j < n; j++) {
-                        if (visited[j]) continue;
-                        PlacedPrivateBlock b = group.get(j);
-                        int rangeB = Math.max(8, Math.max(b.radius, b.dbLoadedRadius));
-                        if (PrivateRules.isInside(b.x, b.z, a.x, a.z, rangeA)
-                                || PrivateRules.isInside(a.x, a.z, b.x, b.z, rangeB)) {
-                            visited[j] = true;
-                            queue.add(j);
-                        }
-                    }
-                }
-
-                comp.sort(Comparator.comparingInt(c -> c.blockIndex));
-                PlacedPrivateBlock primary = comp.get(0);
-                int coreCount = Math.min(3, comp.size());
-
-                boolean primaryChanged = primary.clusterCoreCount != coreCount || !primary.isClusterPrimary;
-                int prevRadius = primary.radius;
-
-                for (int k = 1; k < comp.size(); k++) {
-                    PlacedPrivateBlock sec = comp.get(k);
-                    if (sec.totalFuelSeconds() > 0) {
-                        if (sec.tier1Seconds > 0) primary.tier1Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier1Seconds + sec.tier1Seconds);
-                        if (sec.tier2Seconds > 0) primary.tier2Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier2Seconds + sec.tier2Seconds);
-                        if (sec.tier3Seconds > 0) primary.tier3Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier3Seconds + sec.tier3Seconds);
-                        if (sec.tier4Seconds > 0) primary.tier4Seconds = Math.min(FuelRules.MAX_STORED_FUEL, primary.tier4Seconds + sec.tier4Seconds);
-                        sec.tier1Seconds = 0L;
-                        sec.tier2Seconds = 0L;
-                        sec.tier3Seconds = 0L;
-                        sec.tier4Seconds = 0L;
-                        primaryChanged = true;
-                        changed.add(sec);
-                    }
-                    int secPrevRadius = sec.radius;
-                    sec.isClusterPrimary = false;
-                    sec.clusterCoreCount = coreCount;
-                    sec.clusterPrimary = primary;
-                    sec.updateComputedRadius();
-                    sec.dbLoadedRadius = sec.radius;
-                    if (sec.radius != secPrevRadius && !changed.contains(sec)) {
-                        changed.add(sec);
-                    }
-                }
-
-                primary.isClusterPrimary = true;
-                primary.clusterCoreCount = coreCount;
-                primary.clusterPrimary = primary;
-                primary.updateComputedRadius();
-                primary.dbLoadedRadius = primary.radius;
-                if (primaryChanged || primary.radius != prevRadius) {
-                    if (!changed.contains(primary)) changed.add(primary);
-                }
-            }
-        }
-        return changed;
+        return PrivateClusterRules.recomputeClusters(placedPrivateBlocks.values());
     }
 
     private void dismantlePrivateCore(Player player, PlacedPrivateBlock core, Location loc) {
         if (core == null || loc == null) return;
-        PlacedPrivateBlock nextPrimary = null;
-        if (core.isClusterPrimary) {
-            nextPrimary = placedPrivateBlocks.values().stream()
-                .filter(pb -> pb != core && pb.placed && pb.clusterPrimary == core)
-                .min(Comparator.comparingInt(pb -> pb.blockIndex))
-                .orElse(null);
-        }
-        if (nextPrimary != null && core.totalFuelSeconds() > 0) {
-            nextPrimary.tier1Seconds = core.tier1Seconds;
-            nextPrimary.tier2Seconds = core.tier2Seconds;
-            nextPrimary.tier3Seconds = core.tier3Seconds;
-            nextPrimary.tier4Seconds = core.tier4Seconds;
-            core.tier1Seconds = 0L;
-            core.tier2Seconds = 0L;
-            core.tier3Seconds = 0L;
-            core.tier4Seconds = 0L;
-            nextPrimary.updateComputedRadius();
-        }
+        PlacedPrivateBlock nextPrimary = PrivateClusterRules.preparePrimaryDismantle(core, placedPrivateBlocks.values());
         placedPrivateBlocks.remove(blockKey(loc));
         core.placed = false;
         core.clusterCoreCount = 1;
@@ -6298,7 +6335,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         PlacedPrivateBlock zone = getProtectingBlock(player.getLocation());
         if (zone != null) {
-            String ownerShort = zone.ownerName.length() > 12 ? zone.ownerName.substring(0, 12) : zone.ownerName;
+            String ownerShort = ScoreboardRules.truncateOwner(zone.ownerName, 12);
             if (canAccessZone(uuid, zone)) {
                 lines.add("<color:#4ade80>🛡</color> <color:#bbf7d0>" + ownerShort + "</color>");
             } else {
@@ -9189,20 +9226,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void dispatchPrivateMessage(Player sender, String targetName, String rawText) {
-        String cleanText = rawText.replace("§", "").trim();
-        if (cleanText.isEmpty()) {
-            sender.sendMessage("§c[ЛС] Сообщение не может быть пустым.");
-            return;
-        }
-        if (cleanText.length() > 256) {
-            sender.sendMessage("§c[ЛС] Сообщение слишком длинное (макс. 256 символов).");
+        String cleanText = DmRules.sanitizeMessage(rawText);
+        if (!DmRules.isValidMessage(cleanText)) {
+            if (cleanText.isEmpty()) {
+                sender.sendMessage("§c[ЛС] Сообщение не может быть пустым.");
+            } else {
+                sender.sendMessage("§c[ЛС] Сообщение слишком длинное (макс. 256 символов).");
+            }
             return;
         }
         if (targetName.isEmpty() || targetName.length() > 64) {
             sender.sendMessage("§c[ЛС] Укажите корректное имя получателя.");
             return;
         }
-        if (targetName.equalsIgnoreCase(sender.getName())) {
+        if (!DmRules.isValidTarget(sender.getName(), targetName)) {
             sender.sendMessage("§c[ЛС] Нельзя отправить сообщение самому себе.");
             return;
         }
