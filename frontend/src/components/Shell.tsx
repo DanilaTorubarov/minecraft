@@ -15,6 +15,15 @@ import { useStatistics } from '../lib/useStatistics'
 import MarketplacePage from '../pages/MarketplacePage'
 import StatisticsPage from '../pages/StatisticsPage'
 import globeIcon from '../assets/icons/vista-search-globe.png'
+import getStartedIcon from '../assets/icons/vista-get-started.png'
+import bookIcon from '../assets/icons/vista-book-3.png'
+import collabIcon from '../assets/icons/vista-collab.png'
+import marketplaceIcon from '../assets/icons/vista-marketplace.png'
+import messengerIcon from '../assets/icons/vista-messenger.png'
+import warningIcon from '../assets/icons/vista-warning.png'
+import netcenterIcon from '../assets/icons/vista-netcenter.png'
+import pcIcon from '../assets/icons/vista-pc-1.png'
+import adminIcon from '../assets/icons/vista-firewall-1.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
@@ -236,7 +245,7 @@ function Shell() {
     {
       id: 'account',
       title: 'Account',
-      icon: <img src={globeIcon} alt="" />,
+      icon: <img src={getStartedIcon} alt="" />,
       isOpen: accountOpen,
       windowId: 'account-window',
       action: openAccount,
@@ -252,7 +261,7 @@ function Shell() {
     {
       id: 'leaderboards',
       title: 'Leaderboard Tables',
-      icon: <img src={perfCenterIcon} alt="" />,
+      icon: <img src={bookIcon} alt="" />,
       isOpen: leaderboardsOpen,
       windowId: 'leaderboards-window',
       action: openLeaderboards,
@@ -260,7 +269,7 @@ function Shell() {
     {
       id: 'profile',
       title: 'Players',
-      icon: <img src={globeIcon} alt="" />,
+      icon: <img src={collabIcon} alt="" />,
       isOpen: profileOpen,
       windowId: 'profile-window',
       action: () => openProfile(),
@@ -276,7 +285,7 @@ function Shell() {
     {
       id: 'market',
       title: 'Marketplace',
-      icon: <img src={globeIcon} alt="" />,
+      icon: <img src={marketplaceIcon} alt="" />,
       isOpen: marketOpen,
       windowId: 'marketplace-window',
       action: openMarket,
@@ -284,7 +293,7 @@ function Shell() {
     {
       id: 'chat',
       title: 'Server Chat',
-      icon: <img src={globeIcon} alt="" />,
+      icon: <img src={messengerIcon} alt="" />,
       isOpen: chatOpen,
       windowId: 'chat-window',
       action: openChat,
@@ -292,7 +301,7 @@ function Shell() {
     {
       id: 'reports',
       title: 'Reports',
-      icon: <img src={firewallWarningIcon} alt="" />,
+      icon: <img src={warningIcon} alt="" />,
       isOpen: reportsOpen,
       windowId: 'reports-window',
       action: openReports,
@@ -308,7 +317,7 @@ function Shell() {
     {
       id: 'clan',
       title: 'Clans',
-      icon: <img src={firewallOnIcon} alt="" />,
+      icon: <img src={netcenterIcon} alt="" />,
       isOpen: clanOpen,
       windowId: 'clan-window',
       action: openClan,
@@ -319,7 +328,7 @@ function Shell() {
       icon: selectedPlayer ? (
         <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} />
       ) : (
-        <img src={perfCenterIcon} alt="" />
+        <img src={pcIcon} alt="" />
       ),
       isOpen: playerOpen,
       windowId: 'player-controls-window',
@@ -338,7 +347,7 @@ function Shell() {
           {
             id: 'admin',
             title: 'Admin Panel',
-            icon: <img src={firewallOnIcon} alt="" />,
+            icon: <img src={adminIcon} alt="" />,
             isOpen: adminOpen,
             windowId: 'admin-window',
             action: openAdmin,
@@ -533,7 +542,7 @@ function Shell() {
             </div>
           </aside>
         )}
-        <DesktopWindow id="account-window" title="Account" icon={globeIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
+        <DesktopWindow id="account-window" title="Account" icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
             <span>{user === null ? 'Welcome to your account' : 'Your Minecraft identity'}</span>
             <nav className="nav" aria-label="Account">
@@ -579,7 +588,7 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="marketplace-window" title="Marketplace" icon={globeIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
+        <DesktopWindow id="marketplace-window" title="Marketplace" icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
             {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} initialSearch={marketSearchLaunch} onOpenProfile={openProfile} />}
@@ -592,7 +601,7 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title="Player Controls" icon={perfCenterIcon} kind="player"
+        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title="Player Controls" icon={pcIcon} kind="player"
           titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
@@ -618,26 +627,26 @@ function Shell() {
           </div>
         </DesktopWindow>
         {user?.is_admin && (
-          <DesktopWindow id="admin-window" title="Admin Panel" icon={firewallOnIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+          <DesktopWindow id="admin-window" title="Admin Panel" icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
-        <DesktopWindow id="chat-window" title="Server Chat" icon={globeIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
+        <DesktopWindow id="chat-window" title="Server Chat" icon={messengerIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
           <ChatPage visible={chatOpen} onOpenAccount={openAccount} initialConversation={chatLaunch} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="reports-window" title="Reports" icon={firewallWarningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
+        <DesktopWindow id="reports-window" title="Reports" icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} initialPlayerTarget={reportPlayerLaunch} />
         </DesktopWindow>
         <DesktopWindow id="map-window" title="Live World Map" icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} />
         </DesktopWindow>
-        <DesktopWindow id="clan-window" title="Clans & Factions" icon={firewallOnIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
+        <DesktopWindow id="clan-window" title="Clans & Factions" icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
           <ClanPage visible={clanOpen} onOpenMap={openMap} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="leaderboards-window" title="Leaderboard Tables" icon={perfCenterIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
+        <DesktopWindow id="leaderboards-window" title="Leaderboard Tables" icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
           <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} onOpenProfile={openProfile} linkedUuids={statsAccounts.map((a) => a.uuid)} />
         </DesktopWindow>
-        <DesktopWindow id="profile-window" title="Player Profile" icon={globeIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
+        <DesktopWindow id="profile-window" title="Player Profile" icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
           <PlayerProfilePage
             visible={profileOpen}
             target={profileTarget}
@@ -653,19 +662,19 @@ function Shell() {
         </DesktopWindow>
       </div>
       <nav className="desktop-dock" aria-label="Dock">
-        <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={globeIcon} alt="" /><span>Account</span></button>
+        <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>Account</span></button>
         <button ref={statsDock} className="dock-app" data-ui-sound={statsOpen ? active === 'stats' ? 'close' : 'click' : 'open'} onClick={statsOpen && active === 'stats' ? hideStats : openStats} aria-controls="stats-window" aria-expanded={statsOpen} data-open={statsOpen}><img src={perfCenterIcon} alt="" /><span>Global Statistics</span></button>
-        <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={perfCenterIcon} alt="" /><span>Leaderboard Tables</span></button>
-        <button ref={profileDock} className="dock-app" data-ui-sound={profileOpen ? active === 'profile' ? 'close' : 'click' : 'open'} onClick={profileOpen && active === 'profile' ? hideProfile : () => openProfile()} aria-controls="profile-window" aria-expanded={profileOpen} data-open={profileOpen}><img src={globeIcon} alt="" /><span>Players</span></button>
+        <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={bookIcon} alt="" /><span>Leaderboard Tables</span></button>
+        <button ref={profileDock} className="dock-app" data-ui-sound={profileOpen ? active === 'profile' ? 'close' : 'click' : 'open'} onClick={profileOpen && active === 'profile' ? hideProfile : () => openProfile()} aria-controls="profile-window" aria-expanded={profileOpen} data-open={profileOpen}><img src={collabIcon} alt="" /><span>Players</span></button>
         <button ref={casinoDock} className="dock-app" data-ui-sound={casinoOpen ? active === 'casino' ? 'close' : 'click' : 'open'} onClick={casinoOpen && active === 'casino' ? hideCasino : openCasino} aria-controls="casino-window" aria-expanded={casinoOpen} data-open={casinoOpen}><img src={minigamesIcon} alt="" /><span>Minigames</span></button>
-        <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={globeIcon} alt="" /><span>Marketplace</span></button>
-        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen}><img src={globeIcon} alt="" /><span>Chat</span></button>
-        <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={firewallWarningIcon} alt="" /><span>Reports</span></button>
+        <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={marketplaceIcon} alt="" /><span>Marketplace</span></button>
+        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen}><img src={messengerIcon} alt="" /><span>Chat</span></button>
+        <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>Reports</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>Live Map</span></button>
-        <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={firewallOnIcon} alt="" /><span>Clans</span></button>
-        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={perfCenterIcon} alt="" />}<span>Player Controls</span></button>
+        <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>Clans</span></button>
+        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}<span>Player Controls</span></button>
         {user?.is_admin && (
-          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={firewallOnIcon} alt="" /><span>Admin Panel</span></button>
+          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>Admin Panel</span></button>
         )}
         <span className="dock-divider" />
         <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>Settings</span></button>

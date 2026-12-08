@@ -2,13 +2,8 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   isProtectionCoreItem,
-  getCustomItemIcon,
-  getFuelTierIcon,
-  PROTECTION_CORE_ICON,
-  FUEL_TIER_1_ICON,
-  FUEL_TIER_2_ICON,
-  FUEL_TIER_3_ICON,
-  FUEL_TIER_4_ICON,
+  getCustomItemKind,
+  getFuelTierKind,
 } from '../src/lib/customIcons.ts'
 import type { InventorySlot } from '../src/lib/api.ts'
 
@@ -25,7 +20,7 @@ describe('custom item and fuel crystal icons', () => {
       fingerprint: 'core-1',
     }
     assert.equal(isProtectionCoreItem(coreSlot), true)
-    assert.equal(getCustomItemIcon(coreSlot), PROTECTION_CORE_ICON)
+    assert.equal(getCustomItemKind(coreSlot), 'protection_core')
 
     const vanillaLodestone: InventorySlot = {
       key: 'minecraft:lodestone',
@@ -38,10 +33,10 @@ describe('custom item and fuel crystal icons', () => {
       fingerprint: null,
     }
     assert.equal(isProtectionCoreItem(vanillaLodestone), true)
-    assert.equal(getCustomItemIcon(vanillaLodestone), PROTECTION_CORE_ICON)
+    assert.equal(getCustomItemKind(vanillaLodestone), 'protection_core')
   })
 
-  it('resolves dedicated crystal icons for all 4 fuel tiers', () => {
+  it('resolves dedicated crystal kinds for all 4 fuel tiers', () => {
     const tier1: InventorySlot = {
       key: 'minecraft:raw_copper',
       amount: 5,
@@ -52,8 +47,8 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'fuel-1',
     }
-    assert.equal(getCustomItemIcon(tier1), FUEL_TIER_1_ICON)
-    assert.equal(getFuelTierIcon(1), FUEL_TIER_1_ICON)
+    assert.equal(getCustomItemKind(tier1), 'fuel_1')
+    assert.equal(getFuelTierKind(1), 'fuel_1')
 
     const tier2: InventorySlot = {
       key: 'minecraft:prismarine_crystals',
@@ -65,8 +60,8 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'fuel-2',
     }
-    assert.equal(getCustomItemIcon(tier2), FUEL_TIER_2_ICON)
-    assert.equal(getFuelTierIcon(2), FUEL_TIER_2_ICON)
+    assert.equal(getCustomItemKind(tier2), 'fuel_2')
+    assert.equal(getFuelTierKind(2), 'fuel_2')
 
     const tier3: InventorySlot = {
       key: 'minecraft:redstone',
@@ -78,8 +73,8 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'fuel-3',
     }
-    assert.equal(getCustomItemIcon(tier3), FUEL_TIER_3_ICON)
-    assert.equal(getFuelTierIcon(3), FUEL_TIER_3_ICON)
+    assert.equal(getCustomItemKind(tier3), 'fuel_3')
+    assert.equal(getFuelTierKind(3), 'fuel_3')
 
     const tier4: InventorySlot = {
       key: 'minecraft:echo_shard',
@@ -91,11 +86,11 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'fuel-4',
     }
-    assert.equal(getCustomItemIcon(tier4), FUEL_TIER_4_ICON)
-    assert.equal(getFuelTierIcon(4), FUEL_TIER_4_ICON)
+    assert.equal(getCustomItemKind(tier4), 'fuel_4')
+    assert.equal(getFuelTierKind(4), 'fuel_4')
   })
 
-  it('returns null custom icon for vanilla items', () => {
+  it('returns null custom kind for vanilla items', () => {
     const vanillaDiamond: InventorySlot = {
       key: 'minecraft:diamond_sword',
       amount: 1,
@@ -107,10 +102,10 @@ describe('custom item and fuel crystal icons', () => {
       fingerprint: 'sword-1',
     }
     assert.equal(isProtectionCoreItem(vanillaDiamond), false)
-    assert.equal(getCustomItemIcon(vanillaDiamond), null)
+    assert.equal(getCustomItemKind(vanillaDiamond), null)
   })
 
-  it('resolves dedicated custom icons for Raid TNT and Breach Charges', () => {
+  it('resolves distinct custom kinds for Raid TNT and Breach Charges', () => {
     const raidTnt: InventorySlot = {
       key: 'minecraft:tnt',
       amount: 10,
@@ -121,7 +116,7 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'tnt-1',
     }
-    assert.notEqual(getCustomItemIcon(raidTnt), null)
+    assert.equal(getCustomItemKind(raidTnt), 'raid_tnt')
 
     const breachCharge: InventorySlot = {
       key: 'minecraft:tnt',
@@ -133,6 +128,6 @@ describe('custom item and fuel crystal icons', () => {
       icon: null,
       fingerprint: 'charge-1',
     }
-    assert.notEqual(getCustomItemIcon(breachCharge), null)
+    assert.equal(getCustomItemKind(breachCharge), 'breach_charge')
   })
 })

@@ -31,7 +31,7 @@ import { useAuth } from '../lib/auth-context'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
+import adminIcon from '../assets/icons/vista-firewall-1.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
 import coinIcon from '../assets/icons/coin.png'
 
@@ -716,7 +716,7 @@ export default function AdminPage({ visible }: Props) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={firewallOnIcon} alt="Admin" style={{ width: 40, height: 40, flexShrink: 0 }} />
+          <img src={adminIcon} alt="Admin" style={{ width: 40, height: 40, flexShrink: 0 }} />
           <div>
             <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
               Extended Web Admin Panel

@@ -23,11 +23,11 @@ import {
 import { isFuelCriticallyLow } from '../lib/parcels'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
-import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIcons'
+import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIconSources'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallOffIcon from '../assets/icons/vista-firewall-off.png'
-import searchGlobeIcon from '../assets/icons/vista-search-globe.png'
+import marketplaceIcon from '../assets/icons/vista-marketplace.png'
 
 interface Props {
   uuid: string
@@ -265,7 +265,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           </h3>
           {onOpenMarketplace && (
             <button className="btn btn-quiet" onClick={onOpenMarketplace} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <img src={searchGlobeIcon} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
+              <img src={marketplaceIcon} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
               <span>Marketplace</span>
             </button>
           )}
@@ -290,7 +290,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '10px' }}>
             {fuelCrystals.map(({ slot, item, info }) => (
               <div key={slot} className="aero-card" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px' }}>
-                <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '28px', height: '28px', objectFit: 'contain' }} />
+                <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '28px', height: '28px', objectFit: 'contain', imageRendering: 'pixelated' }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {info.name} <span className="muted" style={{ fontSize: '12px' }}>×{item.amount || 1}</span>
@@ -328,7 +328,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     <img
                       src={PROTECTION_CORE_ICON}
                       alt=""
-                      style={{ width: '24px', height: '24px', objectFit: 'contain' }}
+                      style={{ width: '24px', height: '24px', objectFit: 'contain', imageRendering: 'pixelated' }}
                     />
                     <strong style={{ fontSize: '15px' }}>Protection Core #{index}</strong>
                     <img
@@ -537,7 +537,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <img src={PROTECTION_CORE_ICON} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain', opacity: 0.65 }} />
+                  <img src={PROTECTION_CORE_ICON} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain', opacity: 0.65, imageRendering: 'pixelated' }} />
                   <strong style={{ fontSize: '15px', color: 'var(--muted)' }}>Protection Core #{index}</strong>
                 </div>
                 <span className="aero-badge">

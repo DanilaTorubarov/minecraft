@@ -1,4 +1,4 @@
-import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import movieIcon from '../assets/icons/vista-movie.png'
 import { useSoundSetting } from '../lib/soundSetting'
 
 export default function SoundControl() {
@@ -6,7 +6,7 @@ export default function SoundControl() {
 
   return (
     <label className="theme-control">
-      <img src={perfCenterIcon} alt="" aria-hidden="true" />
+      <img src={movieIcon} alt="" aria-hidden="true" />
       <span>Interface sounds</span>
       <select
         value={enabled ? 'on' : 'off'}

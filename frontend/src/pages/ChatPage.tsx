@@ -26,6 +26,7 @@ import {
 import { useAuth } from '../lib/auth-context'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
+import messengerIcon from '../assets/icons/vista-messenger.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 
 interface Props {
@@ -585,7 +586,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
     <div className="chat-workspace-shell">
       <div className="chat-head-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <img src={globeIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
+          <img src={messengerIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <h1>{activeConversation ? activeConversation.title : 'Minecraft Realm Chat'}</h1>
             <p className="chat-thread-sub">

@@ -20,7 +20,7 @@ import { STAT_GROUPS, countersOf } from '../lib/statsFormat'
 import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.png'
-import globeIcon from '../assets/icons/vista-search-globe.png'
+import collabIcon from '../assets/icons/vista-collab.png'
 
 interface Props {
   visible: boolean
@@ -275,7 +275,7 @@ export default function PlayerProfilePage({
             <>
               <div className="page-head" style={{ marginBottom: 4 }}>
                 <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <img src={globeIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
+                  <img src={collabIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
                   Player Profiles
                 </h1>
                 <p className="page-sub">

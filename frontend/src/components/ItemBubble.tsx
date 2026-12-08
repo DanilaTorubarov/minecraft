@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { durabilityParts, itemName, slotDescription } from '../lib/inventory'
-import { getCustomItemIcon } from '../lib/customIcons'
+import { getCustomItemIcon } from '../lib/customIconSources'
 import type { InventorySlot } from '../lib/api'
-import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 
 /** One slot as a Frutiger Aero bubble: a clear glass sphere with the item inside. */
 export default function ItemBubble({ slot, label, onSelect }: { slot: InventorySlot; label?: string; onSelect: () => void }) {
-  // A texture that will not load falls back to the sourced Performance Center
+  // A texture that will not load falls back to the sourced Vista Sidebar
   // artwork, like every other image in the desktop; the name stays in text.
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
@@ -57,7 +57,7 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
   // The pill prints exact numbers; the level only decides how loudly to colour them.
   const durabilityLeft = wear === null ? 0 : Math.min(1, wear.remaining / wear.max)
   const customIcon = getCustomItemIcon(slot)
-  const iconSrc = customIcon ?? (slot.icon !== null && failedIcon !== slot.icon ? slot.icon : perfCenterIcon)
+  const iconSrc = customIcon ?? (slot.icon !== null && failedIcon !== slot.icon ? slot.icon : sidebarIcon)
   const missingTexture = customIcon === null && (slot.icon === null || failedIcon === slot.icon)
   return (
     <div className="inv-cell">
@@ -81,6 +81,7 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
           alt=""
           loading="lazy"
           draggable={false}
+          style={customIcon !== null ? { imageRendering: 'pixelated' } : undefined}
           onError={() => {
             if (customIcon === null) {
               setFailedIcon(slot.icon)

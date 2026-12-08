@@ -15,6 +15,19 @@ Catalog: https://frutigeraeroarchive.org/icons
 | vista-personalization.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_personalization.ico |
 | vista-perf-center.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_perf_center.ico |
 | minigames-gamepad.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_console.ico |
+| vista-get-started.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_get_started.ico |
+| vista-book-3.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_book_3.ico |
+| vista-collab.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_collab.ico |
+| vista-marketplace.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_marketplace.ico |
+| vista-messenger.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_messenger.ico |
+| vista-warning.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_warning.ico |
+| vista-netcenter.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_netcenter.ico |
+| vista-pc-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_1.ico |
+| vista-firewall-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_1.ico |
+| vista-sticky-notes.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sticky_notes.ico |
+| vista-movie.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_movie.ico |
+| vista-pc-2.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_2.ico |
+| vista-sidebar-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sidebar_1.ico |
 | game-lucky-chest.png | https://icons.iconarchive.com/icons/iconarchive/seaside/256/Treasure-Chest-icon.png |
 | game-minesweeper.png | https://icons.iconarchive.com/icons/everaldo/crystal-clear/128/App-core-bomb-icon.png |
 | game-minefall.png | Sourced Minecraft Diamond Pickaxe texture, integer 16x upscale (256x256) |
@@ -73,9 +86,11 @@ rights remain with their owners.
 
 Many items are assembled from a model rather than one flat PNG (heads, potions,
 some blocks). When no texture file is readable for an item key, the bubble shows
-the sourced `vista-perf-center.png` above with the item's name; offline, unknown,
+the sourced `vista-sidebar-1.png` above with the item's name; offline, unknown,
 or failing icons never invent a picture. The item's name, amount, wear and
 enchantments are always stated in text.
+
+The Protection Cores, fuel crystals, Raid TNT, and Breach Charges use official Minecraft client textures extracted directly from the Mojang `26.4` client jar (`lodestone_side.png`, `raw_copper.png`, `prismarine_crystals.png`, `redstone.png`, `echo_shard.png`, `tnt.png`, and `crying_obsidian.png`). Mojang's texture artwork rights remain with their owners.
 
 The Lucky Chest mini-game uses the official Minecraft item textures from the client assets for its marine theme (`diamond.png`, `heart_of_the_sea.png`, `trident.png`, `nautilus_shell.png`, `prismarine_crystals.png`, `prismarine_shard.png`, `pufferfish.png`, `tropical_fish.png`). Mojang's texture artwork rights remain with their owners.
 

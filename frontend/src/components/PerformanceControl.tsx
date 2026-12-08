@@ -1,4 +1,4 @@
-import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import pc2Icon from '../assets/icons/vista-pc-2.png'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
 
 export default function PerformanceControl() {
@@ -7,7 +7,7 @@ export default function PerformanceControl() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <label className="theme-control">
-        <img src={perfCenterIcon} alt="" aria-hidden="true" />
+        <img src={pc2Icon} alt="" aria-hidden="true" />
         <span>Manual low performance mode</span>
         <select
           value={effective && !isAutoActive ? 'on' : 'off'}
@@ -20,7 +20,7 @@ export default function PerformanceControl() {
       </label>
 
       <label className="theme-control">
-        <img src={perfCenterIcon} alt="" aria-hidden="true" />
+        <img src={pc2Icon} alt="" aria-hidden="true" />
         <span>Auto low quality when in game</span>
         <select
           value={autoInGame ? 'on' : 'off'}
@@ -46,7 +46,7 @@ export default function PerformanceControl() {
             fontWeight: 600,
           }}
         >
-          <img src={perfCenterIcon} alt="" aria-hidden="true" style={{ width: 18, height: 18, objectFit: 'contain' }} />
+          <img src={pc2Icon} alt="" aria-hidden="true" style={{ width: 18, height: 18, objectFit: 'contain' }} />
           <span>In-Game Active: Low performance mode is automatically engaged to maximize Minecraft FPS.</span>
         </div>
       )}

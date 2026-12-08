@@ -13,7 +13,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import ItemBubble from '../components/ItemBubble'
 import { playSound } from '../lib/sounds'
-import globeIcon from '../assets/icons/vista-search-globe.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 import coinIcon from '../assets/icons/coin.png'
 
 interface Props {
@@ -176,7 +176,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       <header className="aero-card-head" style={{ marginBottom: 0 }}>
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0, fontSize: 18, fontWeight: 600 }}>
-            <img src={globeIcon} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+            <img src={stickyNotesIcon} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
             Offline Mail & Delivery Parcels
           </h2>
           <p className="page-sub" style={{ marginTop: 4 }}>

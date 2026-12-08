@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { getLeaderboards, type LeaderboardResponse } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
 import { displayPlayerName } from '../lib/playerName'
-import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import bookIcon from '../assets/icons/vista-book-3.png'
 
 type Category = {
   id: string
@@ -125,7 +125,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
     <div className="workspace stats-workspace">
       <main className="main">
         <header className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={perfCenterIcon} alt="" style={{ width: 36, height: 36, objectFit: 'contain', flexShrink: 0 }} />
+          <img src={bookIcon} alt="" style={{ width: 36, height: 36, objectFit: 'contain', flexShrink: 0 }} />
           <div>
             <h1>Leaderboard Tables</h1>
             <p className="page-sub">

@@ -20,7 +20,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import coinIcon from '../assets/icons/coin.png'
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
+import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 import StatusBadge from '../components/StatusBadge'
 
@@ -337,7 +337,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={firewallOnIcon} alt="" style={{ width: 42, height: 42, flexShrink: 0 }} />
+          <img src={netcenterIcon} alt="" style={{ width: 42, height: 42, flexShrink: 0 }} />
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
