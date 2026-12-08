@@ -9358,6 +9358,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         dispatchPrivateMessage(player, partner, message);
     }
 
+    private Component replyHintButton() {
+        return Component.text(" [Ответить]", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                .clickEvent(ClickEvent.suggestCommand("/r "))
+                .hoverEvent(HoverEvent.showText(Component.text("Нажмите, чтобы ответить через /r", NamedTextColor.AQUA)));
+    }
+
     private void dispatchPrivateMessage(Player sender, String targetName, String rawText) {
         String cleanText = DmRules.sanitizeMessage(rawText);
         if (!DmRules.isValidMessage(cleanText)) {
@@ -9395,7 +9401,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 .append(Component.text(sender.getName(), NamedTextColor.WHITE))
                 .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
                 .append(Component.text(cleanText, NamedTextColor.AQUA))
-                .append(Component.text(" (/r ответ)", NamedTextColor.DARK_GRAY));
+                .append(replyHintButton());
             target.sendMessage(toRecipient);
             target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
             lastDmPartner.put(target.getUniqueId(), sender.getName());
@@ -9510,7 +9516,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 .append(Component.text(senderName, NamedTextColor.WHITE))
                                 .append(Component.text(" → Вы: ", NamedTextColor.GRAY))
                                 .append(Component.text(text, NamedTextColor.AQUA))
-                                .append(Component.text(" (/r ответ)", NamedTextColor.DARK_GRAY));
+                                .append(replyHintButton());
                             for (com.google.gson.JsonElement rEl : recips) {
                                 try {
                                     UUID recipUuid = UUID.fromString(rEl.getAsString());

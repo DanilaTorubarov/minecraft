@@ -41,7 +41,20 @@ import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
-import { getTerritoryAlerts, markTerritoryAlertsRead, type TerritoryAlert } from '../lib/api'
+import {
+  getChatConversations,
+  getParcels,
+  getTerritoryAlerts,
+  markTerritoryAlertsRead,
+  type TerritoryAlert,
+} from '../lib/api'
+import { playSound } from '../lib/sounds'
+import {
+  countPendingParcels,
+  countUnreadChats,
+  formatBadgeCount,
+  shouldPlayNotificationSound,
+} from '../lib/notifications'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
 import {
@@ -118,9 +131,66 @@ function Shell() {
   const { stats, loadError, retry } = useStatistics(user?.id)
   const statsAccounts = stats?.accounts ?? []
   const [territoryAlerts, setTerritoryAlerts] = useState<TerritoryAlert[]>([])
+  const [unreadChatCount, setUnreadChatCount] = useState(0)
+  const [pendingParcelCount, setPendingParcelCount] = useState(0)
+  const prevUnreadChatsRef = useRef<number | null>(null)
+  const prevPendingParcelsRef = useRef<number | null>(null)
   const [alertDismissed, setAlertDismissed] = useState<DismissedAlerts>(() => readDismissedAlerts())
   const [lowPerf] = useLowPerformanceSetting()
   const { presence } = usePresence(Boolean(user))
+
+  useEffect(() => {
+    if (!user) {
+      prevUnreadChatsRef.current = null
+      prevPendingParcelsRef.current = null
+      return
+    }
+    let active = true
+    const pollBadges = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const [conversations, parcels] = await Promise.all([
+          getChatConversations().catch(() => null),
+          getParcels().catch(() => null),
+        ])
+        if (!active) return
+        let playAlert = false
+        if (conversations !== null) {
+          const nextChats = countUnreadChats(conversations)
+          if (shouldPlayNotificationSound(prevUnreadChatsRef.current, nextChats, chatOpen)) {
+            playAlert = true
+          }
+          prevUnreadChatsRef.current = nextChats
+          setUnreadChatCount(nextChats)
+        }
+        if (parcels !== null) {
+          const nextParcels = countPendingParcels(parcels.received)
+          if (shouldPlayNotificationSound(prevPendingParcelsRef.current, nextParcels, playerOpen)) {
+            playAlert = true
+          }
+          prevPendingParcelsRef.current = nextParcels
+          setPendingParcelCount(nextParcels)
+        }
+        if (playAlert) {
+          playSound('done')
+        }
+      } catch {
+        // quiet failure
+      }
+    }
+    void pollBadges()
+    const intervalMs = lowPerf ? 30000 : 10000
+    const timer = window.setInterval(() => { void pollBadges() }, intervalMs)
+    const onFocus = () => { void pollBadges() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [user, lowPerf, chatOpen, playerOpen])
 
   useEffect(() => {
     if (!user || statsAccounts.length === 0) return
@@ -262,6 +332,9 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobileAppsOpen])
 
+  const unreadChatBadge = user ? formatBadgeCount(unreadChatCount) : ''
+  const pendingParcelBadge = user ? formatBadgeCount(pendingParcelCount) : ''
+
   const mobileApps = [
     {
       id: 'account',
@@ -315,6 +388,7 @@ function Shell() {
       id: 'chat',
       title: 'Server Chat',
       icon: <img src={messengerIcon} alt="" />,
+      badge: unreadChatBadge,
       isOpen: chatOpen,
       windowId: 'chat-window',
       action: openChat,
@@ -351,6 +425,7 @@ function Shell() {
       ) : (
         <img src={pcIcon} alt="" />
       ),
+      badge: pendingParcelBadge,
       isOpen: playerOpen,
       windowId: 'player-controls-window',
       action: () => openPlayer(),
@@ -781,11 +856,11 @@ function Shell() {
         <button ref={profileDock} className="dock-app" data-ui-sound={profileOpen ? active === 'profile' ? 'close' : 'click' : 'open'} onClick={profileOpen && active === 'profile' ? hideProfile : () => openProfile()} aria-controls="profile-window" aria-expanded={profileOpen} data-open={profileOpen}><img src={collabIcon} alt="" /><span>Players</span></button>
         <button ref={casinoDock} className="dock-app" data-ui-sound={casinoOpen ? active === 'casino' ? 'close' : 'click' : 'open'} onClick={casinoOpen && active === 'casino' ? hideCasino : openCasino} aria-controls="casino-window" aria-expanded={casinoOpen} data-open={casinoOpen}><img src={minigamesIcon} alt="" /><span>Minigames</span></button>
         <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={marketplaceIcon} alt="" /><span>Marketplace</span></button>
-        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen}><img src={messengerIcon} alt="" /><span>Chat</span></button>
+        <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen} title={unreadChatBadge ? `${unreadChatCount} unread messages` : 'Chat'}><img src={messengerIcon} alt="" />{unreadChatBadge && <em className="dock-badge">{unreadChatBadge}</em>}<span>Chat</span></button>
         <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>Reports</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>Live Map</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>Clans</span></button>
-        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}<span>Player Controls</span></button>
+        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount} pending mail parcels` : 'Player Controls'}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>Player Controls</span></button>
         {user?.is_admin && (
           <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>Admin Panel</span></button>
         )}
@@ -894,6 +969,7 @@ function Shell() {
                 >
                   <div className="mobile-app-icon-wrap">
                     {app.icon}
+                    {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
                   </div>
                   <span className="mobile-app-title">{app.title}</span>
                   {app.isOpen && <span className="mobile-app-dot" />}
