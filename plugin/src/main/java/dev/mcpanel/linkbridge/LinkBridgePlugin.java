@@ -6226,7 +6226,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private static final String[] SCOREBOARD_ENTRIES = {
-        "§0§r", "§1§r", "§2§r", "§3§r", "§4§r", "§5§r", "§6§r", "§7§r", "§8§r"
+        "§0§r", "§1§r", "§2§r", "§3§r", "§4§r", "§5§r", "§6§r", "§7§r", "§8§r", "§9§r"
     };
 
     private void updatePlayerAeroScoreboard(Player player, net.kyori.adventure.text.minimessage.MiniMessage mm) {
@@ -6245,9 +6245,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             obj.numberFormat(io.papermc.paper.scoreboard.numbers.NumberFormat.blank());
             for (int i = 0; i < SCOREBOARD_ENTRIES.length; i++) {
                 org.bukkit.scoreboard.Team team = b.registerNewTeam("aero_" + i);
-                String entry = SCOREBOARD_ENTRIES[i];
-                team.addEntry(entry);
-                obj.getScore(entry).setScore(SCOREBOARD_ENTRIES.length - i);
+                team.addEntry(SCOREBOARD_ENTRIES[i]);
             }
             return b;
         });
@@ -6263,74 +6261,72 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             "<gradient:" + AERO_PALETTE[cIdx1] + ":" + AERO_PALETTE[cIdx2] + "><bold>" + sparkL + " OASIS AERO " + sparkR + "</bold></gradient>"
         ));
 
-        String divider = buildAeroDivider(scoreboardTick, 20);
+        String divider = buildAeroDivider(scoreboardTick, 12);
+
+        List<String> lines = new ArrayList<>(SCOREBOARD_ENTRIES.length);
+        lines.add(divider);
 
         Long bal = cachedBalances.get(uuid);
-        String balLine = bal != null
-            ? "<color:#38bdf8>●</color> <color:#cbd5e1>Баланс:</color> <color:#fde047><bold>" + ScoreboardRules.formatCoins(bal) + " ⛁</bold></color>"
-            : "<color:#38bdf8>●</color> <color:#cbd5e1>Баланс:</color> <color:#94a3b8>...</color>";
+        lines.add(bal != null
+            ? "<color:#38bdf8>●</color> <color:#fde047><bold>" + ScoreboardRules.formatCoins(bal) + " ⛁</bold></color>"
+            : "<color:#38bdf8>●</color> <color:#94a3b8>...</color>");
 
         long nowMs = System.currentTimeMillis();
         PvpCombatTag tag = pvpCombatTags.get(uuid);
         long pvpLeft = tag != null ? PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs, nowMs) : 0L;
-        String pvpLine = pvpLeft > 0
-            ? "<color:#f87171>⚔ PvP:</color> <color:#fca5a5><bold>" + ScoreboardRules.formatCooldown(pvpLeft) + "</bold></color>"
-            : "<color:#4ade80>✔</color> <color:#cbd5e1>PvP:</color> <color:#86efac>Мирно</color>";
+        if (pvpLeft > 0) {
+            lines.add("<color:#f87171>⚔ PvP:</color> <color:#fca5a5><bold>" + ScoreboardRules.formatCooldown(pvpLeft) + "</bold></color>");
+        }
 
         long tpUntil = teleportCooldowns.getOrDefault(uuid, 0L);
         long tpLeft = tpUntil > nowMs ? (tpUntil - nowMs + 999L) / 1000L : 0L;
-        String tpLine = tpLeft > 0
-            ? "<color:#fbbf24>✦ ТП КД:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>"
-            : "<color:#4ade80>✔</color> <color:#cbd5e1>ТП:</color> <color:#86efac>Готово</color>";
+        if (tpLeft > 0) {
+            lines.add("<color:#fbbf24>✦ ТП:</color> <color:#fde68a><bold>" + ScoreboardRules.formatCooldown(tpLeft) + "</bold></color>");
+        }
 
         int pearlTicks = player.getCooldown(Material.ENDER_PEARL);
         long pearlSec = pearlTicks > 0 ? (pearlTicks + 19L) / 20L : 0L;
+        if (pearlSec > 0) {
+            lines.add("<color:#c084fc>◎ Пёрл:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>");
+        }
+
         Long mineExp = activeMineExpeditions.get(uuid);
         long mineLeft = mineExp != null && mineExp > nowMs ? (mineExp - nowMs + 999L) / 1000L : 0L;
-        String pearlOrMineLine;
-        if (pearlSec > 0) {
-            pearlOrMineLine = "<color:#c084fc>◎ Пёрл:</color> <color:#e9d5ff><bold>" + ScoreboardRules.formatCooldown(pearlSec) + "</bold></color>";
-        } else if (mineLeft > 0) {
-            pearlOrMineLine = "<color:#38bdf8>⛏ Шахта:</color> <color:#7dd3fc><bold>" + ExpeditionRules.formatDuration(mineLeft) + "</bold></color>";
-        } else {
-            pearlOrMineLine = "<color:#38bdf8>◎</color> <color:#cbd5e1>Пёрл:</color> <color:#86efac>Готово</color>";
+        if (mineLeft > 0) {
+            lines.add("<color:#38bdf8>⛏ Шахта:</color> <color:#7dd3fc><bold>" + ExpeditionRules.formatDuration(mineLeft) + "</bold></color>");
         }
 
         PlacedPrivateBlock zone = getProtectingBlock(player.getLocation());
-        String zoneLine;
         if (zone != null) {
+            String ownerShort = zone.ownerName.length() > 12 ? zone.ownerName.substring(0, 12) : zone.ownerName;
             if (canAccessZone(uuid, zone)) {
-                zoneLine = "<color:#4ade80>🛡 Приват:</color> <color:#bbf7d0>" + zone.ownerName + "</color>";
+                lines.add("<color:#4ade80>🛡</color> <color:#bbf7d0>" + ownerShort + "</color>");
             } else {
-                zoneLine = "<color:#38bdf8>🛡 Приват:</color> <color:#bae6fd>" + zone.ownerName + "</color>";
+                lines.add("<color:#38bdf8>🛡</color> <color:#bae6fd>" + ownerShort + "</color>");
             }
         } else {
-            zoneLine = "<color:#94a3b8>○ Дикие земли</color>";
+            lines.add("<color:#94a3b8>○ Дикие</color>");
         }
 
         int online = getServer().getOnlinePlayers().size();
         int ping = player.getPing();
         String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
-        String statusLine = "<color:#4ade80>●</color> <color:#cbd5e1>Онлайн:</color> <color:#38bdf8>" + online + "</color> <color:#475569>·</color> <color:" + pingColor + ">" + ping + "ms</color>";
+        lines.add("<color:#4ade80>●</color> <color:#38bdf8>" + online + "</color> <color:#475569>·</color> <color:" + pingColor + ">" + ping + "ms</color>");
 
-        String footerLine = "<gradient:#bae6fd:#38bdf8>✦ /sb — скрыть ✦</gradient>";
+        lines.add(divider);
+        lines.add("<gradient:#bae6fd:#38bdf8>/sb — скрыть</gradient>");
 
-        String[] lines = {
-            divider,
-            balLine,
-            pvpLine,
-            tpLine,
-            pearlOrMineLine,
-            zoneLine,
-            statusLine,
-            divider,
-            footerLine
-        };
-
-        for (int i = 0; i < lines.length; i++) {
-            org.bukkit.scoreboard.Team team = board.getTeam("aero_" + i);
-            if (team != null) {
-                team.prefix(mm.deserialize(lines[i]));
+        int activeCount = Math.min(lines.size(), SCOREBOARD_ENTRIES.length);
+        for (int i = 0; i < SCOREBOARD_ENTRIES.length; i++) {
+            String entry = SCOREBOARD_ENTRIES[i];
+            if (i < activeCount) {
+                org.bukkit.scoreboard.Team team = board.getTeam("aero_" + i);
+                if (team != null) {
+                    team.prefix(mm.deserialize(lines.get(i)));
+                }
+                obj.getScore(entry).setScore(activeCount - i);
+            } else {
+                board.resetScores(entry);
             }
         }
         if (player.getScoreboard() != board) {
