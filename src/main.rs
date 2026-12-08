@@ -23033,6 +23033,158 @@ mod test {
     }
 
     #[tokio::test]
+    async fn concurrent_mail_web_and_game_claim_never_double_credits() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        let random = random_id();
+
+        let email_a = format!("race_send_{random}@example.com").to_lowercase();
+        let login_a = format!("race_send_{random}").to_lowercase();
+        register_request(&pool, "RaceSender", &login_a, &email_a, "password12345").await?;
+
+        let email_b = format!("race_recip_{random}@example.com").to_lowercase();
+        let login_b = format!("race_recip_{random}").to_lowercase();
+        register_request(&pool, "RaceRecip", &login_b, &email_b, "password12345").await?;
+        let cookie_b = login_cookie(&pool, &email_b, "password12345").await?;
+
+        let sender_uuid = test_uuid(&random_ip());
+        let recip_uuid = test_uuid(&random_ip());
+        let user_a_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_a).fetch_one(&pool).await?;
+        let user_b_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_b).fetch_one(&pool).await?;
+
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'RaceSender'), ($3, $4, 'RaceRecip')")
+            .bind(user_a_id).bind(&sender_uuid).bind(user_b_id).bind(&recip_uuid)
+            .execute(&pool).await?;
+        sqlx::query("INSERT INTO player_stats (uuid, username, coins) VALUES ($1, 'RaceSender', 1000), ($2, 'RaceRecip', 0)")
+            .bind(&sender_uuid).bind(&recip_uuid).execute(&pool).await?;
+
+        let parcel_id: String = sqlx::query_scalar(
+            "INSERT INTO mail_parcels (sender_user_id, sender_uuid, sender_username, recipient_uuid, recipient_username, coins, item, quantity, message, status, source)
+             VALUES ($1, $2, 'RaceSender', $3, 'RaceRecip', 500, NULL, 0, 'Race condition test', 'pending', 'direct')
+             RETURNING id::text",
+        )
+        .bind(user_a_id).bind(&sender_uuid).bind(&recip_uuid)
+        .fetch_one(&pool).await?;
+
+        let claim_url = format!("/api/parcels/{parcel_id}/claim");
+        let ip = random_ip();
+        let (web_res, game_res) = tokio::join!(
+            send(&pool, "POST", &claim_url, Some(&cookie_b), None),
+            post_internal(&pool, "/internal/mail/claim", Some(&token), serde_json::json!({"uuid": recip_uuid}), &ip),
+        );
+        let web_res = web_res?;
+        let game_res = game_res?;
+
+        assert_eq!(game_res.status(), StatusCode::OK);
+        let game_claimed_len = body_json(game_res).await?.as_array().unwrap().len();
+        let web_status = web_res.status();
+        assert!(
+            (web_status == StatusCode::OK && game_claimed_len == 0)
+                || (web_status == StatusCode::NOT_FOUND && game_claimed_len == 1),
+            "exactly one claim path may win: web={web_status}, game_len={game_claimed_len}"
+        );
+
+        let recip_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1")
+            .bind(&recip_uuid).fetch_one(&pool).await?;
+        assert_eq!(recip_coins, 500, "recipient balance must equal single parcel credit");
+
+        let status: String = sqlx::query_scalar("SELECT status FROM mail_parcels WHERE id = $1::uuid")
+            .bind(&parcel_id).fetch_one(&pool).await?;
+        assert_eq!(status, "claimed");
+
+        delete_user(&pool, &email_a).await?;
+        delete_user(&pool, &email_b).await?;
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn concurrent_private_fuel_deposit_and_withdraw_preserve_invariants() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let random = random_id();
+
+        let email = format!("fuelrace_{random}@example.com").to_lowercase();
+        let login = format!("fuelrace_{random}").to_lowercase();
+        register_request(&pool, "FuelRacer", &login, &email, "password12345").await?;
+        let cookie = login_cookie(&pool, &email, "password12345").await?;
+
+        let player_uuid = test_uuid(&random_ip());
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email).fetch_one(&pool).await?;
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'FuelRacer')")
+            .bind(user_id).bind(&player_uuid).execute(&pool).await?;
+        sqlx::query("INSERT INTO economy_players (uuid) VALUES ($1)").bind(&player_uuid).execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO private_blocks (uuid, block_index, world, x, y, z, placed, radius, fuel_seconds, fuel_tier, tier_1_seconds)
+             VALUES ($1, 1, 'world', 0, 64, 0, true, 8, 7200, 1, 7200)",
+        )
+        .bind(&player_uuid).execute(&pool).await?;
+
+        let mut slots = vec![serde_json::Value::Null; 41];
+        slots[0] = serde_json::json!({
+            "key": "minecraft:raw_copper",
+            "amount": 1,
+            "damage": null,
+            "max_damage": null,
+            "display_name": "[Tier 1 Fuel: Ember Shard]",
+            "enchantments": {},
+            "fingerprint": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        });
+        sqlx::query("INSERT INTO player_inventory (uuid, username, slots) VALUES ($1, 'FuelRacer', $2)")
+            .bind(&player_uuid).bind(serde_json::to_value(&slots).unwrap()).execute(&pool).await?;
+
+        let fuel_url = format!("/api/players/{player_uuid}/privates/1/fuel");
+        let deposit_body = serde_json::json!({ "slot": 0 });
+        let (dep_a, dep_b) = tokio::join!(
+            send(&pool, "POST", &fuel_url, Some(&cookie), Some(deposit_body.clone())),
+            send(&pool, "POST", &fuel_url, Some(&cookie), Some(deposit_body)),
+        );
+        let st_a = dep_a?.status();
+        let st_b = dep_b?.status();
+        assert!(
+            (st_a == StatusCode::OK && st_b == StatusCode::CONFLICT)
+                || (st_b == StatusCode::OK && st_a == StatusCode::CONFLICT),
+            "exactly one concurrent fuel deposit may queue: {st_a} vs {st_b}"
+        );
+        let pending_dels: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_deletions WHERE uuid = $1 AND status = 'pending'")
+            .bind(&player_uuid).fetch_one(&pool).await?;
+        assert_eq!(pending_dels, 1);
+
+        let withdraw_url = format!("/api/players/{player_uuid}/privates/1/withdraw");
+        let withdraw_body = serde_json::json!({ "tier": 1, "amount": 1 });
+        let (wd_a, wd_b) = tokio::join!(
+            send(&pool, "POST", &withdraw_url, Some(&cookie), Some(withdraw_body.clone())),
+            send(&pool, "POST", &withdraw_url, Some(&cookie), Some(withdraw_body)),
+        );
+        let wst_a = wd_a?.status();
+        let wst_b = wd_b?.status();
+        assert!(
+            (wst_a == StatusCode::OK && wst_b == StatusCode::CONFLICT)
+                || (wst_b == StatusCode::OK && wst_a == StatusCode::CONFLICT),
+            "exactly one concurrent fuel withdraw may succeed: {wst_a} vs {wst_b}"
+        );
+        let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE uuid = $1")
+            .bind(&player_uuid).fetch_one(&pool).await?;
+        assert_eq!(deliveries, 1);
+
+        let row = sqlx::query(
+            "SELECT fuel_seconds, tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds
+             FROM private_blocks WHERE uuid = $1 AND block_index = 1",
+        )
+        .bind(&player_uuid).fetch_one(&pool).await?;
+        let fuel_seconds: i64 = row.get("fuel_seconds");
+        let t1: i64 = row.get("tier_1_seconds");
+        let t2: i64 = row.get("tier_2_seconds");
+        let t3: i64 = row.get("tier_3_seconds");
+        let t4: i64 = row.get("tier_4_seconds");
+        assert_eq!(t1, 0);
+        assert_eq!(fuel_seconds, 0);
+        assert_eq!(fuel_seconds, t1 + t2 + t3 + t4);
+        assert!(t1 >= 0 && t2 >= 0 && t3 >= 0 && t4 >= 0 && fuel_seconds >= 0);
+
+        delete_user(&pool, &email).await?;
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
     async fn territory_defense_alerts_low_fuel_and_breach() -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
         let token = test_service_token();
