@@ -396,6 +396,11 @@ export interface PrivateBlockView {
   tier_4_seconds?: number
   members: string[]
   member_profiles?: { uuid: string; username: string }[]
+  cluster_primary_index?: number
+  cluster_core_count?: number
+  effective_fuel_seconds?: number
+  effective_radius?: number
+  effective_size?: number
   updated_at: string
 }
 

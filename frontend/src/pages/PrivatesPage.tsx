@@ -12,7 +12,12 @@ import {
   type PrivateBlockView,
   type TerritoryAlert,
 } from '../lib/api'
-import { clusterExpansionHint, groupPrivateClusters } from '../lib/privateClusters'
+import {
+  clusterExpansionHint,
+  clusterTierChunks,
+  findClusterForBlock,
+  groupPrivateClusters,
+} from '../lib/privateClusters'
 import {
   detectFuelCrystal,
   formatFuelTime,
@@ -460,8 +465,14 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         {[1, 2, 3].map((index) => {
           const block = ownedMap.get(index)
           if (block) {
-            const isActive = block.placed && block.fuel_seconds > 0
             const isPlaced = block.placed
+            const cluster = findClusterForBlock(clusters, index)
+            const isSecondaryInCluster =
+              isPlaced && cluster !== undefined && cluster.coreIndices.length > 1 && cluster.primaryIndex !== index
+            const effectiveFuel = block.effective_fuel_seconds ?? (cluster ? cluster.totalFuelSeconds : block.fuel_seconds)
+            const effectiveRadius = block.effective_radius ?? (cluster ? cluster.maxRadius : block.radius)
+            const effectiveSize = block.effective_size ?? (cluster ? cluster.maxSize : block.size)
+            const isActive = isPlaced && effectiveFuel > 0
             return (
               <article
                 key={index}
@@ -492,14 +503,14 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     className="aero-badge"
                     data-tone={isActive ? 'ok' : isPlaced ? 'danger' : undefined}
                   >
-                    {isActive ? 'Active' : isPlaced ? 'Dormant (No Fuel)' : 'Not Placed'}
+                    {isActive ? (isSecondaryInCluster ? 'Active (Linked)' : 'Active') : isPlaced ? 'Dormant (No Fuel)' : 'Not Placed'}
                   </span>
                 </div>
 
                 <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', fontSize: '13px' }}>
                   <dt style={{ color: 'var(--muted)' }}>Footprint:</dt>
                   <dd style={{ margin: 0, fontWeight: 600 }}>
-                    {radiusToChunks(block.radius)}×{radiusToChunks(block.radius)} chunks ({block.size}×{block.size} blocks){' '}
+                    {radiusToChunks(effectiveRadius)}×{radiusToChunks(effectiveRadius)} chunks ({effectiveSize}×{effectiveSize} blocks){' '}
                     <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(Full World Height)</span>
                   </dd>
 
@@ -633,11 +644,23 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 </dl>
 
                 {/* Fuel Queue Breakdown */}
-                {isPlaced && (
+                {isPlaced && isSecondaryInCluster && cluster && (
+                  <div style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '6px', padding: '10px', display: 'grid', gap: '6px', fontSize: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, color: 'var(--text)' }}>
+                      <span>Shared Cluster Fuel (Primary #{cluster.primaryIndex}):</span>
+                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel)}</span>
+                    </div>
+                    <span className="muted" style={{ fontSize: '11px' }}>
+                      Deposits below go straight into the shared cluster tank. Manage tier withdrawals on Core #{cluster.primaryIndex}.
+                    </span>
+                  </div>
+                )}
+
+                {isPlaced && !isSecondaryInCluster && (
                   <div style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '6px', padding: '10px', display: 'grid', gap: '8px', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, color: 'var(--text)' }}>
                       <span>Fuel Queue (Sequential):</span>
-                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(block.fuel_seconds)}</span>
+                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel)}</span>
                     </div>
 
                     <div style={{ display: 'grid', gap: '5px' }}>
@@ -673,7 +696,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(t)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
                               <span style={{ fontWeight: 600, color: t === 4 ? '#c084fc' : t === 3 ? '#f87171' : t === 2 ? '#38bdf8' : '#fb923c' }}>
-                                Tier {t} ({t === 4 ? '16×16' : t === 3 ? '10×10' : t === 2 ? '5×5' : '2×2'}):
+                                Tier {t} ({clusterTierChunks(cluster?.coreIndices.length ?? 1, t)}):
                               </span>{' '}
                               <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec)}</span>
                               {isTierActive && (
@@ -707,7 +730,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                   </div>
                 )}
 
-                {isPlaced && isFuelCriticallyLow(block.fuel_seconds) && (
+                {isPlaced && !isSecondaryInCluster && isFuelCriticallyLow(effectiveFuel) && (
                   <div className="note" data-tone="error" style={{ margin: 0, padding: '8px 12px', fontSize: 12 }}>
                     Critical Fuel: Under 2 hours remaining. Deposit crystals to prevent deactivation.
                   </div>

@@ -2463,22 +2463,21 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
     let fuel_tier: Option<i32> = row.get("fuel_tier");
     if let (Some(block_index), Some(crystal_tier)) = (fuel_block_index, fuel_tier) {
         if body.status == "deleted" {
-            let block_row = sqlx::query(
-                "SELECT tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds
-                   FROM private_blocks
-                  WHERE uuid=$1 AND block_index=$2
-                  FOR UPDATE",
-            )
-            .bind(&body.uuid)
-            .bind(block_index)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            if let Some(br) = block_row {
-                let mut t1: i64 = br.get("tier_1_seconds");
-                let mut t2: i64 = br.get("tier_2_seconds");
-                let mut t3: i64 = br.get("tier_3_seconds");
-                let mut t4: i64 = br.get("tier_4_seconds");
+            let rows = load_player_cluster_rows_tx(&mut tx, &body.uuid)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let clusters = compute_player_clusters(&rows);
+            let (target_index, core_count) = match rows.iter().find(|r| r.block_index == block_index) {
+                Some(r) if r.placed => match clusters.get(&block_index) {
+                    Some(meta) => (meta.primary_index, meta.core_count),
+                    None => (block_index, 1),
+                },
+                Some(_) => (block_index, 1),
+                None => (block_index, 1),
+            };
+            if let Some(br) = rows.iter().find(|r| r.block_index == target_index) {
+                let (mut t1, mut t2, mut t3, mut t4) =
+                    effective_tier_buckets(br.fuel_seconds, br.fuel_tier, br.t1, br.t2, br.t3, br.t4);
                 let added = fuel_duration(crystal_tier);
                 match crystal_tier {
                     1 => t1 = (t1 + added).min(MAX_STORED_FUEL),
@@ -2488,8 +2487,8 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                     _ => {}
                 }
                 let new_fuel_seconds = t1 + t2 + t3 + t4;
-                let new_fuel_tier = if t4 > 0 { 4 } else if t3 > 0 { 3 } else if t2 > 0 { 2 } else { 1 };
-                let new_radius = fuel_radius(new_fuel_tier);
+                let new_fuel_tier = tier_from_buckets(t1, t2, t3, t4);
+                let new_radius = fuel_radius_for_cores(core_count, new_fuel_tier);
                 sqlx::query(
                     "UPDATE private_blocks
                         SET fuel_seconds=$3, fuel_tier=$4, radius=$5,
@@ -2498,7 +2497,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                       WHERE uuid=$1 AND block_index=$2",
                 )
                 .bind(&body.uuid)
-                .bind(block_index)
+                .bind(target_index)
                 .bind(new_fuel_seconds)
                 .bind(new_fuel_tier)
                 .bind(new_radius)
@@ -2515,7 +2514,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                      VALUES ('private_fuel_deposited', (SELECT user_id FROM minecraft_accounts WHERE uuid=$1), $2)",
                 )
                 .bind(&body.uuid)
-                .bind(format!("uuid={} block={} tier={} +{}s", body.uuid, block_index, crystal_tier, added))
+                .bind(format!("uuid={} block={} target={} tier={} +{}s", body.uuid, block_index, target_index, crystal_tier, added))
                 .execute(&mut *tx)
                 .await;
             }
@@ -7691,34 +7690,44 @@ async fn teleport_private_block(
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
-    let row_opt = sqlx::query(
-        "SELECT world, x, y, z, placed, fuel_seconds FROM private_blocks WHERE uuid=$1 AND block_index=$2 FOR UPDATE",
+    let cluster_rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
+    let target = match cluster_rows.iter().find(|r| r.block_index == body.block_index) {
+        Some(r) => r,
+        None => return Err(StatusCode::NOT_FOUND),
+    };
+
+    if !target.placed {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let clusters = compute_player_clusters(&cluster_rows);
+    let effective_fuel = clusters
+        .get(&body.block_index)
+        .map(|m| m.effective_fuel_seconds)
+        .unwrap_or(target.fuel_seconds);
+
+    if effective_fuel <= 0 {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let coord_row = sqlx::query(
+        "SELECT world, x, y, z FROM private_blocks WHERE uuid=$1 AND block_index=$2 FOR UPDATE",
     )
     .bind(&body.uuid)
     .bind(body.block_index)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(market_db)?
+    .ok_or(StatusCode::NOT_FOUND)?;
 
-    let row = match row_opt {
-        Some(r) => r,
-        None => return Err(StatusCode::NOT_FOUND),
-    };
+    let world: Option<String> = coord_row.get("world");
+    let x: Option<i32> = coord_row.get("x");
+    let y: Option<i32> = coord_row.get("y");
+    let z: Option<i32> = coord_row.get("z");
 
-    let placed: bool = row.get("placed");
-    let world: Option<String> = row.get("world");
-    let x: Option<i32> = row.get("x");
-    let y: Option<i32> = row.get("y");
-    let z: Option<i32> = row.get("z");
-    let fuel_seconds: i64 = row.get("fuel_seconds");
-
-    if !placed || world.is_none() || x.is_none() || y.is_none() || z.is_none() {
+    let (Some(world), Some(x), Some(y), Some(z)) = (world, x, y, z) else {
         return Err(StatusCode::BAD_REQUEST);
-    }
-
-    if fuel_seconds <= 0 {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    };
 
     let price = ECONOMY_TRAVEL_PRICE;
     coin_reason(&mut tx, "private_teleport", &format!("{}:{}", body.uuid, body.block_index)).await?;
@@ -7739,10 +7748,10 @@ async fn teleport_private_block(
     tx.commit().await.map_err(market_db)?;
     Ok(Json(serde_json::json!({
         "block_index": body.block_index,
-        "world": world.unwrap(),
-        "x": x.unwrap(),
-        "y": y.unwrap(),
-        "z": z.unwrap(),
+        "world": world,
+        "x": x,
+        "y": y,
+        "z": z,
         "price": price,
         "remaining_coins": balance.unwrap()
     })))
@@ -7751,6 +7760,8 @@ async fn teleport_private_block(
 #[derive(serde::Deserialize, Default)]
 struct ListPrivateBlocksQuery {
     uuid: Option<String>,
+    #[serde(default)]
+    all: bool,
 }
 
 async fn list_private_blocks(
@@ -7771,6 +7782,13 @@ async fn list_private_blocks(
         .fetch_all(&pool)
         .await
         .map_err(market_db)?
+    } else if query.all {
+        sqlx::query(
+            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid ORDER BY p.uuid, p.block_index ASC",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(market_db)?
     } else {
         sqlx::query(
             "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.placed=true ORDER BY p.uuid, p.block_index ASC",
@@ -7780,15 +7798,37 @@ async fn list_private_blocks(
         .map_err(market_db)?
     };
 
+    let mut by_owner = std::collections::HashMap::<String, Vec<PrivateClusterRow>>::new();
+    for r in &rows {
+        let owner: String = r.get("uuid");
+        by_owner.entry(owner).or_default().push(row_to_cluster_row(r));
+    }
+    let mut cluster_by_owner = std::collections::HashMap::<String, std::collections::HashMap<i32, PrivateClusterMeta>>::new();
+    for (owner, owner_rows) in by_owner {
+        cluster_by_owner.insert(owner, compute_player_clusters(&owner_rows));
+    }
+
     let mut blocks = Vec::new();
     for r in rows {
+        let owner: String = r.get("uuid");
+        let block_index: i32 = r.get("block_index");
         let radius: i32 = r.get("radius");
         let size = radius_to_size(radius);
+        let fuel_seconds: i64 = r.get("fuel_seconds");
+        let cluster_meta = cluster_by_owner
+            .get(&owner)
+            .and_then(|m| m.get(&block_index))
+            .copied();
+        let cluster_primary_index = cluster_meta.map(|m| m.primary_index).unwrap_or(block_index);
+        let cluster_core_count = cluster_meta.map(|m| m.core_count as i32).unwrap_or(1);
+        let effective_fuel_seconds = cluster_meta.map(|m| m.effective_fuel_seconds).unwrap_or(fuel_seconds);
+        let effective_radius = cluster_meta.map(|m| m.effective_radius).unwrap_or(radius);
+        let effective_size = radius_to_size(effective_radius);
         blocks.push(serde_json::json!({
             "id": r.get::<String, _>("id"),
-            "uuid": r.get::<String, _>("uuid"),
+            "uuid": owner,
             "username": r.get::<String, _>("username"),
-            "block_index": r.get::<i32, _>("block_index"),
+            "block_index": block_index,
             "world": r.get::<String, _>("world"),
             "x": r.get::<i32, _>("x"),
             "y": r.get::<i32, _>("y"),
@@ -7796,13 +7836,18 @@ async fn list_private_blocks(
             "placed": r.get::<bool, _>("placed"),
             "radius": radius,
             "size": size,
-            "fuel_seconds": r.get::<i64, _>("fuel_seconds"),
+            "fuel_seconds": fuel_seconds,
             "fuel_tier": r.get::<i32, _>("fuel_tier"),
             "tier_1_seconds": r.get::<i64, _>("tier_1_seconds"),
             "tier_2_seconds": r.get::<i64, _>("tier_2_seconds"),
             "tier_3_seconds": r.get::<i64, _>("tier_3_seconds"),
             "tier_4_seconds": r.get::<i64, _>("tier_4_seconds"),
-            "members": r.get::<serde_json::Value, _>("members")
+            "members": r.get::<serde_json::Value, _>("members"),
+            "cluster_primary_index": cluster_primary_index,
+            "cluster_core_count": cluster_core_count,
+            "effective_fuel_seconds": effective_fuel_seconds,
+            "effective_radius": effective_radius,
+            "effective_size": effective_size
         }));
     }
     Ok(Json(serde_json::Value::Array(blocks)))
@@ -7829,6 +7874,16 @@ struct SyncPrivateBlockRequest {
     #[serde(default)]
     tier_4_seconds: i64,
     members: serde_json::Value,
+    #[serde(default)]
+    sync_mode: Option<String>,
+    #[serde(default)]
+    delta_tier_1_seconds: i64,
+    #[serde(default)]
+    delta_tier_2_seconds: i64,
+    #[serde(default)]
+    delta_tier_3_seconds: i64,
+    #[serde(default)]
+    delta_tier_4_seconds: i64,
 }
 
 async fn sync_private_block(
@@ -7837,69 +7892,286 @@ async fn sync_private_block(
     Json(body): Json<SyncPrivateBlockRequest>,
 ) -> Result<StatusCode, StatusCode> {
     require_service_token(&headers)?;
-    if !is_uuid(&body.uuid)
-        || !(1..=3).contains(&body.block_index)
-        || !matches!(body.radius, 8 | 16 | 32 | 40 | 48 | 64 | 80 | 96 | 120 | 128 | 160 | 200 | 240)
-        || !(1..=4).contains(&body.fuel_tier)
-        || body.fuel_seconds < 0
-        || body.tier_1_seconds < 0
-        || body.tier_2_seconds < 0
-        || body.tier_3_seconds < 0
-        || body.tier_4_seconds < 0
-    {
+    if !is_uuid(&body.uuid) || !(1..=3).contains(&body.block_index) {
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let (t1, t2, t3, t4) = if body.tier_1_seconds == 0
-        && body.tier_2_seconds == 0
-        && body.tier_3_seconds == 0
-        && body.tier_4_seconds == 0
-        && body.fuel_seconds > 0
-    {
-        match body.fuel_tier {
-            1 => (body.fuel_seconds, 0, 0, 0),
-            2 => (0, body.fuel_seconds, 0, 0),
-            3 => (0, 0, body.fuel_seconds, 0),
-            4 => (0, 0, 0, body.fuel_seconds),
-            _ => (body.fuel_seconds, 0, 0, 0),
+    match body.sync_mode.as_deref() {
+        None | Some("full") => {
+            if !matches!(body.radius, 8 | 16 | 32 | 40 | 48 | 64 | 80 | 96 | 120 | 128 | 160 | 200 | 240)
+                || !(1..=4).contains(&body.fuel_tier)
+                || body.fuel_seconds < 0
+                || body.tier_1_seconds < 0
+                || body.tier_2_seconds < 0
+                || body.tier_3_seconds < 0
+                || body.tier_4_seconds < 0
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+
+            let (t1, t2, t3, t4) = if body.tier_1_seconds == 0
+                && body.tier_2_seconds == 0
+                && body.tier_3_seconds == 0
+                && body.tier_4_seconds == 0
+                && body.fuel_seconds > 0
+            {
+                match body.fuel_tier {
+                    1 => (body.fuel_seconds, 0, 0, 0),
+                    2 => (0, body.fuel_seconds, 0, 0),
+                    3 => (0, 0, body.fuel_seconds, 0),
+                    4 => (0, 0, 0, body.fuel_seconds),
+                    _ => (body.fuel_seconds, 0, 0, 0),
+                }
+            } else {
+                (
+                    body.tier_1_seconds,
+                    body.tier_2_seconds,
+                    body.tier_3_seconds,
+                    body.tier_4_seconds,
+                )
+            };
+
+            let total_fuel = t1 + t2 + t3 + t4;
+
+            let res = sqlx::query(
+                "UPDATE private_blocks SET world=$3, x=$4, y=$5, z=$6, placed=$7, radius=$8, fuel_seconds=$9, fuel_tier=$10, tier_1_seconds=$11, tier_2_seconds=$12, tier_3_seconds=$13, tier_4_seconds=$14, members=$15, updated_at=now() WHERE uuid=$1 AND block_index=$2",
+            )
+            .bind(&body.uuid)
+            .bind(body.block_index)
+            .bind(&body.world)
+            .bind(body.x)
+            .bind(body.y)
+            .bind(body.z)
+            .bind(body.placed)
+            .bind(body.radius)
+            .bind(total_fuel)
+            .bind(body.fuel_tier)
+            .bind(t1)
+            .bind(t2)
+            .bind(t3)
+            .bind(t4)
+            .bind(&body.members)
+            .execute(&pool)
+            .await
+            .map_err(market_db)?;
+
+            if res.rows_affected() == 0 {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            Ok(StatusCode::OK)
         }
-    } else {
-        (
-            body.tier_1_seconds,
-            body.tier_2_seconds,
-            body.tier_3_seconds,
-            body.tier_4_seconds,
-        )
-    };
+        Some("members") => {
+            if !body.members.is_array() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let res = sqlx::query(
+                "UPDATE private_blocks SET members=$3, updated_at=now() WHERE uuid=$1 AND block_index=$2",
+            )
+            .bind(&body.uuid)
+            .bind(body.block_index)
+            .bind(&body.members)
+            .execute(&pool)
+            .await
+            .map_err(market_db)?;
+            if res.rows_affected() == 0 {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            Ok(StatusCode::OK)
+        }
+        Some("burn_delta") | Some("fuel_delta") => {
+            let is_burn = body.sync_mode.as_deref() == Some("burn_delta");
+            if is_burn
+                && (body.delta_tier_1_seconds < 0
+                    || body.delta_tier_2_seconds < 0
+                    || body.delta_tier_3_seconds < 0
+                    || body.delta_tier_4_seconds < 0)
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
+            let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
+                return Err(StatusCode::NOT_FOUND);
+            };
+            let clusters = compute_player_clusters(&rows);
+            let core_count = if rows[pos].placed {
+                clusters.get(&body.block_index).map(|m| m.core_count).unwrap_or(1)
+            } else {
+                1
+            };
 
-    let total_fuel = t1 + t2 + t3 + t4;
+            let r = &mut rows[pos];
+            let (mut t1, mut t2, mut t3, mut t4) =
+                effective_tier_buckets(r.fuel_seconds, r.fuel_tier, r.t1, r.t2, r.t3, r.t4);
+            if is_burn {
+                t1 = (t1 - body.delta_tier_1_seconds).max(0);
+                t2 = (t2 - body.delta_tier_2_seconds).max(0);
+                t3 = (t3 - body.delta_tier_3_seconds).max(0);
+                t4 = (t4 - body.delta_tier_4_seconds).max(0);
+            } else {
+                t1 = (t1 + body.delta_tier_1_seconds).clamp(0, MAX_STORED_FUEL);
+                t2 = (t2 + body.delta_tier_2_seconds).clamp(0, MAX_STORED_FUEL);
+                t3 = (t3 + body.delta_tier_3_seconds).clamp(0, MAX_STORED_FUEL);
+                t4 = (t4 + body.delta_tier_4_seconds).clamp(0, MAX_STORED_FUEL);
+            }
+            let new_fuel = t1 + t2 + t3 + t4;
+            let new_tier = tier_from_buckets(t1, t2, t3, t4);
+            let new_radius = fuel_radius_for_cores(core_count, new_tier);
 
-    let res = sqlx::query(
-        "UPDATE private_blocks SET world=$3, x=$4, y=$5, z=$6, placed=$7, radius=$8, fuel_seconds=$9, fuel_tier=$10, tier_1_seconds=$11, tier_2_seconds=$12, tier_3_seconds=$13, tier_4_seconds=$14, members=$15, updated_at=now() WHERE uuid=$1 AND block_index=$2",
-    )
-    .bind(&body.uuid)
-    .bind(body.block_index)
-    .bind(&body.world)
-    .bind(body.x)
-    .bind(body.y)
-    .bind(body.z)
-    .bind(body.placed)
-    .bind(body.radius)
-    .bind(total_fuel)
-    .bind(body.fuel_tier)
-    .bind(t1)
-    .bind(t2)
-    .bind(t3)
-    .bind(t4)
-    .bind(&body.members)
-    .execute(&pool)
-    .await
-    .map_err(market_db)?;
+            sqlx::query(
+                "UPDATE private_blocks
+                    SET fuel_seconds=$3, fuel_tier=$4, radius=$5,
+                        tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9,
+                        updated_at=now()
+                  WHERE uuid=$1 AND block_index=$2",
+            )
+            .bind(&body.uuid)
+            .bind(body.block_index)
+            .bind(new_fuel)
+            .bind(new_tier)
+            .bind(new_radius)
+            .bind(t1)
+            .bind(t2)
+            .bind(t3)
+            .bind(t4)
+            .execute(&mut *tx)
+            .await
+            .map_err(market_db)?;
 
-    if res.rows_affected() == 0 {
-        return Err(StatusCode::NOT_FOUND);
+            tx.commit().await.map_err(market_db)?;
+            Ok(StatusCode::OK)
+        }
+        Some("place") => {
+            if body.world.trim().is_empty() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
+            let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
+                return Err(StatusCode::NOT_FOUND);
+            };
+            rows[pos].world = body.world.clone();
+            rows[pos].x = body.x;
+            rows[pos].z = body.z;
+            rows[pos].placed = true;
+            rows[pos].radius = rows[pos].radius.max(8);
+
+            sqlx::query(
+                "UPDATE private_blocks SET world=$3, x=$4, y=$5, z=$6, placed=true, updated_at=now() WHERE uuid=$1 AND block_index=$2",
+            )
+            .bind(&body.uuid)
+            .bind(body.block_index)
+            .bind(&body.world)
+            .bind(body.x)
+            .bind(body.y)
+            .bind(body.z)
+            .execute(&mut *tx)
+            .await
+            .map_err(market_db)?;
+
+            reconcile_cluster_fuel_in_tx(&mut tx, &body.uuid, &mut rows).await?;
+            tx.commit().await.map_err(market_db)?;
+            Ok(StatusCode::OK)
+        }
+        Some("dismantle") => {
+            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
+            let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
+                return Err(StatusCode::NOT_FOUND);
+            };
+            let clusters_before = compute_player_clusters(&rows);
+            if rows[pos].placed {
+                if let Some(meta) = clusters_before.get(&body.block_index).copied() {
+                    if meta.core_count >= 2 && meta.primary_index == body.block_index {
+                        let (bt1, bt2, bt3, bt4) = effective_tier_buckets(
+                            rows[pos].fuel_seconds,
+                            rows[pos].fuel_tier,
+                            rows[pos].t1,
+                            rows[pos].t2,
+                            rows[pos].t3,
+                            rows[pos].t4,
+                        );
+                        if bt1 + bt2 + bt3 + bt4 > 0 {
+                            if let Some(next_idx) = rows
+                                .iter()
+                                .filter(|r| {
+                                    r.placed
+                                        && r.block_index != body.block_index
+                                        && clusters_before
+                                            .get(&r.block_index)
+                                            .is_some_and(|m| m.primary_index == meta.primary_index)
+                                })
+                                .map(|r| r.block_index)
+                                .min()
+                            {
+                                if let Some(next_row) = rows.iter_mut().find(|r| r.block_index == next_idx) {
+                                    let (nt1, nt2, nt3, nt4) = effective_tier_buckets(
+                                        next_row.fuel_seconds,
+                                        next_row.fuel_tier,
+                                        next_row.t1,
+                                        next_row.t2,
+                                        next_row.t3,
+                                        next_row.t4,
+                                    );
+                                    next_row.t1 = (nt1 + bt1).min(MAX_STORED_FUEL);
+                                    next_row.t2 = (nt2 + bt2).min(MAX_STORED_FUEL);
+                                    next_row.t3 = (nt3 + bt3).min(MAX_STORED_FUEL);
+                                    next_row.t4 = (nt4 + bt4).min(MAX_STORED_FUEL);
+                                    next_row.fuel_seconds = next_row.t1 + next_row.t2 + next_row.t3 + next_row.t4;
+                                    next_row.fuel_tier = tier_from_buckets(next_row.t1, next_row.t2, next_row.t3, next_row.t4);
+                                }
+                                rows[pos].t1 = 0;
+                                rows[pos].t2 = 0;
+                                rows[pos].t3 = 0;
+                                rows[pos].t4 = 0;
+                                rows[pos].fuel_seconds = 0;
+                                rows[pos].fuel_tier = 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            rows[pos].placed = false;
+            rows[pos].radius = 8;
+            let dismantled = &rows[pos];
+            let (dt1, dt2, dt3, dt4) = effective_tier_buckets(
+                dismantled.fuel_seconds,
+                dismantled.fuel_tier,
+                dismantled.t1,
+                dismantled.t2,
+                dismantled.t3,
+                dismantled.t4,
+            );
+            let d_total = dt1 + dt2 + dt3 + dt4;
+            let d_tier = tier_from_buckets(dt1, dt2, dt3, dt4);
+            let d_rad = fuel_radius_for_cores(1, d_tier);
+            sqlx::query(
+                "UPDATE private_blocks
+                    SET placed=false, radius=$3, fuel_seconds=$4, fuel_tier=$5,
+                        tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9,
+                        updated_at=now()
+                  WHERE uuid=$1 AND block_index=$2",
+            )
+            .bind(&body.uuid)
+            .bind(body.block_index)
+            .bind(d_rad)
+            .bind(d_total)
+            .bind(d_tier)
+            .bind(dt1)
+            .bind(dt2)
+            .bind(dt3)
+            .bind(dt4)
+            .execute(&mut *tx)
+            .await
+            .map_err(market_db)?;
+
+            reconcile_cluster_fuel_in_tx(&mut tx, &body.uuid, &mut rows).await?;
+            tx.commit().await.map_err(market_db)?;
+            Ok(StatusCode::OK)
+        }
+        Some(_) => Err(StatusCode::BAD_REQUEST),
     }
-    Ok(StatusCode::OK)
 }
 
 async fn resolve_member_profiles(
@@ -7969,10 +8241,21 @@ async fn get_player_privates(
     .await
     .map_err(market_db)?;
 
+    let cluster_rows: Vec<PrivateClusterRow> = rows.iter().map(row_to_cluster_row).collect();
+    let clusters = compute_player_clusters(&cluster_rows);
+
     let mut blocks = Vec::new();
     for r in rows {
+        let block_index: i32 = r.get("block_index");
         let radius: i32 = r.get("radius");
         let size = radius_to_size(radius);
+        let fuel_seconds: i64 = r.get("fuel_seconds");
+        let cluster_meta = clusters.get(&block_index).copied();
+        let cluster_primary_index = cluster_meta.map(|m| m.primary_index).unwrap_or(block_index);
+        let cluster_core_count = cluster_meta.map(|m| m.core_count as i32).unwrap_or(1);
+        let effective_fuel_seconds = cluster_meta.map(|m| m.effective_fuel_seconds).unwrap_or(fuel_seconds);
+        let effective_radius = cluster_meta.map(|m| m.effective_radius).unwrap_or(radius);
+        let effective_size = radius_to_size(effective_radius);
         let members_val = r.get::<serde_json::Value, _>("members");
         let member_uuids: Vec<String> = members_val
             .as_array()
@@ -7985,7 +8268,7 @@ async fn get_player_privates(
         let member_profiles = resolve_member_profiles(&pool, &member_uuids).await?;
         blocks.push(serde_json::json!({
             "id": r.get::<String, _>("id"),
-            "block_index": r.get::<i32, _>("block_index"),
+            "block_index": block_index,
             "world": r.get::<String, _>("world"),
             "x": r.get::<i32, _>("x"),
             "y": r.get::<i32, _>("y"),
@@ -7993,7 +8276,7 @@ async fn get_player_privates(
             "placed": r.get::<bool, _>("placed"),
             "radius": radius,
             "size": size,
-            "fuel_seconds": r.get::<i64, _>("fuel_seconds"),
+            "fuel_seconds": fuel_seconds,
             "fuel_tier": r.get::<i32, _>("fuel_tier"),
             "tier_1_seconds": r.get::<i64, _>("tier_1_seconds"),
             "tier_2_seconds": r.get::<i64, _>("tier_2_seconds"),
@@ -8001,6 +8284,11 @@ async fn get_player_privates(
             "tier_4_seconds": r.get::<i64, _>("tier_4_seconds"),
             "members": members_val,
             "member_profiles": member_profiles,
+            "cluster_primary_index": cluster_primary_index,
+            "cluster_core_count": cluster_core_count,
+            "effective_fuel_seconds": effective_fuel_seconds,
+            "effective_radius": effective_radius,
+            "effective_size": effective_size,
             "updated_at": r.get::<String, _>("updated_at")
         }));
     }
@@ -8199,12 +8487,282 @@ fn fuel_radius_for_cores(core_count: usize, tier: i32) -> i32 {
     }
 }
 
+#[allow(dead_code)]
 fn fuel_radius(tier: i32) -> i32 {
     fuel_radius_for_cores(1, tier)
 }
 
 fn radius_to_size(radius: i32) -> i32 {
     2 * radius
+}
+
+#[derive(Clone, Debug)]
+struct PrivateClusterRow {
+    block_index: i32,
+    world: String,
+    x: i32,
+    z: i32,
+    placed: bool,
+    radius: i32,
+    fuel_seconds: i64,
+    fuel_tier: i32,
+    t1: i64,
+    t2: i64,
+    t3: i64,
+    t4: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PrivateClusterMeta {
+    primary_index: i32,
+    core_count: usize,
+    effective_fuel_seconds: i64,
+    effective_fuel_tier: i32,
+    effective_radius: i32,
+}
+
+fn effective_tier_buckets(
+    fuel_seconds: i64,
+    fuel_tier: i32,
+    t1: i64,
+    t2: i64,
+    t3: i64,
+    t4: i64,
+) -> (i64, i64, i64, i64) {
+    let t1 = t1.max(0);
+    let t2 = t2.max(0);
+    let t3 = t3.max(0);
+    let t4 = t4.max(0);
+    if t1 == 0 && t2 == 0 && t3 == 0 && t4 == 0 && fuel_seconds > 0 {
+        match fuel_tier {
+            1 => (fuel_seconds, 0, 0, 0),
+            2 => (0, fuel_seconds, 0, 0),
+            3 => (0, 0, fuel_seconds, 0),
+            4 => (0, 0, 0, fuel_seconds),
+            _ => (fuel_seconds, 0, 0, 0),
+        }
+    } else {
+        (t1, t2, t3, t4)
+    }
+}
+
+fn tier_from_buckets(_t1: i64, t2: i64, t3: i64, t4: i64) -> i32 {
+    if t4 > 0 {
+        4
+    } else if t3 > 0 {
+        3
+    } else if t2 > 0 {
+        2
+    } else {
+        1
+    }
+}
+
+fn row_to_cluster_row(r: &sqlx::postgres::PgRow) -> PrivateClusterRow {
+    PrivateClusterRow {
+        block_index: r.get("block_index"),
+        world: r.get("world"),
+        x: r.get("x"),
+        z: r.get("z"),
+        placed: r.get("placed"),
+        radius: r.get("radius"),
+        fuel_seconds: r.get("fuel_seconds"),
+        fuel_tier: r.get("fuel_tier"),
+        t1: r.get("tier_1_seconds"),
+        t2: r.get("tier_2_seconds"),
+        t3: r.get("tier_3_seconds"),
+        t4: r.get("tier_4_seconds"),
+    }
+}
+
+fn compute_player_clusters(rows: &[PrivateClusterRow]) -> std::collections::HashMap<i32, PrivateClusterMeta> {
+    let mut result = std::collections::HashMap::new();
+    let mut by_world = std::collections::HashMap::<&str, Vec<&PrivateClusterRow>>::new();
+    for r in rows {
+        if r.placed {
+            by_world.entry(r.world.as_str()).or_default().push(r);
+        } else {
+            let (t1, t2, t3, t4) =
+                effective_tier_buckets(r.fuel_seconds, r.fuel_tier, r.t1, r.t2, r.t3, r.t4);
+            let total = t1 + t2 + t3 + t4;
+            let tier = tier_from_buckets(t1, t2, t3, t4);
+            result.insert(
+                r.block_index,
+                PrivateClusterMeta {
+                    primary_index: r.block_index,
+                    core_count: 1,
+                    effective_fuel_seconds: total,
+                    effective_fuel_tier: tier,
+                    effective_radius: r.radius.max(8),
+                },
+            );
+        }
+    }
+
+    for mut group in by_world.into_values() {
+        group.sort_by_key(|c| c.block_index);
+        let n = group.len();
+        let mut visited = vec![false; n];
+        for i in 0..n {
+            if visited[i] {
+                continue;
+            }
+            let mut comp = Vec::new();
+            let mut queue = std::collections::VecDeque::new();
+            queue.push_back(i);
+            visited[i] = true;
+            while let Some(cur) = queue.pop_front() {
+                let a = group[cur];
+                comp.push(a);
+                let range_a = a.radius.max(8);
+                for j in 0..n {
+                    if visited[j] {
+                        continue;
+                    }
+                    let b = group[j];
+                    let range_b = b.radius.max(8);
+                    let chebyshev = (a.x - b.x).abs().max((a.z - b.z).abs());
+                    if chebyshev <= range_a + range_b {
+                        visited[j] = true;
+                        queue.push_back(j);
+                    }
+                }
+            }
+            comp.sort_by_key(|c| c.block_index);
+            let primary_index = comp[0].block_index;
+            let core_count = comp.len().clamp(1, 3);
+            let (mut s1, mut s2, mut s3, mut s4) = (0_i64, 0_i64, 0_i64, 0_i64);
+            for c in &comp {
+                let (ct1, ct2, ct3, ct4) =
+                    effective_tier_buckets(c.fuel_seconds, c.fuel_tier, c.t1, c.t2, c.t3, c.t4);
+                s1 = (s1 + ct1).min(MAX_STORED_FUEL);
+                s2 = (s2 + ct2).min(MAX_STORED_FUEL);
+                s3 = (s3 + ct3).min(MAX_STORED_FUEL);
+                s4 = (s4 + ct4).min(MAX_STORED_FUEL);
+            }
+            let effective_fuel_seconds = s1 + s2 + s3 + s4;
+            let effective_fuel_tier = tier_from_buckets(s1, s2, s3, s4);
+            let effective_radius = fuel_radius_for_cores(core_count, effective_fuel_tier);
+            let meta = PrivateClusterMeta {
+                primary_index,
+                core_count,
+                effective_fuel_seconds,
+                effective_fuel_tier,
+                effective_radius,
+            };
+            for c in comp {
+                result.insert(c.block_index, meta);
+            }
+        }
+    }
+
+    result
+}
+
+async fn load_player_cluster_rows_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: &str,
+) -> Result<Vec<PrivateClusterRow>, StatusCode> {
+    let rows = sqlx::query(
+        "SELECT block_index, world, x, z, placed, radius, fuel_seconds, fuel_tier,
+                tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds
+           FROM private_blocks
+          WHERE uuid=$1
+          ORDER BY block_index ASC
+            FOR UPDATE",
+    )
+    .bind(uuid)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(market_db)?;
+    Ok(rows.iter().map(row_to_cluster_row).collect())
+}
+
+async fn reconcile_cluster_fuel_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: &str,
+    rows: &mut [PrivateClusterRow],
+) -> Result<(), StatusCode> {
+    let clusters = compute_player_clusters(rows);
+    let mut by_primary = std::collections::HashMap::<i32, Vec<usize>>::new();
+    for (idx, r) in rows.iter().enumerate() {
+        if r.placed {
+            let p_idx = clusters.get(&r.block_index).map(|m| m.primary_index).unwrap_or(r.block_index);
+            by_primary.entry(p_idx).or_default().push(idx);
+        }
+    }
+
+    for (primary_idx, indices) in by_primary {
+        let core_count = indices.len().clamp(1, 3);
+        let (mut s1, mut s2, mut s3, mut s4) = (0_i64, 0_i64, 0_i64, 0_i64);
+        for &pos in &indices {
+            let r = &rows[pos];
+            let (ct1, ct2, ct3, ct4) =
+                effective_tier_buckets(r.fuel_seconds, r.fuel_tier, r.t1, r.t2, r.t3, r.t4);
+            s1 = (s1 + ct1).min(MAX_STORED_FUEL);
+            s2 = (s2 + ct2).min(MAX_STORED_FUEL);
+            s3 = (s3 + ct3).min(MAX_STORED_FUEL);
+            s4 = (s4 + ct4).min(MAX_STORED_FUEL);
+        }
+        let p_total = s1 + s2 + s3 + s4;
+        let p_tier = tier_from_buckets(s1, s2, s3, s4);
+        let p_rad = fuel_radius_for_cores(core_count, p_tier);
+
+        for &pos in &indices {
+            let is_primary = rows[pos].block_index == primary_idx;
+            if is_primary {
+                rows[pos].t1 = s1;
+                rows[pos].t2 = s2;
+                rows[pos].t3 = s3;
+                rows[pos].t4 = s4;
+                rows[pos].fuel_seconds = p_total;
+                rows[pos].fuel_tier = p_tier;
+                rows[pos].radius = p_rad;
+                sqlx::query(
+                    "UPDATE private_blocks
+                        SET radius=$3, fuel_seconds=$4, fuel_tier=$5,
+                            tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9,
+                            updated_at=now()
+                      WHERE uuid=$1 AND block_index=$2",
+                )
+                .bind(uuid)
+                .bind(primary_idx)
+                .bind(p_rad)
+                .bind(p_total)
+                .bind(p_tier)
+                .bind(s1)
+                .bind(s2)
+                .bind(s3)
+                .bind(s4)
+                .execute(&mut **tx)
+                .await
+                .map_err(market_db)?;
+            } else {
+                let sec_idx = rows[pos].block_index;
+                rows[pos].t1 = 0;
+                rows[pos].t2 = 0;
+                rows[pos].t3 = 0;
+                rows[pos].t4 = 0;
+                rows[pos].fuel_seconds = 0;
+                rows[pos].fuel_tier = 1;
+                rows[pos].radius = fuel_radius_for_cores(1, 1);
+                sqlx::query(
+                    "UPDATE private_blocks
+                        SET radius=$3, fuel_seconds=0, fuel_tier=1,
+                            tier_1_seconds=0, tier_2_seconds=0, tier_3_seconds=0, tier_4_seconds=0,
+                            updated_at=now()
+                      WHERE uuid=$1 AND block_index=$2",
+                )
+                .bind(uuid)
+                .bind(sec_idx)
+                .bind(rows[pos].radius)
+                .execute(&mut **tx)
+                .await
+                .map_err(market_db)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn deposit_player_private_fuel(
@@ -8230,22 +8788,27 @@ async fn deposit_player_private_fuel(
         return Err(StatusCode::NOT_FOUND);
     }
 
-    let block_row = sqlx::query(
-        "SELECT placed, fuel_seconds, fuel_tier, radius, tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds FROM private_blocks WHERE uuid=$1 AND block_index=$2 FOR UPDATE",
-    )
-    .bind(&uuid)
-    .bind(block_index)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(market_db)?;
-    let block_row = match block_row {
+    let rows = load_player_cluster_rows_tx(&mut tx, &uuid).await?;
+    let requested = match rows.iter().find(|r| r.block_index == block_index) {
         Some(r) => r,
         None => return Err(StatusCode::NOT_FOUND),
     };
-    let placed: bool = block_row.get("placed");
-    if !placed {
+    if !requested.placed {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let clusters = compute_player_clusters(&rows);
+    let meta = clusters.get(&block_index).copied().unwrap_or(PrivateClusterMeta {
+        primary_index: block_index,
+        core_count: 1,
+        effective_fuel_seconds: requested.fuel_seconds,
+        effective_fuel_tier: requested.fuel_tier,
+        effective_radius: requested.radius,
+    });
+    let target_block_index = meta.primary_index;
+    let target_row = rows
+        .iter()
+        .find(|r| r.block_index == target_block_index)
+        .unwrap_or(requested);
 
     let inv_row: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT slots FROM player_inventory WHERE uuid=$1 FOR UPDATE",
@@ -8275,13 +8838,14 @@ async fn deposit_player_private_fuel(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
 
-    let current_fuel_seconds: i64 = block_row.get("fuel_seconds");
-    let current_fuel_tier: i32 = block_row.get("fuel_tier");
-    let current_radius: i32 = block_row.get("radius");
-    let t1: i64 = block_row.get("tier_1_seconds");
-    let t2: i64 = block_row.get("tier_2_seconds");
-    let t3: i64 = block_row.get("tier_3_seconds");
-    let t4: i64 = block_row.get("tier_4_seconds");
+    let (t1, t2, t3, t4) = effective_tier_buckets(
+        target_row.fuel_seconds,
+        target_row.fuel_tier,
+        target_row.t1,
+        target_row.t2,
+        target_row.t3,
+        target_row.t4,
+    );
 
     let added_seconds = fuel_duration(crystal_tier);
     let tier_full = match crystal_tier {
@@ -8304,7 +8868,7 @@ async fn deposit_player_private_fuel(
     .bind(&req_id)
     .bind(body.slot as i32)
     .bind(fp)
-    .bind(block_index)
+    .bind(target_block_index)
     .bind(crystal_tier)
     .execute(&mut *tx)
     .await
@@ -8314,14 +8878,16 @@ async fn deposit_player_private_fuel(
     Ok(Json(serde_json::json!({
         "status": "pending",
         "request_id": req_id,
-        "fuel_seconds": current_fuel_seconds,
-        "fuel_tier": current_fuel_tier,
+        "target_block_index": target_block_index,
+        "cluster_core_count": meta.core_count,
+        "fuel_seconds": meta.effective_fuel_seconds,
+        "fuel_tier": meta.effective_fuel_tier,
         "tier_1_seconds": t1,
         "tier_2_seconds": t2,
         "tier_3_seconds": t3,
         "tier_4_seconds": t4,
-        "radius": current_radius,
-        "size": radius_to_size(current_radius),
+        "radius": meta.effective_radius,
+        "size": radius_to_size(meta.effective_radius),
         "added_seconds": added_seconds
     })))
 }
@@ -8364,23 +8930,33 @@ async fn withdraw_player_private_fuel(
         return Err(StatusCode::NOT_FOUND);
     }
 
-    let block_row = sqlx::query(
-        "SELECT placed, fuel_seconds, fuel_tier, radius, tier_1_seconds, tier_2_seconds, tier_3_seconds, tier_4_seconds FROM private_blocks WHERE uuid=$1 AND block_index=$2 FOR UPDATE",
-    )
-    .bind(&uuid)
-    .bind(block_index)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(market_db)?;
-    let block_row = match block_row {
+    let rows = load_player_cluster_rows_tx(&mut tx, &uuid).await?;
+    let requested = match rows.iter().find(|r| r.block_index == block_index) {
         Some(r) => r,
         None => return Err(StatusCode::NOT_FOUND),
     };
+    let clusters = compute_player_clusters(&rows);
+    let (target_block_index, core_count) = if requested.placed {
+        clusters
+            .get(&block_index)
+            .map(|m| (m.primary_index, m.core_count))
+            .unwrap_or((block_index, 1))
+    } else {
+        (block_index, 1)
+    };
+    let target_row = rows
+        .iter()
+        .find(|r| r.block_index == target_block_index)
+        .unwrap_or(requested);
 
-    let mut t1: i64 = block_row.get("tier_1_seconds");
-    let mut t2: i64 = block_row.get("tier_2_seconds");
-    let mut t3: i64 = block_row.get("tier_3_seconds");
-    let mut t4: i64 = block_row.get("tier_4_seconds");
+    let (mut t1, mut t2, mut t3, mut t4) = effective_tier_buckets(
+        target_row.fuel_seconds,
+        target_row.fuel_tier,
+        target_row.t1,
+        target_row.t2,
+        target_row.t3,
+        target_row.t4,
+    );
 
     let duration = fuel_duration(body.tier);
     let needed = duration * (body.amount as i64);
@@ -8449,24 +9025,14 @@ async fn withdraw_player_private_fuel(
     }
 
     let new_fuel_seconds = t1 + t2 + t3 + t4;
-    let new_fuel_tier = if t4 > 0 {
-        4
-    } else if t3 > 0 {
-        3
-    } else if t2 > 0 {
-        2
-    } else if t1 > 0 {
-        1
-    } else {
-        1
-    };
-    let new_radius = fuel_radius(new_fuel_tier);
+    let new_fuel_tier = tier_from_buckets(t1, t2, t3, t4);
+    let new_radius = fuel_radius_for_cores(core_count, new_fuel_tier);
 
     sqlx::query(
         "UPDATE private_blocks SET fuel_seconds=$3, fuel_tier=$4, radius=$5, tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9, updated_at=now() WHERE uuid=$1 AND block_index=$2",
     )
     .bind(&uuid)
-    .bind(block_index)
+    .bind(target_block_index)
     .bind(new_fuel_seconds)
     .bind(new_fuel_tier)
     .bind(new_radius)
@@ -8490,6 +9056,8 @@ async fn withdraw_player_private_fuel(
 
     tx.commit().await.map_err(market_db)?;
     Ok(Json(serde_json::json!({
+        "target_block_index": target_block_index,
+        "cluster_core_count": core_count,
         "fuel_seconds": new_fuel_seconds,
         "fuel_tier": new_fuel_tier,
         "tier_1_seconds": t1,
@@ -22638,6 +23206,68 @@ mod test {
         delete_user(&pool, &email).await?;
 
         drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[test]
+    fn compute_player_clusters_matches_adjacent_and_multi_core_rules() {
+        let rows = vec![
+            PrivateClusterRow {
+                block_index: 1,
+                world: "world".into(),
+                x: 0,
+                z: 0,
+                placed: true,
+                radius: 8,
+                fuel_seconds: 21600,
+                fuel_tier: 4,
+                t1: 0,
+                t2: 0,
+                t3: 0,
+                t4: 21600,
+            },
+            PrivateClusterRow {
+                block_index: 2,
+                world: "world".into(),
+                x: 16,
+                z: 0,
+                placed: true,
+                radius: 8,
+                fuel_seconds: 0,
+                fuel_tier: 1,
+                t1: 0,
+                t2: 0,
+                t3: 0,
+                t4: 0,
+            },
+            PrivateClusterRow {
+                block_index: 3,
+                world: "world_nether".into(),
+                x: 16,
+                z: 0,
+                placed: true,
+                radius: 8,
+                fuel_seconds: 7200,
+                fuel_tier: 1,
+                t1: 7200,
+                t2: 0,
+                t3: 0,
+                t4: 0,
+            },
+        ];
+
+        let meta = compute_player_clusters(&rows);
+        assert_eq!(meta[&1].primary_index, 1);
+        assert_eq!(meta[&1].core_count, 2);
+        assert_eq!(meta[&1].effective_fuel_seconds, 21600);
+        assert_eq!(meta[&1].effective_fuel_tier, 4);
+        assert_eq!(meta[&1].effective_radius, 128);
+
+        assert_eq!(meta[&2], meta[&1]);
+
+        assert_eq!(meta[&3].primary_index, 3);
+        assert_eq!(meta[&3].core_count, 1);
+        assert_eq!(meta[&3].effective_fuel_seconds, 7200);
+        assert_eq!(meta[&3].effective_radius, 8);
     }
 
     #[tokio::test]

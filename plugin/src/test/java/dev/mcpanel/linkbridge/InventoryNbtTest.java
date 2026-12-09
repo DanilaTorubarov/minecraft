@@ -679,6 +679,50 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.ScoreboardRules.formatCooldown(60L).equals("1m 00s"),
             "60s formats as 1m 00s");
 
+        // Exact footprint symmetry (16x16 / 256x256 blocks), adjacent cluster merge, Voronoi priority & 72h fuel cap
+        int exactCountR8 = 0;
+        for (int tx = -20; tx <= 20; tx++) {
+            if (LinkBridgePlugin.PrivateRules.isInside(tx, 0, 0, 0, 8)) exactCountR8++;
+        }
+        check(exactCountR8 == 16, "Radius 8 covers exact 16-block width (-7..+8)");
+        check(LinkBridgePlugin.PrivateRules.zonesOverlap(0, 0, 8, 12, 0, 8), "Overlapping 16x16 zones detected");
+        check(!LinkBridgePlugin.PrivateRules.zonesOverlap(0, 0, 8, 17, 0, 8), "Separated 16x16 zones do not overlap");
+
+        var adjOwner = UUID.randomUUID();
+        var adj1 = new LinkBridgePlugin.PlacedPrivateBlock("a1", adjOwner, "Adj", 1, "world", 0, 64, 0, true, 8, 0L, 1, 7200L, 0L, 0L, 0L, List.of());
+        var adj2 = new LinkBridgePlugin.PlacedPrivateBlock("a2", adjOwner, "Adj", 2, "world", 16, 64, 0, true, 8, 0L, 1, 0L, 0L, 0L, 0L, List.of());
+        var adjAll = new ArrayList<>(List.of(adj1, adj2));
+        LinkBridgePlugin.PrivateClusterRules.recomputeClusters(adjAll);
+        check(adj1.clusterCoreCount == 2 && adj2.clusterPrimary == adj1 && adj1.radius == 40,
+            "Adjacent cores (chebyshev <= rangeA + rangeB) merge cleanly into 2-core cluster");
+
+        // Union footprint protection around secondary core + Voronoi protection against foreign Tier 4 expansion
+        var victimOwner = UUID.randomUUID();
+        var bullyOwner = UUID.randomUUID();
+        var victimCore = new LinkBridgePlugin.PlacedPrivateBlock("v1", victimOwner, "Victim", 1, "world", 0, 64, 0, true, 8, 0L, 1, 7200L, 0L, 0L, 0L, List.of());
+        var bullyCore = new LinkBridgePlugin.PlacedPrivateBlock("b1", bullyOwner, "Bully", 1, "world", 20, 64, 0, true, 48, 0L, 4, 0L, 0L, 0L, 21600L, List.of());
+        var voronoiCores = new ArrayList<>(List.of(victimCore, bullyCore));
+        var protectedNearVictim = LinkBridgePlugin.PrivateClusterRules.resolveProtectingBlock(voronoiCores, "world", 2, 0, null);
+        check(protectedNearVictim == victimCore, "Closer original owner wins Voronoi check over foreign Tier 4 expansion");
+
+        var protectedNearSec = LinkBridgePlugin.PrivateClusterRules.resolveProtectingBlock(adjAll, "world", 50, 0, null);
+        check(protectedNearSec == adj1, "Secondary cluster core extends union protection centered on secondary core");
+
+        var dormantOwner = UUID.randomUUID();
+        var dormantCore = new LinkBridgePlugin.PlacedPrivateBlock("d1", dormantOwner, "Dormant", 1, "world", 200, 64, 200, true, 8, 0L, 1, 0L, 0L, 0L, 0L, List.of());
+        var bullyNearDormant = new LinkBridgePlugin.PlacedPrivateBlock("b2", bullyOwner, "Bully", 2, "world", 212, 64, 200, true, 48, 0L, 4, 0L, 0L, 0L, 21600L, List.of());
+        var dormantContest = new ArrayList<>(List.of(dormantCore, bullyNearDormant));
+        check(LinkBridgePlugin.PrivateClusterRules.resolveProtectingBlock(dormantContest, "world", 201, 201, null) == dormantCore,
+            "Dormant core keeps 3x3 buffer protected around its lodestone");
+        check(LinkBridgePlugin.PrivateClusterRules.resolveProtectingBlock(dormantContest, "world", 203, 200, null) == null,
+            "Foreign expanded zone cannot claim another owner's dormant 1-chunk core reserve");
+
+        var capTest = new LinkBridgePlugin.PlacedPrivateBlock("cap", adjOwner, "Cap", 1, "world", 0, 64, 0, true, 8, 0L, 1, LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, 0L, 0L, 0L, List.of());
+        check(!capTest.canDepositCrystal(1), "Tier 1 rejects deposit at 72h cap");
+        check(capTest.canDepositCrystal(2), "Tier 2 still accepts deposit when empty");
+        capTest.addFuel(1, 7200L);
+        check(capTest.tier1Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, "addFuel clamps at 72h cap");
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }

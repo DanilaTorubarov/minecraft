@@ -49,12 +49,14 @@ export function groupPrivateClusters(blocks: readonly PrivateBlockView[]): Priva
       comp.sort((a, b) => a.block_index - b.block_index)
       const primary = comp[0]
       let totalFuel = 0
-      let maxRadius = primary.radius
-      let maxSize = primary.size
+      let maxRadius = primary.effective_radius ?? primary.radius
+      let maxSize = primary.effective_size ?? primary.size
       for (const c of comp) {
         totalFuel += Math.max(0, c.fuel_seconds)
-        if (c.radius > maxRadius) maxRadius = c.radius
-        if (c.size > maxSize) maxSize = c.size
+        const rad = c.effective_radius ?? c.radius
+        const sz = c.effective_size ?? c.size
+        if (rad > maxRadius) maxRadius = rad
+        if (sz > maxSize) maxSize = sz
       }
       clusters.push({
         primaryIndex: primary.block_index,
@@ -68,6 +70,42 @@ export function groupPrivateClusters(blocks: readonly PrivateBlockView[]): Priva
   }
 
   return clusters.sort((a, b) => a.primaryIndex - b.primaryIndex)
+}
+
+export function findClusterForBlock(
+  clusters: readonly PrivateClusterSummary[],
+  blockIndex: number,
+): PrivateClusterSummary | undefined {
+  return clusters.find((c) => c.coreIndices.includes(blockIndex))
+}
+
+export function clusterTierChunks(coreCount: number, tier: number): string {
+  const cores = Math.max(1, Math.min(3, coreCount))
+  if (cores === 1) {
+    switch (tier) {
+      case 1: return '1×1'
+      case 2: return '2×2'
+      case 3: return '4×4'
+      case 4: return '6×6'
+      default: return '1×1'
+    }
+  }
+  if (cores === 2) {
+    switch (tier) {
+      case 1: return '5×5'
+      case 2: return '8×8'
+      case 3: return '12×12'
+      case 4: return '16×16'
+      default: return '5×5'
+    }
+  }
+  switch (tier) {
+    case 1: return '15×15'
+    case 2: return '20×20'
+    case 3: return '25×25'
+    case 4: return '30×30'
+    default: return '15×15'
+  }
 }
 
 export function clusterExpansionHint(coreCount: number): string {
