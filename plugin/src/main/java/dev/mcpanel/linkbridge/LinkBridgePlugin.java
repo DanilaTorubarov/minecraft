@@ -9513,7 +9513,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (event.getPrimingEntity() != null) {
             primed.setSource(event.getPrimingEntity());
         }
-        primed.setFuseTicks(event.getReason() == TNTPrimeEvent.PrimeReason.EXPLOSION ? 15 : 80);
+        primed.setFuseTicks(event.getCause() == TNTPrimeEvent.PrimeCause.EXPLOSION ? 15 : 80);
         primed.getPersistentDataContainer().set(raidTntKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
         primed.getPersistentDataContainer().set(breachZoneKey, org.bukkit.persistence.PersistentDataType.STRING, zoneId);
         event.getBlock().getWorld().playSound(tntLoc, Sound.ENTITY_TNT_PRIMED, 1.0f, 1.0f);
