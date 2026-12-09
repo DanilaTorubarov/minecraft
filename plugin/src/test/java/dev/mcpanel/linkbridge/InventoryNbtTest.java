@@ -536,13 +536,13 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("RED_BED"),
             "Raider cannot place beds during raid");
 
-        // Anti-stuck evacuation perimeter calculation (zone center (100, 200), radius 16 => [84..116] x [184..216])
+        // Anti-stuck evacuation perimeter calculation (zone center (100, 200), radius 16 => [85..116] x [185..216])
         int[] outWest = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(88, 200, 100, 200, 16, 2);
-        check(outWest[0] == 82 && outWest[1] == 200, "West evacuation moves to X=82 (2 blocks outside 84)");
+        check(outWest[0] == 83 && outWest[1] == 200, "West evacuation moves to X=83 (2 blocks outside 85)");
         int[] outEast = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(114, 195, 100, 200, 16, 2);
         check(outEast[0] == 118 && outEast[1] == 195, "East evacuation moves to X=118 (2 blocks outside 116)");
         int[] outNorth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(100, 186, 100, 200, 16, 2);
-        check(outNorth[0] == 100 && outNorth[1] == 182, "North evacuation moves to Z=182 (2 blocks outside 184)");
+        check(outNorth[0] == 100 && outNorth[1] == 183, "North evacuation moves to Z=183 (2 blocks outside 185)");
         int[] outSouth = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(103, 215, 100, 200, 16, 2);
         check(outSouth[0] == 103 && outSouth[1] == 218, "South evacuation moves to Z=218 (2 blocks outside 216)");
 
