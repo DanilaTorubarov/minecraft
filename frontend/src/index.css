@@ -108,9 +108,8 @@ body::before {
   50% { opacity: .14; }
 }
 .live-wallpaper-particles { position: absolute; inset: 0; overflow: hidden; }
-/* Shared Aero glass: inventory slots and floating wallpaper bubbles use the
-   same clear center, cyan caustic, thin-film rim and soft rim glints. */
-:is(.wallpaper-bubble, .inv-bubble) {
+/* Live wallpaper bubbles: spherical iridescent soap bubbles. */
+.wallpaper-bubble {
   --bubble-rim: rgb(255 255 255 / 90%);
   --bubble-water: rgb(78 185 225 / 22%);
   --bubble-shade: rgb(19 111 157 / 28%);
@@ -121,7 +120,7 @@ body::before {
   box-shadow: inset 1px 2px 3px rgb(255 255 255 / 80%), inset -2px -3px 5px var(--bubble-shade), 0 4px 7px rgb(18 69 96 / 15%);
   isolation: isolate;
 }
-:is(.wallpaper-bubble, .inv-bubble)::before {
+.wallpaper-bubble::before {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   /* Radial color patches avoid the axis seams of composited conic gradients
      when pointer ripples update the WebGL backdrop beneath moving bubbles. */
@@ -133,14 +132,14 @@ body::before {
   mask-image: radial-gradient(circle, transparent 59%, rgb(0 0 0 / 12%) 67%, rgb(0 0 0 / 65%) 91%, transparent 100%);
   opacity: .65;
 }
-:is(.wallpaper-bubble, .inv-bubble)::after {
+.wallpaper-bubble::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit;
   background:
     radial-gradient(ellipse 12% 5% at 33% 13%, rgb(255 255 255 / 88%), rgb(255 255 255 / 24%) 45%, transparent 100%),
     radial-gradient(ellipse 4% 8% at 15% 30%, rgb(255 255 255 / 52%), transparent 100%);
   pointer-events: none; z-index: 2;
 }
-:root[data-theme='dark'] :is(.wallpaper-bubble, .inv-bubble) {
+:root[data-theme='dark'] .wallpaper-bubble {
   --bubble-rim: rgb(191 235 255 / 65%);
   --bubble-water: rgb(70 163 217 / 20%);
   --bubble-shade: rgb(0 18 43 / 55%);
@@ -149,7 +148,7 @@ body::before {
     radial-gradient(circle at 50% 42%, rgb(55 111 146 / 9%) 42%, var(--bubble-water) 73%, var(--bubble-shade) 100%);
   box-shadow: inset 1px 2px 3px rgb(213 242 255 / 35%), inset -2px -3px 5px var(--bubble-shade), 0 4px 7px rgb(0 8 18 / 35%);
 }
-:root[data-theme='dark'] :is(.wallpaper-bubble, .inv-bubble)::after { opacity: .55; }
+:root[data-theme='dark'] .wallpaper-bubble::after { opacity: .55; }
 .wallpaper-bubble {
   position: absolute; left: var(--bubble-x); bottom: -12vh;
   width: var(--bubble-size); height: var(--bubble-size);

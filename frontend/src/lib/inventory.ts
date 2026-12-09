@@ -59,3 +59,101 @@ export function slotDescription(slot: NonNullable<InventorySlot>): string {
   return parts.join(' · ')
 }
 
+export type InventoryFilter = 'all' | 'gear' | 'enchanted' | 'damaged'
+
+export interface InventoryTelemetry {
+  occupiedSlots: number
+  totalSlots: number
+  totalItems: number
+  equippedCount: number
+  enchantedCount: number
+  damagedCount: number
+}
+
+const GEAR_KEY_PATTERN =
+  /(?:_sword|_pickaxe|_axe|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|bow|crossbow|trident|shield|elytra|fishing_rod|mace|shears|flint_and_steel)$/i
+
+export function isGearSlot(slot: NonNullable<InventorySlot>): boolean {
+  if (slot.max_damage !== null && slot.max_damage > 0) {
+    return true
+  }
+  return GEAR_KEY_PATTERN.test(slot.key)
+}
+
+export function enchantmentList(slot: NonNullable<InventorySlot>): { name: string; level: number }[] {
+  return Object.entries(slot.enchantments).map(([key, level]) => {
+    const clean = key
+      .replace(/^minecraft:/, '')
+      .split('_')
+      .filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ')
+    return { name: clean || key, level }
+  })
+}
+
+export function summarizeInventorySlots(
+  slots: readonly InventorySlot[] | null | undefined,
+): InventoryTelemetry {
+  if (!slots) {
+    return {
+      occupiedSlots: 0,
+      totalSlots: 41,
+      totalItems: 0,
+      equippedCount: 0,
+      enchantedCount: 0,
+      damagedCount: 0,
+    }
+  }
+  const totalSlots = slots.length > 0 ? slots.length : 41
+  let occupiedSlots = 0
+  let totalItems = 0
+  let equippedCount = 0
+  let enchantedCount = 0
+  let damagedCount = 0
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]
+    if (!slot) continue
+    occupiedSlots++
+    totalItems += Math.max(1, slot.amount)
+    if (i >= 36 && i <= 40) equippedCount++
+    if (Object.keys(slot.enchantments).length > 0) enchantedCount++
+    if (slot.damage !== null && slot.damage > 0 && durabilityParts(slot) !== null) {
+      damagedCount++
+    }
+  }
+
+  return {
+    occupiedSlots,
+    totalSlots,
+    totalItems,
+    equippedCount,
+    enchantedCount,
+    damagedCount,
+  }
+}
+
+export function matchesInventoryFilter(
+  slot: InventorySlot,
+  filter: InventoryFilter,
+  query: string,
+): boolean {
+  if (!slot) return false
+
+  if (filter === 'gear' && !isGearSlot(slot)) return false
+  if (filter === 'enchanted' && Object.keys(slot.enchantments).length === 0) return false
+  if (filter === 'damaged' && !(slot.damage !== null && slot.damage > 0 && durabilityParts(slot) !== null)) {
+    return false
+  }
+
+  const trimmed = query.trim().toLowerCase()
+  if (!trimmed) return true
+
+  return (
+    itemName(slot).toLowerCase().includes(trimmed) ||
+    slot.key.toLowerCase().includes(trimmed) ||
+    slotDescription(slot).toLowerCase().includes(trimmed)
+  )
+}
+

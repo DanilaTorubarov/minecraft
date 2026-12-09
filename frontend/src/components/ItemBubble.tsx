@@ -1,14 +1,61 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { durabilityParts, itemName, slotDescription } from '../lib/inventory'
+import { durabilityParts, enchantmentList, itemName, slotDescription } from '../lib/inventory'
 import { getCustomItemIcon } from '../lib/customIconSources'
 import type { InventorySlot } from '../lib/api'
 import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 
-/** One slot as a Frutiger Aero bubble: a clear glass sphere with the item inside. */
-export default function ItemBubble({ slot, label, onSelect }: { slot: InventorySlot; label?: string; onSelect: () => void }) {
-  // A texture that will not load falls back to the sourced Vista Sidebar
-  // artwork, like every other image in the desktop; the name stays in text.
+export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'offhand'
+
+function EmptySlotVector({ kind }: { kind: ArmorSlotKind }) {
+  return (
+    <svg
+      className="inv-empty-glyph"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {kind === 'helmet' && (
+        <path d="M5 14v-2a7 7 0 0 1 14 0v2l-3 1.5V12H8v3.5L5 14z" />
+      )}
+      {kind === 'chestplate' && (
+        <path d="M8 4l4 2 4-2 4 3-2 4-2-1v10H8V10l-2 1-2-4 4-3z" />
+      )}
+      {kind === 'leggings' && (
+        <path d="M7 4h10l1 16h-4.2l-1.8-8-1.8 8H6L7 4z" />
+      )}
+      {kind === 'boots' && (
+        <path d="M7 6v9l-3 2v3h7v-4l-1-1V6H7zm9 0v9l3 2v3h-7v-4l1-1V6h3z" />
+      )}
+      {kind === 'offhand' && (
+        <path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z" />
+      )}
+    </svg>
+  )
+}
+
+/** One inventory slot rendered as a tactile Frutiger Aero glossy glass tile. */
+export default function ItemBubble({
+  slot,
+  label,
+  onSelect,
+  selected = false,
+  dimmed = false,
+  badgeIndex,
+  slotKind,
+}: {
+  slot: InventorySlot
+  label?: string
+  onSelect: () => void
+  selected?: boolean
+  dimmed?: boolean
+  badgeIndex?: number
+  slotKind?: ArmorSlotKind
+}) {
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const tooltipId = useId()
@@ -22,16 +69,21 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
   const showTooltip = () => {
     keepTooltip()
     const rect = bubbleRef.current?.getBoundingClientRect()
-    if (rect) setTooltip({
-      left: Math.max(12, Math.min(window.innerWidth - 272, rect.left + rect.width / 2 - 130)),
-      top: rect.top < 180 ? rect.bottom + 10 : rect.top - 12,
-      below: rect.top < 180,
-    })
+    if (rect) {
+      setTooltip({
+        left: Math.max(12, Math.min(window.innerWidth - 276, rect.left + rect.width / 2 - 132)),
+        top: rect.top < 185 ? rect.bottom + 10 : rect.top - 12,
+        below: rect.top < 185,
+      })
+    }
   }
+
   useEffect(() => {
     if (!tooltip) return
     const dismiss = () => setTooltip(null)
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss() }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss()
+    }
     window.addEventListener('scroll', dismiss, true)
     window.addEventListener('resize', dismiss)
     window.addEventListener('keydown', escape)
@@ -41,30 +93,47 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
       window.removeEventListener('keydown', escape)
     }
   }, [tooltip])
+
   useEffect(() => () => clearTimeout(closeTimer.current), [])
+
   if (slot === null) {
     return (
-      <div className="inv-cell">
-        <div className="inv-bubble inv-empty" role="img" aria-label={label ? `${label}: empty slot` : 'Empty slot'} />
+      <div className="inv-cell" data-dimmed={dimmed || undefined}>
+        <div
+          className="inv-bubble inv-empty"
+          role="img"
+          aria-label={label ? `${label}: empty slot` : 'Empty slot'}
+        >
+          {badgeIndex !== undefined && <span className="inv-hotbar-num">{badgeIndex}</span>}
+          {slotKind && <EmptySlotVector kind={slotKind} />}
+        </div>
         {label && <span className="inv-label">{label}</span>}
       </div>
     )
   }
+
   const description = slotDescription(slot)
-  const enchanted = Object.keys(slot.enchantments).length > 0
+  const enchants = enchantmentList(slot)
+  const enchanted = enchants.length > 0
   const wear = durabilityParts(slot)
   const worn = wear !== null && slot.damage !== null && slot.damage > 0
-  // The pill prints exact numbers; the level only decides how loudly to colour them.
   const durabilityLeft = wear === null ? 0 : Math.min(1, wear.remaining / wear.max)
+  const durabilityLevel = durabilityLeft > 0.5 ? 'ok' : durabilityLeft > 0.25 ? 'warn' : 'low'
   const customIcon = getCustomItemIcon(slot)
   const iconSrc = customIcon ?? (slot.icon !== null && failedIcon !== slot.icon ? slot.icon : sidebarIcon)
   const missingTexture = customIcon === null && (slot.icon === null || failedIcon === slot.icon)
+
   return (
-    <div className="inv-cell">
+    <div className="inv-cell" data-dimmed={dimmed || undefined}>
       <button
         type="button"
-        onClick={() => { setTooltip(null); onSelect() }}
+        onClick={() => {
+          setTooltip(null)
+          onSelect()
+        }}
         className={`inv-bubble${enchanted ? ' inv-enchanted' : ''}`}
+        data-selected={selected || undefined}
+        aria-pressed={selected}
         aria-label={`Inspect ${description}`}
         ref={bubbleRef}
         tabIndex={0}
@@ -75,6 +144,7 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
         onBlur={hideTooltip}
         onTouchStart={showTooltip}
       >
+        {badgeIndex !== undefined && <span className="inv-hotbar-num">{badgeIndex}</span>}
         <img
           className="inv-icon"
           src={iconSrc}
@@ -90,25 +160,53 @@ export default function ItemBubble({ slot, label, onSelect }: { slot: InventoryS
         />
         {slot.amount > 1 && <span className="inv-amount">{slot.amount}</span>}
         {worn && wear && (
-          <span
-            className="inv-durability"
-            data-level={durabilityLeft > 0.5 ? 'ok' : durabilityLeft > 0.25 ? 'warn' : 'low'}
-          >
-            {wear.remaining}<span className="inv-durability-max">/{wear.max}</span>
-          </span>
+          <>
+            <span className="inv-durability" data-level={durabilityLevel}>
+              {wear.remaining}
+              <span className="inv-durability-max">/{wear.max}</span>
+            </span>
+            <span className="inv-durability-track" aria-hidden="true">
+              <span
+                className="inv-durability-fill"
+                data-level={durabilityLevel}
+                style={{ width: `${Math.max(4, Math.round(durabilityLeft * 100))}%`, display: 'block' }}
+              />
+            </span>
+          </>
         )}
       </button>
       {label && <span className="inv-label">{label}</span>}
-      {tooltip && createPortal(
-        <div id={tooltipId} role="tooltip" className="inv-tooltip" data-below={tooltip.below}
-          style={{ left: tooltip.left, top: tooltip.top }}
-          onMouseEnter={keepTooltip} onMouseLeave={hideTooltip}>
-          <strong>{itemName(slot)}</strong>
-          <span>{description.split(' · ').slice(1).join(' · ')}</span>
-          {missingTexture && <span>Item texture unavailable</span>}
-        </div>, document.body,
-      )}
+      {tooltip &&
+        createPortal(
+          <div
+            id={tooltipId}
+            role="tooltip"
+            className="inv-tooltip"
+            data-below={tooltip.below}
+            style={{ left: tooltip.left, top: tooltip.top }}
+            onMouseEnter={keepTooltip}
+            onMouseLeave={hideTooltip}
+          >
+            <strong>{itemName(slot)}</strong>
+            {slot.amount > 1 && <span>×{slot.amount}</span>}
+            {wear && (
+              <span>
+                {wear.remaining} / {wear.max}
+              </span>
+            )}
+            {enchants.length > 0 && (
+              <div className="inv-ench-chips" style={{ marginTop: 4 }}>
+                {enchants.map((ench) => (
+                  <span key={ench.name} className="inv-ench-chip">
+                    {ench.name} {ench.level}
+                  </span>
+                ))}
+              </div>
+            )}
+            {missingTexture && <span>Item texture unavailable</span>}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
-
