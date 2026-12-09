@@ -1,5 +1,6 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
+import AuthProvenanceNote from '../components/AuthProvenanceNote'
 import {
   ApiError,
   confirmPasswordReset,
@@ -9,6 +10,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 
 function requestErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -35,6 +37,7 @@ function confirmErrorMessage(error: unknown): string {
 
 function ForgotPasswordPage() {
   const { refresh } = useAuth()
+  const { t } = useI18n()
   const navigate = useNavigate()
 
   const [identifier, setIdentifier] = useState('')
@@ -237,11 +240,13 @@ function ForgotPasswordPage() {
   return (
     <>
       <div className="page-head">
-        <h1>Forgot password</h1>
+        <h1>{t('auth.forgotTitle')}</h1>
         <p className="page-sub">
-          Enter your email or login to receive a six-digit code for signing in and setting a new password.
+          {t('auth.forgotSub')}
         </p>
       </div>
+
+      <AuthProvenanceNote />
 
       {error !== '' && (
         <p className="note" data-tone="error" role="alert">
@@ -251,7 +256,7 @@ function ForgotPasswordPage() {
 
       <form className="form" onSubmit={onStart}>
         <div className="field">
-          <label htmlFor="forgot-identifier">Email or login</label>
+          <label htmlFor="forgot-identifier">{t('auth.identifierLabel')}</label>
           <input
             id="forgot-identifier"
             name="identifier"
@@ -267,10 +272,10 @@ function ForgotPasswordPage() {
 
         <div className="btn-row">
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Sending code…' : 'Send code'}
+            {busy ? t('auth.sendingRecoveryBtn') : t('auth.sendRecoveryBtn')}
           </button>
           <Link to="/login" className="btn btn-quiet">
-            Back to log in
+            {t('auth.backToLogin')}
           </Link>
         </div>
       </form>

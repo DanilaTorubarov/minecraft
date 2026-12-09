@@ -1,8 +1,10 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
+import AuthProvenanceNote from '../components/AuthProvenanceNote'
 import { ApiError, confirmRegistration, register, sharedMessage, type RegistrationChallenge } from '../lib/api'
 import { playSound } from '../lib/sounds'
 import { useAuth } from '../lib/auth-context'
+import { useI18n } from '../lib/useI18n'
 
 type FieldErrors = {
   login?: string
@@ -49,6 +51,7 @@ function messageFor(error: unknown): string {
 
 function RegisterPage() {
   const { signIn } = useAuth()
+  const { t } = useI18n()
   const navigate = useNavigate()
 
   const [displayedNickname, setDisplayedNickname] = useState('')
@@ -124,14 +127,14 @@ function RegisterPage() {
   }
 
   if (challenge) return <>
-    <div className="page-head"><h1>Confirm your email</h1>
-      <p className="page-sub">Enter the six-digit code sent to {email.toLowerCase()}. Your account is created after confirmation.</p>
+    <div className="page-head"><h1>{t('auth.confirmEmailTitle')}</h1>
+      <p className="page-sub">{t('auth.confirmEmailSub', { email: email.toLowerCase() })}</p>
     </div>
     {challenge.email_delivery === 'preview' && <p className="note">Local email preview: open <a href="http://localhost:8025" target="_blank" rel="noreferrer">Mailpit</a> to read your code. It will not arrive in a real inbox.</p>}
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     <form className="form" onSubmit={onConfirm}>
       <div className="field">
-        <label htmlFor="registration-code">Confirmation code</label>
+        <label htmlFor="registration-code">{t('auth.confirmCodeLabel')}</label>
         <input id="registration-code" name="code" inputMode="numeric" autoComplete="one-time-code"
           pattern="[0-9]{6}" maxLength={6} value={code} required autoFocus
           aria-describedby="registration-code-hint" disabled={busy}
@@ -141,21 +144,23 @@ function RegisterPage() {
           : 'This code has expired. Request a new code to continue.'}</span>
       </div>
       <div className="btn-row">
-        <button className="btn btn-primary" type="submit" disabled={busy || code.length !== 6 || secondsLeft === 0}>{busy ? 'Please wait…' : 'Confirm email & create account'}</button>
-        <button className="btn" type="button" disabled={busy || resendWait > 0} onClick={() => void sendCode()}>{resendWait > 0 ? `Resend code in ${resendWait}s` : 'Resend code'}</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || code.length !== 6 || secondsLeft === 0}>{busy ? t('auth.pleaseWait') : t('auth.confirmBtn')}</button>
+        <button className="btn" type="button" disabled={busy || resendWait > 0} onClick={() => void sendCode()}>{resendWait > 0 ? t('auth.resendIn', { seconds: resendWait }) : t('auth.resendBtn')}</button>
       </div>
     </form>
-    <p className="form-foot"><button className="btn btn-quiet" type="button" disabled={busy} onClick={() => { setChallenge(null); setCode(''); setError('') }}>Change registration details</button></p>
+    <p className="form-foot"><button className="btn btn-quiet" type="button" disabled={busy} onClick={() => { setChallenge(null); setCode(''); setError('') }}>{t('auth.changeDetailsBtn')}</button></p>
   </>
 
   return (
     <>
       <div className="page-head">
-        <h1>Register</h1>
+        <h1>{t('auth.registerTitle')}</h1>
         <p className="page-sub">
-          Confirm your email with a code valid for 15 minutes, then link your in-game name.
+          {t('auth.registerSub')}
         </p>
       </div>
+
+      <AuthProvenanceNote />
 
       {error !== '' && (
         <p className="note" data-tone="error" role="alert">
@@ -165,7 +170,7 @@ function RegisterPage() {
 
       <form className="form form-register" onSubmit={onSubmit}>
         <div className="field">
-          <label htmlFor="displayed-nickname">Displayed nickname</label>
+          <label htmlFor="displayed-nickname">{t('auth.nicknameLabel')}</label>
           <input
             id="displayed-nickname"
             name="displayed_nickname"
@@ -177,7 +182,7 @@ function RegisterPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="login">Login</label>
+          <label htmlFor="login">{t('auth.loginFieldLabel')}</label>
           <input
             id="login"
             name="login"
@@ -189,7 +194,7 @@ function RegisterPage() {
             required
           />
           {errors.login === undefined ? (
-            <span className="field-hint">Letters, digits, and _ ! @</span>
+            <span className="field-hint">{t('auth.loginFieldHint')}</span>
           ) : (
             <span className="field-error" id="login-error">
               {errors.login}
@@ -198,7 +203,7 @@ function RegisterPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="email">Email</label>
+          <label htmlFor="email">{t('auth.emailLabel')}</label>
           <input
             id="email"
             name="email"
@@ -211,7 +216,7 @@ function RegisterPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="password">Password</label>
+          <label htmlFor="password">{t('auth.newPasswordLabel')}</label>
           <input
             id="password"
             name="password"
@@ -224,7 +229,7 @@ function RegisterPage() {
             required
           />
           {errors.password === undefined ? (
-            <span className="field-hint">At least 6 characters.</span>
+            <span className="field-hint">{t('auth.newPasswordHint')}</span>
           ) : (
             <span className="field-error" id="password-error">
               {errors.password}
@@ -233,7 +238,7 @@ function RegisterPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="confirm">Repeat password</label>
+          <label htmlFor="confirm">{t('auth.repeatPasswordLabel')}</label>
           <input
             id="confirm"
             name="confirm"
@@ -254,13 +259,13 @@ function RegisterPage() {
 
         <div className="btn-row">
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Sending confirmation…' : 'Send confirmation code'}
+            {busy ? t('auth.sendingCodeBtn') : t('auth.sendCodeBtn')}
           </button>
         </div>
       </form>
 
       <p className="form-foot">
-        Already registered? <Link to="/login">Log in</Link>.
+        {t('auth.alreadyRegistered')} <Link to="/login">{t('auth.loginBtn')}</Link>.
       </p>
     </>
   )

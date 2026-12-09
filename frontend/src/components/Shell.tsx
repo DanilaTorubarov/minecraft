@@ -101,7 +101,10 @@ function Shell() {
     document.documentElement.lang = locale
   }, [locale])
   const location = useLocation()
-  const authPage = location.pathname === '/login' || location.pathname === '/register'
+  const authPage =
+    location.pathname === '/login' ||
+    location.pathname === '/register' ||
+    location.pathname === '/forgot-password'
   const [leaving, setLeaving] = useState(false)
   const [logoutError, setLogoutError] = useState('')
   const [openWindows, setOpenWindows] = useState<DesktopWindowId[]>(['account'])
