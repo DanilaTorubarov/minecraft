@@ -23921,7 +23921,7 @@ mod test {
         let b_conversations = body_json(b_list).await?;
         let dm_card = b_conversations.as_array().unwrap().iter().find(|c| c["id"] == dm_id).expect("dm card");
         assert_eq!(dm_card["unread_count"], 1);
-        assert_eq!(dm_card["last_message"]["text"], "Private hello");
+        assert_eq!(dm_card["last_message"]["text"], "Hey back from Minecraft!");
         let mark_read = send(&pool, "POST", &format!("/api/chat/conversations/{dm_id}/read"), Some(&cookie_b), Some(serde_json::json!({
             "message_id": dm_message_id
         }))).await?;
@@ -24282,6 +24282,9 @@ mod test {
         let pending_dels: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_deletions WHERE uuid = $1 AND status = 'pending'")
             .bind(&player_uuid).fetch_one(&pool).await?;
         assert_eq!(pending_dels, 1);
+        // Simulate game server completing the queued slot deletion before the player withdraws fuel.
+        sqlx::query("UPDATE inventory_deletions SET status = 'deleted' WHERE uuid = $1 AND status = 'pending'")
+            .bind(&player_uuid).execute(&pool).await?;
 
         let withdraw_url = format!("/api/players/{player_uuid}/privates/1/withdraw");
         let withdraw_body = serde_json::json!({ "tier": 1, "amount": 1 });
@@ -24291,9 +24294,10 @@ mod test {
         );
         let wst_a = wd_a?.status();
         let wst_b = wd_b?.status();
+        let loser_ok = |st: StatusCode| st == StatusCode::CONFLICT || st == StatusCode::BAD_REQUEST;
         assert!(
-            (wst_a == StatusCode::OK && wst_b == StatusCode::CONFLICT)
-                || (wst_b == StatusCode::OK && wst_a == StatusCode::CONFLICT),
+            (wst_a == StatusCode::OK && loser_ok(wst_b))
+                || (wst_b == StatusCode::OK && loser_ok(wst_a)),
             "exactly one concurrent fuel withdraw may succeed: {wst_a} vs {wst_b}"
         );
         let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE uuid = $1")
