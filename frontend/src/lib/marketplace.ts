@@ -167,3 +167,61 @@ export function formatEconomyReason(reason: string, locale: Locale = 'en'): stri
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ')
 }
+
+export type PriceChartCoord = {
+  x: number
+  y: number
+  day: string
+  avgUnitPrice: number
+  volume: number
+  trades: number
+}
+
+export type PriceChartGeometry = {
+  coords: PriceChartCoord[]
+  polyline: string
+  areaPath: string
+  minPrice: number
+  maxPrice: number
+}
+
+export function buildPriceChartGeometry(
+  points: readonly { day: string; avg_unit_price: number; volume: number; trades: number }[],
+  width = 480,
+  height = 140,
+  padding = 14,
+): PriceChartGeometry {
+  if (points.length === 0) {
+    return { coords: [], polyline: '', areaPath: '', minPrice: 0, maxPrice: 0 }
+  }
+  const prices = points.map((p) => p.avg_unit_price)
+  const minPrice = Math.min(...prices)
+  const maxPrice = Math.max(...prices)
+  const span = maxPrice - minPrice
+  const innerW = Math.max(1, width - padding * 2)
+  const innerH = Math.max(1, height - padding * 2)
+
+  const coords: PriceChartCoord[] = points.map((p, idx) => {
+    const x = points.length === 1
+      ? padding + innerW / 2
+      : padding + (idx / (points.length - 1)) * innerW
+    const ratio = span === 0 ? 0.5 : (p.avg_unit_price - minPrice) / span
+    const y = padding + (1 - ratio) * innerH
+    return {
+      x: Number(x.toFixed(1)),
+      y: Number(y.toFixed(1)),
+      day: p.day,
+      avgUnitPrice: p.avg_unit_price,
+      volume: p.volume,
+      trades: p.trades,
+    }
+  })
+
+  const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ')
+  const bottomY = Number((height - padding).toFixed(1))
+  const areaPath = coords.length === 1
+    ? ''
+    : `M ${coords[0].x} ${bottomY} L ${coords.map((c) => `${c.x} ${c.y}`).join(' L ')} L ${coords[coords.length - 1].x} ${bottomY} Z`
+
+  return { coords, polyline, areaPath, minPrice, maxPrice }
+}

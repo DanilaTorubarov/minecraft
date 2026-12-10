@@ -45,24 +45,29 @@ import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } fr
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import {
   getChatConversations,
+  getNotifications,
   getParcels,
-  getTerritoryAlerts,
-  markTerritoryAlertsRead,
+  markNotificationsRead,
   setMyLocale,
+  type NotificationItem,
   type TerritoryAlert,
 } from '../lib/api'
 import { playSound } from '../lib/sounds'
 import {
   countPendingParcels,
   countUnreadChats,
+  countUnreadNotifications,
+  dismissUrgentNotifications,
   formatBadgeCount,
+  notificationTargetWindow,
   shouldPlayNotificationSound,
+  toTerritoryAlert,
+  visibleNotifications,
 } from '../lib/notifications'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
 import {
   dismissAlert,
-  isAlertDismissed,
   localizeTerritoryAlert,
   readDismissedAlerts,
   writeDismissedAlerts,
@@ -141,12 +146,21 @@ function Shell() {
   const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
   const statsAccounts = stats?.accounts ?? []
-  const [territoryAlerts, setTerritoryAlerts] = useState<TerritoryAlert[]>([])
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [markingAllRead, setMarkingAllRead] = useState(false)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [pendingParcelCount, setPendingParcelCount] = useState(0)
   const prevUnreadChatsRef = useRef<number | null>(null)
   const prevPendingParcelsRef = useRef<number | null>(null)
+  const prevNotifUnreadRef = useRef<number | null>(null)
+  const notifWrapRef = useRef<HTMLDivElement>(null)
   const [alertDismissed, setAlertDismissed] = useState<DismissedAlerts>(() => readDismissedAlerts())
+  const [notifNow, setNotifNow] = useState<number>(() => Date.now())
+  const alertDismissedRef = useRef<DismissedAlerts>(alertDismissed)
+  useEffect(() => {
+    alertDismissedRef.current = alertDismissed
+  }, [alertDismissed])
   const [lowPerf] = useLowPerformanceSetting()
   const { presence } = usePresence(Boolean(user))
 
@@ -204,26 +218,51 @@ function Shell() {
   }, [user, lowPerf, chatOpen, playerOpen])
 
   useEffect(() => {
-    if (!user || statsAccounts.length === 0) return
+    if (!user) {
+      prevNotifUnreadRef.current = null
+      return
+    }
     let active = true
-    const checkAlerts = async () => {
+    const pollNotifications = async () => {
       if (document.visibilityState !== 'visible') return
       try {
-        const al = await getTerritoryAlerts()
-        if (active) setTerritoryAlerts(al)
+        const feed = await getNotifications()
+        if (!active) return
+        const now = Date.now()
+        const nextUnread = countUnreadNotifications(feed.items, alertDismissedRef.current, now)
+        if (shouldPlayNotificationSound(prevNotifUnreadRef.current, nextUnread, notifOpen)) {
+          playSound('done')
+        }
+        prevNotifUnreadRef.current = nextUnread
+        setNotifNow(now)
+        setNotifications(feed.items)
       } catch {
         // quiet failure
       }
     }
-    void checkAlerts()
-    const intervalMs = lowPerf ? 24000 : 6000
-    const timer = window.setInterval(() => { void checkAlerts() }, intervalMs)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [user, statsAccounts.length, lowPerf])
+    void pollNotifications()
+    const intervalMs = lowPerf ? 18000 : 5000
+    const timer = window.setInterval(() => { void pollNotifications() }, intervalMs)
+    const onFocus = () => { void pollNotifications() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [user, lowPerf, notifOpen])
 
-  const activeAlerts = territoryAlerts.filter(
-    (alert) => !alert.read && !isAlertDismissed(alertDismissed, alert.id, Date.now()),
-  )
+  const effectiveNotifications = user ? notifications : []
+  const effectiveNotifOpen = user !== null && notifOpen
+  const visibleNotifItems = visibleNotifications(effectiveNotifications, alertDismissed, notifNow)
+  const unreadNotifCount = countUnreadNotifications(effectiveNotifications, alertDismissed, notifNow)
+  const unreadNotifBadge = user ? formatBadgeCount(unreadNotifCount) : ''
+  const activeAlerts = visibleNotifItems
+    .filter((item) => item.urgent && !item.read)
+    .map(toTerritoryAlert)
+    .filter((alert): alert is TerritoryAlert => alert !== null)
   const topAlert = activeAlerts[0]
   const topAlertText = topAlert ? localizeTerritoryAlert(topAlert, locale) : null
   const [playerSelection, setPlayerSelection] = useState<{ userId: number; uuid: string } | null>(null)
@@ -344,6 +383,92 @@ function Shell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobileAppsOpen])
+
+  useEffect(() => {
+    if (!notifOpen) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false)
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (notifWrapRef.current && !notifWrapRef.current.contains(e.target as Node)) {
+        setNotifOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [notifOpen])
+
+  function handleDismissNotification(item: NotificationItem, now: number) {
+    setNotifNow(now)
+    if (item.urgent) {
+      setAlertDismissed((previous) => {
+        const next = dismissAlert(previous, item.id, now)
+        writeDismissedAlerts(next, now)
+        return next
+      })
+    }
+    setNotifications((current) =>
+      current.map((entry) => (entry.id === item.id ? { ...entry, read: true } : entry)),
+    )
+    void markNotificationsRead(item.id).catch(() => {})
+  }
+
+  function handleOpenNotification(item: NotificationItem, now: number) {
+    if (!item.read) {
+      handleDismissNotification(item, now)
+    }
+    setNotifOpen(false)
+    if (item.uuid) {
+      openPlayer(item.uuid)
+      return
+    }
+    const win = notificationTargetWindow(item.target_window)
+    if (win) {
+      if (win === 'player') {
+        openPlayer()
+      } else {
+        openWindow(win)
+      }
+    }
+  }
+
+  function handleMarkAllNotificationsRead() {
+    if (markingAllRead || unreadNotifCount === 0) return
+    setMarkingAllRead(true)
+    const now = Date.now()
+    setNotifNow(now)
+    setAlertDismissed((previous) => {
+      const next = dismissUrgentNotifications(previous, notifications, now)
+      writeDismissedAlerts(next, now)
+      return next
+    })
+    setNotifications((current) => current.map((entry) => ({ ...entry, read: true })))
+    void markNotificationsRead()
+      .catch(() => {})
+      .finally(() => { setMarkingAllRead(false) })
+  }
+
+  function notificationDisplay(item: NotificationItem): { title: string; message: string; kindLabel: string } {
+    if (item.kind === 'fuel_low' || item.kind === 'breach') {
+      const alert = toTerritoryAlert(item)
+      const localized = alert ? localizeTerritoryAlert(alert, locale) : { title: item.title, message: item.message }
+      return {
+        title: localized.title,
+        message: localized.message,
+        kindLabel: t('notifications.kind.urgent'),
+      }
+    }
+    const knownKind = ['mail', 'market', 'clan', 'report'].includes(item.kind) ? item.kind : 'mail'
+    return {
+      title: item.title,
+      message: item.message,
+      kindLabel: t(`notifications.kind.${knownKind}`),
+    }
+  }
 
   const unreadChatBadge = user ? formatBadgeCount(unreadChatCount) : ''
   const pendingParcelBadge = user ? formatBadgeCount(pendingParcelCount) : ''
@@ -588,6 +713,105 @@ function Shell() {
           </button>
         )}
         <span className="desktop-menu-caption">{t('brand.caption')}</span>
+        {user !== null && (
+          <div className="notification-bell-wrap" ref={notifWrapRef}>
+            <button
+              type="button"
+              className="notification-bell-btn"
+              data-unread={unreadNotifCount > 0 ? 'true' : 'false'}
+              aria-haspopup="dialog"
+              aria-expanded={effectiveNotifOpen}
+              aria-label={
+                unreadNotifCount > 0
+                  ? t('notifications.tooltipUnread', { count: unreadNotifCount })
+                  : t('notifications.tooltip')
+              }
+              title={
+                unreadNotifCount > 0
+                  ? t('notifications.tooltipUnread', { count: unreadNotifCount })
+                  : t('notifications.tooltip')
+              }
+              onClick={() => {
+                playSound('click')
+                setNotifOpen((open) => !open)
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {unreadNotifBadge && (
+                <span className="notification-bell-badge" aria-hidden="true">
+                  {unreadNotifBadge}
+                </span>
+              )}
+            </button>
+            {effectiveNotifOpen && (
+              <div
+                className="notification-dropdown"
+                role="dialog"
+                aria-label={t('notifications.title')}
+              >
+                <div className="notification-dropdown-header">
+                  <h2 className="notification-dropdown-title">{t('notifications.title')}</h2>
+                  <button
+                    type="button"
+                    className="notification-mark-all"
+                    disabled={markingAllRead || unreadNotifCount === 0}
+                    onClick={handleMarkAllNotificationsRead}
+                  >
+                    {markingAllRead ? t('notifications.markingAllRead') : t('notifications.markAllRead')}
+                  </button>
+                </div>
+                <div className="notification-dropdown-list">
+                  {visibleNotifItems.length === 0 ? (
+                    <p className="notification-empty">{t('notifications.empty')}</p>
+                  ) : (
+                    visibleNotifItems.map((item) => {
+                      const display = notificationDisplay(item)
+                      return (
+                        <div
+                          key={item.id}
+                          className="notification-item"
+                          data-read={item.read ? 'true' : 'false'}
+                          data-urgent={item.urgent ? 'true' : 'false'}
+                        >
+                          <button
+                            type="button"
+                            className="notification-item-main"
+                            onClick={() => handleOpenNotification(item, Date.now())}
+                          >
+                            <span className="notification-item-head">
+                              <span className="notification-kind-pill">{display.kindLabel}</span>
+                              <span className="notification-item-title">{display.title}</span>
+                            </span>
+                            <span className="notification-item-body">{display.message}</span>
+                          </button>
+                          <div className="notification-item-actions">
+                            {!item.read && (
+                              <button
+                                type="button"
+                                className="notification-dismiss-btn"
+                                title={t('notifications.dismissItem')}
+                                aria-label={t('notifications.dismissItem')}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  handleDismissNotification(item, Date.now())
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           className="menu-logout"
@@ -651,12 +875,17 @@ function Shell() {
                 className="btn btn-quiet"
                 onClick={() => {
                   const alert = topAlert
+                  const now = Date.now()
+                  setNotifNow(now)
                   setAlertDismissed((previous) => {
-                    const next = dismissAlert(previous, alert.id, Date.now())
-                    writeDismissedAlerts(next)
+                    const next = dismissAlert(previous, alert.id, now)
+                    writeDismissedAlerts(next, now)
                     return next
                   })
-                  void markTerritoryAlertsRead(alert.id).catch(() => {})
+                  setNotifications((current) =>
+                    current.map((entry) => (entry.id === alert.id ? { ...entry, read: true } : entry)),
+                  )
+                  void markNotificationsRead(alert.id).catch(() => {})
                 }}
                 style={{ fontSize: '11px', padding: '2px 6px' }}
               >

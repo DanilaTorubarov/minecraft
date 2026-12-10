@@ -8,14 +8,21 @@ import {
   inviteClanMember,
   searchPlayers,
   sendParcel,
+  type PlayerActivityEvent,
   type PlayerProfileView,
   type PlayerSearchEntry,
   type StatsAccount,
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
-import { formatNumber } from '../lib/i18n'
+import { formatDateTime, formatNumber } from '../lib/i18n'
+import { itemName } from '../lib/inventory'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
+import {
+  badgeProgressPercent,
+  countUnlockedBadges,
+  formatContractProgressPercent,
+} from '../lib/profileFeed'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { STAT_GROUPS, countersOf } from '../lib/statsFormat'
@@ -564,6 +571,149 @@ export default function PlayerProfilePage({
                   </form>
                 )}
               </section>
+
+              {profile.contracts && (
+                <section className="section" aria-label={t('profile.contractsTitle')}>
+                  <div className="section-head">
+                    <h2>{t('profile.contractsTitle')}</h2>
+                    <span className="aero-badge">
+                      {t('profile.contractsCompleted', { count: formatNumber(locale, profile.contracts.completed_count) })}
+                    </span>
+                  </div>
+                  <div className="aero-card profile-contracts-card">
+                    {profile.contracts.active ? (
+                      <>
+                        <div className="profile-contract-top">
+                          <strong>{t('profile.contractActive')}</strong>
+                          <span className="muted">
+                            {t('profile.contractReward', { reward: formatCoinsLabel(profile.contracts.active.reward, locale) })}
+                          </span>
+                        </div>
+                        <div className="profile-progress-row">
+                          <div className="profile-progress-track" role="progressbar" aria-valuenow={formatContractProgressPercent(profile.contracts.active.progress, profile.contracts.active.target)} aria-valuemin={0} aria-valuemax={100}>
+                            <div
+                              className="profile-progress-fill"
+                              style={{ width: `${formatContractProgressPercent(profile.contracts.active.progress, profile.contracts.active.target)}%` }}
+                            />
+                          </div>
+                          <span className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                            {t('profile.contractProgress', {
+                              progress: formatNumber(locale, profile.contracts.active.progress),
+                              target: formatNumber(locale, profile.contracts.active.target),
+                            })}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="muted" style={{ margin: 0, fontSize: 13 }}>{t('profile.contractNone')}</p>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {profile.badges && profile.badges.length > 0 && (
+                <section className="section" aria-label={t('profile.badgesTitle')}>
+                  <div className="section-head">
+                    <h2>{t('profile.badgesTitle')}</h2>
+                    <span className="aero-badge">
+                      {t('profile.badgesUnlocked', {
+                        unlocked: countUnlockedBadges(profile.badges),
+                        total: profile.badges.length,
+                      })}
+                    </span>
+                  </div>
+                  <div className="profile-badges-grid">
+                    {profile.badges.map((badge) => {
+                      const pct = badgeProgressPercent(badge.value, badge.target)
+                      return (
+                        <div
+                          key={badge.id}
+                          className="aero-card profile-badge-card"
+                          data-unlocked={badge.unlocked ? 'true' : 'false'}
+                        >
+                          <div className="profile-badge-head">
+                            <strong>{t(`profile.badge.${badge.id}.title`)}</strong>
+                            {badge.unlocked && <span className="aero-badge">{t('profile.badgeUnlocked')}</span>}
+                          </div>
+                          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                            {t(`profile.badge.${badge.id}.desc`)}
+                          </p>
+                          <div className="profile-progress-row">
+                            <div className="profile-progress-track">
+                              <div className="profile-progress-fill" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="muted" style={{ fontSize: 11 }}>{pct}%</span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {profile.activity && (
+                <section className="section" aria-label={t('profile.activityTitle')}>
+                  <div className="section-head"><h2>{t('profile.activityTitle')}</h2></div>
+                  {profile.activity.length === 0 ? (
+                    <p className="note" style={{ margin: 0 }}>{t('profile.activityEmpty')}</p>
+                  ) : (
+                    <ul className="rows profile-activity-list" style={{ margin: 0 }}>
+                      {profile.activity.map((event: PlayerActivityEvent) => {
+                        const meta = event.meta ?? {}
+                        let description = event.kind
+                        if (event.kind === 'minigame_win') {
+                          const rawGame = typeof meta.game === 'string' ? meta.game : 'lucky_chest'
+                          const gameLabel = ['lucky_chest', 'minesweeper', 'minefall'].includes(rawGame)
+                            ? t(`profile.game.${rawGame}`)
+                            : rawGame
+                          description = t('profile.activity.minigame_win', {
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                            game: gameLabel,
+                          })
+                        } else if (event.kind === 'market_buy' || event.kind === 'market_sell') {
+                          const key = typeof meta.item_key === 'string' ? meta.item_key : 'minecraft:air'
+                          const displayName = typeof meta.display_name === 'string' ? meta.display_name : null
+                          const qty = typeof meta.quantity === 'number' ? meta.quantity : 1
+                          const label = itemName({
+                            key,
+                            amount: qty,
+                            damage: null,
+                            max_damage: null,
+                            display_name: displayName,
+                            enchantments: {},
+                            icon: null,
+                            fingerprint: null,
+                          }, locale)
+                          description = t(`profile.activity.${event.kind}`, {
+                            qty,
+                            item: label,
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                          })
+                        } else if (event.kind === 'contract_paid') {
+                          const targetVal = typeof meta.target === 'number' ? meta.target : 0
+                          description = t('profile.activity.contract_paid', {
+                            target: formatNumber(locale, targetVal),
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                          })
+                        } else if (event.kind === 'clan_join') {
+                          description = t('profile.activity.clan_join', {
+                            tag: typeof meta.tag === 'string' ? meta.tag : '',
+                            name: typeof meta.name === 'string' ? meta.name : '',
+                          })
+                        }
+                        return (
+                          <li key={event.id} className="row profile-activity-row">
+                            <span>{description}</span>
+                            <span className="muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+                              {formatDateTime(locale, event.created_at)}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
 
               {statValues === null ? (
                 <div className="note">

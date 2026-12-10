@@ -184,6 +184,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/marketplace/quote", post(market_quote))
         .route("/api/marketplace/{id}/buy", post(buy_market_listing))
         .route("/api/marketplace/{id}/cancel", post(cancel_market_listing))
+        .route("/api/marketplace/analytics", get(marketplace_analytics))
         .route("/internal/marketplace/sync", post(sync_market_tasks))
         .route("/internal/marketplace/report", post(complete_market_task).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/internal/marketplace/sell", post(in_game_market_sell))
@@ -217,6 +218,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/territory/alerts", get(get_territory_alerts))
         .route("/api/territory/alerts/read", post(mark_territory_alerts_read))
         .route("/internal/territory/alert", post(internal_report_territory_alert))
+        .route("/api/notifications", get(get_notifications))
+        .route("/api/notifications/read", post(mark_notifications_read))
         .route("/api/reports", post(create_report))
         .route("/api/reports/mine", get(my_reports))
         .route("/internal/reports", post(internal_submit_report))
@@ -3527,6 +3530,20 @@ async fn in_game_marketplace_buy(
 
     tx.commit().await.map_err(market_db)?;
 
+    let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
+    let (title, msg) = if seller_loc == "en" {
+        (
+            "Marketplace item sold",
+            format!("{buyer_username} bought {}x for {total} coins.", body.quantity),
+        )
+    } else {
+        (
+            "Лот на Маркетплейсе продан",
+            format!("{buyer_username} купил(а) {} шт. за {total} монет.", body.quantity),
+        )
+    };
+    insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market")).await;
+
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::json!({
@@ -3674,6 +3691,277 @@ async fn marketplace(
     ))
 }
 
+#[derive(serde::Deserialize)]
+struct MarketAnalyticsQuery {
+    #[serde(default)]
+    period: Option<String>,
+    #[serde(default)]
+    item_key: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsSummary {
+    purchases_count: i64,
+    total_spent: i64,
+    sales_count: i64,
+    total_earned: i64,
+    total_commission: i64,
+    net_earned: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTradeEntry {
+    id: String,
+    role: String,
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    quantity: i32,
+    unit_price: i64,
+    total: i64,
+    commission: i64,
+    counterparty: String,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTopItem {
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    trades_count: i64,
+    total_quantity: i64,
+    total_volume: i64,
+    avg_unit_price: i64,
+    min_unit_price: i64,
+    max_unit_price: i64,
+    active_listings_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketPricePoint {
+    day: String,
+    avg_unit_price: i64,
+    volume: i64,
+    trades: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsResponse {
+    period: &'static str,
+    summary: MarketAnalyticsSummary,
+    trades: Vec<MarketTradeEntry>,
+    top_items: Vec<MarketTopItem>,
+    selected_item_key: Option<String>,
+    price_series: Vec<MarketPricePoint>,
+}
+
+async fn marketplace_analytics(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<MarketAnalyticsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let period_days: Option<i32> = match query.period.as_deref().unwrap_or("30d").trim() {
+        "7d" => Some(7),
+        "30d" => Some(30),
+        "all" => None,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let period_str: &'static str = match period_days {
+        Some(7) => "7d",
+        Some(30) => "30d",
+        _ => "all",
+    };
+
+    let requested_item = query
+        .item_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    if let Some(key) = requested_item
+        && key.len() > 128
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let summary_row = sqlx::query(
+        "SELECT
+            COUNT(*) FILTER (WHERE o.user_id = $1)::bigint AS purchases_count,
+            COALESCE(SUM(o.total) FILTER (WHERE o.user_id = $1), 0)::bigint AS total_spent,
+            COUNT(*) FILTER (WHERE l.user_id = $1)::bigint AS sales_count,
+            COALESCE(SUM(o.total) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_earned,
+            COALESCE(SUM(o.commission) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_commission
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_one(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let total_earned: i64 = summary_row.get("total_earned");
+    let total_commission: i64 = summary_row.get("total_commission");
+    let summary = MarketAnalyticsSummary {
+        purchases_count: summary_row.get("purchases_count"),
+        total_spent: summary_row.get("total_spent"),
+        sales_count: summary_row.get("sales_count"),
+        total_earned,
+        total_commission,
+        net_earned: total_earned.saturating_sub(total_commission),
+    };
+
+    let trade_rows = sqlx::query(
+        "SELECT
+            o.id,
+            CASE WHEN l.user_id = $1 AND o.user_id <> $1 THEN 'sell' ELSE 'buy' END AS role,
+            COALESCE(l.item->>'key', 'minecraft:air') AS item_key,
+            NULLIF(l.item->>'display_name', '') AS display_name,
+            i.data_url AS icon,
+            o.quantity,
+            (o.total / GREATEST(o.quantity, 1))::bigint AS unit_price,
+            o.total,
+            o.commission,
+            CASE
+                WHEN l.user_id = $1 AND o.user_id <> $1 THEN COALESCE(ma.username, ps.username, o.buyer_uuid)
+                ELSE l.username
+            END AS counterparty,
+            o.created_at::text AS created_at
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN minecraft_accounts ma ON ma.uuid = o.buyer_uuid
+         LEFT JOIN player_stats ps ON ps.uuid = o.buyer_uuid
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 50",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let trades: Vec<MarketTradeEntry> = trade_rows
+        .into_iter()
+        .map(|row| MarketTradeEntry {
+            id: row.get("id"),
+            role: row.get("role"),
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            quantity: row.get("quantity"),
+            unit_price: row.get("unit_price"),
+            total: row.get("total"),
+            commission: row.get("commission"),
+            counterparty: row.get("counterparty"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+
+    let top_rows = sqlx::query(
+        "WITH active_counts AS (
+            SELECT l2.item->>'key' AS item_key, COUNT(*)::bigint AS active_listings_count
+            FROM market_listings l2
+            WHERE l2.status = 'active' AND l2.remaining > 0
+            GROUP BY l2.item->>'key'
+         )
+         SELECT
+            l.item->>'key' AS item_key,
+            MAX(NULLIF(l.item->>'display_name', '')) AS display_name,
+            MAX(i.data_url) AS icon,
+            COUNT(*)::bigint AS trades_count,
+            COALESCE(SUM(o.quantity), 0)::bigint AS total_quantity,
+            COALESCE(SUM(o.total), 0)::bigint AS total_volume,
+            ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+            COALESCE(MIN((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS min_unit_price,
+            COALESCE(MAX((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS max_unit_price,
+            COALESCE(MAX(ac.active_listings_count), 0)::bigint AS active_listings_count
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN active_counts ac ON ac.item_key = l.item->>'key'
+         WHERE ($1::int IS NULL OR o.created_at >= now() - make_interval(days => $1::int))
+           AND COALESCE(l.item->>'key', '') <> ''
+         GROUP BY l.item->>'key'
+         ORDER BY total_volume DESC, trades_count DESC, item_key ASC
+         LIMIT 12",
+    )
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let top_items: Vec<MarketTopItem> = top_rows
+        .into_iter()
+        .map(|row| MarketTopItem {
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            trades_count: row.get("trades_count"),
+            total_quantity: row.get("total_quantity"),
+            total_volume: row.get("total_volume"),
+            avg_unit_price: row.get("avg_unit_price"),
+            min_unit_price: row.get("min_unit_price"),
+            max_unit_price: row.get("max_unit_price"),
+            active_listings_count: row.get("active_listings_count"),
+        })
+        .collect();
+
+    let selected_item_key = requested_item
+        .map(str::to_owned)
+        .or_else(|| top_items.first().map(|item| item.item_key.clone()));
+
+    let price_series = if let Some(ref item_key) = selected_item_key {
+        let series_rows = sqlx::query(
+            "SELECT
+                to_char(date_trunc('day', o.created_at), 'YYYY-MM-DD') AS day,
+                ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+                COALESCE(SUM(o.total), 0)::bigint AS volume,
+                COUNT(*)::bigint AS trades
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE l.item->>'key' = $1
+               AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+             GROUP BY date_trunc('day', o.created_at)
+             ORDER BY date_trunc('day', o.created_at) ASC
+             LIMIT 90",
+        )
+        .bind(item_key)
+        .bind(period_days)
+        .fetch_all(&pool)
+        .await
+        .map_err(market_db)?;
+
+        series_rows
+            .into_iter()
+            .map(|row| MarketPricePoint {
+                day: row.get("day"),
+                avg_unit_price: row.get("avg_unit_price"),
+                volume: row.get("volume"),
+                trades: row.get("trades"),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(MarketAnalyticsResponse {
+            period: period_str,
+            summary,
+            trades,
+            top_items,
+            selected_item_key,
+            price_series,
+        }),
+    ))
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 struct MarketPurchase {
     request_id: String,
@@ -3744,7 +4032,8 @@ async fn buy_market_listing(
         .await
         .map_err(market_db)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    if listing.get::<i64, _>("user_id") == user_id || listing.get::<String, _>("status") != "active"
+    let seller_user_id: i64 = listing.get("user_id");
+    if seller_user_id == user_id || listing.get::<String, _>("status") != "active"
     {
         return Err(StatusCode::CONFLICT);
     }
@@ -3836,9 +4125,24 @@ async fn buy_market_listing(
         .bind(&body.request_id).bind(user_id).bind(hash).bind(&id).bind(&body.buyer_uuid).bind(body.quantity).bind(total).bind(commission)
         .execute(&mut *tx).await.map_err(|e| if e.as_database_error().is_some_and(|db| db.is_unique_violation()) { StatusCode::CONFLICT } else { market_db(e) })?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(username).bind(body.quantity).bind(bytes)
+        .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(&username).bind(body.quantity).bind(bytes)
         .execute(&mut *tx).await.map_err(market_db)?;
     tx.commit().await.map_err(market_db)?;
+
+    let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
+    let (title, msg) = if seller_loc == "en" {
+        (
+            "Marketplace item sold",
+            format!("{username} bought {}x for {total} coins.", body.quantity),
+        )
+    } else {
+        (
+            "Лот на Маркетплейсе продан",
+            format!("{username} купил(а) {} шт. за {total} монет.", body.quantity),
+        )
+    };
+    insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market")).await;
+
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -4480,6 +4784,37 @@ struct PlayerProfileClan {
 }
 
 #[derive(serde::Serialize)]
+struct PlayerProfileActiveContract {
+    target: i32,
+    progress: i32,
+    reward: i64,
+    expires_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileContracts {
+    active: Option<PlayerProfileActiveContract>,
+    completed_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileBadge {
+    id: &'static str,
+    unlocked: bool,
+    value: i64,
+    target: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerActivityEvent {
+    id: String,
+    kind: String,
+    created_at: String,
+    amount: Option<i64>,
+    meta: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
 struct PlayerProfileView {
     uuid: String,
     username: String,
@@ -4493,6 +4828,9 @@ struct PlayerProfileView {
     linked: bool,
     chat_user_id: Option<i64>,
     is_self: bool,
+    contracts: PlayerProfileContracts,
+    badges: Vec<PlayerProfileBadge>,
+    activity: Vec<PlayerActivityEvent>,
 }
 
 async fn resolve_player_presence(
@@ -4736,6 +5074,139 @@ async fn get_player_profile(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let active_contract_row = sqlx::query(
+        "SELECT target, progress, reward, expires_at::text AS expires_at
+         FROM economy_contracts
+         WHERE uuid = $1 AND status = 'active' AND expires_at > now()
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let active_contract = active_contract_row.map(|row| PlayerProfileActiveContract {
+        target: row.get("target"),
+        progress: row.get("progress"),
+        reward: row.get("reward"),
+        expires_at: row.get("expires_at"),
+    });
+
+    let completed_contracts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM economy_contracts WHERE uuid = $1 AND status = 'paid'",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let trades_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE o.buyer_uuid = $1 OR l.uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (play_secs, placed, broken, mobs, advs) = match stats.as_ref() {
+        Some(st) => (
+            st.play_seconds,
+            st.blocks_placed,
+            st.blocks_broken,
+            st.mobs_killed,
+            st.advancements,
+        ),
+        None => (0, 0, 0, 0, 0),
+    };
+
+    let badges = vec![
+        PlayerProfileBadge { id: "veteran", unlocked: play_secs >= 36_000, value: play_secs, target: 36_000 },
+        PlayerProfileBadge { id: "builder", unlocked: placed >= 1_000, value: placed, target: 1_000 },
+        PlayerProfileBadge { id: "miner", unlocked: broken >= 2_500, value: broken, target: 2_500 },
+        PlayerProfileBadge { id: "slayer", unlocked: mobs >= 250, value: mobs, target: 250 },
+        PlayerProfileBadge { id: "advancer", unlocked: advs >= 10, value: advs, target: 10 },
+        PlayerProfileBadge { id: "trader", unlocked: trades_count >= 1, value: trades_count, target: 1 },
+        PlayerProfileBadge { id: "contractor", unlocked: completed_contracts >= 1, value: completed_contracts, target: 1 },
+        PlayerProfileBadge {
+            id: "clan_member",
+            unlocked: clan.is_some(),
+            value: if clan.is_some() { 1 } else { 0 },
+            target: 1,
+        },
+    ];
+
+    let activity_rows = sqlx::query(
+        "SELECT id, kind, created_at::text AS created_at, amount, meta
+         FROM (
+             SELECT
+                 'mg-' || id::text AS id,
+                 'minigame_win' AS kind,
+                 COALESCE(settled_at, created_at) AS ts,
+                 COALESCE(settled_at, created_at) AS created_at,
+                 payout::bigint AS amount,
+                 jsonb_build_object('game', game, 'bet', bet, 'payout', payout) AS meta
+             FROM minigame_rounds
+             WHERE uuid = $1 AND outcome = 'paid' AND payout > bet
+             UNION ALL
+             SELECT
+                 'mkt-' || o.id AS id,
+                 CASE WHEN l.uuid = $1 AND o.buyer_uuid <> $1 THEN 'market_sell' ELSE 'market_buy' END AS kind,
+                 o.created_at AS ts,
+                 o.created_at AS created_at,
+                 o.total::bigint AS amount,
+                 jsonb_build_object(
+                     'item_key', COALESCE(l.item->>'key', 'minecraft:air'),
+                     'display_name', NULLIF(l.item->>'display_name', ''),
+                     'quantity', o.quantity
+                 ) AS meta
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE o.buyer_uuid = $1 OR l.uuid = $1
+             UNION ALL
+             SELECT
+                 'ctr-' || ec.id AS id,
+                 'contract_paid' AS kind,
+                 ec.created_at AS ts,
+                 ec.created_at AS created_at,
+                 ec.reward::bigint AS amount,
+                 jsonb_build_object('target', ec.target) AS meta
+             FROM economy_contracts ec
+             WHERE ec.uuid = $1 AND ec.status = 'paid'
+             UNION ALL
+             SELECT
+                 'clan-' || cm.clan_id::text AS id,
+                 'clan_join' AS kind,
+                 cm.joined_at AS ts,
+                 cm.joined_at AS created_at,
+                 NULL::bigint AS amount,
+                 jsonb_build_object('tag', c.tag, 'name', c.name, 'role', cm.role) AS meta
+             FROM clan_members cm
+             JOIN clans c ON c.id = cm.clan_id
+             WHERE cm.uuid = $1
+         ) feed
+         ORDER BY ts DESC
+         LIMIT 15",
+    )
+    .bind(&uuid)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let activity: Vec<PlayerActivityEvent> = activity_rows
+        .into_iter()
+        .map(|row| PlayerActivityEvent {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            created_at: row.get("created_at"),
+            amount: row.get("amount"),
+            meta: row.get("meta"),
+        })
+        .collect();
+
     Ok((
         [(header::CACHE_CONTROL, "no-cache")],
         Json(PlayerProfileView {
@@ -4751,6 +5222,12 @@ async fn get_player_profile(
             linked: linked_user_id.is_some(),
             chat_user_id,
             is_self,
+            contracts: PlayerProfileContracts {
+                active: active_contract,
+                completed_count: completed_contracts,
+            },
+            badges,
+            activity,
         }),
     ))
 }
@@ -11817,20 +12294,27 @@ async fn invite_clan_member(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let caller_member = sqlx::query(
-        "SELECT clan_id::text AS clan_id, uuid, role FROM clan_members WHERE uuid = ANY($1::text[])"
+        "SELECT cm.clan_id::text AS clan_id, cm.uuid, cm.role, c.tag
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         WHERE cm.uuid = ANY($1::text[])"
     )
     .bind(&linked)
     .fetch_optional(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let (clan_id, inviter_uuid) = match caller_member {
+    let (clan_id, inviter_uuid, clan_tag) = match caller_member {
         Some(m) => {
             let role: String = m.get("role");
             if role != "leader" && role != "officer" {
                 return Err(StatusCode::FORBIDDEN);
             }
-            (m.get::<String, _>("clan_id"), m.get::<String, _>("uuid"))
+            (
+                m.get::<String, _>("clan_id"),
+                m.get::<String, _>("uuid"),
+                m.get::<String, _>("tag"),
+            )
         }
         None => return Err(StatusCode::FORBIDDEN),
     };
@@ -11877,6 +12361,23 @@ async fn invite_clan_member(
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if let Some((target_user_id, target_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
+    {
+        let (title, msg) = if target_loc == "en" {
+            (
+                "Clan invitation received",
+                format!("You were invited to join clan [{clan_tag}]."),
+            )
+        } else {
+            (
+                "Приглашение в клан",
+                format!("Вас пригласили в клан [{clan_tag}]."),
+            )
+        };
+        insert_user_notification(&pool, target_user_id, "clan", title, &msg, Some("clan")).await;
+    }
 
     Ok(StatusCode::OK)
 }
@@ -13363,6 +13864,24 @@ async fn internal_clan_action(
             .execute(&pool)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            if let Some((target_user_id, target_loc)) =
+                resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
+            {
+                let (title, msg) = if target_loc == "en" {
+                    (
+                        "Clan invitation received",
+                        format!("You were invited to join clan [{clan_tag}]."),
+                    )
+                } else {
+                    (
+                        "Приглашение в клан",
+                        format!("Вас пригласили в клан [{clan_tag}]."),
+                    )
+                };
+                insert_user_notification(&pool, target_user_id, "clan", title, &msg, Some("clan"))
+                    .await;
+            }
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -15270,6 +15789,42 @@ async fn send_parcel(
 
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    if let Some((recipient_user_id, recipient_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &recipient_uuid).await
+    {
+        let (title, msg) = if recipient_loc == "en" {
+            let summary = match (item_quantity > 0, body.coins > 0) {
+                (true, true) => format!(
+                    "{sender_username} sent a parcel ({item_quantity}x and {} coins).",
+                    body.coins
+                ),
+                (true, false) => format!("{sender_username} sent a parcel ({item_quantity}x)."),
+                (false, true) => {
+                    format!("{sender_username} sent a coin transfer ({} coins).", body.coins)
+                }
+                (false, false) => format!("{sender_username} sent you a parcel."),
+            };
+            ("New parcel received", summary)
+        } else {
+            let summary = match (item_quantity > 0, body.coins > 0) {
+                (true, true) => format!(
+                    "{sender_username} отправил(а) посылку ({item_quantity} шт. и {} монет).",
+                    body.coins
+                ),
+                (true, false) => {
+                    format!("{sender_username} отправил(а) посылку ({item_quantity} шт.).")
+                }
+                (false, true) => {
+                    format!("{sender_username} перевёл(а) {} монет почтой.", body.coins)
+                }
+                (false, false) => format!("{sender_username} отправил(а) вам посылку."),
+            };
+            ("Новая посылка на почте", summary)
+        };
+        insert_user_notification(&pool, recipient_user_id, "mail", title, &msg, Some("player"))
+            .await;
+    }
+
     Ok((
         StatusCode::CREATED,
         Json(ParcelView {
@@ -15505,6 +16060,43 @@ async fn gift_market_listing(
     .map_err(market_db)?;
 
     tx.commit().await.map_err(market_db)?;
+
+    if let Some((seller_user_id, seller_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &seller).await
+    {
+        let (title, msg) = if seller_loc == "en" {
+            (
+                "Marketplace item sold",
+                format!("{buyer_username} bought {}x as a gift for {total} coins.", body.quantity),
+            )
+        } else {
+            (
+                "Лот на Маркетплейсе продан",
+                format!("{buyer_username} купил(а) {} шт. в подарок за {total} монет.", body.quantity),
+            )
+        };
+        insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market"))
+            .await;
+    }
+
+    if let Some((recipient_user_id, recipient_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &recipient_uuid).await
+    {
+        let (title, msg) = if recipient_loc == "en" {
+            (
+                "New gift parcel received",
+                format!("{buyer_username} bought a Marketplace gift ({}x) for you.", body.quantity),
+            )
+        } else {
+            (
+                "Подарок с Маркетплейса",
+                format!("{buyer_username} отправил(а) вам подарок с Маркетплейса ({} шт.).", body.quantity),
+            )
+        };
+        insert_user_notification(&pool, recipient_user_id, "mail", title, &msg, Some("player"))
+            .await;
+    }
+
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -15954,20 +16546,20 @@ async fn internal_report_territory_alert(
     Ok(StatusCode::OK)
 }
 
-async fn get_territory_alerts(
-    State(pool): State<sqlx::PgPool>,
-    SessionUser { user_id }: SessionUser,
-) -> Result<Json<Vec<TerritoryAlertView>>, StatusCode> {
+async fn collect_territory_alerts(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<Vec<TerritoryAlertView>, StatusCode> {
     let uuids: Vec<String> = sqlx::query_scalar(
         "SELECT uuid FROM minecraft_accounts WHERE user_id = $1",
     )
     .bind(user_id)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if uuids.is_empty() {
-        return Ok(Json(Vec::new()));
+        return Ok(Vec::new());
     }
 
     let mut alerts = Vec::new();
@@ -15980,7 +16572,7 @@ async fn get_territory_alerts(
          ORDER BY fuel_seconds ASC",
     )
     .bind(&uuids)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -16030,7 +16622,7 @@ async fn get_territory_alerts(
          LIMIT 50",
     )
     .bind(&uuids)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -16053,7 +16645,14 @@ async fn get_territory_alerts(
         });
     }
 
-    Ok(Json(alerts))
+    Ok(alerts)
+}
+
+async fn get_territory_alerts(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<Vec<TerritoryAlertView>>, StatusCode> {
+    Ok(Json(collect_territory_alerts(&pool, user_id).await?))
 }
 
 #[derive(serde::Deserialize)]
@@ -16094,6 +16693,212 @@ async fn mark_territory_alerts_read(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         }
         None => {
+            sqlx::query(
+                "UPDATE territory_alerts SET read = true
+                 WHERE uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $1) AND read = false",
+            )
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Serialize)]
+struct NotificationItem {
+    id: String,
+    kind: String,
+    title: String,
+    message: String,
+    target_window: Option<String>,
+    uuid: Option<String>,
+    read: bool,
+    urgent: bool,
+    created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    world: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    z: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fuel_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct NotificationsFeed {
+    unread_count: usize,
+    items: Vec<NotificationItem>,
+}
+
+async fn user_locale_or_ru(pool: &sqlx::PgPool, user_id: i64) -> &'static str {
+    let locale: Option<String> = sqlx::query_scalar("SELECT locale FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    normalize_locale(locale.as_deref())
+}
+
+async fn insert_user_notification(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    kind: &str,
+    title: &str,
+    message: &str,
+    target_window: Option<&str>,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO user_notifications (user_id, kind, title, message, target_window)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(title)
+    .bind(message)
+    .bind(target_window)
+    .execute(pool)
+    .await;
+}
+
+async fn resolve_user_id_and_locale_by_uuid(
+    pool: &sqlx::PgPool,
+    uuid: &str,
+) -> Option<(i64, &'static str)> {
+    let row = sqlx::query(
+        "SELECT ma.user_id, u.locale
+         FROM minecraft_accounts ma
+         JOIN users u ON u.id = ma.user_id
+         WHERE ma.uuid = $1",
+    )
+    .bind(uuid)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    let uid: i64 = row.get("user_id");
+    let loc: String = row.get("locale");
+    Some((uid, normalize_locale(Some(&loc))))
+}
+
+async fn get_notifications(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<NotificationsFeed>, StatusCode> {
+    let alerts = collect_territory_alerts(&pool, user_id).await?;
+    let mut items: Vec<NotificationItem> = alerts
+        .into_iter()
+        .map(|a| NotificationItem {
+            id: a.id,
+            kind: a.kind,
+            title: a.title,
+            message: a.message,
+            target_window: Some("player".to_string()),
+            uuid: Some(a.uuid),
+            read: a.read,
+            urgent: true,
+            created_at: a.created_at,
+            block_index: a.block_index,
+            world: a.world,
+            x: a.x,
+            y: a.y,
+            z: a.z,
+            fuel_seconds: a.fuel_seconds,
+            actor: a.actor,
+        })
+        .collect();
+
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, title, message, target_window, read, created_at::text AS created_at
+         FROM user_notifications
+         WHERE user_id = $1
+         ORDER BY read ASC, created_at DESC
+         LIMIT 50",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for row in rows {
+        items.push(NotificationItem {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            title: row.get("title"),
+            message: row.get("message"),
+            target_window: row.get("target_window"),
+            uuid: None,
+            read: row.get("read"),
+            urgent: false,
+            created_at: row.get("created_at"),
+            block_index: None,
+            world: None,
+            x: None,
+            y: None,
+            z: None,
+            fuel_seconds: None,
+            actor: None,
+        });
+    }
+
+    let unread_count = items.iter().filter(|item| !item.read).count();
+    Ok(Json(NotificationsFeed { unread_count, items }))
+}
+
+async fn mark_notifications_read(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    body: Option<Json<MarkTerritoryAlertsReadInput>>,
+) -> Result<StatusCode, StatusCode> {
+    let notif_id = body
+        .as_ref()
+        .and_then(|body| body.0.id.as_deref())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    match notif_id {
+        Some(id) => {
+            if id.len() > 64 {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            sqlx::query(
+                "UPDATE user_notifications SET read = true WHERE user_id = $1 AND id::text = $2 AND read = false",
+            )
+            .bind(user_id)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query(
+                "UPDATE territory_alerts SET read = true
+                 WHERE id::text = $1 AND uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2) AND read = false",
+            )
+            .bind(id)
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        None => {
+            sqlx::query(
+                "UPDATE user_notifications SET read = true WHERE user_id = $1 AND read = false",
+            )
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
             sqlx::query(
                 "UPDATE territory_alerts SET read = true
                  WHERE uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $1) AND read = false",
@@ -16453,17 +17258,42 @@ async fn admin_set_report_status(
         }
     }
 
-    let result = sqlx::query(
-        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3",
+    let updated = sqlx::query(
+        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3 RETURNING reporter_user_id, subject",
     )
     .bind(status)
     .bind(note)
     .bind(report_id.trim())
-    .execute(&pool)
+    .fetch_optional(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if result.rows_affected() == 0 {
+    let Some(updated_row) = updated else {
         return Err(StatusCode::NOT_FOUND);
+    };
+    let reporter_user_id: Option<i64> = updated_row.get("reporter_user_id");
+    if let Some(target_user_id) = reporter_user_id {
+        let subject: String = updated_row.get("subject");
+        let loc = user_locale_or_ru(&pool, target_user_id).await;
+        let (title, msg) = if loc == "en" {
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Report status updated",
+                format!("Report \"{subject}\": {status}{suffix}"),
+            )
+        } else {
+            let status_ru = match status {
+                "reviewed" => "на рассмотрении",
+                "resolved" => "решён",
+                "dismissed" => "отклонён",
+                _ => "открыт",
+            };
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Статус репорта обновлён",
+                format!("Репорт «{subject}»: {status_ru}{suffix}"),
+            )
+        };
+        insert_user_notification(&pool, target_user_id, "report", title, &msg, Some("reports")).await;
     }
     let _ = audit(&pool, "report_status", Some(user_id), Some(status), None).await;
     Ok(StatusCode::OK)
@@ -25429,6 +26259,333 @@ mod test {
 
         let (notice_ru, _, _) = mail_email_change_notice("ru");
         assert!(notice_ru.contains("смену почты"));
+    }
+
+    #[tokio::test]
+    async fn notifications_center_aggregates_and_marks_read() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let uuid = test_uuid("notify-center");
+
+        sqlx::query("DELETE FROM territory_alerts WHERE uuid = $1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(&uuid)
+        .bind("NotifyPlayer")
+        .execute(&pool)
+        .await?;
+
+        // 1. Insert user_notifications + unread territory_alerts
+        insert_user_notification(
+            &pool,
+            user_id,
+            "mail",
+            "Новая посылка на почте",
+            "Вам пришла посылка.",
+            Some("player"),
+        )
+        .await;
+        insert_user_notification(
+            &pool,
+            user_id,
+            "market",
+            "Лот продан",
+            "Выручка 100 монет.",
+            Some("market"),
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO territory_alerts (uuid, kind, title, message, block_index)
+             VALUES ($1, 'breach', 'Perimeter alert', 'Block broken in zone', 1)",
+        )
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        // 2. GET /api/notifications returns all 3 unread items
+        let res = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let feed = body_json(res).await?;
+        assert_eq!(feed["unread_count"], 3);
+        let items = feed["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["urgent"], true);
+
+        // 3. Mark one user notification read by id
+        let first_user_notif_id = items[1]["id"].as_str().unwrap().to_owned();
+        let res_one = send(
+            &pool,
+            "POST",
+            "/api/notifications/read",
+            Some(&cookie),
+            Some(serde_json::json!({ "id": first_user_notif_id })),
+        )
+        .await?;
+        assert_eq!(res_one.status(), StatusCode::OK);
+
+        let res_after_one = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        let feed_after_one = body_json(res_after_one).await?;
+        assert_eq!(feed_after_one["unread_count"], 2);
+
+        // 4. Mark all remaining notifications read (clears both user_notifications and territory_alerts)
+        let res_all = send(
+            &pool,
+            "POST",
+            "/api/notifications/read",
+            Some(&cookie),
+            Some(serde_json::json!({})),
+        )
+        .await?;
+        assert_eq!(res_all.status(), StatusCode::OK);
+
+        let res_final = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        let feed_final = body_json(res_final).await?;
+        assert_eq!(feed_final["unread_count"], 0);
+        // Territory breach alert disappears when read, while user notifications stay visible as read history
+        assert_eq!(feed_final["items"].as_array().unwrap().len(), 2);
+
+        sqlx::query("DELETE FROM territory_alerts WHERE uuid = $1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+        delete_user(&pool, &email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn marketplace_analytics_aggregates_personal_trades_and_market_trends() -> TestResult {
+        let pool = connect().await?;
+        let (seller_email, seller_cookie) = fresh_user(&pool).await?;
+        let (buyer_email, buyer_cookie) = fresh_user(&pool).await?;
+        let seller_uuid = test_uuid("mkt-analytics-seller");
+        let buyer_uuid = test_uuid("mkt-analytics-buyer");
+        let listing_id = format!("analytics-listing-{}", random_id().to_lowercase());
+        let order_id = format!("analytics-order-{}", random_id().to_lowercase());
+
+        let seller_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&seller_email)
+            .fetch_one(&pool)
+            .await?;
+        let buyer_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&buyer_email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'AnalyticsSeller'), ($3, $4, 'AnalyticsBuyer') ON CONFLICT DO NOTHING",
+        )
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(buyer_user_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:diamond_pickaxe",
+            "amount": 2,
+            "display_name": null,
+            "enchantments": {}
+        });
+
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'AnalyticsSeller', $4, 2, 0, 120, 'closed', 500, 240, 12)",
+        )
+        .bind(&listing_id)
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-analytics', $3, $4, 2, 240, 12)",
+        )
+        .bind(&order_id)
+        .bind(buyer_user_id)
+        .bind(&listing_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        // 1. Invalid period returns 400
+        let bad = send(&pool, "GET", "/api/marketplace/analytics?period=999d", Some(&seller_cookie), None).await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Seller sees net_earned = 240 - 12 = 228 and trade role = "sell"
+        let seller_res = send(&pool, "GET", "/api/marketplace/analytics?period=30d", Some(&seller_cookie), None).await?;
+        assert_eq!(seller_res.status(), StatusCode::OK);
+        let seller_body = body_json(seller_res).await?;
+        assert_eq!(seller_body["period"], "30d");
+        assert_eq!(seller_body["summary"]["sales_count"], 1);
+        assert_eq!(seller_body["summary"]["total_earned"], 240);
+        assert_eq!(seller_body["summary"]["total_commission"], 12);
+        assert_eq!(seller_body["summary"]["net_earned"], 228);
+        let seller_trades = seller_body["trades"].as_array().unwrap();
+        assert_eq!(seller_trades.len(), 1);
+        assert_eq!(seller_trades[0]["role"], "sell");
+        assert_eq!(seller_trades[0]["counterparty"], "AnalyticsBuyer");
+
+        // 3. Buyer sees purchases_count = 1, total_spent = 240, trade role = "buy", plus item series
+        let buyer_res = send(
+            &pool,
+            "GET",
+            "/api/marketplace/analytics?period=all&item_key=minecraft:diamond_pickaxe",
+            Some(&buyer_cookie),
+            None,
+        )
+        .await?;
+        assert_eq!(buyer_res.status(), StatusCode::OK);
+        let buyer_body = body_json(buyer_res).await?;
+        assert_eq!(buyer_body["summary"]["purchases_count"], 1);
+        assert_eq!(buyer_body["summary"]["total_spent"], 240);
+        assert_eq!(buyer_body["trades"][0]["role"], "buy");
+        assert_eq!(buyer_body["trades"][0]["counterparty"], "AnalyticsSeller");
+        assert_eq!(buyer_body["selected_item_key"], "minecraft:diamond_pickaxe");
+        assert!(!buyer_body["top_items"].as_array().unwrap().is_empty());
+        assert!(!buyer_body["price_series"].as_array().unwrap().is_empty());
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        delete_user(&pool, &seller_email).await?;
+        delete_user(&pool, &buyer_email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn player_profile_includes_badges_contracts_and_activity_feed() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let uuid = test_uuid("profile-feed");
+        let contract_active_id = format!("ctr-active-{}", random_id().to_lowercase());
+        let contract_paid_id = format!("ctr-paid-{}", random_id().to_lowercase());
+        let listing_id = format!("prof-listing-{}", random_id().to_lowercase());
+        let order_id = format!("prof-order-{}", random_id().to_lowercase());
+
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'ProfileHero')",
+        )
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO player_stats (uuid, username, play_seconds, blocks_placed, blocks_broken, mobs_killed, advancements, coins)
+             VALUES ($1, 'ProfileHero', 40000, 1500, 3000, 50, 12, 500)",
+        )
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query("INSERT INTO economy_players (uuid) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 200, 75, 150, 0, 'active', now() + interval '12 hours')",
+        )
+        .bind(&contract_active_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 100, 100, 90, 0, 'paid', now() - interval '1 hour')",
+        )
+        .bind(&contract_paid_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let round_id = test_uuid("prof-mg");
+        sqlx::query(
+            "INSERT INTO minigame_rounds (id, user_id, uuid, game, bet, status, payout, outcome, state, settled_at)
+             VALUES ($1::uuid, $2, $3, 'lucky_chest', 20, 'settled', 80, 'paid', '{}'::jsonb, now())",
+        )
+        .bind(&round_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:emerald",
+            "amount": 1,
+            "display_name": null,
+            "enchantments": {}
+        });
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'ProfileHero', $4, 1, 0, 50, 'closed', 0, 50, 0)",
+        )
+        .bind(&listing_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-prof', $3, $4, 1, 50, 0)",
+        )
+        .bind(&order_id)
+        .bind(user_id)
+        .bind(&listing_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let res = send(&pool, "GET", &format!("/api/players/{uuid}/profile"), Some(&cookie), None).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let profile = body_json(res).await?;
+
+        assert_eq!(profile["contracts"]["completed_count"], 1);
+        assert_eq!(profile["contracts"]["active"]["target"], 200);
+        assert_eq!(profile["contracts"]["active"]["progress"], 75);
+        assert_eq!(profile["contracts"]["active"]["reward"], 150);
+
+        let badges = profile["badges"].as_array().unwrap();
+        assert_eq!(badges.len(), 8);
+        assert!(badges.iter().any(|b| b["id"] == "veteran" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "slayer" && b["unlocked"] == false));
+        assert!(badges.iter().any(|b| b["id"] == "contractor" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "trader" && b["unlocked"] == true));
+
+        let activity = profile["activity"].as_array().unwrap();
+        assert!(activity.iter().any(|e| e["kind"] == "minigame_win" && e["amount"] == 80));
+        assert!(activity.iter().any(|e| e["kind"] == "contract_paid" && e["amount"] == 90));
+        assert!(activity.iter().any(|e| e["kind"] == "market_buy" && e["amount"] == 50));
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM minigame_rounds WHERE id = $1::uuid").bind(&round_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_contracts WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_players WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM player_stats WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        delete_user(&pool, &email).await?;
+        Ok(())
     }
 
     #[tokio::test]
