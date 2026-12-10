@@ -1,4 +1,21 @@
-# Project checkpoint — 2026-10-21
+# Project checkpoint — 2026-12-10
+
+## Full RU/EN Localization (`feat/full-ru-localization`) — 2026-12-10
+
+- **Database & backend (`src/main.rs`, `migrations/0043_user_locale.sql`)**:
+  - Added `locale` column (`'ru'` / `'en'`, default `'ru'`) to `users` and `pending_registrations`.
+  - Added session route `POST /api/me/locale` and service-token routes `POST /internal/locale` (plain-text `"ru"`/`"en"`) and `POST /internal/locale/set`.
+  - Localized registration confirmation (`mail_registration`) and password recovery (`mail_recovery`) emails in `ru` / `en`.
+- **Website (`frontend/src/`)**:
+  - Added `frontend/src/lib/i18n.ts` and domain dictionaries (`frontend/src/lib/locales/*.ts`), defaulting to `'ru'` with a `RU / EN` toggle (`minecraft-locale` in `localStorage`, synced to `/api/me/locale` when signed in).
+  - Localized all windows: Account/Auth/Security, Shell/Menu/Dock/Settings, Minigames (`LuckyChest`, `Minesweeper`, `Minefall`), Marketplace, Privates, Clans, Chat, Mail, Reports, Profiles/Stats/Inventory/Skin, Guide, and Admin Panel UI (preserving raw console log stream/command outputs).
+  - Generated `frontend/src/lib/locales/minecraftNames.ts` via `scripts/gen-minecraft-names.mjs` with official Mojang `26.3` RU/EN item & enchantment names; `customIcons.ts` / `inventory.ts` translate custom server items and vanilla items/enchantments while preserving player anvil renames.
+- **Game plugin (`plugin/`, `LinkBridge` bumped to `1.17.0`)**:
+  - Added `/lang [ru|en]` command, panel locale sync on join/login/register/`/website link`, and automatic PDC-tagged custom item refresh in player inventories.
+  - Localized all LinkBridge commands, GUIs, Scoreboards, Tab/MOTDs, BossBars (dual RU/EN raid bars), quests, privates, raids, clans, mail, bank, moderation, and custom item names/lores.
+- **Third-party Minecraft configs (`mc-config/`)**:
+  - Configured Russian defaults in `AuthMe/config.yml`, `SkinsRestorer/config.yml`, `GrimAC/messages.yml`, `purpur/spigot.yml`, `velocity/velocity.toml`, `Geyser-Velocity/config.yml`, and `Sonar/language.properties`.
+- **Build caveat on current host**: `./scripts/build-plugin.sh` cannot download PaperMC artifacts here because `repo.papermc.io` terminates the TLS handshake and `piston-meta.mojang.com` times out; `LinkBridgePlugin.java` and `InventoryNbtTest.java` passed JDK 25 `JavacTask.parse()` syntax checking (`0` syntax errors). Run `./scripts/build-plugin.sh` on a deploy host with upstream reachability to package `LinkBridge-1.17.0.jar`.
 
 ## Minefall: Falling Pickaxe minigame — 2026-10-21
 
