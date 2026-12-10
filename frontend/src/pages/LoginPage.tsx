@@ -5,10 +5,11 @@ import { ApiError, sharedMessage } from '../lib/api'
 import { playSound } from '../lib/sounds'
 import { useAuth } from '../lib/auth-context'
 import { useI18n } from '../lib/useI18n'
+import { type Locale } from '../lib/i18n'
 
-function messageFor(error: unknown, t: (key: string) => string): string {
+function messageFor(error: unknown, t: (key: string) => string, locale: Locale): string {
   if (error instanceof ApiError) {
-    const shared = sharedMessage(error.status)
+    const shared = sharedMessage(error.status, locale)
     if (shared !== null) {
       return shared
     }
@@ -23,7 +24,7 @@ function messageFor(error: unknown, t: (key: string) => string): string {
 
 function LoginPage() {
   const { signIn } = useAuth()
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const securityNotice = typeof location.state?.securityNotice === 'string' ? location.state.securityNotice : ''
@@ -44,7 +45,7 @@ function LoginPage() {
       playSound('done')
       navigate('/cabinet', { replace: true })
     } catch (problem) {
-      setError(messageFor(problem, t))
+      setError(messageFor(problem, t, locale))
       setBusy(false)
     }
   }

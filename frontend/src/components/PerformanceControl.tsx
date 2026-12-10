@@ -1,34 +1,36 @@
 import pc2Icon from '../assets/icons/vista-pc-2.png'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
+import { useI18n } from '../lib/useI18n'
 
 export default function PerformanceControl() {
+  const { t } = useI18n()
   const [effective, setManual, autoInGame, setAutoInGame, isAutoActive] = useLowPerformanceSetting()
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <label className="theme-control">
         <img src={pc2Icon} alt="" aria-hidden="true" />
-        <span>Manual low performance mode</span>
+        <span>{t('settings.perfManual')}</span>
         <select
           value={effective && !isAutoActive ? 'on' : 'off'}
           onChange={(event) => setManual(event.target.value === 'on')}
-          aria-label="Low performance mode"
+          aria-label={t('settings.perfManual')}
         >
-          <option value="off">Off (Full Aero Glass & 3D Shaders)</option>
-          <option value="on">On (Always Optimized for Gaming)</option>
+          <option value="off">{t('settings.perfOff')}</option>
+          <option value="on">{t('settings.perfOn')}</option>
         </select>
       </label>
 
       <label className="theme-control">
         <img src={pc2Icon} alt="" aria-hidden="true" />
-        <span>Auto low quality when in game</span>
+        <span>{t('settings.perfAuto')}</span>
         <select
           value={autoInGame ? 'on' : 'off'}
           onChange={(event) => setAutoInGame(event.target.value === 'on')}
-          aria-label="Auto low quality when in game"
+          aria-label={t('settings.perfAuto')}
         >
-          <option value="on">Enabled (Auto-switch when playing)</option>
-          <option value="off">Disabled (Keep current graphics)</option>
+          <option value="on">{t('settings.perfAutoOn')}</option>
+          <option value="off">{t('settings.perfAutoOff')}</option>
         </select>
       </label>
 
@@ -47,7 +49,7 @@ export default function PerformanceControl() {
           }}
         >
           <img src={pc2Icon} alt="" aria-hidden="true" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-          <span>In-Game Active: Low performance mode is automatically engaged to maximize Minecraft FPS.</span>
+          <span>{t('settings.perfInGameActive')}</span>
         </div>
       )}
     </div>

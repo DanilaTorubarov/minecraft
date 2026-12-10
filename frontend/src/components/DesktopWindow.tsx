@@ -204,28 +204,28 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
 
   return (
     <section ref={windowRef} id={id} className={`desktop-window ${kind}-window${dragging ? ' dragging' : ''}`}
-      aria-label={`${title} window`} hidden={!open} data-open={open} aria-hidden={!open} inert={!open} data-active={active}
+      aria-label={t('window.ariaWindow', { title })} hidden={!open} data-open={open} aria-hidden={!open} inert={!open} data-active={active}
       onPointerDownCapture={onFocus} onFocusCapture={onFocus}
       style={{ left: fitted.x, top: fitted.y, width: fitted.width, height: fitted.height }}>
       <div className="window-titlebar" ref={titleRef} tabIndex={0} role="toolbar"
-        aria-label={`${title} window controls`} aria-describedby={`${id}-help`}
+        aria-label={t('window.ariaControls', { title })} aria-describedby={`${id}-help`}
         onPointerDown={(event) => begin(event, false)} onPointerMove={move}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
         onKeyDown={(event) => keyboard(event, false)}
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button, select')) toggleMaximized() }}>
         <div className="window-lights">
-          <button className="window-light light-close" data-ui-sound="close" aria-label={`Close ${title}`} onClick={onClose} />
-          <button className="window-light light-minimize" data-ui-sound="close" aria-label={`Minimize ${title}`} onClick={onMinimize} />
-          <button className="window-light light-maximize" aria-label={`${maximized ? 'Restore' : 'Maximize'} ${title}`} onClick={toggleMaximized} />
+          <button className="window-light light-close" data-ui-sound="close" aria-label={t('window.ariaClose', { title })} onClick={onClose} />
+          <button className="window-light light-minimize" data-ui-sound="close" aria-label={t('window.ariaMinimize', { title })} onClick={onMinimize} />
+          <button className="window-light light-maximize" aria-label={maximized ? t('window.ariaRestore', { title }) : t('window.ariaMaximize', { title })} onClick={toggleMaximized} />
         </div>
         <span className="window-title" data-interactive={titleContent !== undefined}>{titleContent ?? <>{typeof icon === 'string' ? <img src={icon} alt="" /> : icon}{title}</>}</span>
         {titlebarExtra !== undefined && <div className="window-titlebar-extra">{titlebarExtra}</div>}
-        <button className="window-reset" onClick={resetWindow}>Reset</button>
+        <button className="window-reset" onClick={resetWindow}>{t('window.reset')}</button>
       </div>
-      <p id={`${id}-help`} className="visually-hidden">Drag this title bar or use arrow keys to move the window. Shift moves further. Double-click to maximize. Reset restores the original position and size.</p>
+      <p id={`${id}-help`} className="visually-hidden">{t('window.helpText')}</p>
       <div className="window-body">{children}</div>
       <footer className="window-footer"><span>{footerLeft}</span><span>{footerRight}</span></footer>
-      <button className="window-resize" data-ui-sound="none" aria-label={`Resize ${title} window. Use arrow keys; Shift resizes further.`}
+      <button className="window-resize" data-ui-sound="none" aria-label={t('window.ariaResize', { title })}
         onPointerDown={(event) => begin(event, true)} onPointerMove={move}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
         onKeyDown={(event) => keyboard(event, true)} />

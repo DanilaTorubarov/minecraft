@@ -1,5 +1,5 @@
 import type { ChestSpin, MinesRound, MinigameRules, MinefallMode, MinefallRound, PickaxeTier } from './minigames'
-import { getAppLocale, type Locale } from './i18n.ts'
+import { getAppLocale, intlLocale, type Locale } from './i18n.ts'
 
 export type Me = {
   id: number
@@ -112,12 +112,16 @@ export class ApiError extends Error {
 }
 
 /** The two failures every form shares, before a page adds its own statuses. */
-export function sharedMessage(status: number): string | null {
+export function sharedMessage(status: number, locale: Locale = getAppLocale()): string | null {
   if (status === 0) {
-    return 'Could not reach the server. Check your connection and try again.'
+    return locale === 'ru'
+      ? 'Не удалось связаться с сервером. Проверьте подключение и попробуйте снова.'
+      : 'Could not reach the server. Check your connection and try again.'
   }
   if (status === 429) {
-    return 'Too many attempts from here. Wait a minute, then try again.'
+    return locale === 'ru'
+      ? 'Слишком много попыток. Подождите минуту и попробуйте снова.'
+      : 'Too many attempts from here. Wait a minute, then try again.'
   }
   return null
 }
@@ -257,13 +261,13 @@ export async function unlink(uuid: string): Promise<void> {
   }
 }
 
-/** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026`. */
-export function formatDate(value: string): string {
+/** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026` / `15 окт. 2026 г.`. */
+export function formatDate(value: string, locale: Locale = getAppLocale()): string {
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) {
     return value
   }
-  return parsed.toLocaleDateString(undefined, {
+  return parsed.toLocaleDateString(intlLocale(locale), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -271,27 +275,31 @@ export function formatDate(value: string): string {
 }
 
 /**
- * Seconds as a compact duration: `2d 4h`, `58m`, or `45s`. Whole units only, so
+ * Seconds as a compact duration: `2d 4h` / `2д 4ч`, `58m` / `58м`, or `45s` / `45с`. Whole units only, so
  * a play time never reads as a countdown or a fraction.
  */
-export function formatDuration(totalSeconds: number): string {
+export function formatDuration(totalSeconds: number, locale: Locale = 'en'): string {
   const safe = Math.max(0, Math.floor(totalSeconds))
   const days = Math.floor(safe / 86400)
   const hours = Math.floor((safe % 86400) / 3600)
   const minutes = Math.floor((safe % 3600) / 60)
   const seconds = safe % 60
+  const dUnit = locale === 'ru' ? 'д' : 'd'
+  const hUnit = locale === 'ru' ? 'ч' : 'h'
+  const mUnit = locale === 'ru' ? 'м' : 'm'
+  const sUnit = locale === 'ru' ? 'с' : 's'
   const parts: string[] = []
   if (days > 0) {
-    parts.push(`${days}d`)
+    parts.push(`${days}${dUnit}`)
   }
   if (hours > 0) {
-    parts.push(`${hours}h`)
+    parts.push(`${hours}${hUnit}`)
   }
   if (minutes > 0) {
-    parts.push(`${minutes}m`)
+    parts.push(`${minutes}${mUnit}`)
   }
   if (parts.length === 0) {
-    parts.push(`${seconds}s`)
+    parts.push(`${seconds}${sUnit}`)
   }
   return parts.join(' ')
 }

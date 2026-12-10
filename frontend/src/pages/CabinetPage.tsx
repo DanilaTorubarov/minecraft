@@ -19,23 +19,15 @@ import { linkCommand } from '../lib/linkCommand'
 import { displayPlayerName } from '../lib/playerName'
 import { usePresence } from '../lib/usePresence'
 import { useStatistics } from '../lib/useStatistics'
+import { useI18n } from '../lib/useI18n'
 import StatusBadge from '../components/StatusBadge'
 import BankTransferCard from '../components/BankTransferCard'
 
 const ACCOUNT_LIMIT = 4
 
-function messageFor(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) {
-    const shared = sharedMessage(error.status)
-    if (shared !== null) {
-      return shared
-    }
-  }
-  return fallback
-}
-
 function CabinetPage() {
   const { user } = useAuth()
+  const { locale, t } = useI18n()
   const { presence } = usePresence(true)
   const { stats } = useStatistics(user?.id)
 
@@ -54,6 +46,16 @@ function CabinetPage() {
   const [linking, setLinking] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const accountsBeforeCode = useRef(new Set<string>())
+
+  function messageFor(problem: unknown, fallback: string): string {
+    if (problem instanceof ApiError) {
+      const shared = sharedMessage(problem.status, locale)
+      if (shared !== null) {
+        return shared
+      }
+    }
+    return fallback
+  }
 
   useEffect(() => {
     let active = true
@@ -75,7 +77,8 @@ function CabinetPage() {
         }
       } catch (problem) {
         if (active) {
-          setLoadError(messageFor(problem, 'Could not load your linked accounts. Try again.'))
+          const shared = problem instanceof ApiError ? sharedMessage(problem.status, locale) : null
+          setLoadError(shared ?? t('cabinet.loadError'))
         }
       } finally {
         pending = false
@@ -97,7 +100,7 @@ function CabinetPage() {
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [code, expiresAt, refreshVersion])
+  }, [code, expiresAt, refreshVersion, locale, t])
 
   // The code's life belongs to the server; this clock only shows it. The deadline is
   // stored rather than the remaining seconds, so the countdown can never drift away
@@ -122,7 +125,11 @@ function CabinetPage() {
       setNow(Date.now())
       setError('')
     } catch (problem) {
-      setError(problem instanceof ApiError && problem.status === 422 ? 'You can link up to four Minecraft accounts. Unlink one before adding another.' : messageFor(problem, 'Could not create a code. Try again.'))
+      setError(
+        problem instanceof ApiError && problem.status === 422
+          ? t('cabinet.limitReachedError')
+          : messageFor(problem, t('cabinet.codeCreateError')),
+      )
     } finally {
       setIssuing(false)
     }
@@ -154,7 +161,11 @@ function CabinetPage() {
       setRefreshVersion((version) => version + 1)
       setError('')
     } catch (problem) {
-      setError(problem instanceof ApiError && problem.status === 409 ? 'Cancel this player’s Marketplace listings and wait for pending transfers and deliveries before unlinking.' : messageFor(problem, 'Could not unlink that account. Try again.'))
+      setError(
+        problem instanceof ApiError && problem.status === 409
+          ? t('cabinet.unlinkBusyError')
+          : messageFor(problem, t('cabinet.unlinkError')),
+      )
     } finally {
       setRemoving(null)
     }
@@ -167,7 +178,7 @@ function CabinetPage() {
 
   const linked = accounts.length > 0
   const names = accounts.map((account) => displayPlayerName(account.username))
-  const since = linked ? formatDate(accounts[0].linked_at) : ''
+  const since = linked ? formatDate(accounts[0].linked_at, locale) : ''
   const secondsLeft =
     code === null ? 0 : Math.max(0, Math.ceil((expiresAt - now) / 1000))
   const expired = code !== null && secondsLeft === 0
@@ -175,9 +186,10 @@ function CabinetPage() {
   return (
     <>
       <div className="page-head">
-        <h1>Your account</h1>
+        <h1>{t('cabinet.title')}</h1>
         <p className="page-sub">
-          Signed in as <strong>{user.login_displayed}</strong>
+          {t('cabinet.signedInAs', { login: '' })}
+          <strong>{user.login_displayed}</strong>
         </p>
       </div>
 
@@ -191,7 +203,7 @@ function CabinetPage() {
         <div className="note" data-tone="error" role="alert">
           <p>{loadError}</p>
           <button type="button" className="btn" onClick={() => setRefreshVersion((version) => version + 1)}>
-            Retry loading accounts
+            {t('cabinet.retryLoad')}
           </button>
         </div>
       )}
@@ -202,38 +214,37 @@ function CabinetPage() {
             <img className="status-icon" src={linked ? firewallOnIcon : firewallOffIcon} alt="" aria-hidden="true" />
             <div>
               <h2 className="entry-name">
-                {linked ? names.join(' · ') : 'No Minecraft account linked'}
+                {linked ? names.join(' · ') : t('cabinet.noMcLinked')}
               </h2>
               <p className="entry-motd">
                 {linked
                   ? names.length === 1
-                    ? `Linked since ${since}. This in-game name is yours.`
-                    : `Linked since ${since}. All ${names.length} in-game names are yours.`
-                  : 'Get a code below, then link it in the game with /website link.'}
+                    ? t('cabinet.linkedSingle', { date: since })
+                    : t('cabinet.linkedMulti', { date: since, count: names.length })
+                  : t('cabinet.unlinkedHint')}
               </p>
             </div>
-            <span className="entry-state">{linked ? 'Linked' : 'Not linked'}</span>
+            <span className="entry-state">{linked ? t('cabinet.stateLinked') : t('cabinet.stateUnlinked')}</span>
           </section>
 
           {(!linked || linking) && accounts.length < ACCOUNT_LIMIT && (
             <section className="section">
               <div className="section-head">
-                <h2>{linked ? 'Link another account' : 'Link an account'}</h2>
+                <h2>{linked ? t('cabinet.linkAnotherTitle') : t('cabinet.linkTitle')}</h2>
                 {linked && (
                   <button
                     type="button"
                     className="btn btn-quiet section-action"
                     onClick={() => setLinking(false)}
                   >
-                    Cancel
+                    {t('cabinet.cancel')}
                   </button>
                 )}
               </div>
 
               <div className="claim">
                 <p className="lede">
-                  Link up to four Minecraft accounts. Create a code here, then paste <code>/website link &lt;code&gt;</code> in the game. A
-                  code works once, and only for five minutes.
+                  {t('cabinet.linkLede')}
                 </p>
 
                 {code === null || expired ? (
@@ -244,17 +255,21 @@ function CabinetPage() {
                       onClick={issueCode}
                       disabled={issuing}
                     >
-                      {issuing ? 'Creating…' : expired ? 'Create a new code' : 'Create a link code'}
+                      {issuing
+                        ? t('cabinet.creatingCode')
+                        : expired
+                          ? t('cabinet.createNewCode')
+                          : t('cabinet.createCode')}
                     </button>
-                    {expired && <span className="code-expiry">The last code expired.</span>}
+                    {expired && <span className="code-expiry">{t('cabinet.lastCodeExpired')}</span>}
                   </div>
                 ) : (
                   <>
                     <div className="code">
-                      <span className="code-label">Link code</span>
+                      <span className="code-label">{t('cabinet.linkCodeLabel')}</span>
                       <span className="code-value">{code.code}</span>
                       <span className="code-expiry">
-                        Expires in {formatCountdown(secondsLeft)}
+                        {t('cabinet.expiresIn', { time: formatCountdown(secondsLeft) })}
                       </span>
                       <button
                         type="button"
@@ -262,26 +277,26 @@ function CabinetPage() {
                         onClick={copyCommand}
                         data-ui-sound="none"
                       >
-                        {copied ? 'Command copied' : 'Copy command'}
+                        {copied ? t('cabinet.copiedCommand') : t('cabinet.copyCommand')}
                       </button>
                     </div>
                     <p className="code-hint">
-                      Paste <code>{linkCommand(code.code)}</code> in the game after logging in.
+                      {t('cabinet.pasteHint', { command: linkCommand(code.code) })}
                     </p>
-                    <p className="visually-hidden" role="status">{copied ? 'Link command copied to clipboard.' : ''}</p>
-                    {copyFailed && <p className="code-hint" role="status">Could not copy automatically. Select the command above and copy it manually.</p>}
+                    <p className="visually-hidden" role="status">{copied ? t('cabinet.copiedAria') : ''}</p>
+                    {copyFailed && <p className="code-hint" role="status">{t('cabinet.copyFailed')}</p>}
                   </>
                 )}
               </div>
             </section>
           )}
 
-          {accounts.length >= ACCOUNT_LIMIT && <p className="note">You have reached the four-account limit. Unlink an account before linking another.</p>}
+          {accounts.length >= ACCOUNT_LIMIT && <p className="note">{t('cabinet.limitReachedNote')}</p>}
 
           {linked && (
             <section className="section">
               <div className="section-head">
-                <h2>Linked accounts</h2>
+                <h2>{t('cabinet.linkedListTitle')}</h2>
                 <span className="count">{accounts.length} / {ACCOUNT_LIMIT}</span>
                 {!linking && accounts.length < ACCOUNT_LIMIT && (
                   <button
@@ -289,7 +304,7 @@ function CabinetPage() {
                     className="btn btn-quiet section-action"
                     onClick={() => setLinking(true)}
                   >
-                    Link another
+                    {t('cabinet.linkAnotherBtn')}
                   </button>
                 )}
               </div>
@@ -317,14 +332,14 @@ function CabinetPage() {
                             {account.uuid}
                           </span>
                         </div>
-                        <span className="row-date">Linked {formatDate(account.linked_at)}</span>
+                        <span className="row-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
                         <button
                           type="button"
                           className="btn btn-quiet btn-danger"
                           onClick={() => remove(account.uuid)}
                           disabled={removing === account.uuid}
                         >
-                          {removing === account.uuid ? 'Unlinking…' : 'Unlink'}
+                          {removing === account.uuid ? t('cabinet.unlinking') : t('cabinet.unlink')}
                         </button>
                       </li>
                     )
@@ -337,7 +352,7 @@ function CabinetPage() {
           {linked && (
             <section className="section">
               <div className="section-head">
-                <h2>Web Bank & Transfer</h2>
+                <h2>{t('cabinet.bankTitle')}</h2>
               </div>
               <BankTransferCard
                 accounts={stats?.accounts ?? []}
@@ -348,22 +363,22 @@ function CabinetPage() {
 
           <section className="section account-details">
             <div className="section-head">
-              <h2>Account details</h2>
+              <h2>{t('cabinet.detailsTitle')}</h2>
             </div>
             <div className="panel">
               <dl className="fields">
                 <div>
-                  <dt>Displayed nickname</dt>
+                  <dt>{t('cabinet.displayedNickname')}</dt>
                   <dd>
                     {user.displayed_nickname}
                   </dd>
                 </div>
                 <div>
-                  <dt>Login</dt>
+                  <dt>{t('cabinet.login')}</dt>
                   <dd>{user.login_displayed}</dd>
                 </div>
                 <div>
-                  <dt>Email</dt>
+                  <dt>{t('cabinet.email')}</dt>
                   <dd>{user.email}</dd>
                 </div>
               </dl>
@@ -371,7 +386,7 @@ function CabinetPage() {
           </section>
         </div>
       ) : loadError === '' ? (
-        <p className="loading">Loading your linked accounts…</p>
+        <p className="loading">{t('cabinet.loadingAccounts')}</p>
       ) : null}
     </>
   )
