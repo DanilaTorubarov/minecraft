@@ -1,4 +1,5 @@
-import type { InventorySlot } from './api'
+import type { InventorySlot } from './api.ts'
+import type { Locale } from './i18n.ts'
 
 export interface FuelCrystalInfo {
   tier: number
@@ -18,28 +19,30 @@ export const FUEL_CRYSTAL_TYPES: Record<number, FuelCrystalInfo> = {
 export function detectFuelCrystal(slot: InventorySlot | null | undefined): FuelCrystalInfo | null {
   if (!slot) return null
   const display = slot.display_name ?? ''
-  if (display.includes('Tier 1 Fuel') || display.includes('Ember Shard')) {
+  if (display.includes('Tier 1 Fuel') || display.includes('Ember Shard') || display.includes('Топливо 1 ур') || display.includes('Угольный осколок')) {
     return FUEL_CRYSTAL_TYPES[1]
   }
-  if (display.includes('Tier 2 Fuel') || display.includes('Cobalt Crystal')) {
+  if (display.includes('Tier 2 Fuel') || display.includes('Cobalt Crystal') || display.includes('Топливо 2 ур') || display.includes('Кобальтовый кристалл')) {
     return FUEL_CRYSTAL_TYPES[2]
   }
-  if (display.includes('Tier 3 Fuel') || display.includes('Crimson Core')) {
+  if (display.includes('Tier 3 Fuel') || display.includes('Crimson Core') || display.includes('Топливо 3 ур') || display.includes('Багровое ядро')) {
     return FUEL_CRYSTAL_TYPES[3]
   }
-  if (display.includes('Tier 4 Fuel') || display.includes('Astral Void Crystal')) {
+  if (display.includes('Tier 4 Fuel') || display.includes('Astral Void Crystal') || display.includes('Топливо 4 ур') || display.includes('Астральный кристалл пустоты') || display.includes('Кристалл пустоты')) {
     return FUEL_CRYSTAL_TYPES[4]
   }
   return null
 }
 
-export function formatFuelTime(seconds: number): string {
-  if (seconds <= 0) return '00:00:00 (Depleted)'
+export function formatFuelTime(seconds: number, locale: Locale = 'en'): string {
+  if (seconds <= 0) return locale === 'en' ? '00:00:00 (Depleted)' : '00:00:00 (Разряжено)'
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
   const s = seconds % 60
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${h}h ${pad(m)}m ${pad(s)}s`
+  return locale === 'en'
+    ? `${h}h ${pad(m)}m ${pad(s)}s`
+    : `${h}ч ${pad(m)}м ${pad(s)}с`
 }
 
 export function radiusToSize(radius: number): number {

@@ -30,53 +30,15 @@ interface Props {
 
 interface GuideStepSpec {
   id: GuideStepId
-  title: string
-  subtitle: string
-  description: string
   commands: string[]
 }
 
 const STEP_SPECS: readonly GuideStepSpec[] = [
-  {
-    id: 'link',
-    title: '1. Link your Minecraft account',
-    subtitle: 'Sync statistics, inventory, web bank & parcel claims',
-    description:
-      'Open the Account window to generate a single-use 6-character code, then run the link command inside Minecraft after logging in.',
-    commands: ['/website link <code>', '/website email'],
-  },
-  {
-    id: 'private',
-    title: '2. Claim & fuel a Protection Core',
-    subtitle: 'Protect territory (up to 3 cores, 1×1 to 30×30 chunks)',
-    description:
-      'Unlock a Protection Core with /ps buy, place it to guard your base, and enter the 5-minute Mining Dimension (/mine) with Prospector Pickaxes (/minershop) to mine fuel crystals.',
-    commands: ['/ps buy', '/ps gui', '/mine', '/minershop', '/home'],
-  },
-  {
-    id: 'market',
-    title: '3. Trade on Marketplace & claim Mail',
-    subtitle: 'Safe cross-server listings & instant web delivery',
-    description:
-      'List items in-game with /sell <price>, browse deals on the web Marketplace or /ah, manage coins in /bank, and claim purchased parcels in Player Controls → Mail or /mail.',
-    commands: ['/ah', '/sell <price>', '/bank', '/mail'],
-  },
-  {
-    id: 'social',
-    title: '4. Join Clans, Chat DMs & Live Map',
-    subtitle: 'Real-time messages across Minecraft and the website',
-    description:
-      'Create or join a clan for shared treasury & diplomacy, whisper players between web Chat and in-game /tell (/r), toggle your HUD with /sb, and explore 3D terrain on Live Map.',
-    commands: ['/clan create <tag> <name>', '/tell <player> <msg>', '/r <msg>', '/sb'],
-  },
-  {
-    id: 'games',
-    title: '5. Quests, Minigames & Leaderboards',
-    subtitle: 'Earn starter coins and compete across the realm',
-    description:
-      'Complete guided starter chapters and daily contracts via /quests, try Lucky Chest, Minesweeper, and Minefall in Minigames, and climb server rankings in Leaderboard Tables.',
-    commands: ['/quests', '/help', '/report bug <text>'],
-  },
+  { id: 'link', commands: ['/website link <code>', '/website email'] },
+  { id: 'private', commands: ['/ps buy', '/ps gui', '/mine', '/minershop', '/home'] },
+  { id: 'market', commands: ['/ah', '/sell <price>', '/bank', '/mail'] },
+  { id: 'social', commands: ['/clan create <tag> <name>', '/tell <player> <msg>', '/r <msg>', '/sb'] },
+  { id: 'games', commands: ['/quests', '/help', '/report bug <text>'] },
 ]
 
 const CATEGORY_LABEL_KEYS: { id: 'all' | GuideCommandCategory; key: string }[] = [
@@ -143,23 +105,23 @@ export default function GuidePage({
       case 'link':
         return (
           <button type="button" className="btn btn-primary" onClick={onOpenAccount}>
-            {linkedCount > 0 ? 'View linked accounts' : 'Open Account to get code'}
+            {linkedCount > 0 ? t('guide.step.link.btnLinked') : t('guide.step.link.btnUnlinked')}
           </button>
         )
       case 'private':
         return (
           <button type="button" className="btn btn-secondary" onClick={onOpenPlayer}>
-            Open Player Controls
+            {t('guide.step.private.btn')}
           </button>
         )
       case 'market':
         return (
           <>
             <button type="button" className="btn btn-secondary" onClick={onOpenMarket}>
-              Open Marketplace
+              {t('guide.step.market.btnMarket')}
             </button>
             <button type="button" className="btn btn-quiet" onClick={onOpenPlayer}>
-              Open Mail & Inventory
+              {t('guide.step.market.btnPlayer')}
             </button>
           </>
         )
@@ -167,13 +129,13 @@ export default function GuidePage({
         return (
           <>
             <button type="button" className="btn btn-secondary" onClick={onOpenClan}>
-              Open Clans
+              {t('guide.step.social.btnClan')}
             </button>
             <button type="button" className="btn btn-quiet" onClick={onOpenChat}>
-              Open Chat
+              {t('guide.step.social.btnChat')}
             </button>
             <button type="button" className="btn btn-quiet" onClick={onOpenMap}>
-              Open Live Map
+              {t('guide.step.social.btnMap')}
             </button>
           </>
         )
@@ -181,10 +143,10 @@ export default function GuidePage({
         return (
           <>
             <button type="button" className="btn btn-secondary" onClick={onOpenCasino}>
-              Open Minigames
+              {t('guide.step.games.btnGames')}
             </button>
             <button type="button" className="btn btn-quiet" onClick={onOpenLeaderboards}>
-              Open Leaderboards
+              {t('guide.step.games.btnLeaderboards')}
             </button>
           </>
         )
@@ -234,7 +196,7 @@ export default function GuidePage({
         </header>
 
         <div
-          aria-label="Onboarding progress"
+          aria-label={t('guide.progressAria')}
           style={{
             height: 8,
             borderRadius: 999,
@@ -253,7 +215,7 @@ export default function GuidePage({
           />
         </div>
 
-        <section aria-label="Onboarding checklist" style={{ display: 'grid', gap: 12 }}>
+        <section aria-label={t('guide.checklistAria')} style={{ display: 'grid', gap: 12 }}>
           {STEP_SPECS.map((step) => {
             const isAutoLinked = step.id === 'link' && linkedCount > 0
             const checked = completed.includes(step.id)
@@ -271,10 +233,10 @@ export default function GuidePage({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                   <div>
                     <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                      {step.title}
+                      {t(`guide.step.${step.id}.title`)}
                     </h2>
                     <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {step.subtitle}
+                      {t(`guide.step.${step.id}.subtitle`)}
                     </div>
                   </div>
                   <label
@@ -298,7 +260,7 @@ export default function GuidePage({
                   </label>
                 </div>
 
-                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{step.description}</p>
+                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{t(`guide.step.${step.id}.desc`)}</p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {step.commands.map((cmd) => (
@@ -307,10 +269,10 @@ export default function GuidePage({
                       type="button"
                       className="btn btn-quiet"
                       onClick={() => { void handleCopyCommand(cmd) }}
-                      title="Copy command"
+                      title={t('guide.copyCmdTitle')}
                       style={{ fontFamily: 'monospace', fontSize: 12, padding: '3px 8px' }}
                     >
-                      {copiedCmd === cmd ? `Copied: ${cmd}` : cmd}
+                      {copiedCmd === cmd ? t('guide.copiedCmd', { cmd }) : cmd}
                     </button>
                   ))}
                 </div>
@@ -375,7 +337,7 @@ export default function GuidePage({
                 <div style={{ minWidth: 0, flex: '1 1 260px' }}>
                   <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
                   <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    {entry.summary}
+                    {t(`guide.cmd.${entry.id}`)}
                   </div>
                 </div>
                 <button

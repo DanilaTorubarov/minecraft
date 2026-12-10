@@ -14,7 +14,7 @@ import {
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { formatNumber } from '../lib/i18n'
-import { formatCoins } from '../lib/minigames'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
@@ -223,7 +223,7 @@ export default function PlayerProfilePage({
       setActionNotice({
         tone: 'ok',
         text: t('profile.okParcel', {
-          coins: formatCoins(coinsNum, locale),
+          coins: formatCoinsLabel(coinsNum, locale),
           name: displayPlayerName(profile.username),
         }),
       })
@@ -383,7 +383,7 @@ export default function PlayerProfilePage({
                         )}
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 600 }}>
                           <img src={coinIcon} alt="" style={{ width: 15, height: 15 }} />
-                          {formatCoins(profile.coins, locale)}
+                          {formatCoinsLabel(profile.coins, locale)}
                         </span>
                       </div>
                       {profile.stats && (
@@ -524,7 +524,7 @@ export default function PlayerProfilePage({
                           >
                             {linkedAccounts.map((acc) => (
                               <option key={acc.uuid} value={acc.uuid}>
-                                {displayPlayerName(acc.username)} ({formatCoins(acc.coins, locale)})
+                                {displayPlayerName(acc.username)} ({formatCoinsLabel(acc.coins, locale)})
                               </option>
                             ))}
                           </select>

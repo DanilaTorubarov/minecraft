@@ -7,7 +7,7 @@
 // Balances and stakes are whole coins; multipliers are integer hundredths.
 
 import type { MinefallRules } from './minefall.ts'
-import { formatNumber, getAppLocale, type Locale } from './i18n.ts'
+import { formatNumber, getAppLocale, plural, type Locale } from './i18n.ts'
 export type {
   BlockType,
   MinefallBlockRule,
@@ -121,6 +121,17 @@ export const ORE_LABELS: Record<Exclude<OreContent, 'tnt'>, string> = {
 
 export function formatCoins(value: number, locale: Locale = getAppLocale()): string {
   return formatNumber(locale, Math.max(0, Math.floor(value)))
+}
+
+export function formatCoinsLabel(value: number, locale: Locale = getAppLocale()): string {
+  const whole = Math.max(0, Math.floor(value))
+  const word = plural(locale, whole, {
+    one: locale === 'en' ? 'coin' : 'монета',
+    few: 'монеты',
+    many: 'монет',
+    other: locale === 'en' ? 'coins' : 'монет',
+  })
+  return `${formatNumber(locale, whole)} ${word}`
 }
 
 /** `170` reads as `x1.70`; a multiplier is never shown with a hidden remainder. */

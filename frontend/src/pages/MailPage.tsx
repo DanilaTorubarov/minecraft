@@ -10,7 +10,7 @@ import {
 } from '../lib/api'
 import { parcelSummary } from '../lib/parcels'
 import { formatDateTime, plural } from '../lib/i18n'
-import { formatCoins } from '../lib/minigames'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { useI18n } from '../lib/useI18n'
@@ -94,7 +94,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       setActionSuccess(
         t('mail.okSent', {
           recipient: displayPlayerName(recipient.trim()),
-          coins: formatCoins(coinsNum, locale),
+          coins: formatCoinsLabel(coinsNum, locale),
           username,
         }),
       )
@@ -123,7 +123,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       return t('mail.claimNoneReady')
     }
     const parts: string[] = []
-    if (res.coins_claimed > 0) parts.push(t('mail.claimCoinsPart', { coins: formatCoins(res.coins_claimed, locale) }))
+    if (res.coins_claimed > 0) parts.push(t('mail.claimCoinsPart', { coins: formatCoinsLabel(res.coins_claimed, locale) }))
     if (res.items_queued > 0) {
       const deliveryWord = plural(locale, res.items_queued, {
         one: locale === 'en' ? 'item delivery' : 'доставка предмета',

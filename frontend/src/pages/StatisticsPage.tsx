@@ -1,7 +1,7 @@
 import { formatDate, formatDuration, type StatsView } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
 import { formatNumber } from '../lib/i18n'
-import { formatCoins } from '../lib/minigames'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { STAT_GROUPS, countersOf, type StatCounters } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
@@ -106,7 +106,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
           <section className="section">
             <div className="section-head">
               <h2>{t('stats.coinBalance')}</h2>
-              <span className="count">{formatCoins(account.coins, locale)}</span>
+              <span className="count">{formatCoinsLabel(account.coins, locale)}</span>
             </div>
             <p className="page-sub">{t('stats.coinsOneAccountHint')}</p>
           </section>
@@ -142,7 +142,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
       <section className="section">
         <div className="section-head">
           <h2>{t('stats.coinBalance')}</h2>
-          <span className="count">{formatCoins(summary.coins, locale)}</span>
+          <span className="count">{formatCoinsLabel(summary.coins, locale)}</span>
         </div>
         <p className="page-sub">{t('stats.coinsAllAccountsHint')}</p>
       </section>

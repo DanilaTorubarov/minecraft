@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { formatDuration, getLeaderboards, type LeaderboardResponse } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
 import { formatNumber, plural, type Locale } from '../lib/i18n'
-import { formatCoins } from '../lib/minigames'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { formatDistance } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
@@ -13,7 +13,7 @@ const CATEGORY_IDS = ['balance', 'playtime', 'kills', 'mining', 'placed', 'dista
 function formatLeaderboardScore(categoryId: string, value: number, locale: Locale): string {
   switch (categoryId) {
     case 'balance':
-      return formatCoins(value, locale)
+      return formatCoinsLabel(value, locale)
     case 'playtime':
       return formatDuration(value, locale)
     case 'kills':

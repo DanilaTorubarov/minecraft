@@ -17,7 +17,7 @@ import {
   type PublicClan,
 } from '../lib/api'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
-import { formatCoins } from '../lib/minigames'
+import { formatCoinsLabel } from '../lib/minigames'
 import { formatFuelRemaining } from '../lib/parcels'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
@@ -262,10 +262,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       playSound('click')
       if (bankOp === 'deposit') {
         await depositClanBank(amount)
-        setSuccessMsg(t('clan.okDeposit', { coins: formatCoins(amount, locale) }))
+        setSuccessMsg(t('clan.okDeposit', { coins: formatCoinsLabel(amount, locale) }))
       } else {
         await withdrawClanBank(amount)
-        setSuccessMsg(t('clan.okWithdraw', { coins: formatCoins(amount, locale) }))
+        setSuccessMsg(t('clan.okWithdraw', { coins: formatCoinsLabel(amount, locale) }))
       }
       playSound('done')
       setBankAmountInput('')
@@ -689,7 +689,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
                     <img src={coinIcon} alt="" style={{ width: 32, height: 32 }} />
                     <span style={{ fontSize: 28, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-                      {formatCoins(clan.coins, locale)}
+                      {formatCoinsLabel(clan.coins, locale)}
                     </span>
                   </div>
                 </div>
@@ -782,10 +782,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               }}
                             >
                               {log.action === 'deposit' ? '+' : '-'}
-                              {formatCoins(log.amount, locale)}
+                              {formatCoinsLabel(log.amount, locale)}
                             </td>
                             <td style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--muted)' }}>
-                              {formatCoins(log.balance_after, locale)}
+                              {formatCoinsLabel(log.balance_after, locale)}
                             </td>
                           </tr>
                         ))}
@@ -1477,7 +1477,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           </td>
                           <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{formatNumber(locale, c.member_count)}</td>
                           <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: '#eab308' }}>
-                            {formatCoins(c.coins, locale)}
+                            {formatCoinsLabel(c.coins, locale)}
                           </td>
                         </tr>
                       ))}

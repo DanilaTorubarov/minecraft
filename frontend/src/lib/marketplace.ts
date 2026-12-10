@@ -1,4 +1,5 @@
-import type { MarketListing } from './api'
+import type { MarketListing } from './api.ts'
+import { translate, type Locale } from './i18n.ts'
 
 export type MarketCategory = 'all' | 'fuel' | 'tools' | 'armor' | 'blocks' | 'other'
 export type MarketSort = 'newest' | 'price_asc' | 'price_desc'
@@ -19,6 +20,18 @@ export function classifyMarketListing(listing: Pick<MarketListing, 'item'>): Exc
     name.includes('tier 4 fuel') ||
     name.includes('raid tnt') ||
     name.includes('breach charge') ||
+    name.includes('ядро привата') ||
+    name.includes('угольный осколок') ||
+    name.includes('кобальтовый кристалл') ||
+    name.includes('багровое ядро') ||
+    name.includes('астральный кристалл пустоты') ||
+    name.includes('кристалл пустоты') ||
+    name.includes('топливо 1 ур') ||
+    name.includes('топливо 2 ур') ||
+    name.includes('топливо 3 ур') ||
+    name.includes('топливо 4 ур') ||
+    name.includes('рейдовый динамит') ||
+    name.includes('пробивной заряд') ||
     key === 'minecraft:lodestone' ||
     key === 'minecraft:echo_shard' ||
     key === 'minecraft:prismarine_crystals' ||
@@ -114,40 +127,40 @@ export function filterAndSortListings(
     .map((entry) => entry.listing)
 }
 
-const REASON_LABELS: Record<string, string> = {
-  quest_reward: 'Quest Reward',
-  daily_quest: 'Daily Quest',
-  starter_quest: 'Starter Quest',
-  market_buy: 'Marketplace Purchase',
-  market_sale: 'Marketplace Sale',
-  market_gift: 'Marketplace Gift Parcel',
-  mail_send: 'Mail Parcel Sent',
-  mail_claim: 'Mail Parcel Claimed',
-  mail_cancel: 'Mail Parcel Cancelled',
-  bank_deposit: 'Web Bank Deposit',
-  bank_withdraw: 'Web Bank Withdrawal',
-  web_bank_deposit: 'Web Bank Deposit',
-  web_bank_withdraw: 'Web Bank Withdrawal',
-  minigame_bet: 'Minigame Stake',
-  minigame_win: 'Minigame Payout',
-  minigame_payout: 'Minigame Payout',
-  private_buy: 'Protection Core Purchase',
-  raid_buy: 'Raid Siege Purchase',
-  clan_create: 'Clan Creation',
-  clan_bank: 'Clan Treasury Transfer',
-  service_repair: 'Equipment Repair',
-  service_travel: 'Travel Service',
-  admin_balance_adjustment: 'Admin Adjustment',
-  administrative_adjustment: 'Admin Adjustment',
-  admin_adjustment: 'Admin Adjustment',
+const REASON_KEYS: Record<string, string> = {
+  quest_reward: 'market.reason.quest_reward',
+  daily_quest: 'market.reason.daily_quest',
+  starter_quest: 'market.reason.starter_quest',
+  market_buy: 'market.reason.market_buy',
+  market_sale: 'market.reason.market_sale',
+  market_gift: 'market.reason.market_gift',
+  mail_send: 'market.reason.mail_send',
+  mail_claim: 'market.reason.mail_claim',
+  mail_cancel: 'market.reason.mail_cancel',
+  bank_deposit: 'market.reason.bank_deposit',
+  bank_withdraw: 'market.reason.bank_withdraw',
+  web_bank_deposit: 'market.reason.bank_deposit',
+  web_bank_withdraw: 'market.reason.bank_withdraw',
+  minigame_bet: 'market.reason.minigame_bet',
+  minigame_win: 'market.reason.minigame_payout',
+  minigame_payout: 'market.reason.minigame_payout',
+  private_buy: 'market.reason.private_buy',
+  raid_buy: 'market.reason.raid_buy',
+  clan_create: 'market.reason.clan_create',
+  clan_bank: 'market.reason.clan_bank',
+  service_repair: 'market.reason.service_repair',
+  service_travel: 'market.reason.service_travel',
+  admin_balance_adjustment: 'market.reason.admin_adjustment',
+  administrative_adjustment: 'market.reason.admin_adjustment',
+  admin_adjustment: 'market.reason.admin_adjustment',
 }
 
-export function formatEconomyReason(reason: string): string {
+export function formatEconomyReason(reason: string, locale: Locale = 'en'): string {
   const normalized = reason.trim().toLowerCase()
-  if (normalized in REASON_LABELS) {
-    return REASON_LABELS[normalized]
+  if (normalized in REASON_KEYS) {
+    return translate(locale, REASON_KEYS[normalized])
   }
-  if (!normalized) return 'Transaction'
+  if (!normalized) return translate(locale, 'market.reason.fallback')
   return normalized
     .split(/[_-]+/)
     .filter(Boolean)

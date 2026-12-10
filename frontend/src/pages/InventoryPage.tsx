@@ -19,6 +19,7 @@ import {
   summarizeInventorySlots,
   type InventoryFilter,
 } from '../lib/inventory'
+import { formatNumber, intlLocale } from '../lib/i18n'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
@@ -35,7 +36,7 @@ export default function InventoryPage({
   username: string
   visible: boolean
 }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [inventory, setInventory] = useState<InventoryView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [version, setVersion] = useState(0)
@@ -113,17 +114,17 @@ export default function InventoryPage({
     event.preventDefault()
     if (!selected?.item.fingerprint || submitting) return
     if (!parcelRecipient.trim()) {
-      setActionError('Enter a recipient player username.')
+      setActionError(t('inv.errParcelRecipient'))
       return
     }
     const qty = Number(quantity)
     if (isNaN(qty) || qty < 1 || qty > selected.item.amount) {
-      setActionError('Enter a valid quantity.')
+      setActionError(t('inv.errValidQty'))
       return
     }
     const extraCoins = parcelCoins.trim() ? Number(parcelCoins) : 0
     if (isNaN(extraCoins) || extraCoins < 0) {
-      setActionError('Enter a valid coin amount.')
+      setActionError(t('inv.errValidCoins'))
       return
     }
     setSubmitting(true)
@@ -141,19 +142,19 @@ export default function InventoryPage({
       playSound('done')
       invalidateServerData('stats')
       setActionMessage(
-        `Parcel sent to ${parcelRecipient.trim()}! When they log into Minecraft, they will see: You received a delivery from ${username}! Type /mail claim.`,
+        t('inv.okParcelSent', { recipient: parcelRecipient.trim(), username }),
       )
       dismiss()
     } catch (error) {
       playSound('click')
       setActionError(
         error instanceof ApiError && error.status === 404
-          ? 'Recipient player not found. Make sure the username has joined the server.'
+          ? t('inv.errParcel404')
           : error instanceof ApiError && error.status === 422
-            ? 'Insufficient coins to send this parcel.'
+            ? t('inv.errParcel422')
             : error instanceof ApiError && error.status === 409
-              ? 'The stack changed or another transfer is pending. Refresh and try again.'
-              : 'Could not send parcel. Check connection and try again.',
+              ? t('inv.errConflict')
+              : t('inv.errParcelFail'),
       )
     } finally {
       setSubmitting(false)
@@ -176,19 +177,17 @@ export default function InventoryPage({
         lot_price: lotPrice ? Number(lotPrice) : null,
       })
       playSound('done')
-      setActionMessage(
-        'Transfer requested. Your listing appears after the game server confirms the items were sent.',
-      )
+      setActionMessage(t('inv.okMarketRequested'))
       dismiss()
     } catch (error) {
       setActionError(
         error instanceof ApiError && error.status === 412
-          ? 'The commission changed. Review the refreshed proceeds and submit again.'
+          ? t('inv.errMarket412')
           : error instanceof ApiError && error.status === 409
-            ? 'The stack changed or another inventory transfer is pending. Refresh and select the item again.'
+            ? t('inv.errMarket409')
             : error instanceof ApiError && error.status === 429
-              ? 'You have reached the limit of 100 active listings for this player. Finish or cancel a listing first.'
-              : 'Could not confirm the transfer request. Refresh before trying again.',
+              ? t('inv.errMarket429')
+              : t('inv.errMarketFail'),
       )
     } finally {
       setSubmitting(false)
@@ -211,7 +210,7 @@ export default function InventoryPage({
           if (found.marketplace) setActionMessage('')
         }
       } catch {
-        if (active) setLoadError('Could not load this player’s inventory. Try again.')
+        if (active) setLoadError(t('inv.errLoad'))
       } finally {
         pending = false
       }
@@ -224,12 +223,12 @@ export default function InventoryPage({
       active = false
       window.clearInterval(timer)
     }
-  }, [uuid, visible, version])
+  }, [uuid, visible, version, t])
 
   const slots = inventory?.slots ?? null
   const updatedAt = inventory?.updated_at
   const updatedText = updatedAt
-    ? new Date(updatedAt).toLocaleString(undefined, {
+    ? new Date(updatedAt).toLocaleString(intlLocale(locale), {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
@@ -331,7 +330,7 @@ export default function InventoryPage({
               />
             </div>
 
-            <div className="inv-filter-pills" role="group" aria-label="Inventory filters">
+            <div className="inv-filter-pills" role="group" aria-label={t('inv.filtersAria')}>
               <button
                 type="button"
                 className="inv-filter-pill"
@@ -392,17 +391,11 @@ export default function InventoryPage({
         {actionMessage ? (
           <p className="note">{actionMessage}</p>
         ) : inventory?.marketplace?.status === 'pending' ? (
-          <p className="note">
-            Sending items to Marketplace. Waiting for the game server; the player can stay offline.
-          </p>
+          <p className="note">{t('inv.syncPending')}</p>
         ) : inventory?.marketplace?.status === 'active' ? (
-          <p className="note" data-tone="success">
-            The game server confirmed the transfer. Your items are on Marketplace.
-          </p>
+          <p className="note" data-tone="success">{t('inv.syncActive')}</p>
         ) : inventory?.marketplace?.status === 'conflict' ? (
-          <p className="note">
-            The stack changed or could not be transferred. Nothing was sent. Refresh and select it again.
-          </p>
+          <p className="note">{t('inv.syncConflict')}</p>
         ) : null}
       </div>
 
@@ -601,7 +594,7 @@ export default function InventoryPage({
                   )}
                 </div>
 
-                <div className="aero-tabs" role="tablist" aria-label="Item action">
+                <div className="aero-tabs" role="tablist" aria-label={t('inv.itemActionAria')}>
                   <button
                     type="button"
                     role="tab"
@@ -677,9 +670,7 @@ export default function InventoryPage({
                     </div>
                     <p style={{ fontSize: 12, color: 'var(--muted)' }}>{t('inv.market.priceHint')}</p>
                     {!selected.item.fingerprint && (
-                      <p className="note" data-tone="error">
-                        This snapshot has no item fingerprint. Close and re-select after refresh.
-                      </p>
+                      <p className="note" data-tone="error">{t('inv.noFingerprint')}</p>
                     )}
                     {(unitPrice || lotPrice) && (
                       <div className="inv-meta-grid" aria-live="polite">
@@ -693,23 +684,23 @@ export default function InventoryPage({
                             {currentQuote.unit && (
                               <strong style={{ fontSize: 12 }}>
                                 {t('inv.market.unitProceeds', {
-                                  proceeds: currentQuote.unit.proceeds.toLocaleString(),
-                                  fee: currentQuote.unit.fee.toLocaleString(),
+                                  proceeds: formatNumber(locale, currentQuote.unit.proceeds),
+                                  fee: formatNumber(locale, currentQuote.unit.fee),
                                 })}
                               </strong>
                             )}
                             {currentQuote.lot && (
                               <strong style={{ fontSize: 12 }}>
                                 {t('inv.market.lotProceeds', {
-                                  proceeds: currentQuote.lot.proceeds.toLocaleString(),
-                                  fee: currentQuote.lot.fee.toLocaleString(),
+                                  proceeds: formatNumber(locale, currentQuote.lot.proceeds),
+                                  fee: formatNumber(locale, currentQuote.lot.fee),
                                 })}
                               </strong>
                             )}
                           </>
                         ) : (
                           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                            Enter valid prices to load seller proceeds.{' '}
+                            {t('inv.enterValidPrices')}{' '}
                             <button
                               type="button"
                               className="btn btn-quiet"
@@ -750,7 +741,7 @@ export default function InventoryPage({
                           type="text"
                           required
                           maxLength={32}
-                          placeholder="e.g. Danila"
+                          placeholder={t('inv.parcelRecipientPlaceholder')}
                           value={parcelRecipient}
                           onChange={(event) => setParcelRecipient(event.target.value)}
                         />
