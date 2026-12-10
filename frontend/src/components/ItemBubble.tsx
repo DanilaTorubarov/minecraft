@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { durabilityParts, enchantmentList, itemName, slotDescription } from '../lib/inventory'
 import { getCustomItemIcon } from '../lib/customIconSources'
+import { useI18n } from '../lib/useI18n'
 import type { InventorySlot } from '../lib/api'
 import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 
@@ -56,6 +57,7 @@ export default function ItemBubble({
   badgeIndex?: number
   slotKind?: ArmorSlotKind
 }) {
+  const { t } = useI18n()
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const tooltipId = useId()
@@ -102,7 +104,7 @@ export default function ItemBubble({
         <div
           className="inv-bubble inv-empty"
           role="img"
-          aria-label={label ? `${label}: empty slot` : 'Empty slot'}
+          aria-label={label ? t('inv.emptySlotLabel', { label }) : t('inv.emptySlot')}
         >
           {badgeIndex !== undefined && <span className="inv-hotbar-num">{badgeIndex}</span>}
           {slotKind && <EmptySlotVector kind={slotKind} />}
@@ -134,7 +136,7 @@ export default function ItemBubble({
         className={`inv-bubble${enchanted ? ' inv-enchanted' : ''}`}
         data-selected={selected || undefined}
         aria-pressed={selected}
-        aria-label={`Inspect ${description}`}
+        aria-label={t('inv.inspect', { item: description })}
         ref={bubbleRef}
         tabIndex={0}
         aria-describedby={tooltip ? tooltipId : undefined}
@@ -203,7 +205,7 @@ export default function ItemBubble({
                 ))}
               </div>
             )}
-            {missingTexture && <span>Item texture unavailable</span>}
+            {missingTexture && <span>{t('inv.noTexture')}</span>}
           </div>,
           document.body,
         )}
