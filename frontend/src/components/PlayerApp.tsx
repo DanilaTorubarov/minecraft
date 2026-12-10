@@ -43,7 +43,7 @@ export default function PlayerApp({ account, stats, loadError, onRetry, onSelect
           />
         )}
       </div>
-      <nav className="nav" aria-label={`${playerName} pages`}>
+      <nav className="nav" aria-label={t('shell.playerPagesNav', { name: playerName })}>
       <button className="btn btn-quiet" aria-current={page === 'statistics' ? 'page' : undefined} onClick={() => setPage('statistics')}>{t('player.tab.statistics')}</button>
       <button className="btn btn-quiet" aria-current={page === 'inventory' ? 'page' : undefined} onClick={() => { setPage('inventory'); setInventoryVisited(true) }}>{t('player.tab.inventory')}</button>
       <button className="btn btn-quiet" aria-current={page === 'privates' ? 'page' : undefined} onClick={() => { setPage('privates'); setPrivatesVisited(true) }}>{t('player.tab.privates')}</button>

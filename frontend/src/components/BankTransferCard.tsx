@@ -4,6 +4,7 @@ import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { formatCoins } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
+import { useI18n } from '../lib/useI18n'
 
 interface BankTransferCardProps {
   accounts: StatsAccount[]
@@ -12,6 +13,7 @@ interface BankTransferCardProps {
 }
 
 export default function BankTransferCard({ accounts, bankCoins, compact = false }: BankTransferCardProps) {
+  const { locale, t } = useI18n()
   const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit')
   const [selectedUuid, setSelectedUuid] = useState<string>(() => accounts[0]?.uuid ?? '')
   const [amountStr, setAmountStr] = useState<string>('100')
@@ -37,22 +39,35 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
     try {
       if (mode === 'deposit') {
         const res = await depositBank(activeAccount.uuid, parsedAmount)
-        setSuccess(`Deposited ${formatCoins(parsedAmount)} coins to your Web Bank! Pocket: ${formatCoins(res.pocket_coins)}, Bank: ${formatCoins(res.bank_coins)}`)
+        setSuccess(
+          t('bank.depositSuccess', {
+            amount: formatCoins(parsedAmount, locale),
+            pocket: formatCoins(res.pocket_coins, locale),
+            bank: formatCoins(res.bank_coins, locale),
+          }),
+        )
       } else {
         const res = await withdrawBank(activeAccount.uuid, parsedAmount)
-        setSuccess(`Withdrew ${formatCoins(parsedAmount)} coins to ${displayPlayerName(activeAccount.username)}'s pocket! Pocket: ${formatCoins(res.pocket_coins)}, Bank: ${formatCoins(res.bank_coins)}`)
+        setSuccess(
+          t('bank.withdrawSuccess', {
+            amount: formatCoins(parsedAmount, locale),
+            username: displayPlayerName(activeAccount.username),
+            pocket: formatCoins(res.pocket_coins, locale),
+            bank: formatCoins(res.bank_coins, locale),
+          }),
+        )
       }
       playSound('done')
       invalidateServerData('stats')
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 409) {
-          setError(mode === 'deposit' ? 'Insufficient pocket coins on this player.' : 'Insufficient web bank balance.')
+          setError(mode === 'deposit' ? t('bank.insufficientPocket') : t('bank.insufficientBank'))
         } else {
-          setError(sharedMessage(err.status) ?? 'Transfer failed. Please try again.')
+          setError(sharedMessage(err.status, locale) ?? t('bank.transferFailed'))
         }
       } else {
-        setError('Transfer failed. Please try again.')
+        setError(t('bank.transferFailed'))
       }
     } finally {
       setBusy(false)
@@ -67,9 +82,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
   if (accounts.length === 0) {
     return (
       <div className="aero-card">
-        <p className="muted">
-          Link a Minecraft account to deposit or withdraw coins between your player pocket and web bank.
-        </p>
+        <p className="muted">{t('bank.linkRequired')}</p>
       </div>
     )
   }
@@ -78,13 +91,13 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
     <div className={`aero-card bank-transfer-card${compact ? ' bank-transfer-card--compact' : ''}`}>
       <div className="aero-card-head">
         <div>
-          <span className="bank-balance-kicker">Web Bank Balance</span>
+          <span className="bank-balance-kicker">{t('bank.balanceKicker')}</span>
           <div className="bank-balance-value">
-            {formatCoins(bankCoins)} <span className="bank-balance-unit">coins</span>
+            {formatCoins(bankCoins, locale)} <span className="bank-balance-unit">{t('bank.coinsUnit')}</span>
           </div>
         </div>
 
-        <div className="aero-tabs" role="tablist" aria-label="Bank transfer direction">
+        <div className="aero-tabs" role="tablist" aria-label={t('bank.directionAria')}>
           <button
             type="button"
             role="tab"
@@ -93,7 +106,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
             onClick={() => { setMode('deposit'); setError(''); setSuccess('') }}
             disabled={busy}
           >
-            Deposit to Bank
+            {t('bank.depositTab')}
           </button>
           <button
             type="button"
@@ -103,15 +116,13 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
             onClick={() => { setMode('withdraw'); setError(''); setSuccess('') }}
             disabled={busy}
           >
-            Withdraw to Pocket
+            {t('bank.withdrawTab')}
           </button>
         </div>
       </div>
 
       <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>
-        {mode === 'deposit'
-          ? 'Transfer coins from your linked Minecraft player into your Web Bank for Minigames.'
-          : 'Transfer your Web Bank winnings back to your linked Minecraft player for in-game spending.'}
+        {mode === 'deposit' ? t('bank.depositDesc') : t('bank.withdrawDesc')}
       </p>
 
       {error && <div className="note" data-tone="error" role="alert"><p>{error}</p></div>}
@@ -120,7 +131,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
       <form onSubmit={handleTransfer} className="form">
         <div className={compact ? 'aero-list' : 'aero-grid-2'}>
           <div className="field">
-            <label htmlFor="bank-player-select">Minecraft Player</label>
+            <label htmlFor="bank-player-select">{t('bank.playerSelect')}</label>
             <select
               id="bank-player-select"
               value={activeAccount?.uuid ?? ''}
@@ -129,7 +140,10 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
             >
               {accounts.map((acc) => (
                 <option key={acc.uuid} value={acc.uuid}>
-                  {displayPlayerName(acc.username)} ({formatCoins(acc.coins)} pocket coins)
+                  {t('bank.playerOption', {
+                    username: displayPlayerName(acc.username),
+                    coins: formatCoins(acc.coins, locale),
+                  })}
                 </option>
               ))}
             </select>
@@ -137,7 +151,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
 
           <div className="field">
             <label htmlFor="bank-amount-input">
-              Amount <span className="muted">(Max: {formatCoins(maxAvailable)})</span>
+              {t('bank.amount')} <span className="muted">{t('bank.max', { max: formatCoins(maxAvailable, locale) })}</span>
             </label>
             <input
               id="bank-amount-input"
@@ -170,7 +184,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
               onClick={() => setQuickAmount(maxAvailable)}
               disabled={busy || maxAvailable <= 0}
             >
-              All ({formatCoins(maxAvailable)})
+              {t('bank.all', { max: formatCoins(maxAvailable, locale) })}
             </button>
           </div>
 
@@ -179,7 +193,11 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
             className="btn btn-primary"
             disabled={!canSubmit}
           >
-            {busy ? 'Processing…' : mode === 'deposit' ? `Deposit ${formatCoins(parsedAmount)} Coins` : `Withdraw ${formatCoins(parsedAmount)} Coins`}
+            {busy
+              ? t('bank.processing')
+              : mode === 'deposit'
+                ? t('bank.depositBtn', { amount: formatCoins(parsedAmount, locale) })
+                : t('bank.withdrawBtn', { amount: formatCoins(parsedAmount, locale) })}
           </button>
         </div>
       </form>

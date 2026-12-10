@@ -48,6 +48,7 @@ import {
   getParcels,
   getTerritoryAlerts,
   markTerritoryAlertsRead,
+  setMyLocale,
   type TerritoryAlert,
 } from '../lib/api'
 import { playSound } from '../lib/sounds'
@@ -62,6 +63,7 @@ import { displayPlayerName } from '../lib/playerName'
 import {
   dismissAlert,
   isAlertDismissed,
+  localizeTerritoryAlert,
   readDismissedAlerts,
   writeDismissedAlerts,
   type DismissedAlerts,
@@ -222,6 +224,8 @@ function Shell() {
   const activeAlerts = territoryAlerts.filter(
     (alert) => !alert.read && !isAlertDismissed(alertDismissed, alert.id, Date.now()),
   )
+  const topAlert = activeAlerts[0]
+  const topAlertText = topAlert ? localizeTerritoryAlert(topAlert, locale) : null
   const [playerSelection, setPlayerSelection] = useState<{ userId: number; uuid: string } | null>(null)
   const selectedPlayer = statsAccounts.find((account) => playerSelection?.userId === user?.id && account.uuid === playerSelection?.uuid) ?? statsAccounts[0]
   const accountDock = useRef<HTMLButtonElement>(null)
@@ -327,7 +331,7 @@ function Shell() {
       openAccount()
       navigate('/login', { replace: true })
     } catch {
-      setLogoutError('Could not log out. Your session may still be active. Try again.')
+      setLogoutError(t('shell.logoutError'))
       openAccount()
     } finally { setLeaving(false) }
   }
@@ -477,7 +481,7 @@ function Shell() {
         event.preventDefault()
         openAccount()
         requestAnimationFrame(() => document.getElementById('main-content')?.focus())
-      }}>Skip to content</a>
+      }}>{t('shell.skipToContent')}</a>
       <header className="desktop-menubar">
         <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
         <nav className="desktop-menu" aria-label={t('nav.applications')}>
@@ -506,7 +510,7 @@ function Shell() {
               const targetUuid = activeAlerts[0]?.uuid
               if (targetUuid) openPlayer(targetUuid)
             }}
-            title="Click to view territory defense in Player Controls"
+            title={t('shell.alertTooltip')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -539,8 +543,11 @@ function Shell() {
             }}
             title={
               presence.in_game_account
-                ? `${displayPlayerName(presence.in_game_account.username)} is ${presence.in_game_account.status_label} (click to view)`
-                : `${presence.user_status_label} (click to view)`
+                ? t('shell.playerPresenceClick', {
+                    name: displayPlayerName(presence.in_game_account.username),
+                    label: t(`status.${presence.in_game_account.status}`),
+                  })
+                : t('shell.presenceClick', { label: t(`status.${presence.user_status}`) })
             }
             style={{
               display: 'inline-flex',
@@ -575,8 +582,8 @@ function Shell() {
             />
             <span>
               {presence.in_game_account
-                ? `${displayPlayerName(presence.in_game_account.username)}: ${presence.in_game_account.status_label}`
-                : presence.user_status_label}
+                ? `${displayPlayerName(presence.in_game_account.username)}: ${t(`status.${presence.in_game_account.status}`)}`
+                : t(`status.${presence.user_status}`)}
             </span>
           </button>
         )}
@@ -585,8 +592,12 @@ function Shell() {
           type="button"
           className="menu-logout"
           onClick={() => {
+            const next = locale === 'ru' ? 'en' : 'ru'
             playSound('click')
-            setLocale(locale === 'ru' ? 'en' : 'ru')
+            setLocale(next)
+            if (user) {
+              void setMyLocale(next).catch(() => {})
+            }
           }}
           title={t('settings.languageLabel')}
           aria-label={t('settings.languageLabel')}
@@ -610,7 +621,7 @@ function Shell() {
       </header>
 
       <div className="desktop-stage">
-        {activeAlerts.length > 0 && (
+        {topAlert && topAlertText && (
           <aside
             className="territory-alert-toast"
             role="alert"
@@ -633,13 +644,13 @@ function Shell() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: '#ef4444', fontSize: '13px' }}>
                 <img src={firewallWarningIcon} alt="" style={{ width: '18px', height: '18px' }} />
-                <span>{activeAlerts[0].title}</span>
+                <span>{topAlertText.title}</span>
               </div>
               <button
                 type="button"
                 className="btn btn-quiet"
                 onClick={() => {
-                  const alert = activeAlerts[0]
+                  const alert = topAlert
                   setAlertDismissed((previous) => {
                     const next = dismissAlert(previous, alert.id, Date.now())
                     writeDismissedAlerts(next)
@@ -653,16 +664,16 @@ function Shell() {
               </button>
             </div>
             <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.4, color: 'var(--text)' }}>
-              {activeAlerts[0].message}
+              {topAlertText.message}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-              {activeAlerts[0].x !== undefined && activeAlerts[0].z !== undefined && (
+              {topAlert.x !== undefined && topAlert.z !== undefined && (
                 <>
                   <button
                     type="button"
                     className="btn btn-quiet"
                     onClick={() => {
-                      const a = activeAlerts[0]
+                      const a = topAlert
                       void navigator.clipboard.writeText(formatCoordinates(a.x!, a.y ?? 70, a.z!))
                         .then(() => {
                           setCopiedAlertCoords(true)
@@ -678,8 +689,8 @@ function Shell() {
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => {
-                      const a = activeAlerts[0]
-                      openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: a.title })
+                      const a = topAlert
+                      openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: topAlertText.title })
                     }}
                     style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
@@ -691,7 +702,7 @@ function Shell() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  openPlayer(activeAlerts[0].uuid)
+                  openPlayer(topAlert.uuid)
                 }}
                 style={{ fontSize: '12px', padding: '4px 10px' }}
               >
@@ -762,13 +773,13 @@ function Shell() {
             <main className="main" id="stats-content">
               {user === null ? (
                 <div className="note">
-                  <p>Log in to see the statistics for your linked accounts.</p>
+                  <p>{t('shell.statsLoginPrompt')}</p>
                   <button
                     type="button"
                     className="btn"
                     onClick={() => { navigate('/login', { replace: true }); openAccount() }}
                   >
-                    Log in
+                    {t('account.login')}
                   </button>
                 </div>
               ) : (
@@ -786,7 +797,7 @@ function Shell() {
         </DesktopWindow>
         <DesktopWindow id="marketplace-window" title={t('app.market')} icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
-            {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
+            {user === null ? <div className="note"><p>{t('shell.marketLoginPrompt')}</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>{t('account.login')}</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} initialSearch={marketSearchLaunch} onOpenProfile={openProfile} />}
           </main></div>
         </DesktopWindow>
@@ -798,21 +809,21 @@ function Shell() {
           </div>
         </DesktopWindow>
         <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title={t('app.player')} icon={pcIcon} kind="player"
-          titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
+          titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label={t('shell.playerAccountPicker')} value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
           open={playerOpen} activation={activations.player} active={active === 'player'}
           onFocus={() => focusWindow('player')} onClose={hidePlayer} onMinimize={hidePlayer}>
-          {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>Log in to control your linked Minecraft accounts.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div></main></div>
+          {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>{t('shell.playerLoginPrompt')}</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>{t('account.login')}</button></div></main></div>
             : selectedPlayer ? statsAccounts.map((account) => <div key={`${user.id}-${account.uuid}`} className="player-account-content" hidden={account.uuid !== selectedPlayer.uuid}>
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
                 onGoToAccount={() => { navigate('/cabinet', { replace: true }); openAccount() }}
                 onOpenMarketplace={openMarket}
                 onOpenMapAt={openMapAt} />
             </div>)
-            : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>Retry loading players</button></div>
-              : stats === null ? <p className="loading">Loading your linked players…</p>
-              : <div className="note"><p>Link a Minecraft account to use Player Controls. You can link up to four accounts.</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>Link an account</button></div>}</main></div>}
+            : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>{t('shell.retryPlayers')}</button></div>
+              : stats === null ? <p className="loading">{t('shell.loadingPlayers')}</p>
+              : <div className="note"><p>{t('shell.linkPrompt')}</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>{t('shell.linkBtn')}</button></div>}</main></div>}
         </DesktopWindow>
         <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
@@ -872,7 +883,7 @@ function Shell() {
           />
         </DesktopWindow>
       </div>
-      <nav className="desktop-dock" aria-label="Dock">
+      <nav className="desktop-dock" aria-label={t('shell.dockNav')}>
         <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>{t('app.account')}</span></button>
         <button ref={statsDock} className="dock-app" data-ui-sound={statsOpen ? active === 'stats' ? 'close' : 'click' : 'open'} onClick={statsOpen && active === 'stats' ? hideStats : openStats} aria-controls="stats-window" aria-expanded={statsOpen} data-open={statsOpen}><img src={perfCenterIcon} alt="" /><span>{t('app.stats')}</span></button>
         <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={bookIcon} alt="" /><span>{t('app.leaderboards')}</span></button>
@@ -901,7 +912,7 @@ function Shell() {
             setMobileAppsOpen((prev) => !prev)
             setMobileMusicOpen(false)
           }}
-          aria-label="Applications Menu"
+          aria-label={t('shell.mobileAppsMenu')}
           aria-expanded={mobileAppsOpen}
         >
           <span className="mobile-hamburger" aria-hidden="true">
@@ -933,7 +944,7 @@ function Shell() {
           className="mobile-apps-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Applications"
+          aria-label={t('nav.applications')}
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileAppsOpen(false)
           }}
@@ -967,7 +978,7 @@ function Shell() {
                   type="button"
                   className="mobile-apps-close"
                   onClick={() => setMobileAppsOpen(false)}
-                  aria-label="Close applications menu"
+                  aria-label={t('shell.mobileCloseApps')}
                 >
                   ✕
                 </button>

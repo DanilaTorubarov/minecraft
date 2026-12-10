@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   enchantmentList,
   isGearSlot,
+  itemName,
   matchesInventoryFilter,
+  slotDescription,
   summarizeInventorySlots,
 } from '../src/lib/inventory.ts'
 import type { InventorySlot } from '../src/lib/api.ts'
@@ -97,5 +99,33 @@ describe('inventory aero UI helpers', () => {
       { name: 'Fortune', level: 3 },
       { name: 'Silk Touch', level: 1 },
     ])
+    assert.deepEqual(enchantmentList(item, 'ru'), [
+      { name: 'Удача', level: 3 },
+      { name: 'Шёлковое касание', level: 1 },
+    ])
+  })
+
+  it('resolves official Mojang Russian item names, preserves anvil renames, and supports RU search', () => {
+    const diamondPick = makeItem({
+      key: 'minecraft:diamond_pickaxe',
+      damage: 10,
+      max_damage: 1561,
+      display_name: null,
+      enchantments: { 'minecraft:efficiency': 5 },
+    })
+    assert.equal(itemName(diamondPick, 'en'), 'Diamond Pickaxe')
+    assert.equal(itemName(diamondPick, 'ru'), 'Алмазная кирка')
+    assert.ok(slotDescription(diamondPick, 'ru').includes('Алмазная кирка'))
+    assert.ok(slotDescription(diamondPick, 'ru').includes('Эффективность 5'))
+    assert.equal(matchesInventoryFilter(diamondPick, 'all', 'алмазная', 'ru'), true)
+    assert.equal(matchesInventoryFilter(diamondPick, 'all', 'diamond', 'ru'), true)
+
+    const anvilRenamed = makeItem({
+      key: 'minecraft:diamond_sword',
+      display_name: '§bКлинок судьбы',
+      enchantments: { 'minecraft:sharpness': 5 },
+    })
+    assert.equal(itemName(anvilRenamed, 'ru'), 'Клинок судьбы')
+    assert.equal(itemName(anvilRenamed, 'en'), 'Клинок судьбы')
   })
 })

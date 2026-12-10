@@ -17,41 +17,9 @@ function codePointLength(value: string): number {
   return [...value].length
 }
 
-function validate(login: string, password: string, confirm: string): FieldErrors {
-  const errors: FieldErrors = {}
-  if (login !== '' && !/^[A-Za-z0-9_!@]+$/.test(login)) {
-    errors.login = 'Letters, digits, and _ ! @ only.'
-  }
-  const length = codePointLength(password)
-  if (password !== '' && length < 6) {
-    errors.password = `At least 6 characters — ${length} so far.`
-  }
-  if (confirm !== '' && password !== confirm) {
-    errors.confirm = 'The two passwords do not match.'
-  }
-  return errors
-}
-
-function messageFor(error: unknown): string {
-  if (error instanceof ApiError) {
-    const shared = sharedMessage(error.status)
-    if (shared !== null) {
-      return shared
-    }
-    if (error.status === 503) return 'The confirmation email could not be sent. Please try again later.'
-    if (error.status === 409) {
-      return 'That email or login is already taken. Log in instead, or pick another.'
-    }
-    if (error.status === 400) {
-      return 'The panel rejected those details. Check every field and try again.'
-    }
-  }
-  return 'Something went wrong. Try again.'
-}
-
 function RegisterPage() {
   const { signIn } = useAuth()
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const navigate = useNavigate()
 
   const [displayedNickname, setDisplayedNickname] = useState('')
@@ -67,6 +35,35 @@ function RegisterPage() {
   const [expiresAt, setExpiresAt] = useState(0)
   const [resendAt, setResendAt] = useState(0)
   const [now, setNow] = useState(Date.now)
+
+  function validateFields(): FieldErrors {
+    const found: FieldErrors = {}
+    if (login !== '' && !/^[A-Za-z0-9_!@]+$/.test(login)) {
+      found.login = t('auth.errLoginChars')
+    }
+    const length = codePointLength(password)
+    if (password !== '' && length < 6) {
+      found.password = t('auth.errPasswordShort', { count: length })
+    }
+    if (confirm !== '' && password !== confirm) {
+      found.confirm = t('auth.errPasswordMismatch')
+    }
+    return found
+  }
+
+  function messageFor(problem: unknown): string {
+    if (problem instanceof ApiError) {
+      const shared = sharedMessage(problem.status, locale)
+      if (shared !== null) {
+        return shared
+      }
+      if (problem.status === 503) return t('auth.errRegisterUnavailable')
+      if (problem.status === 409) return t('auth.errRegisterConflict')
+      if (problem.status === 400) return t('auth.errRegisterBadRequest')
+    }
+    return t('auth.errGeneric')
+  }
+
   useEffect(() => {
     if (!challenge) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -79,7 +76,7 @@ function RegisterPage() {
     setError('')
     setBusy(true)
     try {
-      const result = await register({ displayed_nickname: displayedNickname, login, email, password })
+      const result = await register({ displayed_nickname: displayedNickname, login, email, password, locale })
       const sentAt = Date.now()
       setChallenge(result)
       setCode('')
@@ -102,13 +99,13 @@ function RegisterPage() {
         await signIn(email, password)
         navigate('/cabinet', { replace: true })
       } catch {
-        navigate('/login', { replace: true, state: { securityNotice: 'Email confirmed and account created. Log in to continue.' } })
+        navigate('/login', { replace: true, state: { securityNotice: t('auth.registerConfirmedNotice') } })
       }
       setPassword('')
       setConfirm('')
     } catch (problem) {
       setError(problem instanceof ApiError && problem.status === 400
-        ? 'That code is incorrect, expired, already used, or has too many attempts. Try again or request a new code.'
+        ? t('auth.errConfirmBadCode')
         : messageFor(problem))
     } finally { setBusy(false) }
   }
@@ -117,7 +114,7 @@ function RegisterPage() {
     event.preventDefault()
     setError('')
 
-    const found = validate(login, password, confirm)
+    const found = validateFields()
     setErrors(found)
     if (Object.keys(found).length > 0) {
       return
@@ -126,11 +123,13 @@ function RegisterPage() {
     await sendCode()
   }
 
+  const expiryTimeStr = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`
+
   if (challenge) return <>
     <div className="page-head"><h1>{t('auth.confirmEmailTitle')}</h1>
       <p className="page-sub">{t('auth.confirmEmailSub', { email: email.toLowerCase() })}</p>
     </div>
-    {challenge.email_delivery === 'preview' && <p className="note">Local email preview: open <a href="http://localhost:8025" target="_blank" rel="noreferrer">Mailpit</a> to read your code. It will not arrive in a real inbox.</p>}
+    {challenge.email_delivery === 'preview' && <p className="note">{t('auth.previewMailpitPrefix')}<a href="http://localhost:8025" target="_blank" rel="noreferrer">Mailpit</a>{t('auth.previewMailpitSuffix')}</p>}
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     <form className="form" onSubmit={onConfirm}>
       <div className="field">
@@ -140,8 +139,8 @@ function RegisterPage() {
           aria-describedby="registration-code-hint" disabled={busy}
           onChange={event => setCode(event.target.value.replace(/\D/g, ''))} />
         <span className="field-hint" id="registration-code-hint">{secondsLeft > 0
-          ? `Code expires in ${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}. Only the newest code works.`
-          : 'This code has expired. Request a new code to continue.'}</span>
+          ? t('auth.codeExpiresIn', { time: expiryTimeStr })
+          : t('auth.codeExpired')}</span>
       </div>
       <div className="btn-row">
         <button className="btn btn-primary" type="submit" disabled={busy || code.length !== 6 || secondsLeft === 0}>{busy ? t('auth.pleaseWait') : t('auth.confirmBtn')}</button>
@@ -265,7 +264,7 @@ function RegisterPage() {
       </form>
 
       <p className="form-foot">
-        {t('auth.alreadyRegistered')} <Link to="/login">{t('auth.loginBtn')}</Link>.
+        {t('auth.alreadyRegistered')} <Link to="/login">{t('account.login')}</Link>
       </p>
     </>
   )

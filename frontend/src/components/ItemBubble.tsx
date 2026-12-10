@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { durabilityParts, enchantmentList, itemName, slotDescription } from '../lib/inventory'
 import { getCustomItemIcon } from '../lib/customIconSources'
+import { useI18n } from '../lib/useI18n'
 import type { InventorySlot } from '../lib/api'
 import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 
@@ -56,6 +57,7 @@ export default function ItemBubble({
   badgeIndex?: number
   slotKind?: ArmorSlotKind
 }) {
+  const { locale, t } = useI18n()
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const tooltipId = useId()
@@ -102,7 +104,7 @@ export default function ItemBubble({
         <div
           className="inv-bubble inv-empty"
           role="img"
-          aria-label={label ? `${label}: empty slot` : 'Empty slot'}
+          aria-label={label ? t('inv.emptySlotLabel', { label }) : t('inv.emptySlot')}
         >
           {badgeIndex !== undefined && <span className="inv-hotbar-num">{badgeIndex}</span>}
           {slotKind && <EmptySlotVector kind={slotKind} />}
@@ -112,8 +114,8 @@ export default function ItemBubble({
     )
   }
 
-  const description = slotDescription(slot)
-  const enchants = enchantmentList(slot)
+  const description = slotDescription(slot, locale)
+  const enchants = enchantmentList(slot, locale)
   const enchanted = enchants.length > 0
   const wear = durabilityParts(slot)
   const worn = wear !== null && slot.damage !== null && slot.damage > 0
@@ -134,7 +136,7 @@ export default function ItemBubble({
         className={`inv-bubble${enchanted ? ' inv-enchanted' : ''}`}
         data-selected={selected || undefined}
         aria-pressed={selected}
-        aria-label={`Inspect ${description}`}
+        aria-label={t('inv.inspect', { item: description })}
         ref={bubbleRef}
         tabIndex={0}
         aria-describedby={tooltip ? tooltipId : undefined}
@@ -187,7 +189,7 @@ export default function ItemBubble({
             onMouseEnter={keepTooltip}
             onMouseLeave={hideTooltip}
           >
-            <strong>{itemName(slot)}</strong>
+            <strong>{itemName(slot, locale)}</strong>
             {slot.amount > 1 && <span>×{slot.amount}</span>}
             {wear && (
               <span>
@@ -203,7 +205,7 @@ export default function ItemBubble({
                 ))}
               </div>
             )}
-            {missingTexture && <span>Item texture unavailable</span>}
+            {missingTexture && <span>{t('inv.noTexture')}</span>}
           </div>,
           document.body,
         )}

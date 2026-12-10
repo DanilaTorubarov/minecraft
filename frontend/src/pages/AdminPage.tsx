@@ -28,9 +28,14 @@ import {
   type ConsoleLogEntry,
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
+import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
+import { formatEconomyReason } from '../lib/marketplace'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
+import { reportKindLabel, reportStatusLabel } from '../lib/reports'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 import adminIcon from '../assets/icons/vista-firewall-1.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
 import coinIcon from '../assets/icons/coin.png'
@@ -51,6 +56,7 @@ type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
 export default function AdminPage({ visible }: Props) {
+  const { locale, t } = useI18n()
   const { user, refresh: refreshAuth } = useAuth()
   const [elevatedOverride, setElevatedOverride] = useState<boolean | null>(null)
   const isFullAdmin = elevatedOverride ?? Boolean(user?.is_full_admin)
@@ -271,7 +277,7 @@ export default function AdminPage({ visible }: Props) {
       const data = await getAdminModerationList()
       setModList(data)
     } catch {
-      setError('Could not load moderation records.')
+      setError(t('admin.err.modLoad'))
     } finally {
       setModLoading(false)
     }
@@ -285,14 +291,14 @@ export default function AdminPage({ visible }: Props) {
         const data = await getAdminModerationList()
         if (active) setModList(data)
       } catch {
-        if (active) setError('Could not load moderation records.')
+        if (active) setError(t('admin.err.modLoad'))
       }
     }
     void load()
     return () => {
       active = false
     }
-  }, [visible, activeTab])
+  }, [visible, activeTab, t])
 
   // --- Chat Logs Fetch ---
   const handleFilterChatLogs = async (e?: React.FormEvent) => {
@@ -306,7 +312,7 @@ export default function AdminPage({ visible }: Props) {
       })
       setChatLogs(data)
     } catch {
-      setError('Could not load chat logs.')
+      setError(t('admin.err.chatLoad'))
     } finally {
       setChatLoading(false)
     }
@@ -320,14 +326,14 @@ export default function AdminPage({ visible }: Props) {
         const data = await getAdminChatLogs({ limit: 100 })
         if (active) setChatLogs(data)
       } catch {
-        if (active) setError('Could not load chat logs.')
+        if (active) setError(t('admin.err.chatLoad'))
       }
     }
     void load()
     return () => {
       active = false
     }
-  }, [visible, activeTab])
+  }, [visible, activeTab, t])
 
   // --- Player Reports Fetch & Status Mutation ---
   const reloadReports = async (statusFilter = reportsFilter) => {
@@ -339,7 +345,7 @@ export default function AdminPage({ visible }: Props) {
       })
       setReports(data)
     } catch {
-      setError('Could not load player reports.')
+      setError(t('admin.err.reportsLoad'))
     } finally {
       setReportsLoading(false)
     }
@@ -357,7 +363,7 @@ export default function AdminPage({ visible }: Props) {
         })
         if (active) setReports(data)
       } catch {
-        if (active) setError('Could not load player reports.')
+        if (active) setError(t('admin.err.reportsLoad'))
       } finally {
         if (active) setReportsLoading(false)
       }
@@ -366,7 +372,7 @@ export default function AdminPage({ visible }: Props) {
     return () => {
       active = false
     }
-  }, [visible, activeTab, reportsFilter])
+  }, [visible, activeTab, reportsFilter, t])
 
   const handleUpdateReportStatus = async (
     reportId: string,
@@ -383,10 +389,10 @@ export default function AdminPage({ visible }: Props) {
         note: note ? note : undefined,
       })
       playSound('done')
-      setSuccessMessage(`Report status updated to ${status}.`)
+      setSuccessMessage(t('admin.ok.reportUpdated', { status: reportStatusLabel(status, locale) }))
       await reloadReports(reportsFilter)
     } catch {
-      setError('Failed to update report status.')
+      setError(t('admin.err.reportUpdate'))
     } finally {
       setUpdatingReportId(null)
     }
@@ -398,7 +404,7 @@ export default function AdminPage({ visible }: Props) {
       const items = await getAdminTransactions(onlyAdmin, 120)
       setTransactions(items)
     } catch {
-      setError('Could not load transactions.')
+      setError(t('admin.err.txLoad'))
     } finally {
       setTransactionsLoading(false)
     }
@@ -428,7 +434,7 @@ export default function AdminPage({ visible }: Props) {
         }
       } catch {
         if (active) {
-          setError('Could not load data. Ensure you have administrator privileges.')
+          setError(t('admin.err.econLoad'))
         }
       } finally {
         if (active) {
@@ -441,7 +447,7 @@ export default function AdminPage({ visible }: Props) {
     return () => {
       active = false
     }
-  }, [visible, activeTab, isFullAdmin, onlyAdminGrants])
+  }, [visible, activeTab, isFullAdmin, onlyAdminGrants, t])
 
   const handleSubmitUnlock = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -458,11 +464,11 @@ export default function AdminPage({ visible }: Props) {
         await refreshAuth()
         setElevatedOverride(null)
       } else {
-        setUnlockError('Access denied')
+        setUnlockError(t('admin.unlock.denied'))
       }
     } catch {
       setUnlockInput('')
-      setUnlockError('Access denied')
+      setUnlockError(t('admin.unlock.denied'))
     } finally {
       setUnlockSubmitting(false)
     }
@@ -506,10 +512,27 @@ export default function AdminPage({ visible }: Props) {
       recentEchoesRef.current.push(...res.output.map((text) => ({ text, at: now })))
       setConsoleLogs((prev) => [...prev, ...logLines].slice(-500))
     } catch {
-      setError(`Failed to execute command: /${trimmed}`)
+      setError(t('admin.err.commandExec', { cmd: trimmed }))
     } finally {
       setExecutingCommand(false)
     }
+  }
+
+  const formatModDurationLabel = (seconds: number): string => {
+    if (seconds <= 0) return t('admin.modal.dur.perm').toLowerCase()
+    if (seconds === 900) return t('admin.modal.dur.15m')
+    if (seconds === 3600) return t('admin.modal.dur.1h')
+    if (seconds === 86400) return t('admin.modal.dur.24h')
+    if (seconds === 604800) return t('admin.modal.dur.7d')
+    if (seconds === 2592000) return t('admin.modal.dur.30d')
+    return `${Math.round(seconds / 60)}m`
+  }
+
+  const ledgerLabel = (ledger: string): string => {
+    if (ledger === 'pocket') return t('admin.tx.ledger.pocket')
+    if (ledger === 'bank') return t('admin.tx.ledger.bank')
+    if (ledger === 'clan') return t('admin.tx.ledger.clan')
+    return ledger
   }
 
   // --- Handlers: Moderation Action Execution ---
@@ -520,10 +543,10 @@ export default function AdminPage({ visible }: Props) {
     setModAction(defaultAction)
     setModReason(
       defaultAction === 'kick'
-        ? 'Kicked by administrator'
+        ? t('admin.modal.defaultKick')
         : defaultAction === 'ban'
-          ? 'Banned for rules violation'
-          : 'Muted for chat violation'
+          ? t('admin.modal.defaultBan')
+          : t('admin.modal.defaultMute')
     )
     setModDuration(defaultAction === 'kick' ? 0 : 3600)
     setModModalOpen(true)
@@ -546,7 +569,7 @@ export default function AdminPage({ visible }: Props) {
           uuid: targetUuid,
           reason: modReason.trim() || undefined,
         })
-        setSuccessMessage(`Player ${displayPlayerName(targetUsername)} has been kicked.`)
+        setSuccessMessage(t('admin.ok.kicked', { player: displayPlayerName(targetUsername) }))
       } else if (modAction === 'ban') {
         await adminBanPlayer({
           username: targetUsername.trim(),
@@ -555,7 +578,10 @@ export default function AdminPage({ visible }: Props) {
           duration_seconds: modDuration > 0 ? modDuration : undefined,
         })
         setSuccessMessage(
-          `Player ${displayPlayerName(targetUsername)} has been banned (${modDuration > 0 ? `${modDuration / 3600}h` : 'permanently'}).`
+          t('admin.ok.banned', {
+            player: displayPlayerName(targetUsername),
+            duration: formatModDurationLabel(modDuration),
+          })
         )
       } else if (modAction === 'mute') {
         await adminMutePlayer({
@@ -565,7 +591,10 @@ export default function AdminPage({ visible }: Props) {
           duration_seconds: modDuration > 0 ? modDuration : undefined,
         })
         setSuccessMessage(
-          `Player ${displayPlayerName(targetUsername)} has been muted (${modDuration > 0 ? `${modDuration / 60}m` : 'permanently'}).`
+          t('admin.ok.muted', {
+            player: displayPlayerName(targetUsername),
+            duration: formatModDurationLabel(modDuration),
+          })
         )
       }
       playSound('done')
@@ -575,37 +604,43 @@ export default function AdminPage({ visible }: Props) {
       const data = await getAdminMetrics()
       setMetrics(data)
     } catch {
-      setError(`Failed to apply ${modAction} on ${displayPlayerName(targetUsername)}.`)
+      const actLabel =
+        modAction === 'kick'
+          ? t('admin.players.kick')
+          : modAction === 'ban'
+            ? t('admin.players.ban')
+            : t('admin.players.mute')
+      setError(t('admin.err.modApply', { action: actLabel, player: displayPlayerName(targetUsername) }))
     } finally {
       setModSubmitting(false)
     }
   }
 
   const handleUnban = async (username: string) => {
-    if (!confirm(`Unban player ${displayPlayerName(username)}?`)) return
+    if (!confirm(t('admin.confirm.unban', { player: displayPlayerName(username) }))) return
     playSound('click')
     try {
       await adminUnbanPlayer(username)
       playSound('done')
-      setSuccessMessage(`Player ${displayPlayerName(username)} has been unbanned.`)
+      setSuccessMessage(t('admin.ok.unbanned', { player: displayPlayerName(username) }))
       void refreshModeration()
     } catch {
-      setError(`Failed to unban ${displayPlayerName(username)}.`)
+      setError(t('admin.err.unban', { player: displayPlayerName(username) }))
     }
   }
 
   const handleUnmute = async (username: string) => {
-    if (!confirm(`Unmute player ${displayPlayerName(username)}?`)) return
+    if (!confirm(t('admin.confirm.unmute', { player: displayPlayerName(username) }))) return
     playSound('click')
     try {
       await adminUnmutePlayer(username)
       playSound('done')
-      setSuccessMessage(`Player ${displayPlayerName(username)} has been unmuted.`)
+      setSuccessMessage(t('admin.ok.unmuted', { player: displayPlayerName(username) }))
       void refreshModeration()
       const data = await getAdminMetrics()
       setMetrics(data)
     } catch {
-      setError(`Failed to unmute ${displayPlayerName(username)}.`)
+      setError(t('admin.err.unmute', { player: displayPlayerName(username) }))
     }
   }
 
@@ -614,7 +649,7 @@ export default function AdminPage({ visible }: Props) {
   const handleApplyEconomy = async (op: Operation, amount: number) => {
     if (!selectedAccount) return
     if (isNaN(amount) || amount < 0) {
-      setError('Please enter a valid positive number.')
+      setError(t('admin.err.validPositive'))
       return
     }
 
@@ -631,9 +666,16 @@ export default function AdminPage({ visible }: Props) {
 
       playSound('done')
       const delta = res.new_coins - res.previous_coins
-      const deltaFormatted = delta >= 0 ? `+${delta.toLocaleString()}` : `${delta.toLocaleString()}`
+      const deltaFormatted =
+        delta >= 0
+          ? `+${formatCoinsLabel(delta, locale)}`
+          : `−${formatCoinsLabel(Math.abs(delta), locale)}`
       setSuccessMessage(
-        `Balance for ${displayPlayerName(res.username)} successfully updated to ${res.new_coins.toLocaleString()} coins (${deltaFormatted} coins).`
+        t('admin.ok.balanceUpdated', {
+          player: displayPlayerName(res.username),
+          balance: formatCoinsLabel(res.new_coins, locale),
+          delta: deltaFormatted,
+        })
       )
       setAmountInput('')
       invalidateServerData('stats')
@@ -641,7 +683,7 @@ export default function AdminPage({ visible }: Props) {
       setAccounts(freshAccounts)
       void refreshTransactions()
     } catch {
-      setError('Failed to update balance. Please check server logs.')
+      setError(t('admin.err.balanceUpdate'))
     } finally {
       setSubmittingEconomy(false)
     }
@@ -662,11 +704,11 @@ export default function AdminPage({ visible }: Props) {
   }
 
   const presets = [
-    { label: '+1,000', amount: 1000 },
-    { label: '+10,000', amount: 10000 },
-    { label: '+50,000', amount: 50000 },
-    { label: '+100,000', amount: 100000 },
-    { label: '+1,000,000', amount: 1000000 },
+    { label: `+${formatNumber(locale, 1000)}`, amount: 1000 },
+    { label: `+${formatNumber(locale, 10000)}`, amount: 10000 },
+    { label: `+${formatNumber(locale, 50000)}`, amount: 50000 },
+    { label: `+${formatNumber(locale, 100000)}`, amount: 100000 },
+    { label: `+${formatNumber(locale, 1000000)}`, amount: 1000000 },
   ]
 
   // Filtered online players
@@ -716,15 +758,15 @@ export default function AdminPage({ visible }: Props) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={adminIcon} alt="Admin" style={{ width: 40, height: 40, flexShrink: 0 }} />
+          <img src={adminIcon} alt="" style={{ width: 40, height: 40, flexShrink: 0 }} />
           <div>
             <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-              Extended Web Admin Panel
+              {t('admin.title')}
             </h1>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
               {isFullAdmin
-                ? 'Live server telemetry, in-game player moderation, direct terminal console, and server economy.'
-                : 'Live server telemetry, in-game player moderation, console logs, and audit.'}
+                ? t('admin.subtitleFull')
+                : t('admin.subtitleReadonly')}
             </p>
           </div>
         </div>
@@ -746,7 +788,7 @@ export default function AdminPage({ visible }: Props) {
                 cursor: 'pointer',
               }}
             >
-              Lock
+              {t('admin.lock')}
             </button>
           )}
           <div
@@ -772,7 +814,7 @@ export default function AdminPage({ visible }: Props) {
               }}
             />
             <span style={{ fontSize: 12, fontWeight: 600, color: metrics?.is_live ? '#16a34a' : 'var(--muted)' }}>
-              {metrics?.is_live ? 'Server Live & Synced' : 'Server Disconnected'}
+              {metrics?.is_live ? t('admin.serverLive') : t('admin.serverOffline')}
             </span>
           </div>
           {metrics?.server_version && (
@@ -796,12 +838,12 @@ export default function AdminPage({ visible }: Props) {
       <nav role="tablist" className="aero-tabs">
         {(
           [
-            { id: 'metrics', label: 'Server Metrics & Players', icon: '📊' },
-            { id: 'console', label: isFullAdmin ? 'Console Terminal' : 'Console Logs', icon: '💻' },
-            { id: 'moderation', label: 'Moderation & Bans', icon: '🛡️' },
-            { id: 'chat', label: 'Player Chat Logs', icon: '💬' },
-            { id: 'reports', label: 'Player Reports', icon: '📋' },
-            { id: 'economy', label: isFullAdmin ? 'Economy & Coins' : 'Transactions', icon: '💰' },
+            { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
+            { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: '💻' },
+            { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
+            { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
+            { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
+            { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
           ] as const
         ).map((tab) => {
           const isSelected = activeTab === tab.id
@@ -876,7 +918,7 @@ export default function AdminPage({ visible }: Props) {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
-                  Server TPS
+                  {t('admin.tps.title')}
                 </span>
                 <span
                   style={{
@@ -888,19 +930,19 @@ export default function AdminPage({ visible }: Props) {
                     background: `${tpsColor}20`,
                   }}
                 >
-                  {tps1m >= 19.5 ? 'Excellent' : tps1m >= 17 ? 'Normal' : 'Lagging'}
+                  {tps1m >= 19.5 ? t('admin.tps.excellent') : tps1m >= 17 ? t('admin.tps.normal') : t('admin.tps.lagging')}
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
                 <span style={{ fontSize: 28, fontWeight: 800, color: tpsColor, fontVariantNumeric: 'tabular-nums' }}>
                   {tps1m.toFixed(1)}
                 </span>
-                <span style={{ fontSize: 13, color: 'var(--muted)' }}>/ 20.0 TPS</span>
+                <span style={{ fontSize: 13, color: 'var(--muted)' }}>{t('admin.tps.unit')}</span>
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', gap: 12 }}>
-                <span>1m: {metrics?.tps?.[0]?.toFixed(2) ?? '20.0'}</span>
-                <span>5m: {metrics?.tps?.[1]?.toFixed(2) ?? '20.0'}</span>
-                <span>15m: {metrics?.tps?.[2]?.toFixed(2) ?? '20.0'}</span>
+                <span>{t('admin.tps.m1', { val: metrics?.tps?.[0]?.toFixed(2) ?? '20.0' })}</span>
+                <span>{t('admin.tps.m5', { val: metrics?.tps?.[1]?.toFixed(2) ?? '20.0' })}</span>
+                <span>{t('admin.tps.m15', { val: metrics?.tps?.[2]?.toFixed(2) ?? '20.0' })}</span>
               </div>
             </div>
 
@@ -918,18 +960,18 @@ export default function AdminPage({ visible }: Props) {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
-                  Memory (RAM)
+                  {t('admin.ram.title')}
                 </span>
                 <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
-                  {ramPercent}% used
+                  {t('admin.ram.used', { pct: ramPercent })}
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
                 <span style={{ fontSize: 24, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-                  {metrics?.ram_used_mb ?? 0} MB
+                  {metrics?.ram_used_mb ?? 0} {t('admin.ram.mb')}
                 </span>
                 <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                  / {metrics?.ram_max_mb ?? metrics?.ram_total_mb ?? 0} MB
+                  / {metrics?.ram_max_mb ?? metrics?.ram_total_mb ?? 0} {t('admin.ram.mb')}
                 </span>
               </div>
               {/* RAM Bar */}
@@ -969,7 +1011,7 @@ export default function AdminPage({ visible }: Props) {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
-                  Online Players
+                  {t('admin.online.title')}
                 </span>
                 <img src={perfCenterIcon} alt="" style={{ width: 20, height: 20, opacity: 0.8 }} />
               </div>
@@ -977,10 +1019,10 @@ export default function AdminPage({ visible }: Props) {
                 <span style={{ fontSize: 28, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
                   {metrics?.online_count ?? 0}
                 </span>
-                <span style={{ fontSize: 13, color: 'var(--muted)' }}>players connected</span>
+                <span style={{ fontSize: 13, color: 'var(--muted)' }}>{t('admin.online.connected')}</span>
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                {metrics?.online_players?.filter((p) => p.is_muted).length ?? 0} currently muted
+                {t('admin.online.muted', { count: metrics?.online_players?.filter((p) => p.is_muted).length ?? 0 })}
               </div>
             </div>
           </div>
@@ -1000,7 +1042,7 @@ export default function AdminPage({ visible }: Props) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
-                  Connected Players
+                  {t('admin.players.title')}
                 </h2>
                 <span
                   style={{
@@ -1012,14 +1054,14 @@ export default function AdminPage({ visible }: Props) {
                     color: 'var(--muted)',
                   }}
                 >
-                  {filteredPlayers.length} of {metrics?.online_count ?? 0}
+                  {t('admin.players.count', { shown: filteredPlayers.length, total: metrics?.online_count ?? 0 })}
                 </span>
               </div>
 
               {/* Player Search Input */}
               <input
                 type="text"
-                placeholder="Search online players by name or world..."
+                placeholder={t('admin.players.searchPlaceholder')}
                 value={playerSearch}
                 onChange={(e) => setPlayerSearch(e.target.value)}
                 style={{
@@ -1035,11 +1077,11 @@ export default function AdminPage({ visible }: Props) {
             </div>
 
             {metricsLoading && !metrics ? (
-              <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>Loading live players…</p>
+              <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>{t('admin.players.loading')}</p>
             ) : filteredPlayers.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '28px 16px', background: 'var(--surface-soft)', borderRadius: 6 }}>
                 <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
-                  {metrics?.online_count === 0 ? 'No players currently online.' : 'No players match your search filter.'}
+                  {metrics?.online_count === 0 ? t('admin.players.emptyOnline') : t('admin.players.emptyFilter')}
                 </p>
               </div>
             ) : (
@@ -1047,12 +1089,12 @@ export default function AdminPage({ visible }: Props) {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '8px 10px' }}>Player</th>
-                      <th style={{ padding: '8px 10px' }}>Location</th>
-                      <th style={{ padding: '8px 10px' }}>Health</th>
-                      <th style={{ padding: '8px 10px' }}>Ping</th>
-                      <th style={{ padding: '8px 10px' }}>Status</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Moderation Actions</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.players.colPlayer')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.players.colLocation')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.players.colHealth')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.players.colPing')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.players.colStatus')}</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>{t('admin.players.colActions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1076,7 +1118,7 @@ export default function AdminPage({ visible }: Props) {
                           ❤️ {p.health} / 20
                         </td>
                         <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? '#16a34a' : '#d97706' }}>
-                          ⚡ {p.ping} ms
+                          ⚡ {t('admin.players.pingMs', { ms: p.ping })}
                         </td>
                         <td style={{ padding: '10px 10px' }}>
                           {p.is_muted ? (
@@ -1090,10 +1132,10 @@ export default function AdminPage({ visible }: Props) {
                                 borderRadius: 4,
                               }}
                             >
-                              MUTED
+                              {t('admin.players.mutedBadge')}
                             </span>
                           ) : (
-                            <span style={{ fontSize: 11, color: '#16a34a' }}>Active</span>
+                            <span style={{ fontSize: 11, color: '#16a34a' }}>{t('admin.players.activeStatus')}</span>
                           )}
                         </td>
                         <td style={{ padding: '10px 10px', textAlign: 'right' }}>
@@ -1112,7 +1154,7 @@ export default function AdminPage({ visible }: Props) {
                                 cursor: 'pointer',
                               }}
                             >
-                              Kick
+                              {t('admin.players.kick')}
                             </button>
                             {p.is_muted ? (
                               <button
@@ -1129,7 +1171,7 @@ export default function AdminPage({ visible }: Props) {
                                   cursor: 'pointer',
                                 }}
                               >
-                                Unmute
+                                {t('admin.players.unmute')}
                               </button>
                             ) : (
                               <button
@@ -1146,7 +1188,7 @@ export default function AdminPage({ visible }: Props) {
                                   cursor: 'pointer',
                                 }}
                               >
-                                Mute
+                                {t('admin.players.mute')}
                               </button>
                             )}
                             <button
@@ -1163,7 +1205,7 @@ export default function AdminPage({ visible }: Props) {
                                 cursor: 'pointer',
                               }}
                             >
-                              Ban
+                              {t('admin.players.ban')}
                             </button>
                           </div>
                         </td>
@@ -1184,7 +1226,7 @@ export default function AdminPage({ visible }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-              Direct Minecraft Server Console • Streams in real time
+              {t('admin.console.subtitle')}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', color: 'var(--text)' }}>
@@ -1193,7 +1235,7 @@ export default function AdminPage({ visible }: Props) {
                   checked={autoScroll}
                   onChange={(e) => setAutoScroll(e.target.checked)}
                 />
-                Auto-scroll
+                {t('admin.console.autoScroll')}
               </label>
               <button
                 type="button"
@@ -1211,7 +1253,7 @@ export default function AdminPage({ visible }: Props) {
                   cursor: 'pointer',
                 }}
               >
-                Clear Screen
+                {t('admin.console.clear')}
               </button>
             </div>
           </div>
@@ -1220,14 +1262,14 @@ export default function AdminPage({ visible }: Props) {
           <div className="console-terminal">
             {consoleLogs.length === 0 ? (
               <div style={{ color: '#6b7280', textAlign: 'center', padding: '60px 0' }}>
-                Connecting to server terminal stream...
+                {t('admin.console.connecting')}
               </div>
             ) : (
               consoleLogs.map((log) => {
                 const isCommand = log.text.startsWith('>')
                 const isWarn = log.text.includes('[WARN]')
                 const isError = log.text.includes('[ERROR]') || log.text.includes('[SEVERE]')
-                const timeStr = new Date(log.timestamp).toLocaleTimeString()
+                const timeStr = new Date(log.timestamp).toLocaleTimeString(intlLocale(locale))
                 return (
                   <div
                     key={log.id}
@@ -1275,7 +1317,7 @@ export default function AdminPage({ visible }: Props) {
               </span>
               <input
                 type="text"
-                placeholder="Enter server command (e.g. say Hello, time set day, weather clear, op Steve)..."
+                placeholder={t('admin.console.placeholder')}
                 value={commandInput}
                 onChange={(e) => setCommandInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1323,7 +1365,7 @@ export default function AdminPage({ visible }: Props) {
                   opacity: executingCommand || !commandInput.trim() ? 0.6 : 1,
                 }}
               >
-                {executingCommand ? 'Executing…' : 'Execute'}
+                {executingCommand ? t('admin.console.executing') : t('admin.console.execute')}
               </button>
             </form>
           )}
@@ -1339,7 +1381,7 @@ export default function AdminPage({ visible }: Props) {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>
-                Executed Console Commands
+                {t('admin.console.historyTitle')}
               </h2>
               <button
                 type="button"
@@ -1358,28 +1400,28 @@ export default function AdminPage({ visible }: Props) {
                   cursor: 'pointer',
                 }}
               >
-                {consoleHistoryLoading ? 'Refreshing…' : 'Refresh'}
+                {consoleHistoryLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
               </button>
             </div>
             {consoleHistory.length === 0 ? (
               <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
-                No console commands recorded yet.
+                {t('admin.console.historyEmpty')}
               </p>
             ) : (
               <div style={{ overflowX: 'auto', maxHeight: 220, overflowY: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '6px 8px' }}>Time</th>
-                      <th style={{ padding: '6px 8px' }}>Admin</th>
-                      <th style={{ padding: '6px 8px' }}>Command</th>
+                      <th style={{ padding: '6px 8px' }}>{t('admin.console.colTime')}</th>
+                      <th style={{ padding: '6px 8px' }}>{t('admin.console.colAdmin')}</th>
+                      <th style={{ padding: '6px 8px' }}>{t('admin.console.colCommand')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {consoleHistory.map((item) => (
                       <tr key={item.id} style={{ borderBottom: '1px solid var(--line)' }}>
                         <td style={{ padding: '6px 8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                          {new Date(item.created_at).toLocaleString()}
+                          {formatDateTime(locale, item.created_at)}
                         </td>
                         <td style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--text)' }}>
                           {displayPlayerName(item.admin_name)}
@@ -1404,7 +1446,7 @@ export default function AdminPage({ visible }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
-              Moderation & Punishments Management
+              {t('admin.mod.title')}
             </h2>
             <button
               type="button"
@@ -1420,7 +1462,7 @@ export default function AdminPage({ visible }: Props) {
                 cursor: 'pointer',
               }}
             >
-              + Issue Player Sanction
+              {t('admin.mod.issue')}
             </button>
           </div>
 
@@ -1437,7 +1479,7 @@ export default function AdminPage({ visible }: Props) {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>Active Player Bans</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>{t('admin.mod.bansTitle')}</span>
               <span
                 style={{
                   fontSize: 11,
@@ -1453,21 +1495,21 @@ export default function AdminPage({ visible }: Props) {
             </div>
 
             {modLoading && modList.bans.length === 0 ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>Loading bans…</p>
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>{t('admin.mod.bansLoading')}</p>
             ) : modList.bans.length === 0 ? (
               <div style={{ padding: '16px', textAlign: 'center', background: 'var(--surface-soft)', borderRadius: 6 }}>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>No active bans on the server.</p>
+                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{t('admin.mod.bansEmpty')}</p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '8px 10px' }}>Player</th>
-                      <th style={{ padding: '8px 10px' }}>Reason</th>
-                      <th style={{ padding: '8px 10px' }}>Banned By</th>
-                      <th style={{ padding: '8px 10px' }}>Expires At</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Action</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colPlayer')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colReason')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colBannedBy')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colExpires')}</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>{t('admin.mod.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1479,7 +1521,7 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.reason}</td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.banned_by_or_muted_by}</td>
                         <td style={{ padding: '8px 10px', color: b.expires_at ? '#d97706' : '#ef4444' }}>
-                          {b.expires_at ? new Date(b.expires_at).toLocaleString() : 'Permanent'}
+                          {b.expires_at ? formatDateTime(locale, b.expires_at) : t('admin.mod.permanent')}
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
@@ -1496,7 +1538,7 @@ export default function AdminPage({ visible }: Props) {
                               cursor: 'pointer',
                             }}
                           >
-                            Unban
+                            {t('admin.mod.unban')}
                           </button>
                         </td>
                       </tr>
@@ -1520,7 +1562,7 @@ export default function AdminPage({ visible }: Props) {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b' }}>Active Player Mutes</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b' }}>{t('admin.mod.mutesTitle')}</span>
               <span
                 style={{
                   fontSize: 11,
@@ -1536,21 +1578,21 @@ export default function AdminPage({ visible }: Props) {
             </div>
 
             {modLoading && modList.mutes.length === 0 ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>Loading mutes…</p>
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>{t('admin.mod.mutesLoading')}</p>
             ) : modList.mutes.length === 0 ? (
               <div style={{ padding: '16px', textAlign: 'center', background: 'var(--surface-soft)', borderRadius: 6 }}>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>No active mutes on the server.</p>
+                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{t('admin.mod.mutesEmpty')}</p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '8px 10px' }}>Player</th>
-                      <th style={{ padding: '8px 10px' }}>Reason</th>
-                      <th style={{ padding: '8px 10px' }}>Muted By</th>
-                      <th style={{ padding: '8px 10px' }}>Expires At</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>Action</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colPlayer')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colReason')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colMutedBy')}</th>
+                      <th style={{ padding: '8px 10px' }}>{t('admin.mod.colExpires')}</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'right' }}>{t('admin.mod.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1562,7 +1604,7 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.reason}</td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.banned_by_or_muted_by}</td>
                         <td style={{ padding: '8px 10px', color: m.expires_at ? '#d97706' : '#ef4444' }}>
-                          {m.expires_at ? new Date(m.expires_at).toLocaleString() : 'Permanent'}
+                          {m.expires_at ? formatDateTime(locale, m.expires_at) : t('admin.mod.permanent')}
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
@@ -1579,7 +1621,7 @@ export default function AdminPage({ visible }: Props) {
                               cursor: 'pointer',
                             }}
                           >
-                            Unmute
+                            {t('admin.mod.unmute')}
                           </button>
                         </td>
                       </tr>
@@ -1614,7 +1656,7 @@ export default function AdminPage({ visible }: Props) {
           >
             <input
               type="text"
-              placeholder="Filter by keyword / message text..."
+              placeholder={t('admin.chat.keywordPlaceholder')}
               value={chatQuery}
               onChange={(e) => setChatQuery(e.target.value)}
               style={{
@@ -1630,7 +1672,7 @@ export default function AdminPage({ visible }: Props) {
             />
             <input
               type="text"
-              placeholder="Filter by sender name..."
+              placeholder={t('admin.chat.senderPlaceholder')}
               value={chatUserFilter}
               onChange={(e) => setChatUserFilter(e.target.value)}
               style={{
@@ -1658,7 +1700,7 @@ export default function AdminPage({ visible }: Props) {
                 cursor: chatLoading ? 'not-allowed' : 'pointer',
               }}
             >
-              {chatLoading ? 'Filtering…' : 'Filter Logs'}
+              {chatLoading ? t('admin.chat.filtering') : t('admin.chat.filterBtn')}
             </button>
           </form>
 
@@ -1677,7 +1719,7 @@ export default function AdminPage({ visible }: Props) {
             }}
           >
             {chatLogs.length === 0 ? (
-              <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>No chat messages found.</p>
+              <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>{t('admin.chat.empty')}</p>
             ) : (
               chatLogs.map((msg) => (
                 <div
@@ -1694,7 +1736,7 @@ export default function AdminPage({ visible }: Props) {
                   }}
                 >
                   <span style={{ fontSize: 11, color: 'var(--muted)', flexShrink: 0 }}>
-                    {msg.created_at ? new Date(msg.created_at).toLocaleTimeString() : ''}
+                    {msg.created_at ? new Date(msg.created_at).toLocaleTimeString(intlLocale(locale)) : ''}
                   </span>
                   <span
                     style={{
@@ -1707,7 +1749,7 @@ export default function AdminPage({ visible }: Props) {
                       flexShrink: 0,
                     }}
                   >
-                    {msg.source}
+                    {msg.source === 'game' ? t('admin.chat.sourceGame') : t('admin.chat.sourceWeb')}
                   </span>
                   <strong style={{ color: 'var(--text)', flexShrink: 0 }}>{displayPlayerName(msg.sender_name)}:</strong>
                   <span style={{ color: 'var(--text)', wordBreak: 'break-word' }}>{msg.text}</span>
@@ -1725,23 +1767,23 @@ export default function AdminPage({ visible }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="aero-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Player Reports & Complaints</h2>
+              <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>{t('admin.reports.title')}</h2>
               <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-                Review bug reports, abuse complaints, and player feedback submitted from web or /report.
+                {t('admin.reports.subtitle')}
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <select
                 value={reportsFilter}
                 onChange={(e) => setReportsFilter(e.target.value as typeof reportsFilter)}
-                aria-label="Filter reports by status"
+                aria-label={t('admin.reports.filterAria')}
                 style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--field)', color: 'var(--text)', fontSize: 12 }}
               >
-                <option value="open">Open</option>
-                <option value="reviewed">Reviewed</option>
-                <option value="resolved">Resolved</option>
-                <option value="dismissed">Dismissed</option>
-                <option value="all">All statuses</option>
+                <option value="open">{reportStatusLabel('open', locale)}</option>
+                <option value="reviewed">{reportStatusLabel('reviewed', locale)}</option>
+                <option value="resolved">{reportStatusLabel('resolved', locale)}</option>
+                <option value="dismissed">{reportStatusLabel('dismissed', locale)}</option>
+                <option value="all">{t('admin.reports.allStatuses')}</option>
               </select>
               <button
                 type="button"
@@ -1749,16 +1791,20 @@ export default function AdminPage({ visible }: Props) {
                 disabled={reportsLoading}
                 onClick={() => void reloadReports(reportsFilter)}
               >
-                {reportsLoading ? 'Refreshing…' : 'Refresh'}
+                {reportsLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
               </button>
             </div>
           </div>
 
           {reportsLoading && reports.length === 0 ? (
-            <p className="muted" style={{ textAlign: 'center', padding: 24 }}>Loading reports…</p>
+            <p className="muted" style={{ textAlign: 'center', padding: 24 }}>{t('admin.reports.loading')}</p>
           ) : reports.length === 0 ? (
             <div className="aero-card" style={{ textAlign: 'center', padding: 28 }}>
-              <p className="muted" style={{ margin: 0 }}>No {reportsFilter === 'all' ? '' : `${reportsFilter} `}reports found.</p>
+              <p className="muted" style={{ margin: 0 }}>
+                {reportsFilter === 'all'
+                  ? t('admin.reports.emptyAll')
+                  : t('admin.reports.emptyFiltered', { status: reportStatusLabel(reportsFilter, locale).toLowerCase() })}
+              </p>
             </div>
           ) : (
             <div className="aero-list">
@@ -1778,15 +1824,17 @@ export default function AdminPage({ visible }: Props) {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
                       <div style={{ display: 'grid', gap: 3 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span className="aero-badge" data-tone={badgeTone}>{rep.status}</span>
-                          <span className="aero-badge" data-tone="info">{rep.kind}</span>
+                          <span className="aero-badge" data-tone={badgeTone}>{reportStatusLabel(rep.status, locale)}</span>
+                          <span className="aero-badge" data-tone="info">{reportKindLabel(rep.kind, locale)}</span>
                           <strong style={{ fontSize: 14 }}>{rep.subject}</strong>
                         </div>
                         <span className="muted" style={{ fontSize: 12 }}>
-                          Reporter: {rep.reporter_username ? displayPlayerName(rep.reporter_username) : 'Web User'}
-                          {rep.target_username ? ` · Target: ${displayPlayerName(rep.target_username)}` : ''}
+                          {t('admin.reports.reporter', {
+                            name: rep.reporter_username ? displayPlayerName(rep.reporter_username) : t('admin.reports.webUser'),
+                          })}
+                          {rep.target_username ? ` · ${t('admin.reports.target', { name: displayPlayerName(rep.target_username) })}` : ''}
                           {' · '}
-                          {new Date(rep.created_at).toLocaleString()}
+                          {formatDateTime(locale, rep.created_at)}
                         </span>
                       </div>
                     </div>
@@ -1795,7 +1843,7 @@ export default function AdminPage({ visible }: Props) {
                       <input
                         type="text"
                         maxLength={500}
-                        placeholder="Moderator resolution note (optional)..."
+                        placeholder={t('admin.reports.notePlaceholder')}
                         value={noteVal}
                         onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
                         style={{ flex: '1 1 220px' }}
@@ -1809,7 +1857,7 @@ export default function AdminPage({ visible }: Props) {
                             disabled={busyThis || rep.status === nextStatus}
                             onClick={() => void handleUpdateReportStatus(rep.id, nextStatus)}
                           >
-                            {nextStatus}
+                            {reportStatusLabel(nextStatus, locale)}
                           </button>
                         ))}
                       </div>
@@ -1829,11 +1877,11 @@ export default function AdminPage({ visible }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {isFullAdmin && (
             economyLoading && accounts.length === 0 ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 32 }}>Loading accounts…</p>
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 32 }}>{t('admin.econ.loadingAccounts')}</p>
             ) : accounts.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 32, background: 'var(--surface-soft)', borderRadius: 8 }}>
                 <p style={{ margin: 0, color: 'var(--muted)' }}>
-                  No linked Minecraft accounts found yet. Link your Minecraft account first in Account Overview.
+                  {t('admin.econ.noAccounts')}
                 </p>
               </div>
             ) : (
@@ -1849,9 +1897,12 @@ export default function AdminPage({ visible }: Props) {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Target Minecraft Account</span>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('admin.econ.targetAccount')}</span>
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'} available
+                    {t('admin.econ.accountsCount', {
+                      count: accounts.length,
+                      label: accounts.length === 1 ? t('admin.econ.accountOne') : t('admin.econ.accountMany'),
+                    })}
                   </span>
                 </div>
 
@@ -1902,11 +1953,11 @@ export default function AdminPage({ visible }: Props) {
                               textTransform: 'uppercase',
                             }}
                           >
-                            You
+                            {t('admin.econ.you')}
                           </span>
                         )}
                         <span style={{ fontSize: 12, color: 'var(--muted)', marginLeft: 4 }}>
-                          ({acc.coins.toLocaleString()}c)
+                          ({formatCoinsLabel(acc.coins, locale)})
                         </span>
                       </button>
                     )
@@ -1938,7 +1989,7 @@ export default function AdminPage({ visible }: Props) {
                           letterSpacing: 0.5,
                         }}
                       >
-                        Current Coins Balance
+                        {t('admin.econ.currentBalance')}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
                         <img src={coinIcon} alt="" style={{ width: 28, height: 28 }} />
@@ -1950,14 +2001,13 @@ export default function AdminPage({ visible }: Props) {
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {selectedAccount.coins.toLocaleString()}
+                          {formatCoinsLabel(selectedAccount.coins, locale)}
                         </span>
-                        <span style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 600 }}>coins</span>
                       </div>
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>Character UUID</div>
+                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.econ.charUuid')}</div>
                       <code style={{ fontSize: 11, color: 'var(--text)', opacity: 0.8 }}>{selectedAccount.uuid}</code>
                     </div>
                   </div>
@@ -1972,7 +2022,7 @@ export default function AdminPage({ visible }: Props) {
                     }}
                   >
                     <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text)' }}>
-                      Quick Coin Grants
+                      {t('admin.econ.quickGrants')}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {presets.map((preset) => (
@@ -2012,7 +2062,7 @@ export default function AdminPage({ visible }: Props) {
                           marginLeft: 'auto',
                         }}
                       >
-                        Reset to 0
+                        {t('admin.econ.resetZero')}
                       </button>
                     </div>
                   </section>
@@ -2030,7 +2080,7 @@ export default function AdminPage({ visible }: Props) {
                     }}
                   >
                     <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-                      Custom Balance Adjustment
+                      {t('admin.econ.customTitle')}
                     </div>
 
                     {/* Operation Picker */}
@@ -2047,9 +2097,9 @@ export default function AdminPage({ visible }: Props) {
                       {(['set', 'add', 'subtract'] as Operation[]).map((op) => {
                         const active = operation === op
                         const labels: Record<Operation, string> = {
-                          set: 'Set Balance',
-                          add: 'Add Coins',
-                          subtract: 'Deduct Coins',
+                          set: t('admin.econ.opSet'),
+                          add: t('admin.econ.opAdd'),
+                          subtract: t('admin.econ.opSubtract'),
                         }
                         return (
                           <button
@@ -2091,7 +2141,7 @@ export default function AdminPage({ visible }: Props) {
                           <input
                             type="text"
                             inputMode="numeric"
-                            placeholder="Enter amount (e.g. 500,000)"
+                            placeholder={t('admin.econ.amountPlaceholder')}
                             value={amountInput}
                             onChange={(e) => setAmountInput(e.target.value)}
                             style={{
@@ -2124,15 +2174,15 @@ export default function AdminPage({ visible }: Props) {
                             opacity: submittingEconomy || !validAmount ? 0.6 : 1,
                           }}
                         >
-                          {submittingEconomy ? 'Applying…' : 'Apply Balance'}
+                          {submittingEconomy ? t('admin.econ.applying') : t('admin.econ.apply')}
                         </button>
                       </div>
 
                       {previewNewBalance !== null && (
                         <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', gap: 6 }}>
-                          <span>Resulting balance:</span>
+                          <span>{t('admin.econ.resultingBalance')}</span>
                           <strong style={{ color: 'var(--text)' }}>
-                            {previewNewBalance.toLocaleString()} coins
+                            {formatCoinsLabel(previewNewBalance, locale)}
                           </strong>
                         </div>
                       )}
@@ -2156,10 +2206,10 @@ export default function AdminPage({ visible }: Props) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
-                  Money Transactions Log
+                  {t('admin.tx.title')}
                 </h2>
                 <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-                  Recent pocket and bank ledger movements. Administrative coin grants are highlighted in red.
+                  {t('admin.tx.subtitle')}
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2169,7 +2219,7 @@ export default function AdminPage({ visible }: Props) {
                     checked={onlyAdminGrants}
                     onChange={(e) => setOnlyAdminGrants(e.target.checked)}
                   />
-                  Only admin adjustments
+                  {t('admin.tx.onlyAdmin')}
                 </label>
                 <button
                   type="button"
@@ -2188,31 +2238,34 @@ export default function AdminPage({ visible }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  {transactionsLoading ? 'Refreshing…' : 'Refresh'}
+                  {transactionsLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
                 </button>
               </div>
             </div>
 
             {transactionsLoading && transactions.length === 0 ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>Loading transactions…</p>
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>{t('admin.tx.loading')}</p>
             ) : transactions.length === 0 ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>No transactions recorded yet.</p>
+              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>{t('admin.tx.empty')}</p>
             ) : (
               <div style={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                      <th style={{ padding: '8px' }}>Time</th>
-                      <th style={{ padding: '8px' }}>Type</th>
-                      <th style={{ padding: '8px' }}>Player / User</th>
-                      <th style={{ padding: '8px' }}>Delta</th>
-                      <th style={{ padding: '8px' }}>Balance</th>
-                      <th style={{ padding: '8px' }}>Reason / Source</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colTime')}</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colType')}</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colPlayer')}</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colDelta')}</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colBalance')}</th>
+                      <th style={{ padding: '8px' }}>{t('admin.tx.colReason')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {transactions.map((tx) => {
-                      const deltaText = tx.delta >= 0 ? `+${tx.delta.toLocaleString()}` : tx.delta.toLocaleString()
+                      const deltaText =
+                        tx.delta >= 0
+                          ? `+${formatCoinsLabel(tx.delta, locale)}`
+                          : `−${formatCoinsLabel(Math.abs(tx.delta), locale)}`
                       return (
                         <tr
                           key={tx.id}
@@ -2227,10 +2280,10 @@ export default function AdminPage({ visible }: Props) {
                           }}
                         >
                           <td style={{ padding: '8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                            {new Date(tx.created_at).toLocaleString()}
+                            {formatDateTime(locale, tx.created_at)}
                           </td>
                           <td style={{ padding: '8px', textTransform: 'uppercase', fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
-                            {tx.ledger}
+                            {ledgerLabel(tx.ledger)}
                           </td>
                           <td style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? '#dc2626' : 'var(--text)' }}>
                             {displayPlayerName(tx.target_name)}
@@ -2243,10 +2296,10 @@ export default function AdminPage({ visible }: Props) {
                               color: tx.is_admin_grant ? '#dc2626' : tx.delta >= 0 ? '#16a34a' : '#d97706',
                             }}
                           >
-                            {deltaText}c
+                            {deltaText}
                           </td>
                           <td style={{ padding: '8px', fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
-                            {tx.balance.toLocaleString()}c
+                            {formatCoinsLabel(tx.balance, locale)}
                           </td>
                           <td style={{ padding: '8px' }}>
                             <span
@@ -2271,10 +2324,10 @@ export default function AdminPage({ visible }: Props) {
                                     letterSpacing: 0.3,
                                   }}
                                 >
-                                  ADMIN GRANT
+                                  {t('admin.tx.grantBadge')}
                                 </span>
                               )}
-                              <span>{tx.reason}</span>
+                              <span>{formatEconomyReason(tx.reason, locale)}</span>
                               {tx.reference && (
                                 <code style={{ fontSize: 11, opacity: 0.8 }}>{tx.reference}</code>
                               )}
@@ -2299,7 +2352,7 @@ export default function AdminPage({ visible }: Props) {
           <div className="aero-modal">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
-                {modAction === 'kick' ? 'Kick Player' : modAction === 'ban' ? 'Ban Player' : 'Mute Player'}
+                {modAction === 'kick' ? t('admin.modal.kickTitle') : modAction === 'ban' ? t('admin.modal.banTitle') : t('admin.modal.muteTitle')}
               </h3>
               <button
                 type="button"
@@ -2323,14 +2376,14 @@ export default function AdminPage({ visible }: Props) {
               {/* Target Username */}
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                  Target Player Username
+                  {t('admin.modal.targetLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={targetUsername}
                   onChange={(e) => setTargetUsername(e.target.value)}
-                  placeholder="Player username..."
+                  placeholder={t('admin.modal.targetPlaceholder')}
                   style={{
                     width: '100%',
                     padding: '8px 12px',
@@ -2346,11 +2399,17 @@ export default function AdminPage({ visible }: Props) {
               {/* Action Picker */}
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                  Action Type
+                  {t('admin.modal.actionType')}
                 </label>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {(['kick', 'mute', 'ban'] as ModerationAction[]).map((act) => {
                     const isSelected = modAction === act
+                    const label =
+                      act === 'kick'
+                        ? t('admin.players.kick')
+                        : act === 'mute'
+                          ? t('admin.players.mute')
+                          : t('admin.players.ban')
                     return (
                       <button
                         key={act}
@@ -2373,10 +2432,9 @@ export default function AdminPage({ visible }: Props) {
                           fontSize: 12,
                           fontWeight: 600,
                           cursor: 'pointer',
-                          textTransform: 'capitalize',
                         }}
                       >
-                        {act}
+                        {label}
                       </button>
                     )
                   })}
@@ -2387,7 +2445,7 @@ export default function AdminPage({ visible }: Props) {
               {modAction !== 'kick' && (
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Sanction Duration
+                    {t('admin.modal.duration')}
                   </label>
                   <select
                     value={modDuration}
@@ -2402,12 +2460,12 @@ export default function AdminPage({ visible }: Props) {
                       fontSize: 13,
                     }}
                   >
-                    <option value={900}>15 Minutes</option>
-                    <option value={3600}>1 Hour</option>
-                    <option value={86400}>1 Day (24 hours)</option>
-                    <option value={604800}>7 Days</option>
-                    <option value={2592000}>30 Days</option>
-                    <option value={0}>Permanent</option>
+                    <option value={900}>{t('admin.modal.dur.15m')}</option>
+                    <option value={3600}>{t('admin.modal.dur.1h')}</option>
+                    <option value={86400}>{t('admin.modal.dur.24h')}</option>
+                    <option value={604800}>{t('admin.modal.dur.7d')}</option>
+                    <option value={2592000}>{t('admin.modal.dur.30d')}</option>
+                    <option value={0}>{t('admin.modal.dur.perm')}</option>
                   </select>
                 </div>
               )}
@@ -2415,13 +2473,13 @@ export default function AdminPage({ visible }: Props) {
               {/* Reason */}
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                  Reason
+                  {t('admin.modal.reasonLabel')}
                 </label>
                 <input
                   type="text"
                   value={modReason}
                   onChange={(e) => setModReason(e.target.value)}
-                  placeholder="Reason for punishment..."
+                  placeholder={t('admin.modal.reasonPlaceholder')}
                   style={{
                     width: '100%',
                     padding: '8px 12px',
@@ -2453,7 +2511,7 @@ export default function AdminPage({ visible }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  Cancel
+                  {t('admin.modal.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -2476,7 +2534,13 @@ export default function AdminPage({ visible }: Props) {
                     cursor: modSubmitting || !targetUsername.trim() ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {modSubmitting ? 'Applying…' : `Confirm ${modAction.toUpperCase()}`}
+                  {modSubmitting
+                    ? t('admin.modal.applying')
+                    : modAction === 'kick'
+                      ? t('admin.modal.confirmKick')
+                      : modAction === 'mute'
+                        ? t('admin.modal.confirmMute')
+                        : t('admin.modal.confirmBan')}
                 </button>
               </div>
             </form>
@@ -2488,7 +2552,7 @@ export default function AdminPage({ visible }: Props) {
           <div className="aero-modal" style={{ maxWidth: 340 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Authorization
+                {t('admin.unlock.title')}
               </h3>
               <button
                 type="button"
@@ -2512,7 +2576,7 @@ export default function AdminPage({ visible }: Props) {
               <input
                 type="password"
                 autoFocus
-                placeholder="Passphrase"
+                placeholder={t('admin.unlock.placeholder')}
                 value={unlockInput}
                 onChange={(e) => setUnlockInput(e.target.value)}
                 style={{
@@ -2547,7 +2611,7 @@ export default function AdminPage({ visible }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  Cancel
+                  {t('admin.modal.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -2565,7 +2629,7 @@ export default function AdminPage({ visible }: Props) {
                     cursor: unlockSubmitting || !unlockInput.trim() ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {unlockSubmitting ? 'Checking…' : 'Confirm'}
+                  {unlockSubmitting ? t('admin.unlock.checking') : t('admin.unlock.confirm')}
                 </button>
               </div>
             </form>

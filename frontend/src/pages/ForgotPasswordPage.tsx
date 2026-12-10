@@ -12,32 +12,9 @@ import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 
-function requestErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    const shared = sharedMessage(error.status)
-    if (shared !== null) return shared
-    if (error.status === 400) return 'Enter your email address or login.'
-    if (error.status === 503) {
-      return 'Email delivery is not configured right now. Contact the server operator to recover access.'
-    }
-  }
-  return 'Could not send a recovery code right now. Try again.'
-}
-
-function confirmErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    const shared = sharedMessage(error.status)
-    if (shared !== null) return shared
-    if (error.status === 400) {
-      return 'That code is wrong or expired, or the password does not meet the requirements.'
-    }
-  }
-  return 'Could not complete recovery right now. Try again.'
-}
-
 function ForgotPasswordPage() {
   const { refresh } = useAuth()
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const navigate = useNavigate()
 
   const [identifier, setIdentifier] = useState('')
@@ -50,6 +27,25 @@ function ForgotPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  function requestErrorMessage(problem: unknown): string {
+    if (problem instanceof ApiError) {
+      const shared = sharedMessage(problem.status, locale)
+      if (shared !== null) return shared
+      if (problem.status === 400) return t('forgot.errEmptyIdentifier')
+      if (problem.status === 503) return t('forgot.errUnavailable')
+    }
+    return t('forgot.errSendFailed')
+  }
+
+  function confirmErrorMessage(problem: unknown): string {
+    if (problem instanceof ApiError) {
+      const shared = sharedMessage(problem.status, locale)
+      if (shared !== null) return shared
+      if (problem.status === 400) return t('forgot.errConfirmBad')
+    }
+    return t('forgot.errConfirmFailed')
+  }
 
   useEffect(() => {
     if (!challenge) return
@@ -81,7 +77,7 @@ function ForgotPasswordPage() {
   async function onStart(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!identifier.trim()) {
-      setError('Enter your email address or login.')
+      setError(t('forgot.errEmptyIdentifier'))
       return
     }
     await sendCode()
@@ -94,11 +90,11 @@ function ForgotPasswordPage() {
 
     if (newPassword !== '') {
       if (newPassword.length < 6 || newPassword.length > 128) {
-        setError('New password must be between 6 and 128 characters.')
+        setError(t('forgot.errPasswordRange'))
         return
       }
       if (newPassword !== confirmPassword) {
-        setError('Passwords do not match.')
+        setError(t('auth.errPasswordMismatch'))
         return
       }
     }
@@ -116,19 +112,21 @@ function ForgotPasswordPage() {
   }
 
   if (challenge) {
+    const expiryTimeStr = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`
     return (
       <>
         <div className="page-head">
-          <h1>Enter recovery code</h1>
+          <h1>{t('forgot.enterCodeTitle')}</h1>
           <p className="page-sub">
-            If an account matches <strong>{identifier.trim()}</strong>, we sent a six-digit login code to its email address.
+            {t('forgot.enterCodeSub', { identifier: identifier.trim() })}
           </p>
         </div>
 
         {challenge.email_delivery === 'preview' && (
           <p className="note">
-            Local email preview: open{' '}
-            <a href="http://localhost:8025" target="_blank" rel="noreferrer">Mailpit</a> to read your code.
+            {t('auth.previewMailpitPrefix')}
+            <a href="http://localhost:8025" target="_blank" rel="noreferrer">Mailpit</a>
+            {t('forgot.previewCodeSuffix')}
           </p>
         )}
 
@@ -140,7 +138,7 @@ function ForgotPasswordPage() {
 
         <form className="form" onSubmit={onConfirm}>
           <div className="field">
-            <label htmlFor="reset-code">Six-digit code</label>
+            <label htmlFor="reset-code">{t('forgot.codeLabel')}</label>
             <input
               id="reset-code"
               name="code"
@@ -157,13 +155,13 @@ function ForgotPasswordPage() {
             />
             <span className="field-hint" id="reset-code-hint">
               {secondsLeft > 0
-                ? `Code expires in ${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}.`
-                : 'This code has expired. Request a new code to continue.'}
+                ? t('forgot.codeExpiresShort', { time: expiryTimeStr })
+                : t('auth.codeExpired')}
             </span>
           </div>
 
           <div className="field">
-            <label htmlFor="reset-new-password">New password (optional)</label>
+            <label htmlFor="reset-new-password">{t('forgot.newPasswordOptional')}</label>
             <input
               id="reset-new-password"
               type="password"
@@ -172,14 +170,14 @@ function ForgotPasswordPage() {
               maxLength={128}
               value={newPassword}
               disabled={busy}
-              placeholder="Leave blank to sign in without changing password"
+              placeholder={t('forgot.newPasswordPlaceholder')}
               onChange={(event) => setNewPassword(event.target.value)}
             />
           </div>
 
           {newPassword !== '' && (
             <div className="field">
-              <label htmlFor="reset-confirm-password">Confirm new password</label>
+              <label htmlFor="reset-confirm-password">{t('forgot.confirmNewPassword')}</label>
               <input
                 id="reset-confirm-password"
                 type="password"
@@ -201,10 +199,10 @@ function ForgotPasswordPage() {
               disabled={busy || code.length !== 6 || secondsLeft === 0}
             >
               {busy
-                ? 'Please wait…'
+                ? t('auth.pleaseWait')
                 : newPassword !== ''
-                  ? 'Sign in & set new password'
-                  : 'Sign in with code'}
+                  ? t('forgot.submitWithPassword')
+                  : t('forgot.submitCodeOnly')}
             </button>
             <button
               className="btn"
@@ -212,7 +210,7 @@ function ForgotPasswordPage() {
               disabled={busy || resendWait > 0}
               onClick={() => void sendCode()}
             >
-              {resendWait > 0 ? `Resend code in ${resendWait}s` : 'Resend code'}
+              {resendWait > 0 ? t('auth.resendIn', { seconds: resendWait }) : t('auth.resendBtn')}
             </button>
           </div>
         </form>
@@ -230,7 +228,7 @@ function ForgotPasswordPage() {
               setError('')
             }}
           >
-            Try another email or login
+            {t('forgot.tryAnother')}
           </button>
         </p>
       </>

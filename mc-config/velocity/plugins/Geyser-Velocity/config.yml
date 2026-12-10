@@ -94,8 +94,8 @@ java:
 motd:
   # The MOTD that will be broadcasted to Minecraft: Bedrock Edition clients. This is irrelevant if "passthrough-motd" is set to true.
   # If either of these are empty, the respective string will default to "Geyser"
-  primary-motd: Geyser
-  secondary-motd: Another Geyser server.
+  primary-motd: Сервер Minecraft
+  secondary-motd: Выживание, приваты и кланы
 
   # Whether Geyser should relay the MOTD from the Java server to Bedrock players.
   passthrough-motd: true
@@ -189,7 +189,7 @@ gameplay:
   custom-skull-render-distance: 32
 
 # The default locale if we don't have the one the client requested. If set to "system", the system's language will be used.
-default-locale: system
+default-locale: ru_ru
 
 # Whether player IP addresses will be logged by the server.
 log-player-ip-addresses: true

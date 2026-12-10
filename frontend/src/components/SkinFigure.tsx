@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { useI18n } from '../lib/useI18n'
 
 /** Render the actual skin PNG's front texture and outer layer, falling back cleanly if remote loading fails. */
 export default function SkinFigure({ src, fallbackSrc, model, label }: { src: string; fallbackSrc?: string; model: 'classic' | 'slim'; label: string }) {
+  const { t } = useI18n()
   const canvas = useRef<HTMLCanvasElement>(null)
   const [failedSrc, setFailedSrc] = useState('')
   const [terminalFailedSrc, setTerminalFailedSrc] = useState('')
@@ -45,5 +47,5 @@ export default function SkinFigure({ src, fallbackSrc, model, label }: { src: st
     image.src = activeSrc
     return () => { active = false }
   }, [activeSrc, src, fallbackSrc, model])
-  return terminalFailedSrc === activeSrc ? <p className="page-sub">Skin preview unavailable. Try refreshing.</p> : <canvas className="skin-figure" ref={canvas} width={16} height={32} role="img" aria-label={label} />
+  return terminalFailedSrc === activeSrc ? <p className="page-sub">{t('skin.unavailable')}</p> : <canvas className="skin-figure" ref={canvas} width={16} height={32} role="img" aria-label={label} />
 }

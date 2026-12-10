@@ -37,6 +37,23 @@ struct Registration {
     login: String,
     email: String,
     password: String,
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+fn parse_locale_strict(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ru" => Some("ru"),
+        "en" => Some("en"),
+        _ => None,
+    }
+}
+
+fn normalize_locale(raw: Option<&str>) -> &'static str {
+    match raw.and_then(parse_locale_strict) {
+        Some("en") => "en",
+        _ => "ru",
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -67,6 +84,7 @@ fn app(pool: sqlx::PgPool) -> Router {
             middleware::from_fn_with_state(pool.clone(), rate_limit_login_ip)))
         .route("/api/logout", post(logout_user))
         .route("/api/me", get(current_user))
+        .route("/api/me/locale", post(update_my_locale))
         .route("/api/security", get(account_security))
         .route("/api/security/password", post(change_password).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/security/email", post(request_email_confirmation).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
@@ -177,6 +195,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/link/claim", claim)
         .route("/internal/link/status", post(link_status))
         .route("/internal/link/email", post(link_email))
+        .route("/internal/locale", post(internal_get_locale))
+        .route("/internal/locale/set", post(internal_set_locale))
         .route("/internal/stats/report", post(report_stats))
         .route("/internal/balance", post(balance_for_player))
         .route("/api/bank/deposit", post(api_bank_deposit))
@@ -590,20 +610,21 @@ async fn register_user(
     // Bind the short code to an unguessable browser challenge. Neither the
     // challenge nor the code is stored in plaintext or written to logs.
     let code = registration_code()?;
+    let reg_locale = normalize_locale(input.locale.as_deref());
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     sqlx::query("DELETE FROM pending_registrations WHERE expires_at <= now()")
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let updated = sqlx::query("INSERT INTO pending_registrations
-        (email, challenge_hash, code_hash, displayed_nickname, login, login_displayed, password_hash, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '15 minutes')
+        (email, challenge_hash, code_hash, displayed_nickname, login, login_displayed, password_hash, locale, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '15 minutes')
         ON CONFLICT (email) DO UPDATE SET challenge_hash = EXCLUDED.challenge_hash,
         code_hash = EXCLUDED.code_hash, displayed_nickname = EXCLUDED.displayed_nickname,
         login = EXCLUDED.login, login_displayed = EXCLUDED.login_displayed,
-        password_hash = EXCLUDED.password_hash, created_at = now(),
+        password_hash = EXCLUDED.password_hash, locale = EXCLUDED.locale, created_at = now(),
         expires_at = EXCLUDED.expires_at, failed_attempts = 0
         WHERE pending_registrations.created_at <= now() - interval '60 seconds'")
         .bind(&email).bind(hash_token(&challenge)).bind(hash_token(&format!("{challenge}:{code}")))
-        .bind(&displayed_nickname).bind(&login).bind(input.login.trim()).bind(password_hash)
+        .bind(&displayed_nickname).bind(&login).bind(input.login.trim()).bind(password_hash).bind(reg_locale)
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if updated.rows_affected() == 0 { return Err(StatusCode::TOO_MANY_REQUESTS); }
     // A persistent mailbox budget also applies across changing client IPs.
@@ -611,24 +632,8 @@ async fn register_user(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let text_body = format!(
-        "Your Oasis Aero registration verification code is: {code}\n\n\
-         Enter this six-digit code in the registration window on {}. \
-         It expires in 15 minutes and can be used once.\n\n\
-         If you did not request a registration on Oasis Aero, you can safely ignore this message.",
-        site_origin()
-    );
-    let html_body = wrap_account_html(
-        "Registration verification code",
-        &[
-            "Enter the six-digit code below in the Oasis Aero registration window to confirm your email address.".to_owned(),
-            "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
-            "If you did not request this registration, you can safely ignore this message.".to_owned(),
-        ],
-        Some(&code),
-        None,
-    );
-    send_account_mail(&email, "Oasis Aero - Registration verification code", text_body, html_body).await?;
+    let (subject, text_body, html_body) = mail_registration(reg_locale, &code);
+    send_account_mail(&email, &subject, text_body, html_body).await?;
     let expires_in: i64 = sqlx::query_scalar("SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint FROM pending_registrations WHERE email = $1")
         .bind(&email).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -666,7 +671,7 @@ async fn confirm_registration(
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, code_hash, displayed_nickname, login, login_displayed, password_hash
+    let row = sqlx::query("SELECT email, code_hash, displayed_nickname, login, login_displayed, password_hash, locale
         FROM pending_registrations WHERE challenge_hash = $1 AND expires_at > now()
         AND failed_attempts < 5 FOR UPDATE")
         .bind(hash_token(&input.challenge)).fetch_optional(&mut *tx).await
@@ -681,19 +686,23 @@ async fn confirm_registration(
     }
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reg_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .map(|s| normalize_locale(Some(&s)).to_owned())
+        .unwrap_or_else(|| "ru".to_owned());
     // The early check improves feedback; the unique constraints arbitrate races.
     if sqlx::query("SELECT 1 FROM users WHERE email = $1 OR login = $2")
         .bind(&email).bind(&login).fetch_optional(&mut *tx).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
         return Err(StatusCode::CONFLICT);
     }
-    sqlx::query("INSERT INTO users (displayed_nickname, login, login_displayed, email, password_hash, email_verified_at)
-        VALUES ($1, $2, $3, $4, $5, now())")
+    sqlx::query("INSERT INTO users (displayed_nickname, login, login_displayed, email, password_hash, locale, email_verified_at)
+        VALUES ($1, $2, $3, $4, $5, $6, now())")
         .bind(row.try_get::<String, _>("displayed_nickname").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
         .bind(&login)
         .bind(row.try_get::<String, _>("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
         .bind(&email)
         .bind(row.try_get::<String, _>("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        .bind(&reg_locale)
         .execute(&mut *tx).await.map_err(|error| match error {
             sqlx::Error::Database(db) if db.is_unique_violation() => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -730,7 +739,7 @@ async fn start_password_reset(
 
     let challenge = new_session_token()?;
     let row = sqlx::query(
-        "SELECT id, email FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1",
+        "SELECT id, email, locale FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1",
     )
     .bind(&identifier)
     .fetch_optional(&pool)
@@ -741,6 +750,8 @@ async fn start_password_reset(
     if let Some(user_row) = row {
         let user_id: i64 = user_row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let user_locale: String = user_row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+            .unwrap_or_else(|| "ru".to_owned());
         let code = registration_code()?;
 
         let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -779,24 +790,8 @@ async fn start_password_reset(
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
 
-        let text_body = format!(
-            "Your Oasis Aero account recovery code is: {code}\n\n\
-             Enter this six-digit code on {} to sign in to your account and optionally set a new password. \
-             It expires in 15 minutes and can be used once.\n\n\
-             If you did not request a password reset on Oasis Aero, you can safely ignore this message.",
-            site_origin()
-        );
-        let html_body = wrap_account_html(
-            "Account recovery code",
-            &[
-                "Enter the six-digit code below on Oasis Aero to sign in to your account and set a new password.".to_owned(),
-                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
-                "If you did not request this recovery code, you can safely ignore this message.".to_owned(),
-            ],
-            Some(&code),
-            None,
-        );
-        send_account_mail(&email, "Oasis Aero - Account recovery code", text_body, html_body).await?;
+        let (subject, text_body, html_body) = mail_recovery(&user_locale, &code);
+        send_account_mail(&email, &subject, text_body, html_body).await?;
 
         expires_in = sqlx::query_scalar(
             "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
@@ -1016,6 +1011,18 @@ struct Me {
     is_admin: bool,
     is_full_admin: bool,
     bank_coins: i64,
+    locale: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LocaleUpdateInput {
+    locale: String,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalLocaleSetInput {
+    uuid: String,
+    locale: String,
 }
 
 const DEFAULT_ADMIN_ELEVATION_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$upueB/Wo/MyP1+pY/caseg$FRQ4hZmFFKN7N2WraZ4c7miJKQeqw+JTh3oiInBhJt8";
@@ -1107,7 +1114,7 @@ async fn current_user(
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<Me>, StatusCode> {
     let row = sqlx
-        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, login, bank_coins FROM users WHERE id = $1")
+        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, login, bank_coins, locale FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -1119,6 +1126,7 @@ async fn current_user(
     let owner_eligible = if cfg!(test) { is_admin } else { is_owner_login(&login) };
     let is_full_admin = is_admin && owner_eligible && is_session_elevated(&headers).await;
     let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
+    let locale = normalize_locale(row.try_get::<Option<String>, _>("locale").unwrap_or(None).as_deref()).to_owned();
     Ok(
         Json(Me {
             id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
@@ -1130,8 +1138,24 @@ async fn current_user(
             is_admin,
             is_full_admin,
             bank_coins,
+            locale,
         })
     )
+}
+
+async fn update_my_locale(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<LocaleUpdateInput>,
+) -> Result<StatusCode, StatusCode> {
+    let locale = parse_locale_strict(&input.locale).ok_or(StatusCode::BAD_REQUEST)?;
+    sqlx::query("UPDATE users SET locale = $1 WHERE id = $2")
+        .bind(locale)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // Web Presence tracking: stores last activity timestamp per user_id
@@ -1317,12 +1341,14 @@ fn parse_sender_mailbox(raw: &str) -> Result<lettre::message::Mailbox, StatusCod
     Ok(mailbox)
 }
 
-fn wrap_account_html(
+fn wrap_account_html_for(
+    locale: &str,
     heading: &str,
     paragraphs: &[String],
     highlight: Option<&str>,
     action: Option<(&str, &str)>,
 ) -> String {
+    let lang_attr = if locale == "en" { "en" } else { "ru" };
     let origin = escape_html(&site_origin());
     let heading_esc = escape_html(heading);
     let mut body_parts = String::new();
@@ -1351,7 +1377,7 @@ fn wrap_account_html(
         ));
     }
     format!(
-        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
+        "<!DOCTYPE html><html lang=\"{lang_attr}\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
          <body style=\"margin:0;padding:24px 16px;background:#eaf3f8;font-family:'Open Sans','Segoe UI',Arial,sans-serif;color:#173c50;\">\
          <div style=\"max-width:520px;margin:0 auto;padding:24px 26px;background:#ffffff;border:1px solid #b5d3df;border-radius:8px;\">\
          <div style=\"margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #bfd2df;font-size:16px;font-weight:700;color:#086699;\">Oasis Aero</div>\
@@ -1360,6 +1386,179 @@ fn wrap_account_html(
          <div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #bfd2df;font-size:12px;color:#355467;\">Oasis Aero · {origin}</div>\
          </div></body></html>"
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn wrap_account_html(
+    heading: &str,
+    paragraphs: &[String],
+    highlight: Option<&str>,
+    action: Option<(&str, &str)>,
+) -> String {
+    wrap_account_html_for("en", heading, paragraphs, highlight, action)
+}
+
+fn mail_registration(locale: &str, code: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Registration verification code".to_owned();
+        let text = format!(
+            "Your Oasis Aero registration verification code is: {code}\n\n\
+             Enter this six-digit code in the registration window on {}. \
+             It expires in 15 minutes and can be used once.\n\n\
+             If you did not request a registration on Oasis Aero, you can safely ignore this message.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Registration verification code",
+            &[
+                "Enter the six-digit code below in the Oasis Aero registration window to confirm your email address.".to_owned(),
+                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+                "If you did not request this registration, you can safely ignore this message.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Код подтверждения регистрации".to_owned();
+        let text = format!(
+            "Ваш код подтверждения регистрации на Oasis Aero: {code}\n\n\
+             Введите этот 6-значный код в окне регистрации на {}. \
+             Код действует 15 минут и может быть использован один раз.\n\n\
+             Если вы не регистрировались на Oasis Aero, просто проигнорируйте это письмо.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Код подтверждения регистрации",
+            &[
+                "Введите 6-значный код ниже в окне регистрации Oasis Aero, чтобы подтвердить адрес электронной почты.".to_owned(),
+                "Код действует 15 минут и подходит для одного использования. Актуален только последний отправленный код.".to_owned(),
+                "Если вы не запрашивали регистрацию, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_recovery(locale: &str, code: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Account recovery code".to_owned();
+        let text = format!(
+            "Your Oasis Aero account recovery code is: {code}\n\n\
+             Enter this six-digit code on {} to sign in to your account and optionally set a new password. \
+             It expires in 15 minutes and can be used once.\n\n\
+             If you did not request a password reset on Oasis Aero, you can safely ignore this message.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Account recovery code",
+            &[
+                "Enter the six-digit code below on Oasis Aero to sign in to your account and set a new password.".to_owned(),
+                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+                "If you did not request this recovery code, you can safely ignore this message.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Код восстановления доступа".to_owned();
+        let text = format!(
+            "Ваш код восстановления доступа Oasis Aero: {code}\n\n\
+             Введите этот 6-значный код на {}, чтобы войти в аккаунт и при желании задать новый пароль. \
+             Код действует 15 минут и может быть использован один раз.\n\n\
+             Если вы не запрашивали восстановление пароля на Oasis Aero, просто проигнорируйте это письмо.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Код восстановления доступа",
+            &[
+                "Введите 6-значный код ниже на сайте Oasis Aero, чтобы войти в аккаунт и задать новый пароль.".to_owned(),
+                "Код действует 15 минут и подходит для одного использования. Актуален только последний отправленный код.".to_owned(),
+                "Если вы не запрашивали восстановление пароля, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_password_changed(locale: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Your website password was changed".to_owned();
+        let text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
+        let html = wrap_account_html_for("en", "Website password changed", &[text.clone()], None, None);
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Пароль от сайта изменён".to_owned();
+        let text = "Пароль от вашего аккаунта на сайте Oasis Aero был изменён. Все активные сеансы на сайте завершены. Если это были не вы, срочно свяжитесь с администрацией сервера. Ваш игровой пароль в Minecraft не изменялся.".to_owned();
+        let html = wrap_account_html_for("ru", "Пароль от сайта изменён", &[text.clone()], None, None);
+        (subject, text, html)
+    }
+}
+
+fn mail_email_confirm(locale: &str, link: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Confirm your email address".to_owned();
+        let text = format!(
+            "Confirm this email address for your Oasis Aero website account:\n\n{link}\n\n\
+             This link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore this message."
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Confirm your email address",
+            &[
+                "Confirm this address for your Oasis Aero website account using the button or link below.".to_owned(),
+                "This link expires in 15 minutes and can be used once. If you did not request this, you can safely ignore this message.".to_owned(),
+            ],
+            None,
+            Some(("Confirm email address", link)),
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Подтвердите адрес электронной почты".to_owned();
+        let text = format!(
+            "Подтвердите этот адрес электронной почты для вашего аккаунта на сайте Oasis Aero:\n\n{link}\n\n\
+             Ссылка действует 15 минут и работает один раз. Откройте её и нажмите «Подтвердить почту». Если вы не запрашивали смену почты, проигнорируйте это письмо."
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Подтвердите адрес электронной почты",
+            &[
+                "Подтвердите этот адрес для вашего аккаунта на сайте Oasis Aero по кнопке или ссылке ниже.".to_owned(),
+                "Ссылка действует 15 минут и работает один раз. Если вы не запрашивали смену почты, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            None,
+            Some(("Подтвердить адрес почты", link)),
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_email_change_notice(locale: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Email change requested".to_owned();
+        let text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
+        let html = wrap_account_html_for("en", "Email change requested", &[text.clone()], None, None);
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Запрос на смену почты".to_owned();
+        let text = "Кто-то ввёл ваш текущий пароль на сайте Oasis Aero и запросил смену электронной почты. Адрес изменится только после подтверждения нового ящика. Если это были не вы, немедленно смените пароль на сайте — это отменит запрос. Ваш аккаунт Minecraft не затронут.".to_owned();
+        let html = wrap_account_html_for("ru", "Запрос на смену почты", &[text.clone()], None, None);
+        (subject, text, html)
+    }
 }
 
 fn build_account_mail(
@@ -1429,7 +1628,7 @@ async fn change_password(
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, password_hash FROM users WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let cur_pw = input.current_password.clone();
@@ -1451,17 +1650,11 @@ async fn change_password(
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "password_changed", Some(user_id), None, None).await;
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .unwrap_or_else(|| "ru".to_owned());
     if smtp_mode() != "unavailable" {
-        let pw_text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
-        let pw_html = wrap_account_html(
-            "Website password changed",
-            &[
-                pw_text.clone(),
-            ],
-            None,
-            None,
-        );
-        let _ = send_account_mail(&email, "Oasis Aero - Your website password was changed", pw_text, pw_html).await;
+        let (pw_subject, pw_text, pw_html) = mail_password_changed(&user_locale);
+        let _ = send_account_mail(&email, &pw_subject, pw_text, pw_html).await;
     }
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }
@@ -1499,11 +1692,13 @@ async fn request_email_confirmation(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, password_hash FROM users WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if !password_matches(&input.current_password, &hash) { return Err(StatusCode::FORBIDDEN); }
     let old_email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .unwrap_or_else(|| "ru".to_owned());
     let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND id <> $2)")
         .bind(&target).bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if taken { return Err(StatusCode::CONFLICT); }
@@ -1515,29 +1710,11 @@ async fn request_email_confirmation(
         .bind(user_id).bind(hash_token(&token)).bind(&old_email).bind(&target)
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let link = format!("{}/account/confirm-email#token={}", base.trim_end_matches('/'), token);
-    let confirm_text = format!(
-        "Confirm this email address for your Oasis Aero website account:\n\n{link}\n\n\
-         This link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore this message."
-    );
-    let confirm_html = wrap_account_html(
-        "Confirm your email address",
-        &[
-            "Confirm this address for your Oasis Aero website account using the button or link below.".to_owned(),
-            "This link expires in 15 minutes and can be used once. If you did not request this, you can safely ignore this message.".to_owned(),
-        ],
-        None,
-        Some(("Confirm email address", &link)),
-    );
-    send_account_mail(&target, "Oasis Aero - Confirm your email address", confirm_text, confirm_html).await?;
+    let (confirm_subject, confirm_text, confirm_html) = mail_email_confirm(&user_locale, &link);
+    send_account_mail(&target, &confirm_subject, confirm_text, confirm_html).await?;
     if old_email != target {
-        let notice_text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
-        let notice_html = wrap_account_html(
-            "Email change requested",
-            &[notice_text.clone()],
-            None,
-            None,
-        );
-        send_account_mail(&old_email, "Oasis Aero - Email change requested", notice_text, notice_html).await?;
+        let (notice_subject, notice_text, notice_html) = mail_email_change_notice(&user_locale);
+        send_account_mail(&old_email, &notice_subject, notice_text, notice_html).await?;
     }
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "email_confirmation_requested", Some(user_id), None, None).await;
@@ -1906,6 +2083,58 @@ async fn link_email(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], masked_email(&email)))
+}
+
+async fn internal_get_locale(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<LinkStatusRequest>,
+) -> Result<impl IntoResponse, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = input.uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let locale = sqlx::query_scalar::<_, String>(
+        "SELECT users.locale FROM minecraft_accounts
+         JOIN users ON users.id = minecraft_accounts.user_id
+         WHERE minecraft_accounts.uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], normalize_locale(Some(&locale))))
+}
+
+async fn internal_set_locale(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalLocaleSetInput>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = input.uuid.trim().to_lowercase();
+    let Some(locale) = parse_locale_strict(&input.locale) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let updated = sqlx::query(
+        "UPDATE users SET locale = $2
+         FROM minecraft_accounts
+         WHERE minecraft_accounts.user_id = users.id AND minecraft_accounts.uuid = $1",
+    )
+    .bind(&uuid)
+    .bind(locale)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if updated.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_links(
@@ -14623,6 +14852,8 @@ struct ReportTerritoryAlertInput {
     x: Option<i32>,
     y: Option<i32>,
     z: Option<i32>,
+    #[serde(default)]
+    actor: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -14638,6 +14869,7 @@ struct TerritoryAlertView {
     y: Option<i32>,
     z: Option<i32>,
     fuel_seconds: Option<i64>,
+    actor: Option<String>,
     read: bool,
     created_at: String,
 }
@@ -15470,6 +15702,15 @@ async fn internal_report_territory_alert(
     let uuid = body.uuid.trim().to_lowercase();
     let title = body.title.trim();
     let message = body.message.trim();
+    let actor = match body.actor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(a) => {
+            if a.chars().count() > 32 || a.chars().any(|ch| ch.is_control() || ch == '§') {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some(a.to_owned())
+        }
+        None => None,
+    };
     if !is_uuid(&uuid)
         || !matches!(body.kind.as_str(), "breach" | "fuel_low")
         || title.is_empty()
@@ -15481,8 +15722,8 @@ async fn internal_report_territory_alert(
     }
 
     sqlx::query(
-        "INSERT INTO territory_alerts (uuid, kind, title, message, block_index, world, x, y, z)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO territory_alerts (uuid, kind, title, message, block_index, world, x, y, z, actor)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(&uuid)
     .bind(&body.kind)
@@ -15493,6 +15734,7 @@ async fn internal_report_territory_alert(
     .bind(body.x)
     .bind(body.y)
     .bind(body.z)
+    .bind(actor.as_deref())
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -15559,6 +15801,7 @@ async fn get_territory_alerts(
             y: Some(y),
             z: Some(z),
             fuel_seconds: Some(fuel_seconds),
+            actor: None,
             read: false,
             created_at: "now".to_string(),
         });
@@ -15568,7 +15811,7 @@ async fn get_territory_alerts(
     //    it stays in the table as history but must never reappear in the panel or
     //    the desktop toast after a reload.
     let stored = sqlx::query(
-        "SELECT id::text AS id, uuid, kind, title, message, block_index, world, x, y, z, read, created_at::text AS created_at
+        "SELECT id::text AS id, uuid, kind, title, message, block_index, world, x, y, z, actor, read, created_at::text AS created_at
          FROM territory_alerts
          WHERE uuid = ANY($1::text[]) AND read = false
          ORDER BY created_at DESC
@@ -15592,6 +15835,7 @@ async fn get_territory_alerts(
             y: s.get("y"),
             z: s.get("z"),
             fuel_seconds: None,
+            actor: s.get("actor"),
             read: s.get("read"),
             created_at: s.get("created_at"),
         });
@@ -24125,7 +24369,8 @@ mod test {
             "world": "world",
             "x": 100,
             "y": 64,
-            "z": -200
+            "z": -200,
+            "actor": "RaiderSteve"
         });
 
         let breach_res = post_internal(&pool, "/internal/territory/alert", Some(&token), breach_alert_req, &random_ip()).await?;
@@ -24137,7 +24382,7 @@ mod test {
         let al_arr3 = al_json3.as_array().unwrap();
         assert_eq!(al_arr3.len(), 2);
         assert!(al_arr3.iter().any(|a| a["kind"] == "fuel_low"));
-        assert!(al_arr3.iter().any(|a| a["kind"] == "breach"));
+        assert!(al_arr3.iter().any(|a| a["kind"] == "breach" && a["actor"] == "RaiderSteve"));
 
         // 5. Mark every stored alert read: a dismissal survives a reload, so the
         //    breach alert must not come back. The live low-fuel warning is derived
@@ -24854,6 +25099,120 @@ mod test {
         assert_eq!(listed_body[0]["status"], "open");
         assert_eq!(listed_body[0]["subject"], serde_json::json!(&subject));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn locale_defaults_to_ru_and_syncs_across_web_and_internal() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let id1 = random_id().to_lowercase();
+        let email1 = format!("locale1_{id1}@example.com");
+        let id2 = random_id().to_lowercase();
+        let email2 = format!("locale2_{id2}@example.com");
+        let mc_uuid = test_uuid(&random_ip());
+
+        // 1. Default registration without locale stores 'ru'
+        let st1 = register_request(&pool, "RuDefault", &id1, &email1, "password12345").await?;
+        let cookie1 = login_cookie(&pool, &email1, "password12345").await?;
+        let me1 = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        // 2. Explicit 'en' on registration persists into users.locale
+        let reg2 = post_json_response(
+            &pool,
+            "/api/register",
+            serde_json::json!({
+                "displayed_nickname": "EnUser",
+                "login": &id2,
+                "email": &email2,
+                "password": "password12345",
+                "locale": "en",
+            }),
+        ).await?;
+        let reg2_status = reg2.status();
+        let reg2_body = body_json(reg2).await?;
+        let challenge2 = reg2_body["challenge"].as_str().unwrap_or_default().to_owned();
+        sqlx::query("UPDATE pending_registrations SET code_hash = $1 WHERE challenge_hash = $2")
+            .bind(hash_token(&format!("{challenge2}:123456")))
+            .bind(hash_token(&challenge2))
+            .execute(&pool)
+            .await?;
+        let conf2 = post_json(&pool, "/api/register/confirm", serde_json::json!({
+            "challenge": &challenge2,
+            "code": "123456",
+        })).await?;
+        sqlx::query("DELETE FROM auth_rate_limits WHERE scope = 'register_email' AND subject = $1")
+            .bind(hash_token(&email2)).execute(&pool).await?;
+        let cookie2 = login_cookie(&pool, &email2, "password12345").await?;
+        let me2 = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie2)).await?).await?;
+
+        // 3. Link account and verify web <-> internal locale sync + validation/auth gates
+        let user1_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email1).fetch_one(&pool).await?;
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'LocaleTester')")
+            .bind(user1_id).bind(&mc_uuid).execute(&pool).await?;
+
+        let unauth_set = send(&pool, "POST", "/api/me/locale", None, Some(serde_json::json!({"locale": "en"}))).await?.status();
+        let bad_set = send(&pool, "POST", "/api/me/locale", Some(&cookie1), Some(serde_json::json!({"locale": "de"}))).await?.status();
+        let web_set = send(&pool, "POST", "/api/me/locale", Some(&cookie1), Some(serde_json::json!({"locale": "en"}))).await?.status();
+        let me1_after = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        let int_bad_auth = post_internal(&pool, "/internal/locale", Some("wrong"), serde_json::json!({"uuid": &mc_uuid}), &random_ip()).await?.status();
+        let int_unlinked = post_internal(&pool, "/internal/locale", Some(&token), serde_json::json!({"uuid": test_uuid("unlinked")}), &random_ip()).await?.status();
+        let int_get_res = post_internal(&pool, "/internal/locale", Some(&token), serde_json::json!({"uuid": &mc_uuid}), &random_ip()).await?;
+        let int_get_status = int_get_res.status();
+        let int_get_body = String::from_utf8(axum::body::to_bytes(int_get_res.into_body(), 1024).await?.to_vec())?;
+
+        let int_set_bad = post_internal(&pool, "/internal/locale/set", Some(&token), serde_json::json!({"uuid": &mc_uuid, "locale": "fr"}), &random_ip()).await?.status();
+        let int_set_ok = post_internal(&pool, "/internal/locale/set", Some(&token), serde_json::json!({"uuid": &mc_uuid, "locale": "ru"}), &random_ip()).await?.status();
+        let me1_synced_back = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        delete_user(&pool, &email1).await?;
+        clean_signup(&pool, &email2).await?;
+
+        assert_eq!(st1, StatusCode::CREATED);
+        assert_eq!(me1["locale"], "ru");
+        assert_eq!(reg2_status, StatusCode::ACCEPTED);
+        assert_eq!(conf2, StatusCode::CREATED);
+        assert_eq!(me2["locale"], "en");
+        assert_eq!(unauth_set, StatusCode::UNAUTHORIZED);
+        assert_eq!(bad_set, StatusCode::BAD_REQUEST);
+        assert_eq!(web_set, StatusCode::NO_CONTENT);
+        assert_eq!(me1_after["locale"], "en");
+        assert_eq!(int_bad_auth, StatusCode::UNAUTHORIZED);
+        assert_eq!(int_unlinked, StatusCode::NOT_FOUND);
+        assert_eq!(int_get_status, StatusCode::OK);
+        assert_eq!(int_get_body, "en");
+        assert_eq!(int_set_bad, StatusCode::BAD_REQUEST);
+        assert_eq!(int_set_ok, StatusCode::NO_CONTENT);
+        assert_eq!(me1_synced_back["locale"], "ru");
+        Ok(())
+    }
+
+    #[test]
+    fn account_mail_templates_localize_subject_and_html() {
+        let (sub_ru, txt_ru, html_ru) = mail_registration("ru", "654321");
+        assert!(sub_ru.contains("Код подтверждения"));
+        assert!(txt_ru.contains("654321"));
+        assert!(html_ru.contains("<html lang=\"ru\">"));
+
+        let (sub_en, txt_en, html_en) = mail_registration("en", "654321");
+        assert_eq!(sub_en, "Oasis Aero - Registration verification code");
+        assert!(txt_en.contains("654321"));
+        assert!(html_en.contains("<html lang=\"en\">"));
+
+        let (rec_ru, _, rec_html_ru) = mail_recovery("ru", "112233");
+        assert!(rec_ru.contains("восстановления"));
+        assert!(rec_html_ru.contains("<html lang=\"ru\">"));
+
+        let (pw_ru, _, _) = mail_password_changed("ru");
+        assert!(pw_ru.contains("изменён"));
+
+        let (em_ru, em_txt_ru, _) = mail_email_confirm("ru", "https://oasisaero.ru/test");
+        assert!(em_ru.contains("Подтвердите"));
+        assert!(em_txt_ru.contains("https://oasisaero.ru/test"));
+
+        let (notice_ru, _, _) = mail_email_change_notice("ru");
+        assert!(notice_ru.contains("смену почты"));
     }
 
 }

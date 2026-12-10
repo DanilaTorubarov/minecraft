@@ -1,3 +1,7 @@
+import { translate, type Locale } from './i18n.ts'
+import { displayPlayerName } from './playerName.ts'
+import type { TerritoryAlert } from './api.ts'
+
 // Dismissed territory alerts. Stored breach alerts are marked read on the server,
 // but a low-fuel warning is derived from the block's live fuel level and has no
 // row to mark, so the desktop remembers its id locally for a while. Without this
@@ -55,4 +59,55 @@ export function writeDismissedAlerts(dismissed: DismissedAlerts, now: number = D
   } catch {
     // Dismissing still holds for this visit without storage.
   }
+}
+
+function formatFuelRemaining(seconds: number, locale: Locale): string {
+  const safe = Math.max(0, Math.floor(seconds))
+  const hours = Math.floor(safe / 3600)
+  const mins = Math.floor((safe % 3600) / 60)
+  if (locale === 'ru') {
+    return hours > 0 ? `${hours} ч ${mins} мин` : `${mins} мин`
+  }
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`
+}
+
+function extractBreachActor(alert: TerritoryAlert): string | null {
+  if (alert.actor && alert.actor.trim()) {
+    return alert.actor.trim()
+  }
+  const match = /was breached(?: again)? by ([^!.]+)/i.exec(alert.message)
+  return match ? match[1].trim() : null
+}
+
+export function localizeTerritoryAlert(
+  alert: TerritoryAlert,
+  locale: Locale,
+): { title: string; message: string } {
+  if (alert.kind === 'fuel_low') {
+    const index = alert.block_index ?? 1
+    const time = formatFuelRemaining(alert.fuel_seconds ?? 0, locale)
+    return {
+      title: translate(locale, 'alerts.fuelLowTitle', { index }),
+      message: translate(locale, 'alerts.fuelLowMsg', {
+        index,
+        x: alert.x ?? 0,
+        y: alert.y ?? 0,
+        z: alert.z ?? 0,
+        time,
+      }),
+    }
+  }
+  if (alert.kind === 'breach') {
+    const actorRaw = extractBreachActor(alert)
+    const x = alert.x ?? 0
+    const y = alert.y ?? 0
+    const z = alert.z ?? 0
+    return {
+      title: translate(locale, 'alerts.breachTitle'),
+      message: actorRaw
+        ? translate(locale, 'alerts.breachMsgActor', { x, y, z, actor: displayPlayerName(actorRaw) })
+        : translate(locale, 'alerts.breachMsgAnon', { x, y, z }),
+    }
+  }
+  return { title: alert.title, message: alert.message }
 }
