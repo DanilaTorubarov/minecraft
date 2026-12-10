@@ -1,7 +1,10 @@
 import { formatDate, formatDuration, type StatsView } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
+import { formatNumber } from '../lib/i18n'
+import { formatCoins } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { STAT_GROUPS, countersOf, type StatCounters } from '../lib/statsFormat'
+import { useI18n } from '../lib/useI18n'
 
 type Props = {
   onGoToAccount: () => void
@@ -14,16 +17,17 @@ type Props = {
 
 /** The grouped metric cards, shared by the combined total and one account. */
 function MetricCards({ values }: { values: StatCounters }) {
+  const { locale, t } = useI18n()
   return (
     <>
       {STAT_GROUPS.map((group) => (
-        <section className="section" key={group.title}>
-          <div className="section-head"><h2>{group.title}</h2></div>
+        <section className="section" key={group.id}>
+          <div className="section-head"><h2>{t(`stats.group.${group.id}`)}</h2></div>
           <div className="stat-grid">
             {group.metrics.map((metric) => (
               <div className="stat-card" key={metric.key}>
-                <span className="stat-value">{metric.format(values[metric.key])}</span>
-                <span className="stat-label">{metric.label}</span>
+                <span className="stat-value">{metric.format(values[metric.key], locale)}</span>
+                <span className="stat-label">{t(`stats.metric.${metric.key}`)}</span>
               </div>
             ))}
           </div>
@@ -34,6 +38,7 @@ function MetricCards({ values }: { values: StatCounters }) {
 }
 
 function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadError, onRetry }: Props) {
+  const { locale, t } = useI18n()
   const retry = (
     <div className="note" data-tone="error" role="alert">
       <p>{loadError}</p>
@@ -42,7 +47,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
         className="btn"
         onClick={onRetry}
       >
-        Retry loading statistics
+        {t('stats.retry')}
       </button>
     </div>
   )
@@ -50,13 +55,9 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   if (stats === null) {
     return (
       <div className="page-head">
-        <h1>Global statistics</h1>
-        <p className="page-sub">
-          What the game server measured while you played: time, blocks, mobs,
-          distance, damage and more. Balances and numbers sync automatically
-          while you play, and use /bal in game to check your coins.
-        </p>
-        {loadError !== '' ? retry : <p className="loading">Loading your statistics…</p>}
+        <h1>{t('stats.title')}</h1>
+        <p className="page-sub">{t('stats.subLoading')}</p>
+        {loadError !== '' ? retry : <p className="loading">{t('stats.loading')}</p>}
       </div>
     )
   }
@@ -67,17 +68,14 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
     return (
       <>
         <div className="page-head">
-          <h1>Global statistics</h1>
-          <p className="page-sub">What the game server measured while you played, per linked account and combined.</p>
+          <h1>{t('stats.title')}</h1>
+          <p className="page-sub">{t('stats.subEmpty')}</p>
         </div>
         {loadError !== '' && retry}
         <div className="note">
-          <p>
-            No linked accounts yet. Link a Minecraft account to see its play
-            time, block activity, and coins.
-          </p>
+          <p>{t('stats.noAccounts')}</p>
           <button type="button" className="btn" onClick={onGoToAccount}>
-            Link an account
+            {t('stats.linkAccountBtn')}
           </button>
         </div>
       </>
@@ -95,13 +93,11 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
             <h1 className="player-heading"><PlayerHead username={account.username} textureHash={account.skin_hash} />{displayPlayerName(account.username)}</h1>
             <p className="page-sub">
               <span className="row-id" title={account.uuid}>{account.uuid}</span>
-              {' · '}Linked {formatDate(account.linked_at)}
+              {' · '}{t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
               {detail !== null && (
                 <>
-                  {' · First seen '}
-                  {formatDate(detail.first_seen_at)}
-                  {' · Last active '}
-                  {formatDate(detail.last_seen_at)}
+                  {' · '}{t('stats.firstSeen', { date: formatDate(detail.first_seen_at, locale) })}
+                  {' · '}{t('stats.lastActive', { date: formatDate(detail.last_seen_at, locale) })}
                 </>
               )}
             </p>
@@ -109,33 +105,25 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
           {loadError !== '' && retry}
           <section className="section">
             <div className="section-head">
-              <h2>Coin balance</h2>
-              <span className="count">{account.coins.toLocaleString()} coins</span>
+              <h2>{t('stats.coinBalance')}</h2>
+              <span className="count">{formatCoins(account.coins, locale)}</span>
             </div>
-            <p className="page-sub">
-              Earn coins through hunting, fishing, farming, or mining contracts after logging in to
-              Minecraft. Use /quests in game to browse contracts and /bal to check your balance.
-              You can earn coins before linking this account.
-            </p>
+            <p className="page-sub">{t('stats.coinsOneAccountHint')}</p>
           </section>
           {detail !== null ? (
             <MetricCards values={countersOf(detail)} />
           ) : (
             <div className="note">
-              <p>
-                No activity reported yet for this account. The game server
-                reports activity while you play, so the numbers appear shortly
-                after you start playing.
-              </p>
+              <p>{t('stats.noActivityOne')}</p>
             </div>
           )}
           <button type="button" className="btn" onClick={() => onSelectAccount('all')}>
-            Open Global Statistics
+            {t('stats.openGlobal')}
           </button>
         </>
       )
     }
-    return <div className="note"><p>This Minecraft account is no longer linked.</p><button className="btn" onClick={onGoToAccount}>Manage linked accounts</button></div>
+    return <div className="note"><p>{t('stats.unlinkedAccount')}</p><button className="btn" onClick={onGoToAccount}>{t('stats.manageLinked')}</button></div>
   }
 
   const hasActivity = summary.accounts_with_stats > 0
@@ -143,11 +131,9 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   return (
     <>
       <div className="page-head">
-        <h1>Global statistics</h1>
+        <h1>{t('stats.title')}</h1>
         <p className="page-sub">
-          What the game server measured while you played, across your {summary.accounts} linked{' '}
-          {summary.accounts === 1 ? 'account' : 'accounts'} — {summary.accounts_with_stats} of{' '}
-          {summary.accounts} have reported activity. Use /bal in game to check coin balances.
+          {t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
         </p>
       </div>
 
@@ -155,33 +141,26 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
 
       <section className="section">
         <div className="section-head">
-          <h2>Coin balance</h2>
-          <span className="count">{summary.coins.toLocaleString()} coins</span>
+          <h2>{t('stats.coinBalance')}</h2>
+          <span className="count">{formatCoins(summary.coins, locale)}</span>
         </div>
-        <p className="page-sub">
-          Total across your linked Minecraft accounts. Use /quests in game to browse contracts and earn coins.
-          Balances update automatically after the game server confirms earnings.
-        </p>
+        <p className="page-sub">{t('stats.coinsAllAccountsHint')}</p>
       </section>
 
       {hasActivity ? (
-        <section className="section" aria-label="Combined totals">
-          <div className="section-head"><h2>Combined totals</h2></div>
+        <section className="section" aria-label={t('stats.combinedTotals')}>
+          <div className="section-head"><h2>{t('stats.combinedTotals')}</h2></div>
           <MetricCards values={countersOf(summary)} />
         </section>
       ) : (
         <div className="note">
-          <p>
-            No activity reported yet. The game server reports play time and block
-            activity while you play, so the numbers appear shortly after you
-            start playing.
-          </p>
+          <p>{t('stats.noActivityAll')}</p>
         </div>
       )}
 
       <section className="section">
         <div className="section-head">
-          <h2>Per account</h2>
+          <h2>{t('stats.perAccount')}</h2>
           <span className="count">{accounts.length}</span>
         </div>
         <div className="panel">
@@ -193,7 +172,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
                     type="button"
                     className="stat-open"
                     onClick={() => onSelectAccount(account.uuid)}
-                    aria-label={`Show ${displayPlayerName(account.username)}'s statistics`}
+                    aria-label={t('stats.showPlayerAria', { name: displayPlayerName(account.username) })}
                   >
                     <PlayerHead username={account.username} textureHash={account.skin_hash} />{displayPlayerName(account.username)}
                   </button>
@@ -202,37 +181,37 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
                   </span>
                 </div>
                 <div className="stat-cell">
-                  <span className="stat-cell-value">{account.coins.toLocaleString()}</span>
-                  <span className="stat-cell-label">Coins</span>
+                  <span className="stat-cell-value">{formatNumber(locale, account.coins)}</span>
+                  <span className="stat-cell-label">{t('stats.colCoins')}</span>
                 </div>
                 {account.stats === null ? (
-                  <span className="stat-none">No activity reported yet</span>
+                  <span className="stat-none">{t('stats.noActivityShort')}</span>
                 ) : (
                   <>
                     <div className="stat-cell">
                       <span className="stat-cell-value">
-                        {formatDuration(account.stats.play_seconds)}
+                        {formatDuration(account.stats.play_seconds, locale)}
                       </span>
-                      <span className="stat-cell-label">Play time</span>
+                      <span className="stat-cell-label">{t('stats.colPlayTime')}</span>
                     </div>
                     <div className="stat-cell">
                       <span className="stat-cell-value">
-                        {account.stats.blocks_placed.toLocaleString()}
+                        {formatNumber(locale, account.stats.blocks_placed)}
                       </span>
-                      <span className="stat-cell-label">Placed</span>
+                      <span className="stat-cell-label">{t('stats.colPlaced')}</span>
                     </div>
                     <div className="stat-cell">
                       <span className="stat-cell-value">
-                        {account.stats.blocks_broken.toLocaleString()}
+                        {formatNumber(locale, account.stats.blocks_broken)}
                       </span>
-                      <span className="stat-cell-label">Broken</span>
+                      <span className="stat-cell-label">{t('stats.colBroken')}</span>
                     </div>
                   </>
                 )}
                 <span className="stat-meta">
                   {account.stats !== null
-                    ? `First seen ${formatDate(account.stats.first_seen_at)} · Last active ${formatDate(account.stats.last_seen_at)}`
-                    : `Linked ${formatDate(account.linked_at)}`}
+                    ? `${t('stats.firstSeen', { date: formatDate(account.stats.first_seen_at, locale) })} · ${t('stats.lastActive', { date: formatDate(account.stats.last_seen_at, locale) })}`
+                    : t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
                 </span>
               </li>
             ))}

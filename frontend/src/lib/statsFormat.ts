@@ -63,10 +63,13 @@ export function formatCount(value: number, locale: Locale = getAppLocale()): str
 export type StatMetric = {
   key: StatMetricKey
   label: string
-  format: (value: number) => string
+  format: (value: number, locale?: Locale) => string
 }
 
+export type StatGroupId = 'play_travel' | 'building' | 'combat' | 'the_wild'
+
 export type StatGroup = {
+  id: StatGroupId
   title: string
   metrics: StatMetric[]
 }
@@ -79,6 +82,7 @@ const count = formatCount
  */
 export const STAT_GROUPS: StatGroup[] = [
   {
+    id: 'play_travel',
     title: 'Play & travel',
     metrics: [
       { key: 'play_seconds', label: 'Play time', format: formatDuration },
@@ -87,6 +91,7 @@ export const STAT_GROUPS: StatGroup[] = [
     ],
   },
   {
+    id: 'building',
     title: 'Building',
     metrics: [
       { key: 'blocks_placed', label: 'Blocks placed', format: count },
@@ -96,6 +101,7 @@ export const STAT_GROUPS: StatGroup[] = [
     ],
   },
   {
+    id: 'combat',
     title: 'Combat',
     metrics: [
       { key: 'mobs_killed', label: 'Mobs killed', format: count },
@@ -105,6 +111,7 @@ export const STAT_GROUPS: StatGroup[] = [
     ],
   },
   {
+    id: 'the_wild',
     title: 'The wild',
     metrics: [
       { key: 'fish_caught', label: 'Fish caught', format: count },

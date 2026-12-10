@@ -1,5 +1,7 @@
 // Pure, asset-free helpers for the players & bug reports system.
-// No imports — `node --test` loads this module directly.
+// No DOM/Vite assets — `node --test` loads this module directly.
+
+import { translate, type Locale } from './i18n.ts'
 
 export type ReportKind = 'bug' | 'player' | 'other'
 export type ReportStatus = 'open' | 'reviewed' | 'resolved' | 'dismissed'
@@ -53,29 +55,30 @@ function isMinecraftName(value: string, rule: ReportTargetRule): boolean {
 export function validateReportDraft(
   draft: ReportDraft,
   rule: ReportTargetRule = DEFAULT_TARGET_RULE,
+  locale: Locale = 'en',
 ): string | null {
   const kind = draft.kind.trim().toLowerCase()
   if (kind !== 'bug' && kind !== 'player' && kind !== 'other') {
-    return 'Pick what the report is about.'
+    return translate(locale, 'reports.val.pickKind')
   }
   const subject = draft.subject.trim()
   const body = draft.body.trim()
-  if (subject.length === 0) return 'The report needs a short title.'
+  if (subject.length === 0) return translate(locale, 'reports.val.emptySubject')
   if (subject.length > MAX_REPORT_SUBJECT) {
-    return `Keep the title under ${MAX_REPORT_SUBJECT} characters.`
+    return translate(locale, 'reports.val.longSubject', { max: MAX_REPORT_SUBJECT })
   }
-  if (body.length === 0) return 'Describe what happened.'
+  if (body.length === 0) return translate(locale, 'reports.val.emptyBody')
   if (body.length > MAX_REPORT_BODY) {
-    return `Keep the description under ${MAX_REPORT_BODY} characters.`
+    return translate(locale, 'reports.val.longBody', { max: MAX_REPORT_BODY })
   }
   const target = draft.targetUsername?.trim() ?? ''
   if (kind === 'player') {
-    if (target.length === 0) return 'Name the player you are reporting.'
+    if (target.length === 0) return translate(locale, 'reports.val.emptyTarget')
     if (!isMinecraftName(target, rule)) {
-      return 'That does not look like a Minecraft name.'
+      return translate(locale, 'reports.val.badTarget')
     }
   } else if (target.length > 0) {
-    return 'A named player only belongs to a player report.'
+    return translate(locale, 'reports.val.extraTarget')
   }
   return null
 }
@@ -86,10 +89,16 @@ export function normalizeReportKind(value: string): ReportKind | null {
   return kind === 'bug' || kind === 'player' || kind === 'other' ? kind : null
 }
 
-export function reportStatusLabel(status: string): string {
-  return REPORT_STATUS_LABEL[status as ReportStatus] ?? status
+export function reportStatusLabel(status: string, locale: Locale = 'en'): string {
+  if (status === 'open' || status === 'reviewed' || status === 'resolved' || status === 'dismissed') {
+    return translate(locale, `reports.status.${status}`)
+  }
+  return status
 }
 
-export function reportKindLabel(kind: string): string {
-  return REPORT_KIND_LABEL[kind as ReportKind] ?? kind
+export function reportKindLabel(kind: string, locale: Locale = 'en'): string {
+  if (kind === 'bug' || kind === 'player' || kind === 'other') {
+    return translate(locale, `reports.kind.${kind}`)
+  }
+  return kind
 }

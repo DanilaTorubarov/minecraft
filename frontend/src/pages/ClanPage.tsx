@@ -16,9 +16,13 @@ import {
   type MyClanData,
   type PublicClan,
 } from '../lib/api'
+import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
+import { formatCoins } from '../lib/minigames'
+import { formatFuelRemaining } from '../lib/parcels'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 import coinIcon from '../assets/icons/coin.png'
 import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
@@ -34,6 +38,7 @@ type InClanTab = 'roster' | 'treasury' | 'diplomacy' | 'territories' | 'settings
 type NoClanTab = 'create' | 'invites' | 'browse'
 
 export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
+  const { locale, t } = useI18n()
   const [clanData, setClanData] = useState<MyClanData | null>(null)
   const [publicClans, setPublicClans] = useState<PublicClan[]>([])
   const [loading, setLoading] = useState(true)
@@ -75,7 +80,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       setPublicClans(pub)
       setError('')
     } catch {
-      setError('Could not load clan data. Make sure you are logged in.')
+      setError(t('clan.errLoad'))
     } finally {
       setLoading(false)
     }
@@ -94,7 +99,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         }
       } catch {
         if (active) {
-          setError('Could not load clan data. Make sure you are logged in.')
+          setError(t('clan.errLoad'))
           setLoading(false)
         }
       }
@@ -103,7 +108,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
     return () => {
       active = false
     }
-  }, [visible])
+  }, [visible, t])
 
   // Handlers
   const handleCreateClan = async (e: React.FormEvent) => {
@@ -111,11 +116,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
     const tag = createTag.trim().toUpperCase()
     const name = createName.trim()
     if (tag.length < 2 || tag.length > 6) {
-      setError('Clan tag must be 2 to 6 alphanumeric characters (e.g. TITAN).')
+      setError(t('clan.errTag'))
       return
     }
     if (name.length < 3 || name.length > 24) {
-      setError('Clan name must be between 3 and 24 characters.')
+      setError(t('clan.errName'))
       return
     }
 
@@ -126,13 +131,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       playSound('click')
       await createClan({ tag, name, description: createDesc.trim() || undefined })
       playSound('done')
-      setSuccessMsg(`Clan [${tag}] ${name} created successfully!`)
+      setSuccessMsg(t('clan.okCreated', { tag, name }))
       setCreateTag('')
       setCreateName('')
       setCreateDesc('')
       await refreshData()
     } catch {
-      setError('Failed to create clan. The tag or name may already be taken, or you must link an account first.')
+      setError(t('clan.errCreate'))
     } finally {
       setSubmittingCreate(false)
     }
@@ -148,12 +153,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       playSound('click')
       await inviteClanMember(inviteUsername.trim())
       playSound('done')
-      setSuccessMsg(`Invitation sent to ${inviteUsername.trim()}!`)
+      setSuccessMsg(t('clan.okInvited', { username: inviteUsername.trim() }))
       setInviteUsername('')
       setInviteModalOpen(false)
       await refreshData()
     } catch {
-      setError(`Could not invite ${inviteUsername}. Player not found or already in a clan.`)
+      setError(t('clan.errInvite', { username: inviteUsername }))
     } finally {
       setSubmittingInvite(false)
     }
@@ -164,10 +169,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
     try {
       await acceptClanInvite(id)
       playSound('done')
-      setSuccessMsg(`Joined clan [${clanTag}]!`)
+      setSuccessMsg(t('clan.okJoined', { tag: clanTag }))
       await refreshData()
     } catch {
-      setError('Failed to accept clan invite.')
+      setError(t('clan.errAccept'))
     }
   }
 
@@ -177,68 +182,68 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       await declineClanInvite(id)
       await refreshData()
     } catch {
-      setError('Failed to decline invite.')
+      setError(t('clan.errDecline'))
     }
   }
 
   const handleKick = async (uuid: string, username: string) => {
-    if (!confirm(`Are you sure you want to kick ${username} from the clan?`)) return
+    if (!confirm(t('clan.confirmKick', { username }))) return
     playSound('click')
     try {
       await kickClanMember(uuid)
       playSound('done')
-      setSuccessMsg(`Kicked ${username} from clan.`)
+      setSuccessMsg(t('clan.okKicked', { username }))
       await refreshData()
     } catch {
-      setError(`Failed to kick ${username}.`)
+      setError(t('clan.errKick', { username }))
     }
   }
 
   const handlePromote = async (uuid: string, username: string, role: 'officer' | 'member' | 'leader') => {
     const actionDesc =
       role === 'leader'
-        ? `transfer leadership to ${username}? You will become an Officer`
+        ? t('clan.confirmMakeLeader', { username })
         : role === 'officer'
-          ? `promote ${username} to Officer`
-          : `demote ${username} to Member`
+          ? t('clan.confirmPromote', { username })
+          : t('clan.confirmDemote', { username })
 
-    if (!confirm(`Are you sure you want to ${actionDesc}?`)) return
+    if (!confirm(t('clan.confirmRolePrompt', { action: actionDesc }))) return
     playSound('click')
     try {
       await promoteClanMember(uuid, role)
       playSound('done')
-      setSuccessMsg(`Updated role for ${username}.`)
+      setSuccessMsg(t('clan.okRole', { username }))
       await refreshData()
     } catch {
-      setError(`Failed to update role for ${username}.`)
+      setError(t('clan.errRole', { username }))
     }
   }
 
   const handleLeave = async () => {
-    if (!confirm('Are you sure you want to leave your clan?')) return
+    if (!confirm(t('clan.confirmLeave'))) return
     playSound('click')
     try {
       await leaveClan()
       playSound('done')
-      setSuccessMsg('You have left the clan.')
+      setSuccessMsg(t('clan.okLeft'))
       invalidateServerData('stats')
       await refreshData()
     } catch {
-      setError('Leaders must transfer leadership or disband the clan before leaving.')
+      setError(t('clan.errLeave'))
     }
   }
 
   const handleDisband = async () => {
-    if (!confirm('DANGER: Disband the clan entirely? This will remove all members, bank funds, and territories!')) return
+    if (!confirm(t('clan.confirmDisband'))) return
     playSound('click')
     try {
       await disbandClan()
       playSound('done')
-      setSuccessMsg('Clan has been disbanded.')
+      setSuccessMsg(t('clan.okDisbanded'))
       invalidateServerData('stats')
       await refreshData()
     } catch {
-      setError('Failed to disband clan.')
+      setError(t('clan.errDisband'))
     }
   }
 
@@ -246,7 +251,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
     e.preventDefault()
     const amount = parseInt(bankAmountInput.replace(/[^0-9]/g, ''), 10)
     if (isNaN(amount) || amount <= 0) {
-      setError('Please enter a valid positive number of coins.')
+      setError(t('clan.errBankAmount'))
       return
     }
 
@@ -257,10 +262,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       playSound('click')
       if (bankOp === 'deposit') {
         await depositClanBank(amount)
-        setSuccessMsg(`Deposited ${amount.toLocaleString()} coins into clan treasury!`)
+        setSuccessMsg(t('clan.okDeposit', { coins: formatCoins(amount, locale) }))
       } else {
         await withdrawClanBank(amount)
-        setSuccessMsg(`Withdrew ${amount.toLocaleString()} coins from clan treasury!`)
+        setSuccessMsg(t('clan.okWithdraw', { coins: formatCoins(amount, locale) }))
       }
       playSound('done')
       setBankAmountInput('')
@@ -268,7 +273,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       invalidateServerData('stats')
       await refreshData()
     } catch {
-      setError(`Insufficient ${bankOp === 'deposit' ? 'player' : 'clan treasury'} balance.`)
+      setError(bankOp === 'deposit' ? t('clan.errBankPlayer') : t('clan.errBankClan'))
     } finally {
       setSubmittingBank(false)
     }
@@ -286,12 +291,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       playSound('click')
       await setClanRelation(tag, relationStatus)
       playSound('done')
-      setSuccessMsg(`Diplomatic relation with [${tag}] set to ${relationStatus}!`)
+      setSuccessMsg(t('clan.okRelation', { tag, status: t(`clan.relation.${relationStatus}`) }))
       setRelationTag('')
       setRelationModalOpen(false)
       await refreshData()
     } catch {
-      setError(`Failed to set relation with [${tag}]. Verify clan tag exists.`)
+      setError(t('clan.errRelation', { tag }))
     } finally {
       setSubmittingRelation(false)
     }
@@ -341,9 +346,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-                {clan ? `[${clan.tag}] ${clan.name}` : 'Clans & Factions'}
+                {clan ? `[${clan.tag}] ${clan.name}` : t('clan.titleDefault')}
               </h1>
-              {clan && (
+              {clan && clanData?.my_role && (
                 <span
                   style={{
                     fontSize: 11,
@@ -352,16 +357,17 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     background: 'rgba(56, 189, 248, 0.2)',
                     color: '#0284c7',
                     fontWeight: 700,
+                    textTransform: 'uppercase',
                   }}
                 >
-                  {clanData?.my_role?.toUpperCase()}
+                  {t(`clan.role.${clanData.my_role}`)}
                 </span>
               )}
             </div>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
               {clan
-                ? clan.description || 'Shared clan base protection, treasury, diplomacy, and territory control.'
-                : 'Form alliances, build joint protected bases, and conquer territories together.'}
+                ? clan.description || t('clan.descJoinedDefault')
+                : t('clan.descDefault')}
             </p>
           </div>
         </div>
@@ -379,7 +385,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               border: '1px solid var(--frame)',
             }}
           >
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>Clan Home:</span>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('clan.homeBadge')}</span>
             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
               {clanData.home.world} ({Math.round(clanData.home.x)}, {Math.round(clanData.home.y)}, {Math.round(clanData.home.z)})
             </span>
@@ -398,7 +404,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   cursor: 'pointer',
                 }}
               >
-                Map
+                {t('clan.mapBtn')}
               </button>
             )}
           </div>
@@ -419,7 +425,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       )}
 
       {loading ? (
-        <p className="muted" style={{ textAlign: 'center', padding: 32 }}>Loading clan telemetry…</p>
+        <p className="muted" style={{ textAlign: 'center', padding: 32 }}>{t('clan.loading')}</p>
       ) : clanData?.in_clan && clan ? (
         /* ================================================================== */
         /* IN-CLAN DASHBOARD VIEW                                             */
@@ -429,11 +435,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           <nav role="tablist" className="aero-tabs">
             {(
               [
-                { id: 'roster', label: `Roster (${clanData.members.length})`, icon: '👥' },
-                { id: 'treasury', label: `Treasury (${clan.coins.toLocaleString()}c)`, icon: '💰' },
-                { id: 'diplomacy', label: `Diplomacy (${clanData.allies.length + clanData.wars.length})`, icon: '⚔️' },
-                { id: 'territories', label: `Territories (${clanData.bases.length})`, icon: '🏰' },
-                { id: 'settings', label: 'Clan Settings', icon: '⚙️' },
+                { id: 'roster', label: t('clan.tab.roster', { count: clanData.members.length }), icon: '👥' },
+                { id: 'treasury', label: t('clan.tab.treasury', { coins: formatNumber(locale, clan.coins) }), icon: '💰' },
+                { id: 'diplomacy', label: t('clan.tab.diplomacy', { count: clanData.allies.length + clanData.wars.length }), icon: '⚔️' },
+                { id: 'territories', label: t('clan.tab.territories', { count: clanData.bases.length }), icon: '🏰' },
+                { id: 'settings', label: t('clan.tab.settings'), icon: '⚙️' },
               ] as const
             ).map((tab) => {
               const isSelected = activeTab === tab.id
@@ -472,10 +478,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                    Clan Members Roster
+                    {t('clan.rosterTitle')}
                   </h2>
                   <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-                    All members share full access to each other’s private protection blocks.
+                    {t('clan.rosterSub')}
                   </p>
                 </div>
 
@@ -488,7 +494,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       setInviteModalOpen(true)
                     }}
                   >
-                    + Invite Player
+                    {t('clan.inviteBtn')}
                   </button>
                 )}
               </div>
@@ -498,11 +504,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 <table className="aero-table">
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Rank</th>
-                      <th>Joined Date</th>
-                      <th>Status</th>
-                      {isOfficerOrLeader && <th style={{ textAlign: 'right' }}>Actions</th>}
+                      <th>{t('clan.colMember')}</th>
+                      <th>{t('clan.colRank')}</th>
+                      <th>{t('clan.colJoined')}</th>
+                      <th>{t('clan.colStatus')}</th>
+                      {isOfficerOrLeader && <th style={{ textAlign: 'right' }}>{t('clan.colActions')}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -527,7 +533,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                     cursor: 'pointer',
                                     textDecoration: 'underline',
                                   }}
-                                  title={`View ${displayPlayerName(m.username)}'s profile`}
+                                  title={t('clan.viewProfileTitle', { name: displayPlayerName(m.username) })}
                                 >
                                   {displayPlayerName(m.username)}
                                 </button>
@@ -536,7 +542,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               )}
                               {m.uuid === clanData.my_uuid && (
                                 <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
-                                  YOU
+                                  {t('clan.youBadge')}
                                 </span>
                               )}
                             </div>
@@ -564,11 +570,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                     : 'var(--muted)',
                             }}
                           >
-                            {m.role}
+                            {t(`clan.role.${m.role}`)}
                           </span>
                         </td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>
-                          {new Date(m.joined_at).toLocaleDateString()}
+                          {new Date(m.joined_at).toLocaleDateString(intlLocale(locale))}
                         </td>
                         <td>
                           <StatusBadge
@@ -595,7 +601,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                       cursor: 'pointer',
                                     }}
                                   >
-                                    Promote
+                                    {t('clan.promoteBtn')}
                                   </button>
                                 )}
                                 {isLeader && m.role === 'officer' && (
@@ -612,7 +618,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                       cursor: 'pointer',
                                     }}
                                   >
-                                    Demote
+                                    {t('clan.demoteBtn')}
                                   </button>
                                 )}
                                 {isLeader && (
@@ -629,7 +635,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                       cursor: 'pointer',
                                     }}
                                   >
-                                    Make Leader
+                                    {t('clan.makeLeaderBtn')}
                                   </button>
                                 )}
                                 {(isLeader || (clanData.my_role === 'officer' && m.role === 'member')) && (
@@ -646,7 +652,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                       cursor: 'pointer',
                                     }}
                                   >
-                                    Kick
+                                    {t('clan.kickBtn')}
                                   </button>
                                 )}
                               </div>
@@ -678,14 +684,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               >
                 <div>
                   <div className="muted" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>
-                    Clan Treasury Balance
+                    {t('clan.treasuryTitle')}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
                     <img src={coinIcon} alt="" style={{ width: 32, height: 32 }} />
                     <span style={{ fontSize: 28, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-                      {clan.coins.toLocaleString()}
+                      {formatCoins(clan.coins, locale)}
                     </span>
-                    <span className="muted" style={{ fontSize: 14, fontWeight: 600 }}>coins</span>
                   </div>
                 </div>
 
@@ -699,7 +704,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       setBankModalOpen(true)
                     }}
                   >
-                    + Deposit Coins
+                    {t('clan.depositBtn')}
                   </button>
                   {isOfficerOrLeader && (
                     <button
@@ -711,7 +716,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                         setBankModalOpen(true)
                       }}
                     >
-                      Withdraw Coins
+                      {t('clan.withdrawBtn')}
                     </button>
                   )}
                 </div>
@@ -728,27 +733,27 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 }}
               >
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
-                  Recent Treasury Transactions
+                  {t('clan.treasuryLogTitle')}
                 </h3>
                 {clanData.treasury_logs.length === 0 ? (
-                  <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12 }}>No treasury activity recorded yet.</p>
+                  <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12 }}>{t('clan.treasuryLogEmpty')}</p>
                 ) : (
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                          <th style={{ padding: '6px 8px' }}>Date</th>
-                          <th style={{ padding: '6px 8px' }}>Player</th>
-                          <th style={{ padding: '6px 8px' }}>Action</th>
-                          <th style={{ padding: '6px 8px' }}>Amount</th>
-                          <th style={{ padding: '6px 8px', textAlign: 'right' }}>Treasury After</th>
+                          <th style={{ padding: '6px 8px' }}>{t('clan.colDate')}</th>
+                          <th style={{ padding: '6px 8px' }}>{t('clan.colPlayer')}</th>
+                          <th style={{ padding: '6px 8px' }}>{t('clan.colAction')}</th>
+                          <th style={{ padding: '6px 8px' }}>{t('clan.colAmount')}</th>
+                          <th style={{ padding: '6px 8px', textAlign: 'right' }}>{t('clan.colBalanceAfter')}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {clanData.treasury_logs.map((log) => (
                           <tr key={log.id} style={{ borderBottom: '1px solid var(--line)' }}>
                             <td style={{ padding: '8px', color: 'var(--muted)' }}>
-                              {new Date(log.created_at).toLocaleString()}
+                              {formatDateTime(locale, log.created_at)}
                             </td>
                             <td style={{ padding: '8px', fontWeight: 600, color: 'var(--text)' }}>
                               {displayPlayerName(log.player_username)}
@@ -765,7 +770,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                   color: log.action === 'deposit' ? '#16a34a' : '#ef4444',
                                 }}
                               >
-                                {log.action}
+                                {log.action === 'deposit' ? t('clan.txDeposit') : t('clan.txWithdraw')}
                               </span>
                             </td>
                             <td
@@ -777,10 +782,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               }}
                             >
                               {log.action === 'deposit' ? '+' : '-'}
-                              {log.amount.toLocaleString()} c
+                              {formatCoins(log.amount, locale)}
                             </td>
                             <td style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--muted)' }}>
-                              {log.balance_after.toLocaleString()} c
+                              {formatCoins(log.balance_after, locale)}
                             </td>
                           </tr>
                         ))}
@@ -797,7 +802,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                  Faction Diplomacy & Treaties
+                  {t('clan.diplomacyTitle')}
                 </h2>
                 {isOfficerOrLeader && (
                   <button
@@ -817,7 +822,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       cursor: 'pointer',
                     }}
                   >
-                    + Declare Relation
+                    {t('clan.declareRelationBtn')}
                   </button>
                 )}
               </div>
@@ -835,13 +840,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#16a34a' }}>Allied Clans (Allies)</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#16a34a' }}>{t('clan.alliesTitle')}</span>
                   <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(34, 197, 94, 0.15)', color: '#16a34a', fontWeight: 700 }}>
                     {clanData.allies.length}
                   </span>
                 </div>
                 {clanData.allies.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>No allied clans yet.</p>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{t('clan.alliesEmpty')}</p>
                 ) : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {clanData.allies.map((a) => (
@@ -881,18 +886,18 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#0284c7' }}>Ceasefire & Truces</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#0284c7' }}>{t('clan.trucesTitle')}</span>
                   <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(2, 132, 199, 0.15)', color: '#0284c7', fontWeight: 700 }}>
                     {clanData.truces.length}
                   </span>
                 </div>
                 {clanData.truces.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>No active truces.</p>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{t('clan.trucesEmpty')}</p>
                 ) : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    {clanData.truces.map((t) => (
+                    {clanData.truces.map((tr) => (
                       <div
-                        key={t.other_clan_id}
+                        key={tr.other_clan_id}
                         style={{
                           padding: '6px 12px',
                           borderRadius: 6,
@@ -906,8 +911,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           color: 'var(--text)',
                         }}
                       >
-                        <span style={{ color: '#0284c7' }}>[{t.other_clan_tag}]</span>
-                        <span>{t.other_clan_name}</span>
+                        <span style={{ color: '#0284c7' }}>[{tr.other_clan_tag}]</span>
+                        <span>{tr.other_clan_name}</span>
                       </div>
                     ))}
                   </div>
@@ -927,13 +932,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>Declared Wars</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>{t('clan.warsTitle')}</span>
                   <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', fontWeight: 700 }}>
                     {clanData.wars.length}
                   </span>
                 </div>
                 {clanData.wars.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>No wars declared. Peace reigns.</p>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{t('clan.warsEmpty')}</p>
                 ) : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {clanData.wars.map((w) => (
@@ -978,10 +983,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                    Joint Clan Territories & Bases
+                    {t('clan.territoriesTitle')}
                   </h2>
                   <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-                    Protection cores placed by any clan member automatically grant building and container access to the entire clan.
+                    {t('clan.territoriesSub')}
                   </p>
                 </div>
                 {onOpenMap && (
@@ -1003,7 +1008,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     }}
                   >
                     <img src={globeIcon} alt="" style={{ width: 16, height: 16 }} />
-                    View on World Map
+                    {t('clan.viewMapBtn')}
                   </button>
                 )}
               </div>
@@ -1011,14 +1016,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               {clanData.bases.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: 24, background: 'var(--surface-soft)', borderRadius: 6 }}>
                   <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
-                    No private cores currently placed by clan members. Use /ps buy in game to acquire and place cores!
+                    {t('clan.territoriesEmpty')}
                   </p>
                 </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
                   {clanData.bases.map((base) => {
-                    const hoursLeft = Math.floor(base.fuel_seconds / 3600)
-                    const minutesLeft = Math.floor((base.fuel_seconds % 3600) / 60)
                     const isFuelLow = base.fuel_seconds <= 7200 && base.fuel_seconds > 0
                     return (
                       <div
@@ -1035,7 +1038,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>
-                            {displayPlayerName(base.owner_username)}’s Base #{base.block_index}
+                            {t('clan.baseTitle', { owner: displayPlayerName(base.owner_username), index: base.block_index })}
                           </span>
                           <span
                             style={{
@@ -1047,14 +1050,14 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               color: '#0284c7',
                             }}
                           >
-                            TIER {base.fuel_tier}
+                            {t('clan.tierBadge', { tier: base.fuel_tier })}
                           </span>
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          Location: <strong>{base.world}</strong> ({base.x}, {base.y}, {base.z})
+                          {t('clan.locationLabel')} <strong>{base.world}</strong> ({base.x}, {base.y}, {base.z})
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          Protection: <strong>{base.radius * 2}×{base.radius * 2} blocks</strong> (Full Height)
+                          {t('clan.protectionLabel')} <strong>{t('clan.protectionArea', { size: base.radius * 2 })}</strong> {t('clan.fullHeight')}
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                           <span
@@ -1065,8 +1068,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             }}
                           >
                             {base.fuel_seconds === 0
-                              ? 'Dormant (No Fuel)'
-                              : `Fuel remaining: ${hoursLeft}h ${minutesLeft}m`}
+                              ? t('clan.fuelDormant')
+                              : t('clan.fuelRemaining', { time: formatFuelRemaining(base.fuel_seconds, locale) })}
                           </span>
                         </div>
                       </div>
@@ -1091,15 +1094,15 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               }}
             >
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Clan Actions & Membership
+                {t('clan.settingsTitle')}
               </h2>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'var(--surface-soft)', borderRadius: 6 }}>
                   <div>
-                    <strong style={{ color: 'var(--text)', fontSize: 13 }}>Leave Clan</strong>
+                    <strong style={{ color: 'var(--text)', fontSize: 13 }}>{t('clan.leaveTitle')}</strong>
                     <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-                      Renounce your clan membership and shared base permissions.
+                      {t('clan.leaveDesc')}
                     </p>
                   </div>
                   <button
@@ -1116,16 +1119,16 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       cursor: 'pointer',
                     }}
                   >
-                    Leave Clan
+                    {t('clan.leaveBtn')}
                   </button>
                 </div>
 
                 {isLeader && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: 6 }}>
                     <div>
-                      <strong style={{ color: '#ef4444', fontSize: 13 }}>Disband Clan</strong>
+                      <strong style={{ color: '#ef4444', fontSize: 13 }}>{t('clan.disbandTitle')}</strong>
                       <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-                        Permanently disband [{clan.tag}] {clan.name}. All relations and members will be dissolved.
+                        {t('clan.disbandDesc', { tag: clan.tag, name: clan.name })}
                       </p>
                     </div>
                     <button
@@ -1142,7 +1145,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                         cursor: 'pointer',
                       }}
                     >
-                      Disband Clan
+                      {t('clan.disbandBtn')}
                     </button>
                   </div>
                 )}
@@ -1159,9 +1162,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           <nav role="tablist" className="aero-tabs">
             {(
               [
-                { id: 'create', label: 'Create a Clan', icon: '⚔️' },
-                { id: 'invites', label: `Pending Invites (${clanData?.pending_invites?.length ?? 0})`, icon: '✉️' },
-                { id: 'browse', label: `Browse Clans (${publicClans.length})`, icon: '🌐' },
+                { id: 'create', label: t('clan.noClan.tabCreate'), icon: '⚔️' },
+                { id: 'invites', label: t('clan.noClan.tabInvites', { count: clanData?.pending_invites?.length ?? 0 }), icon: '✉️' },
+                { id: 'browse', label: t('clan.noClan.tabBrowse', { count: publicClans.length }), icon: '🌐' },
               ] as const
             ).map((tab) => {
               const isSelected = noClanTab === tab.id
@@ -1198,22 +1201,22 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               }}
             >
               <h2 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
-                Found a New Clan
+                {t('clan.createTitle')}
               </h2>
               <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--muted)' }}>
-                Create your clan, invite trusted friends, deposit funds into the shared treasury, and secure joint private territories.
+                {t('clan.createSub')}
               </p>
 
               <form onSubmit={handleCreateClan} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Clan Tag (2 to 6 characters, uppercase)
+                    {t('clan.createTagLabel')}
                   </label>
                   <input
                     type="text"
                     required
                     maxLength={6}
-                    placeholder="e.g. TITAN"
+                    placeholder={t('clan.createTagPlaceholder')}
                     value={createTag}
                     onChange={(e) => setCreateTag(e.target.value.toUpperCase())}
                     style={{
@@ -1232,13 +1235,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Clan Name (3 to 24 characters)
+                    {t('clan.createNameLabel')}
                   </label>
                   <input
                     type="text"
                     required
                     maxLength={24}
-                    placeholder="e.g. Titan Legion"
+                    placeholder={t('clan.createNamePlaceholder')}
                     value={createName}
                     onChange={(e) => setCreateName(e.target.value)}
                     style={{
@@ -1255,12 +1258,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                    Motto / Description (Optional)
+                    {t('clan.createDescLabel')}
                   </label>
                   <textarea
                     rows={2}
                     maxLength={100}
-                    placeholder="e.g. Unconquered rulers of the eastern peaks."
+                    placeholder={t('clan.createDescPlaceholder')}
                     value={createDesc}
                     onChange={(e) => setCreateDesc(e.target.value)}
                     style={{
@@ -1292,7 +1295,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: submittingCreate ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {submittingCreate ? 'Creating…' : 'Establish Clan'}
+                  {submittingCreate ? t('clan.creatingBtn') : t('clan.createSubmitBtn')}
                 </button>
               </form>
             </section>
@@ -1312,12 +1315,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               }}
             >
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Pending Clan Invitations
+                {t('clan.invitesTitle')}
               </h2>
               {clanData?.pending_invites?.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: 24, background: 'var(--surface-soft)', borderRadius: 6 }}>
                   <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
-                    You have no pending invitations. Ask a clan leader or officer in-game to type /clan invite your_name!
+                    {t('clan.invitesEmpty')}
                   </p>
                 </div>
               ) : (
@@ -1345,7 +1348,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           </span>
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                          Invited for character: <strong>{displayPlayerName(inv.invited_username)}</strong>
+                          {t('clan.invitedFor')} <strong>{displayPlayerName(inv.invited_username)}</strong>
                         </div>
                       </div>
 
@@ -1364,7 +1367,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             cursor: 'pointer',
                           }}
                         >
-                          Accept
+                          {t('clan.acceptBtn')}
                         </button>
                         <button
                           type="button"
@@ -1379,7 +1382,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             cursor: 'pointer',
                           }}
                         >
-                          Decline
+                          {t('clan.declineBtn')}
                         </button>
                       </div>
                     </div>
@@ -1404,11 +1407,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                  Server Clans Directory
+                  {t('clan.browseTitle')}
                 </h2>
                 <input
                   type="text"
-                  placeholder="Filter clans by tag, name, or leader..."
+                  placeholder={t('clan.browsePlaceholder')}
                   value={browseFilter}
                   onChange={(e) => setBrowseFilter(e.target.value)}
                   style={{
@@ -1425,17 +1428,17 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               {filteredClans.length === 0 ? (
                 <p style={{ color: 'var(--muted)', fontSize: 13, textAlign: 'center', padding: 24 }}>
-                  No clans match your filter.
+                  {t('clan.browseEmpty')}
                 </p>
               ) : (
                 <div style={{ overflowX: 'auto' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                     <thead>
                       <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
-                        <th style={{ padding: '8px 10px' }}>Clan</th>
-                        <th style={{ padding: '8px 10px' }}>Leader</th>
-                        <th style={{ padding: '8px 10px' }}>Members</th>
-                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>Treasury</th>
+                        <th style={{ padding: '8px 10px' }}>{t('clan.colClan')}</th>
+                        <th style={{ padding: '8px 10px' }}>{t('clan.colLeader')}</th>
+                        <th style={{ padding: '8px 10px' }}>{t('clan.colMembers')}</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>{t('clan.colTreasury')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1464,7 +1467,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                   font: 'inherit',
                                   textDecoration: 'underline',
                                 }}
-                                title={`View ${displayPlayerName(c.leader_username)}'s profile`}
+                                title={t('clan.viewProfileTitle', { name: displayPlayerName(c.leader_username) })}
                               >
                                 {displayPlayerName(c.leader_username)}
                               </button>
@@ -1472,9 +1475,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               displayPlayerName(c.leader_username)
                             )}
                           </td>
-                          <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{c.member_count}</td>
+                          <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{formatNumber(locale, c.member_count)}</td>
                           <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: '#eab308' }}>
-                            {c.coins.toLocaleString()} c
+                            {formatCoins(c.coins, locale)}
                           </td>
                         </tr>
                       ))}
@@ -1521,7 +1524,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Invite Player to Clan
+                {t('clan.modalInviteTitle')}
               </h3>
               <button
                 type="button"
@@ -1536,7 +1539,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <input
                 type="text"
                 required
-                placeholder="Enter player's username..."
+                placeholder={t('clan.modalInvitePlaceholder')}
                 value={inviteUsername}
                 onChange={(e) => setInviteUsername(e.target.value)}
                 style={{
@@ -1564,7 +1567,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  Cancel
+                  {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1582,7 +1585,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: submittingInvite ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {submittingInvite ? 'Inviting…' : 'Send Invite'}
+                  {submittingInvite ? t('clan.modalInviteBusy') : t('clan.modalInviteSubmit')}
                 </button>
               </div>
             </form>
@@ -1624,7 +1627,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                {bankOp === 'deposit' ? 'Deposit into Clan Bank' : 'Withdraw from Clan Bank'}
+                {bankOp === 'deposit' ? t('clan.modalBankDepositTitle') : t('clan.modalBankWithdrawTitle')}
               </h3>
               <button
                 type="button"
@@ -1640,7 +1643,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 type="text"
                 inputMode="numeric"
                 required
-                placeholder="Amount in coins (e.g. 5,000)..."
+                placeholder={t('clan.modalBankPlaceholder')}
                 value={bankAmountInput}
                 onChange={(e) => setBankAmountInput(e.target.value)}
                 style={{
@@ -1672,7 +1675,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       cursor: 'pointer',
                     }}
                   >
-                    +{amt.toLocaleString()}
+                    +{formatNumber(locale, amt)}
                   </button>
                 ))}
               </div>
@@ -1692,7 +1695,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  Cancel
+                  {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1710,7 +1713,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: submittingBank ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {submittingBank ? 'Processing…' : bankOp === 'deposit' ? 'Confirm Deposit' : 'Confirm Withdraw'}
+                  {submittingBank
+                    ? t('clan.modalBankBusy')
+                    : bankOp === 'deposit'
+                      ? t('clan.modalBankDepositSubmit')
+                      : t('clan.modalBankWithdrawSubmit')}
                 </button>
               </div>
             </form>
@@ -1752,7 +1759,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Set Diplomatic Relation
+                {t('clan.modalRelationTitle')}
               </h3>
               <button
                 type="button"
@@ -1766,13 +1773,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             <form onSubmit={handleSetRelation} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                  Target Clan Tag
+                  {t('clan.modalRelationTagLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   maxLength={6}
-                  placeholder="e.g. OMEGA"
+                  placeholder={t('clan.modalRelationTagPlaceholder')}
                   value={relationTag}
                   onChange={(e) => setRelationTag(e.target.value.toUpperCase())}
                   style={{
@@ -1790,7 +1797,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                  Relation Status
+                  {t('clan.modalRelationStatusLabel')}
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
                   {(['ally', 'truce', 'war', 'neutral'] as const).map((st) => {
@@ -1818,10 +1825,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           fontSize: 12,
                           fontWeight: 600,
                           cursor: 'pointer',
-                          textTransform: 'capitalize',
                         }}
                       >
-                        {st}
+                        {t(`clan.relation.${st}`)}
                       </button>
                     )
                   })}
@@ -1843,7 +1849,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: 'pointer',
                   }}
                 >
-                  Cancel
+                  {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1861,7 +1867,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     cursor: submittingRelation ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {submittingRelation ? 'Setting…' : 'Save Relation'}
+                  {submittingRelation ? t('clan.modalRelationBusy') : t('clan.modalRelationSubmit')}
                 </button>
               </div>
             </form>

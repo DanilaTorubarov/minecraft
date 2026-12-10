@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../lib/auth-context'
 import { getMyReports, submitReport, type Report } from '../lib/api'
+import { formatDateTime, type Locale } from '../lib/i18n'
+import { useI18n } from '../lib/useI18n'
 import {
   REPORT_KINDS,
-  REPORT_KIND_LABEL,
   MAX_REPORT_BODY,
   MAX_REPORT_SUBJECT,
   reportKindLabel,
@@ -18,8 +19,6 @@ type Props = {
   initialPlayerTarget?: { username: string; activation: number } | null
 }
 
-const SUCCESS_NOTE = 'Report sent. The operators will look at it here or in game.'
-
 /**
  * The website half of the reporting system: the same reports that
  * `/report` creates in game. Every field is validated locally with the
@@ -27,6 +26,7 @@ const SUCCESS_NOTE = 'Report sent. The operators will look at it here or in game
  */
 export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null }: Props) {
   const { user } = useAuth()
+  const { locale, t } = useI18n()
   const [kind, setKind] = useState<ReportKind>(initialPlayerTarget ? 'player' : 'bug')
   const [subject, setSubject] = useState('')
   const [target, setTarget] = useState(initialPlayerTarget?.username ?? '')
@@ -55,7 +55,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
           setListError('')
         }
       } catch (error) {
-        if (active) setListError(describeSubmitError(error))
+        if (active) setListError(describeSubmitError(error, locale, t))
       }
     }
     void load()
@@ -64,9 +64,9 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       active = false
       window.clearInterval(timer)
     }
-  }, [user, listAttempt])
+  }, [user, listAttempt, locale, t])
 
-  const validation = validateReportDraft({ kind, subject, body, targetUsername: target })
+  const validation = validateReportDraft({ kind, subject, body, targetUsername: target }, undefined, locale)
 
   const submit = useCallback(
     async (event: React.FormEvent) => {
@@ -74,7 +74,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       if (!user) return
       setFormError('')
       setSuccessNote('')
-      const failure = validateReportDraft({ kind, subject, body, targetUsername: target })
+      const failure = validateReportDraft({ kind, subject, body, targetUsername: target }, undefined, locale)
       if (failure) {
         setFormError(failure)
         return
@@ -87,18 +87,18 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
           body,
           ...(kind === 'player' ? { target_username: target.trim() } : {}),
         })
-        setSuccessNote(SUCCESS_NOTE)
+        setSuccessNote(t('reports.success'))
         setSubject('')
         setBody('')
         setTarget('')
         setListAttempt((value) => value + 1)
       } catch (error) {
-        setFormError(describeSubmitError(error))
+        setFormError(describeSubmitError(error, locale, t))
       } finally {
         setSubmitting(false)
       }
     },
-    [kind, subject, body, target, user],
+    [kind, subject, body, target, user, locale, t],
   )
 
   if (!user) {
@@ -106,14 +106,14 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       <div className="workspace stats-workspace">
         <main className="main">
           <div className="page-head">
-            <h1>Reports</h1>
-            <p className="page-sub">Tell the operators about a bug, a player, or anything else.</p>
+            <h1>{t('reports.title')}</h1>
+            <p className="page-sub">{t('reports.guestSub')}</p>
           </div>
           <div className="note">
-            <p>Log in to send a report. Your name is attached so operators can follow up, and the same reports arrive through <code>/report</code> in game.</p>
+            <p>{t('reports.guestNote')}</p>
             {onOpenAccount && (
               <button type="button" className="btn btn-primary" onClick={onOpenAccount}>
-                Sign in
+                {t('reports.signIn')}
               </button>
             )}
           </div>
@@ -126,79 +126,77 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
     <div className="workspace stats-workspace">
       <main className="main">
         <div className="page-head">
-          <h1>Reports</h1>
-          <p className="page-sub">
-            Report a bug, a player, or anything else. In game you can use <code>/report</code>; both land in the same queue.
-          </p>
+          <h1>{t('reports.title')}</h1>
+          <p className="page-sub">{t('reports.userSub')}</p>
         </div>
 
         {successNote && <p className="note" data-tone="success" role="status">{successNote}</p>}
         {formError && <p className="note" data-tone="error" role="alert">{formError}</p>}
 
         <form className="section" onSubmit={submit}>
-          <div className="section-head"><h2>New report</h2></div>
+          <div className="section-head"><h2>{t('reports.newTitle')}</h2></div>
           <div className="field" style={{ maxWidth: 420 }}>
-            <label htmlFor="report-kind">What is it about?</label>
+            <label htmlFor="report-kind">{t('reports.kindLabel')}</label>
             <select id="report-kind" value={kind} onChange={(event) => setKind(event.target.value as ReportKind)}>
               {REPORT_KINDS.map((value) => (
-                <option key={value} value={value}>{REPORT_KIND_LABEL[value]}</option>
+                <option key={value} value={value}>{reportKindLabel(value, locale)}</option>
               ))}
             </select>
           </div>
           {kind === 'player' && (
             <div className="field" style={{ maxWidth: 320, marginTop: 10 }}>
-              <label htmlFor="report-target">Player name</label>
+              <label htmlFor="report-target">{t('reports.targetLabel')}</label>
               <input
                 id="report-target"
                 maxLength={20}
-                placeholder=".Name or Steve — exactly as you see it"
+                placeholder={t('reports.targetPlaceholder')}
                 value={target}
                 onChange={(event) => setTarget(event.target.value)}
               />
-              <span className="field-hint">Exactly as you see it, including a Bedrock dot.</span>
+              <span className="field-hint">{t('reports.targetHint')}</span>
             </div>
           )}
           <div className="field" style={{ marginTop: 10 }}>
-            <label htmlFor="report-subject">Short title</label>
+            <label htmlFor="report-subject">{t('reports.subjectLabel')}</label>
             <input
               id="report-subject"
               maxLength={MAX_REPORT_SUBJECT}
-              placeholder="e.g. Chest contents vanish on restart"
+              placeholder={t('reports.subjectPlaceholder')}
               value={subject}
               onChange={(event) => setSubject(event.target.value)}
               aria-invalid={formError !== '' && validation !== null}
             />
-            <span className="field-hint">{MAX_REPORT_SUBJECT - subject.length} characters left</span>
+            <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_SUBJECT - subject.length })}</span>
           </div>
           <div className="field" style={{ marginTop: 10 }}>
-            <label htmlFor="report-body">What happened?</label>
+            <label htmlFor="report-body">{t('reports.bodyLabel')}</label>
             <textarea
               id="report-body"
               rows={5}
               maxLength={MAX_REPORT_BODY}
-              placeholder="What you did, what you expected, and what happened instead."
+              placeholder={t('reports.bodyPlaceholder')}
               value={body}
               onChange={(event) => setBody(event.target.value)}
             />
-            <span className="field-hint">{MAX_REPORT_BODY - body.length} characters left</span>
+            <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_BODY - body.length })}</span>
           </div>
           <p style={{ marginTop: 12 }}>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Sending…' : 'Send report'}
+              {submitting ? t('reports.sendingBtn') : t('reports.sendBtn')}
             </button>
           </p>
         </form>
 
         <section className="section" aria-labelledby="my-reports-heading">
           <div className="section-head">
-            <h2 id="my-reports-heading">Your reports</h2>
+            <h2 id="my-reports-heading">{t('reports.listTitle')}</h2>
             <button type="button" className="btn btn-quiet" onClick={() => setListAttempt((value) => value + 1)}>
-              Refresh
+              {t('reports.refresh')}
             </button>
           </div>
-          {reports === null && !listError && <p className="loading">Loading your reports…</p>}
+          {reports === null && !listError && <p className="loading">{t('reports.loadingList')}</p>}
           {reports !== null && reports.length === 0 && (
-            <p className="muted">Nothing reported yet. If something breaks, this is the fastest way to be heard.</p>
+            <p className="muted">{t('reports.emptyList')}</p>
           )}
           {reports !== null && reports.length > 0 && (
             <ul className="aero-list">
@@ -219,20 +217,20 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
                                 : 'warn'
                         }
                       >
-                        {reportStatusLabel(report.status)}
+                        {reportStatusLabel(report.status, locale)}
                       </span>
                     </div>
                     <div className="aero-item-meta">
-                      {reportKindLabel(report.kind)}
-                      {report.target_username ? ` · reported player: ${report.target_username}` : ''}
-                      {` · ${new Date(report.created_at).toLocaleString()}`}
+                      {reportKindLabel(report.kind, locale)}
+                      {report.target_username ? ` · ${t('reports.reportedPlayer', { target: report.target_username })}` : ''}
+                      {` · ${formatDateTime(locale, report.created_at)}`}
                     </div>
                     <details style={{ marginTop: 8 }}>
-                      <summary className="btn btn-quiet">What you wrote</summary>
+                      <summary className="btn btn-quiet">{t('reports.whatYouWrote')}</summary>
                       <p className="aero-item-body" style={{ marginTop: 6 }}>{report.body}</p>
                     </details>
                     {report.status_note && (
-                      <p className="aero-item-meta" style={{ marginTop: 6 }}>Operators: {report.status_note}</p>
+                      <p className="aero-item-meta" style={{ marginTop: 6 }}>{t('reports.operatorsNote', { note: report.status_note })}</p>
                     )}
                   </div>
                 </li>
@@ -246,11 +244,11 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
   )
 }
 
-function describeSubmitError(error: unknown): string {
+function describeSubmitError(error: unknown, _locale: Locale, t: (key: string) => string): string {
   const status = (error as { status?: number })?.status ?? 0
-  if (status === 401) return 'Your session ended. Log in again and try once more.'
-  if (status === 429) return 'You already sent a report in the last minute — wait a bit and send again.'
-  if (status >= 500) return 'The server could not store that report. Try again in a moment.'
-  if (status === 0) return 'Could not reach the server. Check your connection and try again.'
-  return 'The report was not accepted. Check the fields and try again.'
+  if (status === 401) return t('reports.err401')
+  if (status === 429) return t('reports.err429')
+  if (status >= 500) return t('reports.err5xx')
+  if (status === 0) return t('reports.errNetwork')
+  return t('reports.errOther')
 }

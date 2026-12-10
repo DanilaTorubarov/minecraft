@@ -1,25 +1,49 @@
 import { useEffect, useState, useMemo } from 'react'
-import { getLeaderboards, type LeaderboardResponse } from '../lib/api'
+import { formatDuration, getLeaderboards, type LeaderboardResponse } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
+import { formatNumber, plural, type Locale } from '../lib/i18n'
+import { formatCoins } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
+import { formatDistance } from '../lib/statsFormat'
+import { useI18n } from '../lib/useI18n'
 import bookIcon from '../assets/icons/vista-book-3.png'
 
-type Category = {
-  id: string
-  label: string
-  badge: string
-  description: string
-}
+const CATEGORY_IDS = ['balance', 'playtime', 'kills', 'mining', 'placed', 'distance', 'advancements'] as const
 
-const CATEGORIES: Category[] = [
-  { id: 'balance', label: 'Wealth', badge: 'Coins', description: 'Richest realm tycoons with the highest accumulated balances' },
-  { id: 'playtime', label: 'Play Time', badge: 'Time', description: 'Most dedicated adventurers who spent the longest time in the realm' },
-  { id: 'kills', label: 'Mob Slayers', badge: 'Kills', description: 'Fiercest warriors vanquishing the most hostile monsters' },
-  { id: 'mining', label: 'Master Miners', badge: 'Blocks', description: 'Diligent excavators who extracted the most blocks' },
-  { id: 'placed', label: 'Builders', badge: 'Placed', description: 'Architects and engineers who placed the most blocks' },
-  { id: 'distance', label: 'Adventurers', badge: 'Travel', description: 'Explorers who traversed the longest distances across dimensions' },
-  { id: 'advancements', label: 'Achievements', badge: 'Records', description: 'Pioneers who unlocked the most server advancements' },
-]
+function formatLeaderboardScore(categoryId: string, value: number, locale: Locale): string {
+  switch (categoryId) {
+    case 'balance':
+      return formatCoins(value, locale)
+    case 'playtime':
+      return formatDuration(value, locale)
+    case 'kills':
+      return `${formatNumber(locale, value)} ${plural(locale, value, {
+        one: locale === 'en' ? 'kill' : 'убийство',
+        few: 'убийства',
+        many: 'убийств',
+        other: locale === 'en' ? 'kills' : 'убийств',
+      })}`
+    case 'mining':
+    case 'placed':
+      return `${formatNumber(locale, value)} ${plural(locale, value, {
+        one: locale === 'en' ? 'block' : 'блок',
+        few: 'блока',
+        many: 'блоков',
+        other: locale === 'en' ? 'blocks' : 'блоков',
+      })}`
+    case 'distance':
+      return formatDistance(value, locale)
+    case 'advancements':
+      return `${formatNumber(locale, value)} ${plural(locale, value, {
+        one: locale === 'en' ? 'advancement' : 'достижение',
+        few: 'достижения',
+        many: 'достижений',
+        other: locale === 'en' ? 'advancements' : 'достижений',
+      })}`
+    default:
+      return formatNumber(locale, value)
+  }
+}
 
 type Props = {
   visible: boolean
@@ -29,6 +53,7 @@ type Props = {
 }
 
 export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile, linkedUuids = [] }: Props) {
+  const { locale, t } = useI18n()
   const [activeCategory, setActiveCategory] = useState<string>('all')
   const [singleData, setSingleData] = useState<LeaderboardResponse | null>(null)
   const [allData, setAllData] = useState<Record<string, LeaderboardResponse>>({})
@@ -36,6 +61,17 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [search, setSearch] = useState('')
+
+  const categories = useMemo(
+    () =>
+      CATEGORY_IDS.map((id) => ({
+        id,
+        label: t(`lb.cat.${id}.label`),
+        badge: t(`lb.cat.${id}.badge`),
+        description: t(`lb.cat.${id}.desc`),
+      })),
+    [t],
+  )
 
   useEffect(() => {
     if (!visible) return
@@ -45,9 +81,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
       try {
         if (activeCategory === 'all') {
           const results = await Promise.all(
-            CATEGORIES.map(async (c) => {
-              const res = await getLeaderboards(c.id, 5)
-              return [c.id, res] as const
+            CATEGORY_IDS.map(async (id) => {
+              const res = await getLeaderboards(id, 5)
+              return [id, res] as const
             })
           )
           if (active) {
@@ -69,7 +105,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
         }
       } catch {
         if (active) {
-          setError('Could not load leaderboard tables from the realm server. Please check your connection.')
+          setError(t('lb.errLoad'))
           setLoading(false)
         }
       }
@@ -81,7 +117,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
       active = false
       clearInterval(timer)
     }
-  }, [visible, activeCategory, reloadKey])
+  }, [visible, activeCategory, reloadKey, t])
 
   const selectCategory = (catId: string) => {
     if (catId === activeCategory) return
@@ -98,7 +134,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
 
   const isUserAccount = (uuid: string) => linkedUuids.includes(uuid)
 
-  const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory)
+  const activeCategoryMeta = categories.find((c) => c.id === activeCategory)
 
   const filteredEntries = useMemo(() => {
     if (!singleData?.entries) return []
@@ -108,9 +144,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   }, [singleData, search])
 
   const renderRankBadge = (rank: number) => {
-    if (rank === 1) return <span className="rank-badge rank-gold" title="Rank 1">#1</span>
-    if (rank === 2) return <span className="rank-badge rank-silver" title="Rank 2">#2</span>
-    if (rank === 3) return <span className="rank-badge rank-bronze" title="Rank 3">#3</span>
+    if (rank === 1) return <span className="rank-badge rank-gold" title={t('lb.rankTitle', { rank: 1 })}>#1</span>
+    if (rank === 2) return <span className="rank-badge rank-silver" title={t('lb.rankTitle', { rank: 2 })}>#2</span>
+    if (rank === 3) return <span className="rank-badge rank-bronze" title={t('lb.rankTitle', { rank: 3 })}>#3</span>
     return <span className="rank-num">#{rank}</span>
   }
 
@@ -121,23 +157,30 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
     return ''
   }
 
+  const playerCountLabel = `${formatNumber(locale, filteredEntries.length)} ${plural(locale, filteredEntries.length, {
+    one: locale === 'en' ? 'player' : 'игрок',
+    few: 'игрока',
+    many: 'игроков',
+    other: locale === 'en' ? 'players' : 'игроков',
+  })}`
+
   return (
     <div className="workspace stats-workspace">
       <main className="main">
         <header className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <img src={bookIcon} alt="" style={{ width: 36, height: 36, objectFit: 'contain', flexShrink: 0 }} />
           <div>
-            <h1>Leaderboard Tables</h1>
+            <h1>{t('lb.title')}</h1>
             <p className="page-sub">
               {activeCategory === 'all'
-                ? 'Server-wide rankings across wealth, activity, combat, and milestones.'
+                ? t('lb.subtitleAll')
                 : activeCategoryMeta?.description}
             </p>
           </div>
         </header>
 
         {/* Category Navigation Tabs */}
-        <nav role="tablist" className="aero-tabs" aria-label="Leaderboard categories">
+        <nav role="tablist" className="aero-tabs" aria-label={t('lb.categoriesAria')}>
           <button
             type="button"
             role="tab"
@@ -147,10 +190,10 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
             data-ui-sound="click"
             aria-current={activeCategory === 'all' ? 'page' : undefined}
           >
-            <span>All Tables</span>
-            <span className="aero-badge">Overview</span>
+            <span>{t('lb.allTables')}</span>
+            <span className="aero-badge">{t('lb.overview')}</span>
           </button>
-          {CATEGORIES.map((cat) => {
+          {categories.map((cat) => {
             const isActive = cat.id === activeCategory
             return (
               <button
@@ -171,7 +214,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
         </nav>
 
         {loading && (activeCategory === 'all' ? Object.keys(allData).length === 0 : singleData === null) ? (
-          <p className="loading">Loading leaderboard tables…</p>
+          <p className="loading">{t('lb.loading')}</p>
         ) : error ? (
           <div className="note" data-tone="error" role="alert">
             <p style={{ margin: '0 0 10px' }}>{error}</p>
@@ -180,17 +223,17 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
               className="btn btn-primary btn-sm"
               onClick={handleRetry}
             >
-              Retry loading
+              {t('lb.retry')}
             </button>
           </div>
         ) : activeCategory === 'all' ? (
           /* Multi-table Grid (All Tables Overview) */
-          <div className="leaderboard-tables-grid" aria-label="All leaderboard tables">
-            {CATEGORIES.map((cat) => {
+          <div className="leaderboard-tables-grid" aria-label={t('lb.allTablesAria')}>
+            {categories.map((cat) => {
               const catData = allData[cat.id]
               const entries = catData?.entries ?? []
               return (
-                <section key={cat.id} className="aero-card" aria-label={`${cat.label} leaderboard`}>
+                <section key={cat.id} className="aero-card" aria-label={t('lb.tableAria', { label: cat.label })}>
                   <div className="aero-card-head">
                     <h2>{cat.label}</h2>
                     <span className="aero-badge" data-tone="info">{cat.badge}</span>
@@ -203,8 +246,8 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                     <table className="aero-table">
                       <thead>
                         <tr>
-                          <th className="th-rank">Rank</th>
-                          <th>Player</th>
+                          <th className="th-rank">{t('lb.colRank')}</th>
+                          <th>{t('lb.colPlayer')}</th>
                           <th className="th-score">{cat.label}</th>
                         </tr>
                       </thead>
@@ -212,7 +255,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                         {entries.length === 0 ? (
                           <tr>
                             <td colSpan={3} className="td-empty">
-                              No records yet
+                              {t('lb.noRecords')}
                             </td>
                           </tr>
                         ) : (
@@ -239,9 +282,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                                 } : undefined}
                                 title={
                                   onOpenProfile
-                                    ? `View ${displayPlayerName(entry.username)}'s profile`
+                                    ? t('lb.viewProfileTitle', { name: displayPlayerName(entry.username) })
                                     : canOpen
-                                      ? `View ${displayPlayerName(entry.username)} in Player Controls`
+                                      ? t('lb.viewControlsTitle', { name: displayPlayerName(entry.username) })
                                       : undefined
                                 }
                               >
@@ -252,11 +295,11 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                                       <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                                     </span>
                                     <span className="player-name">{displayPlayerName(entry.username)}</span>
-                                    {isMe && <span className="aero-badge" data-tone="info">You</span>}
+                                    {isMe && <span className="aero-badge" data-tone="info">{t('lb.you')}</span>}
                                   </div>
                                 </td>
                                 <td className="td-score">
-                                  <span className="score-val">{entry.formatted}</span>
+                                  <span className="score-val">{formatLeaderboardScore(cat.id, entry.value, locale)}</span>
                                 </td>
                               </tr>
                             )
@@ -273,7 +316,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                       onClick={() => selectCategory(cat.id)}
                       data-ui-sound="click"
                     >
-                      View top 50 →
+                      {t('lb.viewTop50')}
                     </button>
                   </div>
                 </section>
@@ -282,7 +325,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
           </div>
         ) : (
           /* Single Category Full Table (Top 50) */
-          <section aria-label={`${activeCategoryMeta?.label} leaderboard table`} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <section aria-label={t('lb.tableAria', { label: activeCategoryMeta?.label ?? '' })} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="aero-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <button
@@ -291,19 +334,19 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                   onClick={() => selectCategory('all')}
                   data-ui-sound="click"
                 >
-                  ← All Tables
+                  {t('lb.backAll')}
                 </button>
                 <span className="aero-badge" data-tone="info">
-                  {filteredEntries.length} {filteredEntries.length === 1 ? 'player' : 'players'}
+                  {playerCountLabel}
                 </span>
               </div>
               <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
                 <input
                   type="search"
-                  placeholder={`Search in ${activeCategoryMeta?.label}…`}
+                  placeholder={t('lb.searchPlaceholder', { label: activeCategoryMeta?.label ?? '' })}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  aria-label={`Search players in ${activeCategoryMeta?.label} table`}
+                  aria-label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
                   style={{ width: 210, minHeight: 33, padding: '6px 10px' }}
                 />
                 {search && (
@@ -311,9 +354,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                     type="button"
                     className="btn btn-quiet btn-sm"
                     onClick={() => setSearch('')}
-                    aria-label="Clear search"
+                    aria-label={t('lb.clearSearchAria')}
                   >
-                    Clear
+                    {t('lb.clearBtn')}
                   </button>
                 )}
               </div>
@@ -321,22 +364,22 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
 
             {singleData?.entries.length === 0 ? (
               <div className="aero-card" style={{ textAlign: 'center', padding: 32 }}>
-                <p style={{ margin: '0 0 4px', fontWeight: 600 }}>No player records yet in this category.</p>
+                <p style={{ margin: '0 0 4px', fontWeight: 600 }}>{t('lb.emptyCategory')}</p>
                 <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-                  Play on the realm to climb the leaderboard tables!
+                  {t('lb.emptyCategoryHint')}
                 </p>
               </div>
             ) : filteredEntries.length === 0 ? (
               <div className="aero-card" style={{ textAlign: 'center', padding: 32 }}>
                 <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
-                  No players matching &ldquo;{search}&rdquo; in {activeCategoryMeta?.label}.
+                  {t('lb.noMatches', { query: search, label: activeCategoryMeta?.label ?? '' })}
                 </p>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => setSearch('')}
                 >
-                  Clear search
+                  {t('lb.clearSearchBtn')}
                 </button>
               </div>
             ) : (
@@ -344,8 +387,8 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                 <table className="aero-table">
                   <thead>
                     <tr>
-                      <th className="th-rank">Rank</th>
-                      <th>Player</th>
+                      <th className="th-rank">{t('lb.colRank')}</th>
+                      <th>{t('lb.colPlayer')}</th>
                       <th className="th-score">{activeCategoryMeta?.label}</th>
                     </tr>
                   </thead>
@@ -373,9 +416,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                           } : undefined}
                           title={
                             onOpenProfile
-                              ? `View ${displayPlayerName(entry.username)}'s profile`
+                              ? t('lb.viewProfileTitle', { name: displayPlayerName(entry.username) })
                               : canOpen
-                                ? `View ${displayPlayerName(entry.username)} in Player Controls`
+                                ? t('lb.viewControlsTitle', { name: displayPlayerName(entry.username) })
                                 : undefined
                           }
                         >
@@ -386,11 +429,11 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                                 <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                               </span>
                               <span className="player-name">{displayPlayerName(entry.username)}</span>
-                              {isMe && <span className="aero-badge" data-tone="info">You</span>}
+                              {isMe && <span className="aero-badge" data-tone="info">{t('lb.you')}</span>}
                             </div>
                           </td>
                           <td className="td-score">
-                            <span className="score-val">{entry.formatted}</span>
+                            <span className="score-val">{formatLeaderboardScore(activeCategory, entry.value, locale)}</span>
                           </td>
                         </tr>
                       )

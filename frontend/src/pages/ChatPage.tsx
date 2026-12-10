@@ -24,8 +24,10 @@ import {
   type ChatUserSearchResult,
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
+import { intlLocale, translate, type Locale } from '../lib/i18n'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
+import { useI18n } from '../lib/useI18n'
 import messengerIcon from '../assets/icons/vista-messenger.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 
@@ -39,10 +41,10 @@ interface Props {
 type Selection = 'realm' | string
 type ComposerState = { kind: 'dm' | 'group'; conversationId?: string }
 
-function formatTime(isoString: string): string {
+function formatTime(isoString: string, locale: Locale): string {
   try {
     const date = new Date(isoString)
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString(intlLocale(locale), { hour: '2-digit', minute: '2-digit' })
   } catch {
     return ''
   }
@@ -78,19 +80,19 @@ function ChatAvatar({ name, size = 28 }: { name: string; size?: number }) {
   )
 }
 
-function conversationPreview(conversation: ChatConversation): string {
-  if (!conversation.last_message) return 'No messages yet'
+function conversationPreview(conversation: ChatConversation, locale: Locale): string {
+  if (!conversation.last_message) return translate(locale, 'chat.noMessagesYet')
   return `${displayPlayerName(conversation.last_message.sender_name)}: ${conversation.last_message.text}`
 }
 
-function composerMessage(error: unknown): string {
+function composerMessage(error: unknown, locale: Locale): string {
   if (error instanceof ApiError) {
-    if (error.status === 404) return 'That conversation is no longer available.'
-    if (error.status === 409) return 'This group is already full.'
-    if (error.status === 400) return 'Check the name and the selected accounts.'
-    if (error.status === 429) return 'Too many attempts. Wait a moment and try again.'
+    if (error.status === 404) return translate(locale, 'chat.errUnavailable')
+    if (error.status === 409) return translate(locale, 'chat.errFull')
+    if (error.status === 400) return translate(locale, 'chat.errBadInput')
+    if (error.status === 429) return translate(locale, 'chat.errRate')
   }
-  return 'Could not start the conversation. Please try again.'
+  return translate(locale, 'chat.errStart')
 }
 
 /** One live thread: the realm bridge (selection === 'realm') or one conversation. */
@@ -115,6 +117,7 @@ function ChatThread({
   onOpenAccount?: () => void
   onOpenProfile?: (identifier: string) => void
 }) {
+  const { locale, t } = useI18n()
   const isRealm = selection === 'realm'
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [text, setText] = useState('')
@@ -175,9 +178,9 @@ function ChatThread({
         if (!active) return
         if (caught instanceof ApiError && caught.status === 404 && !isRealm) {
           onUnavailable()
-          setError('That conversation is no longer available.')
+          setError(t('chat.errUnavailable'))
         } else {
-          setError('Chat connection paused. Retrying…')
+          setError(t('chat.errPaused'))
         }
       } finally {
         if (active) setLoading(false)
@@ -195,7 +198,7 @@ function ChatThread({
       active = false
       window.clearInterval(interval)
     }
-  }, [isRealm, selection, visible, userId, onRefreshList, onUnavailable])
+  }, [isRealm, selection, visible, userId, onRefreshList, onUnavailable, t])
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault()
@@ -227,21 +230,21 @@ function ChatThread({
       setTimeout(() => scrollToBottom('smooth'), 50)
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 403) {
-        setError('Your account is currently muted or banned from sending chat messages.')
+        setError(t('chat.errMuted'))
       } else {
-        setError('Could not send message. Please try again.')
+        setError(t('chat.errSend'))
       }
     } finally {
       setSending(false)
     }
   }
 
-  const title = conversation?.title ?? 'Minecraft Realm'
+  const title = conversation?.title ?? t('chat.realmTitle')
   const placeholder = isRealm
-    ? 'Type a message to the Minecraft realm… (Enter)'
+    ? t('chat.placeholderRealm')
     : conversation?.kind === 'group'
-      ? `Message ${title}…`
-      : `Message ${title} privately…`
+      ? t('chat.placeholderGroup', { title })
+      : t('chat.placeholderDm', { title })
 
   return (
     <>
@@ -254,19 +257,19 @@ function ChatThread({
       <div ref={containerRef} onScroll={handleScroll} className="chat-messages-pane">
         {loading && messages.length === 0 ? (
           <p className="loading" style={{ margin: 'auto' }}>
-            {isRealm ? 'Loading server messages…' : 'Loading conversation…'}
+            {isRealm ? t('chat.loadingRealm') : t('chat.loadingConv')}
           </p>
         ) : messages.length === 0 ? (
           <div style={{ margin: 'auto', textAlign: 'center', padding: 20 }}>
             <p className="row-name" style={{ fontSize: 14 }}>
-              {isRealm ? 'No chat messages yet.' : 'No messages in this conversation yet.'}
+              {isRealm ? t('chat.emptyRealmTitle') : t('chat.emptyConvTitle')}
             </p>
             <p className="muted" style={{ fontSize: 12, marginTop: 4 }}>
               {isRealm
-                ? 'Send a message below to broadcast to all players currently on the Minecraft server.'
+                ? t('chat.emptyRealmSub')
                 : conversation?.kind === 'group'
-                  ? 'Start the conversation for everyone in this group.'
-                  : 'Say hello — this chat stays between the two of you.'}
+                  ? t('chat.emptyGroupSub')
+                  : t('chat.emptyDmSub')}
             </p>
           </div>
         ) : (
@@ -294,7 +297,7 @@ function ChatThread({
                           cursor: 'pointer',
                           textDecoration: 'underline',
                         }}
-                        title={`View ${displayPlayerName(message.sender_name)}'s profile`}
+                        title={t('chat.viewProfileTitle', { name: displayPlayerName(message.sender_name) })}
                       >
                         {displayPlayerName(message.sender_name)}
                       </button>
@@ -302,9 +305,9 @@ function ChatThread({
                       <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
                     )}
                     <span className="aero-badge" data-tone={isGame ? 'ok' : 'info'}>
-                      {isGame ? 'Minecraft' : isRealm ? 'Web' : 'Private'}
+                      {isGame ? t('chat.badgeMinecraft') : isRealm ? t('chat.badgeWeb') : t('chat.badgePrivate')}
                     </span>
-                    <span className="chat-bubble-time">{formatTime(message.created_at)}</span>
+                    <span className="chat-bubble-time">{formatTime(message.created_at, locale)}</span>
                   </div>
                   <div className="chat-bubble-text">{message.text}</div>
                 </div>
@@ -328,13 +331,13 @@ function ChatThread({
               disabled={sending}
             />
             <button type="submit" disabled={sending || !text.trim()} className="btn btn-primary" style={{ minWidth: 96 }}>
-              {sending ? 'Sending…' : 'Send'}
+              {sending ? t('chat.sending') : t('chat.send')}
             </button>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }} className="muted">
             <span>
-              {isRealm ? 'Broadcasting in-game as ' : 'Sending privately as '}
+              {isRealm ? t('chat.broadcastingAs') : t('chat.sendingPrivatelyAs')}
               <strong>{senderName}</strong>
             </span>
             <span>{text.length} / 256</span>
@@ -343,11 +346,11 @@ function ChatThread({
       ) : (
         <div className="chat-composer" style={{ justifyContent: 'space-between' }}>
           <span className="muted" style={{ fontSize: 12 }}>
-            Log in to your account to send messages, direct messages and group chat.
+            {t('chat.guestPrompt')}
           </span>
           {onOpenAccount && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAccount}>
-              Log In
+              {t('chat.logIn')}
             </button>
           )}
         </div>
@@ -358,6 +361,7 @@ function ChatThread({
 
 export default function ChatPage({ visible, onOpenAccount, initialConversation = null, onOpenProfile }: Props) {
   const { user } = useAuth()
+  const { locale, t } = useI18n()
   const [selection, setSelection] = useState<Selection>(initialConversation?.id ?? 'realm')
   const [seenConversationActivation, setSeenConversationActivation] = useState(initialConversation?.activation ?? 0)
   const [conversations, setConversations] = useState<ChatConversation[]>([])
@@ -483,7 +487,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
       setSelection(conversation.id)
       refreshList()
     } catch (caught) {
-      setComposerError(composerMessage(caught))
+      setComposerError(composerMessage(caught, locale))
     } finally {
       setComposerBusy(false)
     }
@@ -497,7 +501,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
     }
     const alreadySelected = composerSelected.some((selected) => selected.user_id === candidate.user_id)
     if (!alreadySelected && composerSelected.length >= 19) {
-      setComposerError('A group can hold up to 20 members.')
+      setComposerError(t('chat.errMaxMembers'))
       return
     }
     setComposerError('')
@@ -513,12 +517,12 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
     if (!composer || composerBusy) return
     if (composer.kind === 'dm' && !composer.conversationId) return
     if (composerSelected.length === 0) {
-      setComposerError('Pick at least one account.')
+      setComposerError(t('chat.errPickOne'))
       return
     }
     const name = groupName.trim()
     if (!composer.conversationId && name.length === 0) {
-      setComposerError('Give the group a name.')
+      setComposerError(t('chat.errGroupName'))
       return
     }
 
@@ -545,7 +549,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
       }
       refreshList()
     } catch (caught) {
-      setComposerError(composerMessage(caught))
+      setComposerError(composerMessage(caught, locale))
     } finally {
       setComposerBusy(false)
     }
@@ -553,7 +557,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
 
   const leaveGroup = async () => {
     if (!activeConversation) return
-    if (!window.confirm(`Leave "${activeConversation.title}"? The conversation stays for its other members.`)) {
+    if (!window.confirm(t('chat.confirmLeave', { title: activeConversation.title }))) {
       return
     }
     setSidebarError('')
@@ -563,15 +567,15 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
       setSelection('realm')
       refreshList()
     } catch {
-      setSidebarError('Could not leave the conversation. Please try again.')
+      setSidebarError(t('chat.errLeave'))
     }
   }
 
   const composerTitle = composer?.conversationId
-    ? `Add members to ${activeConversation?.title ?? 'group'}`
+    ? t('chat.modalAddTitle', { title: activeConversation?.title ?? t('chat.modalGroupDefault') })
     : composer?.kind === 'group'
-      ? 'New group chat'
-      : 'New direct message'
+      ? t('chat.modalNewGroupTitle')
+      : t('chat.modalNewDmTitle')
 
   const composerResultsVisible = composer?.conversationId
     ? composerResults.filter(
@@ -588,13 +592,13 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <img src={messengerIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
-            <h1>{activeConversation ? activeConversation.title : 'Minecraft Realm Chat'}</h1>
+            <h1>{activeConversation ? activeConversation.title : t('chat.windowTitle')}</h1>
             <p className="chat-thread-sub">
               {isRealm
-                ? 'Live server bridge. Messages broadcast directly to players in-game.'
+                ? t('chat.realmSub')
                 : activeConversation?.kind === 'group'
-                  ? `${activeConversation.participants.length} members · private, website only`
-                  : 'Direct message · private, website only'}
+                  ? t('chat.groupSub', { count: activeConversation.participants.length })
+                  : t('chat.dmSub')}
             </p>
           </div>
         </div>
@@ -607,15 +611,15 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                 className="btn btn-quiet btn-sm"
                 onClick={() => openComposer('group', activeConversation.id)}
               >
-                Add members
+                {t('chat.addMembers')}
               </button>
               <button type="button" className="btn btn-quiet btn-sm" onClick={() => void leaveGroup()}>
-                Leave
+                {t('chat.leave')}
               </button>
             </>
           )}
           <span className="aero-badge" data-tone={isRealm ? 'ok' : 'info'}>
-            {isRealm ? 'Live Bridge' : 'Private'}
+            {isRealm ? t('chat.badgeLiveBridge') : t('chat.badgePrivate')}
           </span>
         </div>
       </div>
@@ -636,7 +640,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               onClick={() => openComposer('dm')}
               disabled={!user}
             >
-              + Direct
+              {t('chat.newDmBtn')}
             </button>
             <button
               type="button"
@@ -645,7 +649,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               onClick={() => openComposer('group')}
               disabled={!user}
             >
-              + Group
+              {t('chat.newGroupBtn')}
             </button>
           </div>
 
@@ -659,14 +663,14 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             >
               <img src={globeIcon} alt="" style={{ width: 26, height: 26, flexShrink: 0 }} />
               <span className="chat-conv-meta">
-                <span className="chat-conv-title" style={{ display: 'block' }}>Minecraft Realm</span>
-                <span className="chat-conv-preview" style={{ display: 'block' }}>Global · bridged in-game</span>
+                <span className="chat-conv-title" style={{ display: 'block' }}>{t('chat.realmTitle')}</span>
+                <span className="chat-conv-preview" style={{ display: 'block' }}>{t('chat.realmSubShort')}</span>
               </span>
             </button>
 
             {user && directMessages.length > 0 && (
               <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
-                Direct messages
+                {t('chat.sectionDms')}
               </p>
             )}
             {user &&
@@ -677,8 +681,9 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                     key={conversation.id}
                     active={activeSelection === conversation.id}
                     title={conversation.title}
-                    preview={conversationPreview(conversation)}
+                    preview={conversationPreview(conversation, locale)}
                     unread={conversation.unread_count}
+                    unreadLabel={t('chat.unreadAria', { count: conversation.unread_count })}
                     avatar={<ChatAvatar name={partner?.name ?? conversation.title} size={26} />}
                     onClick={() => setSelection(conversation.id)}
                   />
@@ -687,7 +692,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
 
             {user && groupChats.length > 0 && (
               <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
-                Groups
+                {t('chat.sectionGroups')}
               </p>
             )}
             {user &&
@@ -696,8 +701,9 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                   key={conversation.id}
                   active={activeSelection === conversation.id}
                   title={conversation.title}
-                  preview={conversationPreview(conversation)}
+                  preview={conversationPreview(conversation, locale)}
                   unread={conversation.unread_count}
+                  unreadLabel={t('chat.unreadAria', { count: conversation.unread_count })}
                   avatar={<ChatAvatar name={conversation.title} size={26} />}
                   onClick={() => setSelection(conversation.id)}
                 />
@@ -705,13 +711,13 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
 
             {user && conversations.length === 0 && (
               <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
-                No direct messages or groups yet. Start one with the buttons above.
+                {t('chat.emptySidebar')}
               </p>
             )}
 
             {!user && (
               <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
-                Log in to use direct messages and group chat.
+                {t('chat.guestSidebar')}
               </p>
             )}
           </div>
@@ -724,7 +730,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             conversation={activeConversation}
             visible={visible}
             userId={user?.id ?? null}
-            senderName={user?.displayed_nickname ?? user?.login_displayed ?? 'your account'}
+            senderName={user?.displayed_nickname ?? user?.login_displayed ?? t('chat.yourAccount')}
             onRefreshList={refreshList}
             onUnavailable={handleUnavailable}
             onOpenAccount={onOpenAccount}
@@ -744,27 +750,27 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             <div className="aero-modal-head">
               <h2>{composerTitle}</h2>
               <button type="button" className="btn btn-quiet btn-sm" onClick={closeComposer} disabled={composerBusy}>
-                Close
+                {t('chat.close')}
               </button>
             </div>
 
             <form onSubmit={submitComposer} className="form" style={{ gap: 12 }}>
               {composer.kind === 'group' && !composer.conversationId && (
                 <div className="field">
-                  <label htmlFor="chat-group-name">Group name</label>
+                  <label htmlFor="chat-group-name">{t('chat.groupNameLabel')}</label>
                   <input
                     id="chat-group-name"
                     type="text"
                     value={groupName}
                     maxLength={48}
                     onChange={(event) => setGroupName(event.target.value)}
-                    placeholder="Weekend explorers"
+                    placeholder={t('chat.groupNamePlaceholder')}
                   />
                 </div>
               )}
 
               <div className="field">
-                <label htmlFor="chat-find-users">Find accounts</label>
+                <label htmlFor="chat-find-users">{t('chat.findAccountsLabel')}</label>
                 <input
                   id="chat-find-users"
                   type="search"
@@ -773,7 +779,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                     setComposerQuery(event.target.value)
                     if (event.target.value.trim().length < 2) setComposerResults([])
                   }}
-                  placeholder="Type a login, name or Minecraft username…"
+                  placeholder={t('chat.findAccountsPlaceholder')}
                   autoFocus
                 />
               </div>
@@ -786,8 +792,8 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                       <button
                         type="button"
                         onClick={() => pickComposerUser(selected)}
-                        title={`Remove ${selected.name}`}
-                        aria-label={`Remove ${selected.name}`}
+                        title={t('chat.removeMemberTitle', { name: selected.name })}
+                        aria-label={t('chat.removeMemberTitle', { name: selected.name })}
                       >
                         ×
                       </button>
@@ -800,8 +806,8 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                 {composerResultsVisible.length === 0 ? (
                   <p className="muted" style={{ margin: 10, fontSize: 12 }}>
                     {composerQuery.trim().length < 2
-                      ? 'Type at least two characters to search.'
-                      : 'No matching accounts.'}
+                      ? t('chat.typeMinChars')
+                      : t('chat.noMatchingAccounts')}
                   </p>
                 ) : (
                   composerResultsVisible.map((candidate) => {
@@ -819,10 +825,10 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                         <span style={{ minWidth: 0, flex: 1 }}>
                           <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>{candidate.name}</span>
                           <span className="muted" style={{ display: 'block', fontSize: 10 }}>
-                            {candidate.uuid ? 'Linked Minecraft account' : 'Website account'}
+                            {candidate.uuid ? t('chat.accountLinked') : t('chat.accountWeb')}
                           </span>
                         </span>
-                        {isSelected && <span className="aero-badge" data-tone="info">Selected</span>}
+                        {isSelected && <span className="aero-badge" data-tone="info">{t('chat.selectedBadge')}</span>}
                       </button>
                     )
                   })
@@ -844,10 +850,10 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                   }
                 >
                   {composerBusy
-                    ? 'Working…'
+                    ? t('chat.working')
                     : composer.conversationId
-                      ? 'Add members'
-                      : 'Create group'}
+                      ? t('chat.addMembers')
+                      : t('chat.createGroup')}
                 </button>
               )}
             </form>
@@ -863,6 +869,7 @@ function ConversationButton({
   title,
   preview,
   unread,
+  unreadLabel,
   avatar,
   onClick,
 }: {
@@ -870,6 +877,7 @@ function ConversationButton({
   title: string
   preview: string
   unread: number
+  unreadLabel: string
   avatar: ReactNode
   onClick: () => void
 }) {
@@ -887,7 +895,7 @@ function ConversationButton({
         <span className="chat-conv-preview" style={{ display: 'block' }}>{preview}</span>
       </span>
       {unread > 0 && (
-        <span className="chat-unread-badge" aria-label={`${unread} unread`}>
+        <span className="chat-unread-badge" aria-label={unreadLabel}>
           {unread > 99 ? '99+' : unread}
         </span>
       )}
