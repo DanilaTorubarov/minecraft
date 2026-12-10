@@ -7,7 +7,7 @@
 // Balances and stakes are whole coins; multipliers are integer hundredths.
 
 import type { MinefallRules } from './minefall.ts'
-import { formatNumber, getAppLocale, plural, type Locale } from './i18n.ts'
+import { formatNumber, getAppLocale, plural, translate, type Locale } from './i18n.ts'
 export type {
   BlockType,
   MinefallBlockRule,
@@ -177,24 +177,26 @@ export type MinigameFailure = {
  * One status, one sentence. Every 409 from the minigames means the same thing —
  * the balance does not cover the stake — so the player gets advice they can act on.
  */
-export function minigameFailure(status: number): MinigameFailure {
+export function minigameFailure(status: number, locale: Locale = 'en'): MinigameFailure {
   if (status === 0) {
-    return { kind: 'network', message: 'Connection lost. Retry to recover the same request.' }
+    return { kind: 'network', message: translate(locale, 'games.err.network') }
   }
   if (status === 401) {
-    return { kind: 'auth', message: 'Your session expired. Sign in again.' }
+    return { kind: 'auth', message: translate(locale, 'games.err.auth') }
   }
   if (status === 404) {
-    return { kind: 'unlinked', message: 'This Minecraft player is no longer linked to your account.' }
+    return { kind: 'unlinked', message: translate(locale, 'games.err.unlinked') }
   }
   if (status === 409) {
-    return { kind: 'balance', message: 'This player does not have enough coins for that stake.' }
+    return { kind: 'balance', message: translate(locale, 'games.err.balance') }
   }
-  if (status === 412) return { kind: 'invalid', message: 'Economic rules changed. No stake was charged. Review the updated paytable and try again.' }
+  if (status === 412) {
+    return { kind: 'invalid', message: translate(locale, 'games.err.rules') }
+  }
   if (status === 400) {
-    return { kind: 'invalid', message: 'The request was refused. Check the stake and difficulty.' }
+    return { kind: 'invalid', message: translate(locale, 'games.err.invalid') }
   }
-  return { kind: 'unavailable', message: 'The server could not complete the request. Please retry.' }
+  return { kind: 'unavailable', message: translate(locale, 'games.err.unavailable') }
 }
 
 /**

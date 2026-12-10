@@ -2,6 +2,7 @@ import { core } from './locales/core.ts'
 import { account } from './locales/account.ts'
 import { social } from './locales/social.ts'
 import { economy } from './locales/economy.ts'
+import { minigames } from './locales/minigames.ts'
 import type { Locale, LocaleDict, PluralForms } from './locales/types.ts'
 
 export type { Locale, LocaleDict, PluralForms }
@@ -18,7 +19,7 @@ function mergeDicts(...dicts: LocaleDict[]): Record<Locale, Record<string, strin
   return { en, ru }
 }
 
-export const TRANSLATIONS: Record<Locale, Record<string, string>> = mergeDicts(core, account, social, economy)
+export const TRANSLATIONS: Record<Locale, Record<string, string>> = mergeDicts(core, account, social, economy, minigames)
 
 export function parseLocale(raw: unknown): Locale | null {
   if (raw === 'ru' || raw === 'en') return raw
