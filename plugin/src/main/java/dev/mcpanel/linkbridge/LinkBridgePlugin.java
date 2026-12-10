@@ -5486,6 +5486,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return body.toString();
     }
 
+    private Path playerDataFile(UUID uuid) {
+        return getServer().getLevelDirectory().resolve("players/data").resolve(uuid + ".dat");
+    }
+
     private void inspectCommand(Player viewer, String[] args) {
         if (!viewer.hasPermission("linkbridge.inspect")) {
             viewer.sendMessage(tr(viewer,
