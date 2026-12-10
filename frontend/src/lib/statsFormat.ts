@@ -5,6 +5,7 @@
  * reads.
  */
 import { formatDuration } from './api.ts'
+import { formatNumber, getAppLocale, plural, type Locale } from './i18n.ts'
 
 /** Every counter the panel receives from the game server. */
 export type StatMetricKey =
@@ -30,24 +31,33 @@ export type StatMetricKey =
 export type StatCounters = Record<StatMetricKey, number>
 
 /** Blocks walked, in hundredths of a block. One block is roughly one metre. */
-export function formatDistance(distanceCm: number): string {
+export function formatDistance(distanceCm: number, locale: Locale = getAppLocale()): string {
   const blocks = distanceCm / 100
   if (blocks < 1000) {
-    return `${blocks.toLocaleString(undefined, { maximumFractionDigits: 1 })} blocks`
+    const val = formatNumber(locale, blocks, { maximumFractionDigits: 1 })
+    const unit = locale === 'en'
+      ? 'blocks'
+      : plural(locale, blocks, { one: 'блок', few: 'блока', many: 'блоков', other: 'блоков' })
+    return `${val} ${unit}`
   }
   const kilometres = blocks / 1000
-  return `${kilometres.toLocaleString(undefined, { maximumFractionDigits: 2 })} km`
+  const val = formatNumber(locale, kilometres, { maximumFractionDigits: 2 })
+  const unit = locale === 'en' ? 'km' : 'км'
+  return `${val} ${unit}`
 }
 
 /** Damage dealt or taken, in hundredths of a heart. */
-export function formatDamage(centiHearts: number): string {
+export function formatDamage(centiHearts: number, locale: Locale = getAppLocale()): string {
   const hearts = centiHearts / 100
-  const value = hearts.toLocaleString(undefined, { maximumFractionDigits: 1 })
-  return `${value} ${hearts === 1 ? 'heart' : 'hearts'}`
+  const value = formatNumber(locale, hearts, { maximumFractionDigits: 1 })
+  const unit = locale === 'en'
+    ? (hearts === 1 ? 'heart' : 'hearts')
+    : plural(locale, hearts, { one: 'сердце', few: 'сердца', many: 'сердец', other: 'сердец' })
+  return `${value} ${unit}`
 }
 
-export function formatCount(value: number): string {
-  return value.toLocaleString()
+export function formatCount(value: number, locale: Locale = getAppLocale()): string {
+  return formatNumber(locale, value)
 }
 
 export type StatMetric = {

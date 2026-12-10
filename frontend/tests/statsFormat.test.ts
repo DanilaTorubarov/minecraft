@@ -9,19 +9,26 @@ import {
 } from '../src/lib/statsFormat.ts'
 
 test('distance renders blocks under a kilometre and kilometres beyond', () => {
-  assert.equal(formatDistance(0), '0 blocks')
-  assert.equal(formatDistance(150), '1.5 blocks')
-  assert.equal(formatDistance(99900), '999 blocks')
-  assert.equal(formatDistance(120000), '1.2 km')
-  assert.equal(formatDistance(1234567), '12.35 km')
+  assert.equal(formatDistance(0, 'en'), '0 blocks')
+  assert.equal(formatDistance(150, 'en'), '1.5 blocks')
+  assert.equal(formatDistance(99900, 'en'), '999 blocks')
+  assert.equal(formatDistance(120000, 'en'), '1.2 km')
+  assert.equal(formatDistance(1234567, 'en'), '12.35 km')
+  assert.equal(formatDistance(0, 'ru'), '0 блоков')
+  assert.equal(formatDistance(100, 'ru'), '1 блок')
+  assert.equal(formatDistance(200, 'ru'), '2 блока')
+  assert.equal(formatDistance(120000, 'ru'), '1,2 км')
 })
 
 test('damage renders hearts with at most one decimal', () => {
-  assert.equal(formatDamage(0), '0 hearts')
-  assert.equal(formatDamage(50), '0.5 hearts')
-  assert.equal(formatDamage(100), '1 heart')
-  assert.equal(formatDamage(150), '1.5 hearts')
-  assert.equal(formatDamage(123450), '1,234.5 hearts')
+  assert.equal(formatDamage(0, 'en'), '0 hearts')
+  assert.equal(formatDamage(50, 'en'), '0.5 hearts')
+  assert.equal(formatDamage(100, 'en'), '1 heart')
+  assert.equal(formatDamage(150, 'en'), '1.5 hearts')
+  assert.equal(formatDamage(123450, 'en'), '1,234.5 hearts')
+  assert.equal(formatDamage(100, 'ru'), '1 сердце')
+  assert.equal(formatDamage(200, 'ru'), '2 сердца')
+  assert.equal(formatDamage(500, 'ru'), '5 сердец')
 })
 
 test('the catalog covers every reported counter exactly once', () => {

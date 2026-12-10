@@ -1,4 +1,5 @@
 import type { ChestSpin, MinesRound, MinigameRules, MinefallMode, MinefallRound, PickaxeTier } from './minigames'
+import { getAppLocale, type Locale } from './i18n.ts'
 
 export type Me = {
   id: number
@@ -8,6 +9,7 @@ export type Me = {
   is_admin?: boolean
   is_full_admin?: boolean
   bank_coins?: number
+  locale?: Locale
 }
 
 export type LinkedAccount = {
@@ -91,6 +93,7 @@ export type Registration = {
   login: string
   email: string
   password: string
+  locale?: Locale
 }
 
 /**
@@ -146,6 +149,13 @@ export async function getMe(): Promise<Me | null> {
   return (await response.json()) as Me
 }
 
+export async function setMyLocale(locale: Locale): Promise<void> {
+  const response = await send('POST', '/api/me/locale', { locale })
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+}
+
 export async function logIn(identifier: string, password: string): Promise<void> {
   const response = await send('POST', '/api/login', { identifier, password })
   if (!response.ok) {
@@ -156,7 +166,10 @@ export async function logIn(identifier: string, password: string): Promise<void>
 export type RegistrationChallenge = { challenge: string; expires_in: number; email_delivery: 'preview' | 'smtp' | 'unavailable' }
 
 export async function register(input: Registration): Promise<RegistrationChallenge> {
-  const response = await send('POST', '/api/register', input)
+  const response = await send('POST', '/api/register', {
+    ...input,
+    locale: input.locale ?? getAppLocale(),
+  })
   if (response.status !== 202) throw new ApiError(response.status)
   return await response.json() as RegistrationChallenge
 }
@@ -1041,6 +1054,7 @@ export type TerritoryAlert = {
   y?: number
   z?: number
   fuel_seconds?: number
+  actor?: string | null
   read: boolean
   created_at: string
 }
