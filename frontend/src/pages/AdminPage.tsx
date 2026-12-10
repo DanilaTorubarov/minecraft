@@ -13,22 +13,28 @@ import {
   getAdminChatLogs,
   getAdminConsoleHistory,
   getAdminConsoleLogs,
+  getAdminInventories,
   getAdminMetrics,
   getAdminModerationList,
+  getAdminPlayerInventory,
   getAdminReports,
   getAdminTransactions,
   setAdminReportStatus,
   type AdminAccount,
   type AdminConsoleHistoryEntry,
+  type AdminInventorySummary,
   type AdminMetrics,
   type AdminModerationList,
+  type AdminPlayerInventory,
   type AdminReport,
   type AdminTransactionEntry,
   type ChatMessage,
   type ConsoleLogEntry,
 } from '../lib/api'
+import ItemBubble from '../components/ItemBubble'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
+import { durabilityParts, enchantmentList, itemName } from '../lib/inventory'
 import { formatEconomyReason } from '../lib/marketplace'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
@@ -51,7 +57,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -128,6 +134,16 @@ export default function AdminPage({ visible }: Props) {
   const [operation, setOperation] = useState<Operation>('set')
   const [amountInput, setAmountInput] = useState<string>('')
   const [submittingEconomy, setSubmittingEconomy] = useState(false)
+
+  // --- Read-Only Inventory & Ender Chest Inspection State ---
+  const [inspectQuery, setInspectQuery] = useState('')
+  const [inspectList, setInspectList] = useState<AdminInventorySummary[]>([])
+  const [inspectListLoading, setInspectListLoading] = useState(false)
+  const [inspectTarget, setInspectTarget] = useState<string | null>(null)
+  const [inspectData, setInspectData] = useState<AdminPlayerInventory | null>(null)
+  const [inspectLoading, setInspectLoading] = useState(false)
+  const [inspectViewMode, setInspectViewMode] = useState<'inventory' | 'ender_chest'>('inventory')
+  const [inspectSelectedSlot, setInspectSelectedSlot] = useState<number | null>(null)
 
   useEffect(() => {
     if (!visible || isFullAdmin || unlockModalOpen) return
@@ -448,6 +464,79 @@ export default function AdminPage({ visible }: Props) {
       active = false
     }
   }, [visible, activeTab, isFullAdmin, onlyAdminGrants, t])
+
+  // Load searchable player list & auto-refresh active player snapshot in Inventories tab
+  const loadInspectList = async (queryText: string) => {
+    setInspectListLoading(true)
+    try {
+      const list = await getAdminInventories(queryText)
+      setInspectList(list)
+    } catch {
+      setError(t('admin.inv.errLoad'))
+    } finally {
+      setInspectListLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'inventories') return
+    let active = true
+    const run = async () => {
+      setInspectListLoading(true)
+      try {
+        const list = await getAdminInventories(inspectQuery)
+        if (active) setInspectList(list)
+      } catch {
+        if (active) setError(t('admin.inv.errLoad'))
+      } finally {
+        if (active) setInspectListLoading(false)
+      }
+    }
+    void run()
+    return () => {
+      active = false
+    }
+    // inspectQuery updates are triggered explicitly by search submit or initial tab open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, activeTab, t])
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'inventories' || !inspectTarget) return
+    let active = true
+    const loadSnapshot = async (silent: boolean) => {
+      if (!silent) setInspectLoading(true)
+      try {
+        const data = await getAdminPlayerInventory(inspectTarget)
+        if (active) {
+          setInspectData(data)
+        }
+      } catch {
+        if (active && !silent) {
+          setInspectData(null)
+          setError(t('admin.inv.errLoad'))
+        }
+      } finally {
+        if (active && !silent) setInspectLoading(false)
+      }
+    }
+    void loadSnapshot(false)
+    const id = window.setInterval(() => {
+      void loadSnapshot(true)
+    }, 5000)
+    return () => {
+      active = false
+      window.clearInterval(id)
+    }
+  }, [visible, activeTab, inspectTarget, t])
+
+  const openPlayerInspect = (identifier: string) => {
+    playSound('click')
+    setError('')
+    setSuccessMessage('')
+    setInspectSelectedSlot(null)
+    setInspectTarget(identifier)
+    setActiveTab('inventories')
+  }
 
   const handleSubmitUnlock = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -843,6 +932,7 @@ export default function AdminPage({ visible }: Props) {
             { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
             { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
             { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
+            { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
             { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
           ] as const
         ).map((tab) => {
@@ -1140,6 +1230,22 @@ export default function AdminPage({ visible }: Props) {
                         </td>
                         <td style={{ padding: '10px 10px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={() => openPlayerInspect(p.uuid)}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: 4,
+                                border: '1px solid rgba(14, 165, 233, 0.45)',
+                                background: 'rgba(14, 165, 233, 0.12)',
+                                color: '#0284c7',
+                                fontSize: 11,
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {t('admin.players.inspect')}
+                            </button>
                             <button
                               type="button"
                               onClick={() => openModerationModal(p.username, p.uuid, 'kick')}
@@ -1871,6 +1977,350 @@ export default function AdminPage({ visible }: Props) {
       )}
 
       {/* ==================================================================== */}
+      {/* TAB 5B: READ-ONLY INVENTORIES & ENDER CHESTS                         */}
+      {/* ==================================================================== */}
+      {activeTab === 'inventories' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.inv.title')}</h3>
+              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.subtitle')}</p>
+            </div>
+            <span className="aero-badge" data-tone="good" style={{ fontSize: 11 }}>
+              🔒 {t('admin.inv.readOnlyBadge')}
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const q = inspectQuery.trim()
+              void loadInspectList(q)
+              if (q) {
+                setInspectSelectedSlot(null)
+                setInspectTarget(q)
+              }
+            }}
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+          >
+            <input
+              type="text"
+              value={inspectQuery}
+              onChange={(e) => setInspectQuery(e.target.value)}
+              placeholder={t('admin.inv.searchPlaceholder')}
+              style={{
+                flex: '1 1 240px',
+                padding: '7px 12px',
+                borderRadius: 6,
+                border: '1px solid var(--frame)',
+                background: 'var(--surface)',
+                color: 'var(--text)',
+                fontSize: 13,
+              }}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={inspectListLoading}>
+              {t('admin.inv.searchBtn')}
+            </button>
+            {inspectTarget && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  playSound('click')
+                  setInspectTarget((prev) => (prev ? `${prev}` : null))
+                  void (async () => {
+                    setInspectLoading(true)
+                    try {
+                      const data = await getAdminPlayerInventory(inspectTarget)
+                      setInspectData(data)
+                    } catch {
+                      setError(t('admin.inv.errLoad'))
+                    } finally {
+                      setInspectLoading(false)
+                    }
+                  })()
+                }}
+              >
+                {t('admin.inv.refreshBtn')}
+              </button>
+            )}
+          </form>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(210px, 260px) minmax(0, 1fr)', gap: 14, alignItems: 'start' }}>
+            {/* Player Directory */}
+            <aside
+              style={{
+                background: 'var(--surface)',
+                border: '1px solid var(--frame)',
+                borderRadius: 8,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                maxHeight: 480,
+                overflowY: 'auto',
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', padding: '2px 4px' }}>
+                {t('admin.inv.playersHeading', { count: inspectList.length })}
+              </div>
+              {inspectListLoading ? (
+                <div style={{ fontSize: 12, color: 'var(--muted)', padding: 8 }}>{t('admin.inv.loadingList')}</div>
+              ) : inspectList.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--muted)', padding: 8 }}>{t('admin.inv.emptyList')}</div>
+              ) : (
+                inspectList.map((entry) => {
+                  const selected = inspectTarget?.toLowerCase() === entry.uuid.toLowerCase()
+                    || inspectData?.uuid.toLowerCase() === entry.uuid.toLowerCase()
+                  return (
+                    <button
+                      key={entry.uuid}
+                      type="button"
+                      onClick={() => openPlayerInspect(entry.uuid)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: 6,
+                        border: selected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid var(--line)',
+                        background: selected ? 'rgba(14, 165, 233, 0.14)' : 'var(--surface-soft)',
+                        color: 'var(--text)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <span style={{ fontWeight: selected ? 700 : 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {displayPlayerName(entry.username)}
+                      </span>
+                      <span className="aero-badge" style={{ fontSize: 10, flexShrink: 0 }}>
+                        {entry.has_inventory && entry.has_ender_chest
+                          ? t('admin.inv.hasBoth')
+                          : entry.has_inventory
+                            ? t('admin.inv.hasInvOnly')
+                            : t('admin.inv.noDataYet')}
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+            </aside>
+
+            {/* Snapshot Viewer */}
+            <section
+              style={{
+                background: 'var(--surface)',
+                border: '1px solid var(--frame)',
+                borderRadius: 8,
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              {!inspectTarget ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                  {t('admin.inv.selectPrompt')}
+                </div>
+              ) : inspectLoading && !inspectData ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                  {t('admin.inv.loadingPlayer')}
+                </div>
+              ) : !inspectData ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                  {t('admin.inv.noSnapshot')}
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 16, fontWeight: 700 }}>
+                        {displayPlayerName(inspectData.username)}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        <code>{inspectData.uuid}</code>
+                        {inspectData.updated_at ? ` · ${t('admin.inv.updatedAt', { time: formatDateTime(locale, inspectData.updated_at) })}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${inspectViewMode === 'inventory' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => {
+                          playSound('click')
+                          setInspectViewMode('inventory')
+                          setInspectSelectedSlot(null)
+                        }}
+                      >
+                        {t('admin.inv.modeInventory')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${inspectViewMode === 'ender_chest' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => {
+                          playSound('click')
+                          setInspectViewMode('ender_chest')
+                          setInspectSelectedSlot(null)
+                        }}
+                      >
+                        {t('admin.inv.modeEnderChest')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {inspectViewMode === 'inventory' ? (
+                    !inspectData.slots ? (
+                      <div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                        {t('admin.inv.noSnapshot')}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.armorSection')}</div>
+                        <div className="inv-equipment-row">
+                          <div className="inv-equipment-armor">
+                            <ItemBubble
+                              slot={inspectData.slots[39] ?? null}
+                              label={t('inv.armor.helmet')}
+                              slotKind="helmet"
+                              selected={inspectSelectedSlot === 39}
+                              onSelect={() => setInspectSelectedSlot(39)}
+                            />
+                            <ItemBubble
+                              slot={inspectData.slots[38] ?? null}
+                              label={t('inv.armor.chestplate')}
+                              slotKind="chestplate"
+                              selected={inspectSelectedSlot === 38}
+                              onSelect={() => setInspectSelectedSlot(38)}
+                            />
+                            <ItemBubble
+                              slot={inspectData.slots[37] ?? null}
+                              label={t('inv.armor.leggings')}
+                              slotKind="leggings"
+                              selected={inspectSelectedSlot === 37}
+                              onSelect={() => setInspectSelectedSlot(37)}
+                            />
+                            <ItemBubble
+                              slot={inspectData.slots[36] ?? null}
+                              label={t('inv.armor.boots')}
+                              slotKind="boots"
+                              selected={inspectSelectedSlot === 36}
+                              onSelect={() => setInspectSelectedSlot(36)}
+                            />
+                          </div>
+                          <div className="inv-equipment-sep" aria-hidden="true" />
+                          <div className="inv-equipment-hand">
+                            <ItemBubble
+                              slot={inspectData.slots[40] ?? null}
+                              label={t('inv.armor.offhand')}
+                              slotKind="offhand"
+                              selected={inspectSelectedSlot === 40}
+                              onSelect={() => setInspectSelectedSlot(40)}
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.mainSection')}</div>
+                        <div className="inv-grid inv-main-grid">
+                          {inspectData.slots.slice(9, 36).map((slot, index) => (
+                            <ItemBubble
+                              key={`adm-main-${index}`}
+                              slot={slot}
+                              selected={inspectSelectedSlot === index + 9}
+                              onSelect={() => setInspectSelectedSlot(index + 9)}
+                            />
+                          ))}
+                        </div>
+
+                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.hotbarSection')}</div>
+                        <div className="inv-grid inv-main-grid">
+                          {inspectData.slots.slice(0, 9).map((slot, index) => (
+                            <ItemBubble
+                              key={`adm-hot-${index}`}
+                              slot={slot}
+                              badgeIndex={index + 1}
+                              selected={inspectSelectedSlot === index}
+                              onSelect={() => setInspectSelectedSlot(index)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  ) : !inspectData.ender_chest ? (
+                    <div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                      {t('admin.inv.noEnderSnapshot')}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.enderSection')}</div>
+                      <div className="inv-grid inv-main-grid">
+                        {inspectData.ender_chest.map((slot, index) => (
+                          <ItemBubble
+                            key={`adm-ec-${index}`}
+                            slot={slot}
+                            selected={inspectSelectedSlot === index}
+                            onSelect={() => setInspectSelectedSlot(index)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Selected Slot Read-Only Details */}
+                  {(() => {
+                    const activeArray = inspectViewMode === 'inventory' ? inspectData.slots : inspectData.ender_chest
+                    const activeItem = inspectSelectedSlot !== null && activeArray ? activeArray[inspectSelectedSlot] : null
+                    if (!activeItem) {
+                      return (
+                        <div style={{ fontSize: 12, color: 'var(--muted)', paddingTop: 6, borderTop: '1px solid var(--line)' }}>
+                          {t('admin.inv.emptySlotDetail')}
+                        </div>
+                      )
+                    }
+                    const dur = durabilityParts(activeItem)
+                    const enchants = enchantmentList(activeItem, locale)
+                    return (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 6,
+                          background: 'var(--surface-soft)',
+                          border: '1px solid var(--line)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <strong style={{ fontSize: 13 }}>{itemName(activeItem, locale)}</strong>
+                          <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                            {t('admin.inv.selectedSlot', { slot: inspectSelectedSlot ?? 0 })}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          <code>{activeItem.key}</code> · {t('admin.inv.amount', { count: activeItem.amount })}
+                          {dur ? ` · ${t('admin.inv.durability', { dmg: dur.remaining, max: dur.max })}` : ''}
+                        </div>
+                        {enchants.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                            {enchants.map((ench) => (
+                              <span key={ench.name} className="aero-badge" style={{ fontSize: 10 }}>
+                                {ench.name}{ench.level ? ` ${ench.level}` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
       {/* TAB 5: ECONOMY & TRANSACTIONS                                        */}
       {/* ==================================================================== */}
       {activeTab === 'economy' && (
@@ -2006,9 +2456,16 @@ export default function AdminPage({ visible }: Props) {
                       </div>
                     </div>
 
-                    <div style={{ textAlign: 'right' }}>
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
                       <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.econ.charUuid')}</div>
                       <code style={{ fontSize: 11, color: 'var(--text)', opacity: 0.8 }}>{selectedAccount.uuid}</code>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openPlayerInspect(selectedAccount.uuid)}
+                      >
+                        {t('admin.inv.inspectBtn')}
+                      </button>
                     </div>
                   </div>
 
