@@ -5718,7 +5718,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             ItemStack toInv = new ItemStack(Material.CHEST);
             ItemMeta im = toInv.getItemMeta();
             if (im != null) {
-                im.displayName(Component.text(en ? "§b§lSwitch to Inventory (41)" : "§b§lОткрыть инвентарь (41)"));
+                im.displayName(Component.text(en ? "§b§lSwitch to Inventory" : "§b§lОткрыть инвентарь"));
                 im.lore(List.of(Component.text(en ? "§7Click to view main inventory, armor & hotbar" : "§7Нажмите, чтобы посмотреть инвентарь и броню")));
                 toInv.setItemMeta(im);
             }
@@ -5749,7 +5749,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             ItemStack toEc = new ItemStack(Material.ENDER_CHEST);
             ItemMeta ecm = toEc.getItemMeta();
             if (ecm != null) {
-                ecm.displayName(Component.text(en ? "§d§lSwitch to Ender Chest (27)" : "§d§lОткрыть эндер-сундук (27)"));
+                ecm.displayName(Component.text(en ? "§d§lSwitch to Ender Chest" : "§d§lОткрыть эндер-сундук"));
                 ecm.lore(List.of(Component.text(en ? "§7Click to view player's ender chest" : "§7Нажмите, чтобы посмотреть эндер-сундук игрока")));
                 toEc.setItemMeta(ecm);
             }
