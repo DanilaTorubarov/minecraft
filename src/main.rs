@@ -182,6 +182,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/marketplace/quote", post(market_quote))
         .route("/api/marketplace/{id}/buy", post(buy_market_listing))
         .route("/api/marketplace/{id}/cancel", post(cancel_market_listing))
+        .route("/api/marketplace/analytics", get(marketplace_analytics))
         .route("/internal/marketplace/sync", post(sync_market_tasks))
         .route("/internal/marketplace/report", post(complete_market_task).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/internal/marketplace/sell", post(in_game_market_sell))
@@ -3475,6 +3476,277 @@ async fn marketplace(
         Json(
             serde_json::json!({"listings":listings,"deliveries":deliveries,"next_cursor":next_cursor,"commission_bps":economy_policy(&pool).await?.commission_bps}),
         ),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct MarketAnalyticsQuery {
+    #[serde(default)]
+    period: Option<String>,
+    #[serde(default)]
+    item_key: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsSummary {
+    purchases_count: i64,
+    total_spent: i64,
+    sales_count: i64,
+    total_earned: i64,
+    total_commission: i64,
+    net_earned: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTradeEntry {
+    id: String,
+    role: String,
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    quantity: i32,
+    unit_price: i64,
+    total: i64,
+    commission: i64,
+    counterparty: String,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTopItem {
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    trades_count: i64,
+    total_quantity: i64,
+    total_volume: i64,
+    avg_unit_price: i64,
+    min_unit_price: i64,
+    max_unit_price: i64,
+    active_listings_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketPricePoint {
+    day: String,
+    avg_unit_price: i64,
+    volume: i64,
+    trades: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsResponse {
+    period: &'static str,
+    summary: MarketAnalyticsSummary,
+    trades: Vec<MarketTradeEntry>,
+    top_items: Vec<MarketTopItem>,
+    selected_item_key: Option<String>,
+    price_series: Vec<MarketPricePoint>,
+}
+
+async fn marketplace_analytics(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<MarketAnalyticsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let period_days: Option<i32> = match query.period.as_deref().unwrap_or("30d").trim() {
+        "7d" => Some(7),
+        "30d" => Some(30),
+        "all" => None,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let period_str: &'static str = match period_days {
+        Some(7) => "7d",
+        Some(30) => "30d",
+        _ => "all",
+    };
+
+    let requested_item = query
+        .item_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    if let Some(key) = requested_item
+        && key.len() > 128
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let summary_row = sqlx::query(
+        "SELECT
+            COUNT(*) FILTER (WHERE o.user_id = $1)::bigint AS purchases_count,
+            COALESCE(SUM(o.total) FILTER (WHERE o.user_id = $1), 0)::bigint AS total_spent,
+            COUNT(*) FILTER (WHERE l.user_id = $1)::bigint AS sales_count,
+            COALESCE(SUM(o.total) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_earned,
+            COALESCE(SUM(o.commission) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_commission
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_one(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let total_earned: i64 = summary_row.get("total_earned");
+    let total_commission: i64 = summary_row.get("total_commission");
+    let summary = MarketAnalyticsSummary {
+        purchases_count: summary_row.get("purchases_count"),
+        total_spent: summary_row.get("total_spent"),
+        sales_count: summary_row.get("sales_count"),
+        total_earned,
+        total_commission,
+        net_earned: total_earned.saturating_sub(total_commission),
+    };
+
+    let trade_rows = sqlx::query(
+        "SELECT
+            o.id,
+            CASE WHEN l.user_id = $1 AND o.user_id <> $1 THEN 'sell' ELSE 'buy' END AS role,
+            COALESCE(l.item->>'key', 'minecraft:air') AS item_key,
+            NULLIF(l.item->>'display_name', '') AS display_name,
+            i.data_url AS icon,
+            o.quantity,
+            (o.total / GREATEST(o.quantity, 1))::bigint AS unit_price,
+            o.total,
+            o.commission,
+            CASE
+                WHEN l.user_id = $1 AND o.user_id <> $1 THEN COALESCE(ma.username, ps.username, o.buyer_uuid)
+                ELSE l.username
+            END AS counterparty,
+            o.created_at::text AS created_at
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN minecraft_accounts ma ON ma.uuid = o.buyer_uuid
+         LEFT JOIN player_stats ps ON ps.uuid = o.buyer_uuid
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 50",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let trades: Vec<MarketTradeEntry> = trade_rows
+        .into_iter()
+        .map(|row| MarketTradeEntry {
+            id: row.get("id"),
+            role: row.get("role"),
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            quantity: row.get("quantity"),
+            unit_price: row.get("unit_price"),
+            total: row.get("total"),
+            commission: row.get("commission"),
+            counterparty: row.get("counterparty"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+
+    let top_rows = sqlx::query(
+        "WITH active_counts AS (
+            SELECT l2.item->>'key' AS item_key, COUNT(*)::bigint AS active_listings_count
+            FROM market_listings l2
+            WHERE l2.status = 'active' AND l2.remaining > 0
+            GROUP BY l2.item->>'key'
+         )
+         SELECT
+            l.item->>'key' AS item_key,
+            MAX(NULLIF(l.item->>'display_name', '')) AS display_name,
+            MAX(i.data_url) AS icon,
+            COUNT(*)::bigint AS trades_count,
+            COALESCE(SUM(o.quantity), 0)::bigint AS total_quantity,
+            COALESCE(SUM(o.total), 0)::bigint AS total_volume,
+            ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+            COALESCE(MIN((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS min_unit_price,
+            COALESCE(MAX((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS max_unit_price,
+            COALESCE(MAX(ac.active_listings_count), 0)::bigint AS active_listings_count
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN active_counts ac ON ac.item_key = l.item->>'key'
+         WHERE ($1::int IS NULL OR o.created_at >= now() - make_interval(days => $1::int))
+           AND COALESCE(l.item->>'key', '') <> ''
+         GROUP BY l.item->>'key'
+         ORDER BY total_volume DESC, trades_count DESC, item_key ASC
+         LIMIT 12",
+    )
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let top_items: Vec<MarketTopItem> = top_rows
+        .into_iter()
+        .map(|row| MarketTopItem {
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            trades_count: row.get("trades_count"),
+            total_quantity: row.get("total_quantity"),
+            total_volume: row.get("total_volume"),
+            avg_unit_price: row.get("avg_unit_price"),
+            min_unit_price: row.get("min_unit_price"),
+            max_unit_price: row.get("max_unit_price"),
+            active_listings_count: row.get("active_listings_count"),
+        })
+        .collect();
+
+    let selected_item_key = requested_item
+        .map(str::to_owned)
+        .or_else(|| top_items.first().map(|item| item.item_key.clone()));
+
+    let price_series = if let Some(ref item_key) = selected_item_key {
+        let series_rows = sqlx::query(
+            "SELECT
+                to_char(date_trunc('day', o.created_at), 'YYYY-MM-DD') AS day,
+                ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+                COALESCE(SUM(o.total), 0)::bigint AS volume,
+                COUNT(*)::bigint AS trades
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE l.item->>'key' = $1
+               AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+             GROUP BY date_trunc('day', o.created_at)
+             ORDER BY date_trunc('day', o.created_at) ASC
+             LIMIT 90",
+        )
+        .bind(item_key)
+        .bind(period_days)
+        .fetch_all(&pool)
+        .await
+        .map_err(market_db)?;
+
+        series_rows
+            .into_iter()
+            .map(|row| MarketPricePoint {
+                day: row.get("day"),
+                avg_unit_price: row.get("avg_unit_price"),
+                volume: row.get("volume"),
+                trades: row.get("trades"),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(MarketAnalyticsResponse {
+            period: period_str,
+            summary,
+            trades,
+            top_items,
+            selected_item_key,
+            price_series,
+        }),
     ))
 }
 
@@ -25699,6 +25971,108 @@ mod test {
             .execute(&pool)
             .await?;
         delete_user(&pool, &email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn marketplace_analytics_aggregates_personal_trades_and_market_trends() -> TestResult {
+        let pool = connect().await?;
+        let (seller_email, seller_cookie) = fresh_user(&pool).await?;
+        let (buyer_email, buyer_cookie) = fresh_user(&pool).await?;
+        let seller_uuid = test_uuid("mkt-analytics-seller");
+        let buyer_uuid = test_uuid("mkt-analytics-buyer");
+        let listing_id = format!("analytics-listing-{}", random_id().to_lowercase());
+        let order_id = format!("analytics-order-{}", random_id().to_lowercase());
+
+        let seller_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&seller_email)
+            .fetch_one(&pool)
+            .await?;
+        let buyer_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&buyer_email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'AnalyticsSeller'), ($3, $4, 'AnalyticsBuyer') ON CONFLICT DO NOTHING",
+        )
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(buyer_user_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:diamond_pickaxe",
+            "amount": 2,
+            "display_name": null,
+            "enchantments": {}
+        });
+
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'AnalyticsSeller', $4, 2, 0, 120, 'closed', 500, 240, 12)",
+        )
+        .bind(&listing_id)
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-analytics', $3, $4, 2, 240, 12)",
+        )
+        .bind(&order_id)
+        .bind(buyer_user_id)
+        .bind(&listing_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        // 1. Invalid period returns 400
+        let bad = send(&pool, "GET", "/api/marketplace/analytics?period=999d", Some(&seller_cookie), None).await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Seller sees net_earned = 240 - 12 = 228 and trade role = "sell"
+        let seller_res = send(&pool, "GET", "/api/marketplace/analytics?period=30d", Some(&seller_cookie), None).await?;
+        assert_eq!(seller_res.status(), StatusCode::OK);
+        let seller_body = body_json(seller_res).await?;
+        assert_eq!(seller_body["period"], "30d");
+        assert_eq!(seller_body["summary"]["sales_count"], 1);
+        assert_eq!(seller_body["summary"]["total_earned"], 240);
+        assert_eq!(seller_body["summary"]["total_commission"], 12);
+        assert_eq!(seller_body["summary"]["net_earned"], 228);
+        let seller_trades = seller_body["trades"].as_array().unwrap();
+        assert_eq!(seller_trades.len(), 1);
+        assert_eq!(seller_trades[0]["role"], "sell");
+        assert_eq!(seller_trades[0]["counterparty"], "AnalyticsBuyer");
+
+        // 3. Buyer sees purchases_count = 1, total_spent = 240, trade role = "buy", plus item series
+        let buyer_res = send(
+            &pool,
+            "GET",
+            "/api/marketplace/analytics?period=all&item_key=minecraft:diamond_pickaxe",
+            Some(&buyer_cookie),
+            None,
+        )
+        .await?;
+        assert_eq!(buyer_res.status(), StatusCode::OK);
+        let buyer_body = body_json(buyer_res).await?;
+        assert_eq!(buyer_body["summary"]["purchases_count"], 1);
+        assert_eq!(buyer_body["summary"]["total_spent"], 240);
+        assert_eq!(buyer_body["trades"][0]["role"], "buy");
+        assert_eq!(buyer_body["trades"][0]["counterparty"], "AnalyticsSeller");
+        assert_eq!(buyer_body["selected_item_key"], "minecraft:diamond_pickaxe");
+        assert!(!buyer_body["top_items"].as_array().unwrap().is_empty());
+        assert!(!buyer_body["price_series"].as_array().unwrap().is_empty());
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        delete_user(&pool, &seller_email).await?;
+        delete_user(&pool, &buyer_email).await?;
         Ok(())
     }
 

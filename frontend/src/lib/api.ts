@@ -386,6 +386,71 @@ export async function getMarketplace(options: { mine?: boolean; q?: string; curs
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as MarketView
 }
+
+export type MarketAnalyticsPeriod = '7d' | '30d' | 'all'
+
+export type MarketAnalyticsSummary = {
+  purchases_count: number
+  total_spent: number
+  sales_count: number
+  total_earned: number
+  total_commission: number
+  net_earned: number
+}
+
+export type MarketTradeEntry = {
+  id: string
+  role: 'buy' | 'sell'
+  item_key: string
+  display_name: string | null
+  icon: string | null
+  quantity: number
+  unit_price: number
+  total: number
+  commission: number
+  counterparty: string
+  created_at: string
+}
+
+export type MarketTopItem = {
+  item_key: string
+  display_name: string | null
+  icon: string | null
+  trades_count: number
+  total_quantity: number
+  total_volume: number
+  avg_unit_price: number
+  min_unit_price: number
+  max_unit_price: number
+  active_listings_count: number
+}
+
+export type MarketPricePoint = {
+  day: string
+  avg_unit_price: number
+  volume: number
+  trades: number
+}
+
+export type MarketAnalytics = {
+  period: MarketAnalyticsPeriod
+  summary: MarketAnalyticsSummary
+  trades: MarketTradeEntry[]
+  top_items: MarketTopItem[]
+  selected_item_key: string | null
+  price_series: MarketPricePoint[]
+}
+
+export async function getMarketplaceAnalytics(
+  period: MarketAnalyticsPeriod = '30d',
+  itemKey?: string | null,
+): Promise<MarketAnalytics> {
+  const query = new URLSearchParams({ period })
+  if (itemKey) query.set('item_key', itemKey)
+  const response = await send('GET', `/api/marketplace/analytics?${query}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as MarketAnalytics
+}
 export async function buyMarketListing(id: string, body: MarketPurchase): Promise<void> {
   await marketWrite(`/api/marketplace/${encodeURIComponent(id)}/buy`, body)
 }

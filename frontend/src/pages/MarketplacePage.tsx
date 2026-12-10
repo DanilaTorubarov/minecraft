@@ -5,14 +5,18 @@ import {
   cancelMarketListing,
   getEconomyHistory,
   getMarketplace,
+  getMarketplaceAnalytics,
   giftMarketListing,
   type EconomyHistoryEntry,
+  type MarketAnalytics,
+  type MarketAnalyticsPeriod,
   type MarketListing,
   type MarketPurchase,
   type MarketView,
   type StatsAccount,
 } from '../lib/api'
 import {
+  buildPriceChartGeometry,
   filterAndSortListings,
   formatEconomyReason,
   type MarketCategory,
@@ -56,7 +60,7 @@ export default function MarketplacePage({
   const [search, setSearch] = useState(initialSearch?.query ?? '')
   const [cursors, setCursors] = useState<string[]>([])
   const cursor = cursors.at(-1)
-  const [viewMode, setViewMode] = useState<'all' | 'mine' | 'history'>('all')
+  const [viewMode, setViewMode] = useState<'all' | 'mine' | 'analytics' | 'history'>('all')
   const mine = viewMode === 'mine'
   const [category, setCategory] = useState<MarketCategory>('all')
   const [sort, setSort] = useState<MarketSort>('newest')
@@ -65,6 +69,12 @@ export default function MarketplacePage({
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0)
+  const [analyticsPeriod, setAnalyticsPeriod] = useState<MarketAnalyticsPeriod>('30d')
+  const [analyticsItemKey, setAnalyticsItemKey] = useState<string | null>(null)
+  const [analytics, setAnalytics] = useState<MarketAnalytics | null>(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState('')
+  const [analyticsRefreshKey, setAnalyticsRefreshKey] = useState(0)
   const [seenSearchActivation, setSeenSearchActivation] = useState(initialSearch?.activation ?? 0)
   if (initialSearch && initialSearch.activation !== seenSearchActivation) {
     setSeenSearchActivation(initialSearch.activation)
@@ -126,6 +136,25 @@ export default function MarketplacePage({
     void load()
     return () => { active = false }
   }, [visible, viewMode, ledgerFilter, historyRefreshKey, version, t])
+
+  useEffect(() => {
+    if (!visible || viewMode !== 'analytics') return
+    let active = true
+    const loadAnalytics = async () => {
+      try {
+        const data = await getMarketplaceAnalytics(analyticsPeriod, analyticsItemKey)
+        if (!active) return
+        setAnalytics(data)
+        setAnalyticsError('')
+      } catch {
+        if (active) setAnalyticsError(t('market.analytics.errLoad'))
+      } finally {
+        if (active) setAnalyticsLoading(false)
+      }
+    }
+    void loadAnalytics()
+    return () => { active = false }
+  }, [visible, viewMode, analyticsPeriod, analyticsItemKey, analyticsRefreshKey, version, t])
   const selected = purchase ? selection : market?.listings.find((listing) => listing.id === selection?.id) ?? selection
   const buyerAccount = accounts.find((account) => account.uuid === buyer) ?? accounts[0]
   const buyerPending = market?.deliveries.filter((d) => d.username === buyerAccount?.username && d.status === 'pending').length ?? 0
@@ -200,16 +229,17 @@ export default function MarketplacePage({
     <div className="page-head"><h1>{t('market.title')}</h1><p className="page-sub">{t('market.subtitle')}</p></div>
     {market && <p className="note">{t('market.commissionBanner', { rate: market.commission_bps / 100 })}</p>}
     <div className="market-toolbar">
-      {viewMode !== 'history' && (
+      {(viewMode === 'all' || viewMode === 'mine') && (
         <label className="market-search">{t('market.searchLabel')}<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder={t('market.searchPlaceholder')} /></label>
       )}
       <div className="inv-actions" role="group" aria-label={t('market.title')}>
         <button className="btn" aria-pressed={viewMode === 'all'} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
         <button className="btn" aria-pressed={viewMode === 'mine'} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
+        <button className="btn" aria-pressed={viewMode === 'analytics'} onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
         <button className="btn" aria-pressed={viewMode === 'history'} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
       </div>
     </div>
-    {viewMode !== 'history' && (
+    {(viewMode === 'all' || viewMode === 'mine') && (
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label={t('market.title')}>
           {CATEGORY_OPTIONS.map((opt) => (
@@ -245,7 +275,253 @@ export default function MarketplacePage({
         </label>
       </div>
     )}
-    {viewMode === 'history' ? (
+    {viewMode === 'analytics' ? (
+      <section className="aero-card market-analytics-wrap" aria-label={t('market.analytics.title')}>
+        <div className="market-analytics-header">
+          <div>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t('market.analytics.title')}</h2>
+            <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
+              {t('market.analytics.subtitle')}
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {(['7d', '30d', 'all'] as const).map((periodOpt) => (
+              <button
+                key={periodOpt}
+                type="button"
+                className={analyticsPeriod === periodOpt ? 'btn btn-primary' : 'btn btn-quiet'}
+                aria-pressed={analyticsPeriod === periodOpt}
+                onClick={() => {
+                  playSound('click')
+                  setAnalyticsLoading(true)
+                  setAnalyticsPeriod(periodOpt)
+                }}
+                style={{ fontSize: 12, padding: '4px 10px' }}
+              >
+                {t(`market.analytics.period.${periodOpt}`)}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => { setAnalyticsLoading(true); setAnalyticsRefreshKey((k) => k + 1) }}
+              disabled={analyticsLoading}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              {analyticsLoading ? t('market.historyRefreshing') : t('market.historyRefresh')}
+            </button>
+          </div>
+        </div>
+
+        {analyticsError && (
+          <div className="note" data-tone="error" role="alert">
+            <p>{analyticsError}</p>
+          </div>
+        )}
+        {analyticsLoading && analytics === null && <p className="loading">{t('market.analytics.loading')}</p>}
+
+        {analytics && (() => {
+          const chartGeom = buildPriceChartGeometry(analytics.price_series, 460, 148, 18)
+          const selectedTop = analytics.top_items.find((i) => i.item_key === analytics.selected_item_key)
+          const selectedLabel = selectedTop
+            ? itemName({ key: selectedTop.item_key, amount: 1, damage: null, max_damage: null, display_name: selectedTop.display_name, enchantments: {}, icon: selectedTop.icon, fingerprint: null }, locale)
+            : analytics.selected_item_key ?? ''
+          return (
+            <>
+              <div className="market-analytics-summary">
+                <div className="stat-card market-kpi">
+                  <span className="muted">{t('market.analytics.spent')}</span>
+                  <strong>{formatCoinsLabel(analytics.summary.total_spent, locale)}</strong>
+                  <small className="muted">{t('market.analytics.spentSub', { count: formatNumber(locale, analytics.summary.purchases_count) })}</small>
+                </div>
+                <div className="stat-card market-kpi">
+                  <span className="muted">{t('market.analytics.netEarned')}</span>
+                  <strong style={{ color: 'var(--success)' }}>{formatCoinsLabel(analytics.summary.net_earned, locale)}</strong>
+                  <small className="muted">{t('market.analytics.netEarnedSub', { count: formatNumber(locale, analytics.summary.sales_count) })}</small>
+                </div>
+                <div className="stat-card market-kpi">
+                  <span className="muted">{t('market.analytics.commission')}</span>
+                  <strong>{formatCoinsLabel(analytics.summary.total_commission, locale)}</strong>
+                  <small className="muted">{t('market.analytics.commissionSub', { gross: formatCoinsLabel(analytics.summary.total_earned, locale) })}</small>
+                </div>
+              </div>
+
+              <div className="market-analytics-grid">
+                <div className="market-analytics-panel">
+                  <h3>{t('market.analytics.topTitle')}</h3>
+                  {analytics.top_items.length === 0 ? (
+                    <p className="note" style={{ margin: 0 }}>{t('market.analytics.topEmpty')}</p>
+                  ) : (
+                    <ul className="market-top-list">
+                      {analytics.top_items.map((top) => {
+                        const label = itemName({
+                          key: top.item_key,
+                          amount: 1,
+                          damage: null,
+                          max_damage: null,
+                          display_name: top.display_name,
+                          enchantments: {},
+                          icon: top.icon,
+                          fingerprint: null,
+                        }, locale)
+                        const active = analytics.selected_item_key === top.item_key
+                        return (
+                          <li key={top.item_key} className="market-top-row" data-selected={active ? 'true' : 'false'}>
+                            <button
+                              type="button"
+                              className="market-top-select"
+                              onClick={() => {
+                                playSound('click')
+                                setAnalyticsLoading(true)
+                                setAnalyticsItemKey(top.item_key)
+                              }}
+                            >
+                              {top.icon ? <img src={top.icon} alt="" width={24} height={24} className="market-mini-icon" /> : <span className="market-mini-icon market-mini-fallback" />}
+                              <span className="market-top-info">
+                                <strong>{label}</strong>
+                                <small className="muted">
+                                  {t('market.analytics.topMeta', {
+                                    trades: formatNumber(locale, top.trades_count),
+                                    qty: formatNumber(locale, top.total_quantity),
+                                    avg: formatCoinsLabel(top.avg_unit_price, locale),
+                                  })}
+                                </small>
+                              </span>
+                              {top.active_listings_count > 0 && (
+                                <span className="aero-badge">{t('market.analytics.activeLots', { count: top.active_listings_count })}</span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-quiet market-browse-item-btn"
+                              onClick={() => {
+                                playSound('click')
+                                setViewMode('all')
+                                setCategory('all')
+                                setCursors([])
+                                setSearch(top.item_key)
+                              }}
+                            >
+                              {t('market.analytics.browseItem')}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="market-analytics-panel">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                    <h3 style={{ margin: 0 }}>{t('market.analytics.chartTitle')}</h3>
+                    {selectedLabel && (
+                      <span className="muted" style={{ fontSize: 12 }}>{t('market.analytics.chartSelected', { item: selectedLabel })}</span>
+                    )}
+                  </div>
+                  {analytics.price_series.length === 0 ? (
+                    <p className="note" style={{ margin: '10px 0 0' }}>{t('market.analytics.chartEmpty')}</p>
+                  ) : (
+                    <div className="market-chart-box">
+                      <div className="muted" style={{ fontSize: 11, marginBottom: 6 }}>
+                        {t('market.analytics.chartRange', {
+                          min: formatNumber(locale, chartGeom.minPrice),
+                          max: formatNumber(locale, chartGeom.maxPrice),
+                        })}
+                      </div>
+                      <svg className="market-price-svg" viewBox="0 0 460 148" role="img" aria-label={t('market.analytics.chartTitle')}>
+                        <defs>
+                          <linearGradient id="marketChartFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--link)" stopOpacity="0.34" />
+                            <stop offset="100%" stopColor="var(--link)" stopOpacity="0.03" />
+                          </linearGradient>
+                        </defs>
+                        {chartGeom.areaPath && <path d={chartGeom.areaPath} fill="url(#marketChartFill)" />}
+                        {chartGeom.coords.length > 1 && (
+                          <polyline
+                            fill="none"
+                            stroke="var(--link)"
+                            strokeWidth="2.5"
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                            points={chartGeom.polyline}
+                          />
+                        )}
+                        {chartGeom.coords.map((pt) => (
+                          <circle key={pt.day} cx={pt.x} cy={pt.y} r="4" fill="var(--surface)" stroke="var(--link)" strokeWidth="2">
+                            <title>{t('market.analytics.chartPoint', { day: pt.day, price: formatNumber(locale, pt.avgUnitPrice), trades: pt.trades })}</title>
+                          </circle>
+                        ))}
+                      </svg>
+                      <div className="market-chart-days">
+                        <span>{analytics.price_series[0].day}</span>
+                        <span>{analytics.price_series[analytics.price_series.length - 1].day}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="market-analytics-panel">
+                <h3>{t('market.analytics.journalTitle')}</h3>
+                {analytics.trades.length === 0 ? (
+                  <p className="note" style={{ margin: 0 }}>{t('market.analytics.journalEmpty')}</p>
+                ) : (
+                  <ul className="rows" style={{ margin: 0 }}>
+                    {analytics.trades.map((tr) => {
+                      const isSell = tr.role === 'sell'
+                      const label = itemName({
+                        key: tr.item_key,
+                        amount: tr.quantity,
+                        damage: null,
+                        max_damage: null,
+                        display_name: tr.display_name,
+                        enchantments: {},
+                        icon: tr.icon,
+                        fingerprint: null,
+                      }, locale)
+                      return (
+                        <li key={tr.id} className="row market-trade-row">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 250px' }}>
+                            {tr.icon ? <img src={tr.icon} alt="" width={28} height={28} className="market-mini-icon" /> : <span className="market-mini-icon market-mini-fallback" />}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span className="aero-badge" data-role={tr.role}>
+                                  {isSell ? t('market.analytics.roleSell') : t('market.analytics.roleBuy')}
+                                </span>
+                                <strong>{label}</strong>
+                                <span className="muted" style={{ fontSize: 12 }}>
+                                  {t('market.analytics.unitPrice', { qty: tr.quantity, price: formatNumber(locale, tr.unit_price) })}
+                                </span>
+                              </div>
+                              <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                                {formatDateTime(locale, tr.created_at)} ·{' '}
+                                {isSell
+                                  ? t('market.analytics.counterpartySell', { name: displayPlayerName(tr.counterparty) })
+                                  : t('market.analytics.counterpartyBuy', { name: displayPlayerName(tr.counterparty) })}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <strong style={{ color: isSell ? 'var(--success)' : 'var(--danger)', fontSize: 14 }}>
+                              {isSell ? '+' : '-'}{formatCoinsLabel(tr.total, locale)}
+                            </strong>
+                            {isSell && tr.commission > 0 && (
+                              <div className="muted" style={{ fontSize: 11 }}>
+                                {t('market.analytics.feeTag', { fee: formatCoinsLabel(tr.commission, locale) })}
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </>
+          )
+        })()}
+      </section>
+    ) : viewMode === 'history' ? (
       <section className="aero-card" style={{ padding: 16, display: 'grid', gap: 12 }} aria-label={t('market.historyTitle')}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div>

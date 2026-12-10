@@ -2988,3 +2988,186 @@ html[data-low-performance='true'] .notification-dropdown {
     width: auto;
   }
 }
+
+/* --- Marketplace Analytics & Trade Journal --- */
+.market-analytics-wrap {
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+}
+
+.market-analytics-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.market-analytics-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.market-kpi {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.market-kpi > span {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.market-kpi > strong {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.market-analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .market-analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.market-analytics-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--frame);
+  background: var(--surface-soft);
+}
+
+.market-analytics-panel h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.market-top-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.market-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--frame);
+  background: var(--surface);
+}
+
+.market-top-row[data-selected='true'] {
+  border-color: var(--link);
+  box-shadow: inset 3px 0 0 var(--link);
+}
+
+.market-top-select {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.market-top-select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.market-top-info {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.market-top-info > strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-top-info > small {
+  font-size: 11px;
+}
+
+.market-mini-icon {
+  flex: none;
+  image-rendering: pixelated;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.market-mini-fallback {
+  width: 24px;
+  height: 24px;
+  background: var(--surface-soft);
+  border: 1px solid var(--frame);
+}
+
+.market-browse-item-btn {
+  font-size: 11px !important;
+  padding: 4px 8px !important;
+  white-space: nowrap;
+}
+
+.market-chart-box {
+  padding: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--frame);
+  background: var(--surface);
+}
+
+.market-price-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.market-chart-days {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.market-trade-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.aero-badge[data-role='sell'] {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.aero-badge[data-role='buy'] {
+  color: var(--link);
+  border-color: color-mix(in srgb, var(--link) 45%, transparent);
+}
