@@ -1462,6 +1462,33 @@ export interface PlayerProfileClan {
   joined_at: string
 }
 
+export interface PlayerProfileActiveContract {
+  target: number
+  progress: number
+  reward: number
+  expires_at: string
+}
+
+export interface PlayerProfileContracts {
+  active: PlayerProfileActiveContract | null
+  completed_count: number
+}
+
+export interface PlayerProfileBadge {
+  id: string
+  unlocked: boolean
+  value: number
+  target: number
+}
+
+export interface PlayerActivityEvent {
+  id: string
+  kind: 'minigame_win' | 'market_buy' | 'market_sell' | 'contract_paid' | 'clan_join' | string
+  created_at: string
+  amount: number | null
+  meta: Record<string, unknown>
+}
+
 export interface PlayerProfileView {
   uuid: string
   username: string
@@ -1475,6 +1502,9 @@ export interface PlayerProfileView {
   linked: boolean
   chat_user_id: number | null
   is_self: boolean
+  contracts?: PlayerProfileContracts
+  badges?: PlayerProfileBadge[]
+  activity?: PlayerActivityEvent[]
 }
 
 export async function searchPlayers(q = '', limit = 20): Promise<PlayerSearchResponse> {

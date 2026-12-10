@@ -4572,6 +4572,37 @@ struct PlayerProfileClan {
 }
 
 #[derive(serde::Serialize)]
+struct PlayerProfileActiveContract {
+    target: i32,
+    progress: i32,
+    reward: i64,
+    expires_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileContracts {
+    active: Option<PlayerProfileActiveContract>,
+    completed_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileBadge {
+    id: &'static str,
+    unlocked: bool,
+    value: i64,
+    target: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerActivityEvent {
+    id: String,
+    kind: String,
+    created_at: String,
+    amount: Option<i64>,
+    meta: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
 struct PlayerProfileView {
     uuid: String,
     username: String,
@@ -4585,6 +4616,9 @@ struct PlayerProfileView {
     linked: bool,
     chat_user_id: Option<i64>,
     is_self: bool,
+    contracts: PlayerProfileContracts,
+    badges: Vec<PlayerProfileBadge>,
+    activity: Vec<PlayerActivityEvent>,
 }
 
 async fn resolve_player_presence(
@@ -4828,6 +4862,139 @@ async fn get_player_profile(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let active_contract_row = sqlx::query(
+        "SELECT target, progress, reward, expires_at::text AS expires_at
+         FROM economy_contracts
+         WHERE uuid = $1 AND status = 'active' AND expires_at > now()
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let active_contract = active_contract_row.map(|row| PlayerProfileActiveContract {
+        target: row.get("target"),
+        progress: row.get("progress"),
+        reward: row.get("reward"),
+        expires_at: row.get("expires_at"),
+    });
+
+    let completed_contracts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM economy_contracts WHERE uuid = $1 AND status = 'paid'",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let trades_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE o.buyer_uuid = $1 OR l.uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (play_secs, placed, broken, mobs, advs) = match stats.as_ref() {
+        Some(st) => (
+            st.play_seconds,
+            st.blocks_placed,
+            st.blocks_broken,
+            st.mobs_killed,
+            st.advancements,
+        ),
+        None => (0, 0, 0, 0, 0),
+    };
+
+    let badges = vec![
+        PlayerProfileBadge { id: "veteran", unlocked: play_secs >= 36_000, value: play_secs, target: 36_000 },
+        PlayerProfileBadge { id: "builder", unlocked: placed >= 1_000, value: placed, target: 1_000 },
+        PlayerProfileBadge { id: "miner", unlocked: broken >= 2_500, value: broken, target: 2_500 },
+        PlayerProfileBadge { id: "slayer", unlocked: mobs >= 250, value: mobs, target: 250 },
+        PlayerProfileBadge { id: "advancer", unlocked: advs >= 10, value: advs, target: 10 },
+        PlayerProfileBadge { id: "trader", unlocked: trades_count >= 1, value: trades_count, target: 1 },
+        PlayerProfileBadge { id: "contractor", unlocked: completed_contracts >= 1, value: completed_contracts, target: 1 },
+        PlayerProfileBadge {
+            id: "clan_member",
+            unlocked: clan.is_some(),
+            value: if clan.is_some() { 1 } else { 0 },
+            target: 1,
+        },
+    ];
+
+    let activity_rows = sqlx::query(
+        "SELECT id, kind, created_at::text AS created_at, amount, meta
+         FROM (
+             SELECT
+                 'mg-' || id::text AS id,
+                 'minigame_win' AS kind,
+                 COALESCE(settled_at, created_at) AS ts,
+                 COALESCE(settled_at, created_at) AS created_at,
+                 payout::bigint AS amount,
+                 jsonb_build_object('game', game, 'bet', bet, 'payout', payout) AS meta
+             FROM minigame_rounds
+             WHERE uuid = $1 AND outcome = 'paid' AND payout > bet
+             UNION ALL
+             SELECT
+                 'mkt-' || o.id AS id,
+                 CASE WHEN l.uuid = $1 AND o.buyer_uuid <> $1 THEN 'market_sell' ELSE 'market_buy' END AS kind,
+                 o.created_at AS ts,
+                 o.created_at AS created_at,
+                 o.total::bigint AS amount,
+                 jsonb_build_object(
+                     'item_key', COALESCE(l.item->>'key', 'minecraft:air'),
+                     'display_name', NULLIF(l.item->>'display_name', ''),
+                     'quantity', o.quantity
+                 ) AS meta
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE o.buyer_uuid = $1 OR l.uuid = $1
+             UNION ALL
+             SELECT
+                 'ctr-' || ec.id AS id,
+                 'contract_paid' AS kind,
+                 ec.created_at AS ts,
+                 ec.created_at AS created_at,
+                 ec.reward::bigint AS amount,
+                 jsonb_build_object('target', ec.target) AS meta
+             FROM economy_contracts ec
+             WHERE ec.uuid = $1 AND ec.status = 'paid'
+             UNION ALL
+             SELECT
+                 'clan-' || cm.clan_id::text AS id,
+                 'clan_join' AS kind,
+                 cm.joined_at AS ts,
+                 cm.joined_at AS created_at,
+                 NULL::bigint AS amount,
+                 jsonb_build_object('tag', c.tag, 'name', c.name, 'role', cm.role) AS meta
+             FROM clan_members cm
+             JOIN clans c ON c.id = cm.clan_id
+             WHERE cm.uuid = $1
+         ) feed
+         ORDER BY ts DESC
+         LIMIT 15",
+    )
+    .bind(&uuid)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let activity: Vec<PlayerActivityEvent> = activity_rows
+        .into_iter()
+        .map(|row| PlayerActivityEvent {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            created_at: row.get("created_at"),
+            amount: row.get("amount"),
+            meta: row.get("meta"),
+        })
+        .collect();
+
     Ok((
         [(header::CACHE_CONTROL, "no-cache")],
         Json(PlayerProfileView {
@@ -4843,6 +5010,12 @@ async fn get_player_profile(
             linked: linked_user_id.is_some(),
             chat_user_id,
             is_self,
+            contracts: PlayerProfileContracts {
+                active: active_contract,
+                completed_count: completed_contracts,
+            },
+            badges,
+            activity,
         }),
     ))
 }
@@ -26073,6 +26246,129 @@ mod test {
         sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
         delete_user(&pool, &seller_email).await?;
         delete_user(&pool, &buyer_email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn player_profile_includes_badges_contracts_and_activity_feed() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let uuid = test_uuid("profile-feed");
+        let contract_active_id = format!("ctr-active-{}", random_id().to_lowercase());
+        let contract_paid_id = format!("ctr-paid-{}", random_id().to_lowercase());
+        let listing_id = format!("prof-listing-{}", random_id().to_lowercase());
+        let order_id = format!("prof-order-{}", random_id().to_lowercase());
+
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'ProfileHero')",
+        )
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO player_stats (uuid, username, play_seconds, blocks_placed, blocks_broken, mobs_killed, advancements, coins)
+             VALUES ($1, 'ProfileHero', 40000, 1500, 3000, 50, 12, 500)",
+        )
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query("INSERT INTO economy_players (uuid) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 200, 75, 150, 0, 'active', now() + interval '12 hours')",
+        )
+        .bind(&contract_active_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 100, 100, 90, 0, 'paid', now() - interval '1 hour')",
+        )
+        .bind(&contract_paid_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let round_id = test_uuid("prof-mg");
+        sqlx::query(
+            "INSERT INTO minigame_rounds (id, user_id, uuid, game, bet, status, payout, outcome, state, settled_at)
+             VALUES ($1::uuid, $2, $3, 'lucky_chest', 20, 'settled', 80, 'paid', '{}'::jsonb, now())",
+        )
+        .bind(&round_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:emerald",
+            "amount": 1,
+            "display_name": null,
+            "enchantments": {}
+        });
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'ProfileHero', $4, 1, 0, 50, 'closed', 0, 50, 0)",
+        )
+        .bind(&listing_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-prof', $3, $4, 1, 50, 0)",
+        )
+        .bind(&order_id)
+        .bind(user_id)
+        .bind(&listing_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let res = send(&pool, "GET", &format!("/api/players/{uuid}/profile"), Some(&cookie), None).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let profile = body_json(res).await?;
+
+        assert_eq!(profile["contracts"]["completed_count"], 1);
+        assert_eq!(profile["contracts"]["active"]["target"], 200);
+        assert_eq!(profile["contracts"]["active"]["progress"], 75);
+        assert_eq!(profile["contracts"]["active"]["reward"], 150);
+
+        let badges = profile["badges"].as_array().unwrap();
+        assert_eq!(badges.len(), 8);
+        assert!(badges.iter().any(|b| b["id"] == "veteran" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "slayer" && b["unlocked"] == false));
+        assert!(badges.iter().any(|b| b["id"] == "contractor" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "trader" && b["unlocked"] == true));
+
+        let activity = profile["activity"].as_array().unwrap();
+        assert!(activity.iter().any(|e| e["kind"] == "minigame_win" && e["amount"] == 80));
+        assert!(activity.iter().any(|e| e["kind"] == "contract_paid" && e["amount"] == 90));
+        assert!(activity.iter().any(|e| e["kind"] == "market_buy" && e["amount"] == 50));
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM minigame_rounds WHERE id = $1::uuid").bind(&round_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_contracts WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_players WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM player_stats WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        delete_user(&pool, &email).await?;
         Ok(())
     }
 
