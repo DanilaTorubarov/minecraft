@@ -790,7 +790,7 @@
   background: linear-gradient(90deg, transparent, var(--frame) 15%, var(--frame) 85%, transparent);
 }
 .inv-grid { display: grid; gap: 7px; margin: 0; }
-.inv-main-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.inv-main-grid { grid-template-columns: repeat(9, minmax(0, 60px)); justify-content: start; }
 .inv-equipment-row { display: flex; flex-wrap: wrap; align-items: start; gap: 10px 8px; }
 .inv-equipment-armor { display: grid; grid-template-columns: repeat(4, minmax(52px, 60px)); gap: 7px; }
 .inv-equipment-sep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 4px 18px; }
