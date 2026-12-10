@@ -1080,6 +1080,45 @@ export async function markTerritoryAlertsRead(id?: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+// --- Unified Notification Center ---------------------------------------------
+
+export type NotificationKind = 'breach' | 'fuel_low' | 'mail' | 'market' | 'clan' | 'report' | string
+
+export type NotificationItem = {
+  id: string
+  kind: NotificationKind
+  title: string
+  message: string
+  target_window?: string | null
+  uuid?: string | null
+  read: boolean
+  urgent: boolean
+  created_at: string
+  block_index?: number
+  world?: string
+  x?: number
+  y?: number
+  z?: number
+  fuel_seconds?: number
+  actor?: string | null
+}
+
+export type NotificationsFeed = {
+  unread_count: number
+  items: NotificationItem[]
+}
+
+export async function getNotifications(): Promise<NotificationsFeed> {
+  const response = await send('GET', '/api/notifications')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as NotificationsFeed
+}
+
+export async function markNotificationsRead(id?: string): Promise<void> {
+  const response = await send('POST', '/api/notifications/read', id === undefined ? {} : { id })
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 // --- Player & Bug Reports ----------------------------------------------------
 
 export type Report = {

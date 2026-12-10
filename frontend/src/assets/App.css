@@ -2754,3 +2754,237 @@ html[data-low-performance='true'] .entry:hover {
   overflow-wrap: anywhere;
   box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.45);
 }
+
+/* --- Notification Center (Menu Bar Bell + Frutiger Aero Dropdown) --- */
+.notification-bell-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.notification-bell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border: 1px solid var(--frame) !important;
+  border-radius: 6px !important;
+  background: linear-gradient(var(--chrome-top), var(--chrome-bottom)), var(--surface-soft) !important;
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.notification-bell-btn[aria-expanded='true'] {
+  border-color: var(--focus) !important;
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 2px rgb(0 109 166 / 22%);
+}
+
+.notification-bell-btn[data-unread='true'] svg {
+  color: var(--link);
+}
+
+.notification-bell-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: linear-gradient(var(--primary-top), var(--primary-bottom));
+  border: 1px solid var(--primary-edge);
+  color: var(--primary-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%);
+}
+
+.notification-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(460px, 72dvh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--glass-edge);
+  background: linear-gradient(135deg, var(--reflection), transparent 45%), var(--content-glass);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  box-shadow: var(--shadow);
+  z-index: 120;
+  overflow: hidden;
+  animation: rise-in 160ms ease-out;
+}
+
+html[data-low-performance='true'] .notification-dropdown {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--surface) !important;
+  animation: none !important;
+}
+
+.notification-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: linear-gradient(var(--chrome-top), var(--chrome-bottom)), var(--surface-soft);
+  border-bottom: 1px solid var(--frame);
+}
+
+.notification-dropdown-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.notification-mark-all {
+  font-size: 11px !important;
+  padding: 3px 9px !important;
+  min-height: 24px !important;
+  border: 1px solid var(--frame) !important;
+  border-radius: 5px !important;
+  background: var(--surface) !important;
+  color: var(--link) !important;
+  cursor: pointer;
+}
+
+.notification-mark-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notification-dropdown-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  gap: 6px;
+}
+
+.notification-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.notification-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: start;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--frame);
+  background: var(--surface-soft);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.notification-item[data-read='false'] {
+  background: var(--surface);
+  border-color: var(--link);
+  box-shadow: inset 3px 0 0 var(--link);
+}
+
+.notification-item[data-urgent='true'] {
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: inset 3px 0 0 #ef4444;
+}
+
+.notification-item-main {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.notification-item-main:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.notification-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.notification-kind-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--frame);
+  color: var(--muted);
+}
+
+.notification-item[data-urgent='true'] .notification-kind-pill {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.notification-item-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.notification-item-body {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.notification-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notification-dismiss-btn {
+  min-height: 22px !important;
+  min-width: 22px;
+  padding: 0 5px !important;
+  font-size: 12px !important;
+  color: var(--muted) !important;
+  border-radius: 4px !important;
+  cursor: pointer;
+}
+
+.notification-dismiss-btn:hover {
+  color: var(--text) !important;
+  background: var(--reflection) !important;
+}
+
+@media (max-width: 760px) {
+  .notification-dropdown {
+    position: fixed;
+    top: 46px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}
