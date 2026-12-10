@@ -384,6 +384,25 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return List.of("ru", "en").stream().filter(code -> code.startsWith(prefix)).toList();
             });
         }
+        if (getCommand("inspect") != null) {
+            getCommand("inspect").setExecutor(this);
+            getCommand("inspect").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player) || !player.hasPermission("linkbridge.inspect")) return List.of();
+                if (args.length == 1) {
+                    String prefix = args[0].toLowerCase(Locale.ROOT);
+                    return getServer().getOnlinePlayers().stream()
+                        .map(Player::getName)
+                        .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
+                        .sorted(String.CASE_INSENSITIVE_ORDER)
+                        .toList();
+                }
+                if (args.length == 2) {
+                    String prefix = args[1].toLowerCase(Locale.ROOT);
+                    return List.of("inv", "ec").stream().filter(opt -> opt.startsWith(prefix)).toList();
+                }
+                return List.of();
+            });
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -418,6 +437,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimer(this, this::updateTabList, 10L, 3L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateAeroScoreboards, 20L, 20L);
+        getServer().getScheduler()
+            .runTaskTimer(this, this::refreshInspectGuis, 20L, 20L);
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 200L);
         getServer().getScheduler()
@@ -591,6 +612,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("scoreboard")) {
             scoreboardCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("inspect")) {
+            inspectCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("tell")) {
@@ -2800,10 +2825,43 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         @Override public Inventory getInventory() { return inventory; }
     }
 
+    static final class InspectGuiHolder implements InventoryHolder {
+        private final UUID targetUuid;
+        private final String targetName;
+        private final String mode; // "inv" or "ec"
+        private boolean offline;
+        private Inventory inventory;
+
+        InspectGuiHolder(UUID targetUuid, String targetName, String mode, boolean offline) {
+            this.targetUuid = targetUuid;
+            this.targetName = targetName;
+            this.mode = mode;
+            this.offline = offline;
+        }
+
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
     @EventHandler
     public void onDynamicGuiClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         InventoryHolder holder = event.getInventory().getHolder();
+
+        if (holder instanceof InspectGuiHolder inspectHolder) {
+            // Strict read-only: cancel every click in both top and bottom inventories.
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            int slot = event.getSlot();
+            if ("inv".equals(inspectHolder.mode) && slot == 49) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "ec");
+            } else if ("ec".equals(inspectHolder.mode) && slot == 31) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "inv");
+            }
+            return;
+        }
 
         if (holder instanceof PsMenuHolder psHolder) {
             event.setCancelled(true);
@@ -2835,7 +2893,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onDynamicGuiDrag(InventoryDragEvent event) {
         InventoryHolder holder = event.getInventory().getHolder();
         if (holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
-                || holder instanceof RaidShopHolder || holder instanceof MailboxHolder) {
+                || holder instanceof RaidShopHolder || holder instanceof MailboxHolder
+                || holder instanceof InspectGuiHolder) {
             event.setCancelled(true);
             return;
         }
@@ -5391,13 +5450,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     inventoryPending.put(uuid, snapshot);
                 }
                 queueIconKeys(player.getInventory());
+                for (ItemStack ecItem : player.getEnderChest().getContents()) {
+                    queueIconKey(ecItem);
+                }
             } catch (Exception error) {
                 getLogger().warning("Could not read an inventory snapshot: " + error.getClass().getSimpleName());
             }
         }
     }
 
-    /** Reads the 41-slot player layout: hotbar, main, armor, off hand. */
+    /** Reads the 41-slot player layout + 27-slot ender chest. */
     private String inventorySnapshot(Player player) {
         PlayerInventory inventory = player.getInventory();
         StringBuilder body = new StringBuilder("{\"uuid\":\"").append(player.getUniqueId())
@@ -5414,8 +5476,307 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (index++ > 0) body.append(',');
         body.append(slotJson(inventory.getItemInOffHand()));
+        body.append("],\"ender_chest\":[");
+        ItemStack[] ec = player.getEnderChest().getContents();
+        for (int i = 0; i < 27; i++) {
+            if (i > 0) body.append(',');
+            body.append(slotJson(i < ec.length ? ec[i] : null));
+        }
         body.append("]}");
         return body.toString();
+    }
+
+    private Path playerDataFile(UUID uuid) {
+        return getServer().getLevelDirectory().resolve("players/data").resolve(uuid + ".dat");
+    }
+
+    private void inspectCommand(Player viewer, String[] args) {
+        if (!viewer.hasPermission("linkbridge.inspect")) {
+            viewer.sendMessage(tr(viewer,
+                "§c[Инспекция] У вас нет прав для просмотра чужого инвентаря.",
+                "§c[Inspect] You do not have permission to inspect players."));
+            return;
+        }
+        if (args.length < 1 || args.length > 2) {
+            viewer.sendMessage(tr(viewer,
+                "§e[Инспекция] Использование: §f/inspect <игрок> [inv|ec]",
+                "§e[Inspect] Usage: §f/inspect <player> [inv|ec]"));
+            return;
+        }
+        String targetArg = args[0].trim();
+        if (targetArg.isEmpty() || targetArg.length() > 64) {
+            viewer.sendMessage(tr(viewer,
+                "§c[Инспекция] Укажите корректный ник или UUID игрока.",
+                "§c[Inspect] Specify a valid player name or UUID."));
+            return;
+        }
+        String mode = "inv";
+        if (args.length == 2) {
+            String rawMode = args[1].trim().toLowerCase(Locale.ROOT);
+            if (rawMode.equals("ec") || rawMode.equals("ender") || rawMode.equals("enderchest")) {
+                mode = "ec";
+            } else if (rawMode.equals("inv") || rawMode.equals("inventory")) {
+                mode = "inv";
+            } else {
+                viewer.sendMessage(tr(viewer,
+                    "§e[Инспекция] Использование: §f/inspect <игрок> [inv|ec]",
+                    "§e[Inspect] Usage: §f/inspect <player> [inv|ec]"));
+                return;
+            }
+        }
+
+        Player online = getServer().getPlayerExact(targetArg);
+        if (online == null) {
+            String bare = targetArg.startsWith(".") ? targetArg.substring(1) : targetArg;
+            for (Player p : getServer().getOnlinePlayers()) {
+                String pName = p.getName();
+                if (pName.equalsIgnoreCase(targetArg) || (pName.startsWith(".") && pName.substring(1).equalsIgnoreCase(bare))) {
+                    online = p;
+                    break;
+                }
+            }
+        }
+        if (online != null && online.isOnline()) {
+            openInspectByUuid(viewer, online.getUniqueId(), online.getName(), mode);
+            return;
+        }
+
+        String finalMode = mode;
+        viewer.sendMessage(tr(viewer,
+            "§7[Инспекция] Ищем сохранённые данные игрока " + targetArg + "...",
+            "§7[Inspect] Looking up saved data for " + targetArg + "..."));
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            UUID foundUuid = null;
+            String foundName = targetArg;
+            try {
+                foundUuid = UUID.fromString(targetArg);
+            } catch (IllegalArgumentException ignored) {
+                var cached = getServer().getOfflinePlayerIfCached(targetArg);
+                if (cached == null && !targetArg.startsWith(".")) {
+                    cached = getServer().getOfflinePlayerIfCached("." + targetArg);
+                }
+                if (cached == null) {
+                    cached = getServer().getOfflinePlayer(targetArg);
+                }
+                if (cached != null) {
+                    foundUuid = cached.getUniqueId();
+                    if (cached.getName() != null && !cached.getName().isBlank()) {
+                        foundName = cached.getName();
+                    }
+                }
+            }
+            if (foundUuid == null || !Files.exists(playerDataFile(foundUuid))) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (viewer.isOnline()) {
+                        viewer.sendMessage(tr(viewer,
+                            "§c[Инспекция] Сохранённые данные игрока «" + targetArg + "» не найдены.",
+                            "§c[Inspect] No saved player data found for \"" + targetArg + "\"."));
+                    }
+                });
+                return;
+            }
+            UUID resolvedUuid = foundUuid;
+            String resolvedName = foundName;
+            getServer().getScheduler().runTask(this, () -> {
+                if (viewer.isOnline()) {
+                    openInspectByUuid(viewer, resolvedUuid, resolvedName, finalMode);
+                }
+            });
+        });
+    }
+
+    private void openInspectByUuid(Player viewer, UUID targetUuid, String targetName, String mode) {
+        if (!viewer.isOnline()) return;
+        Player online = getServer().getPlayer(targetUuid);
+        boolean en = isEnglish(getPlayerLang(viewer));
+        if (online != null && online.isOnline()) {
+            String displayTarget = online.getName();
+            String title = en
+                ? ("ec".equals(mode) ? "Ender Chest: " + displayTarget : "Inventory: " + displayTarget)
+                : ("ec".equals(mode) ? "Эндер-сундук: " + displayTarget : "Инвентарь: " + displayTarget);
+            InspectGuiHolder holder = new InspectGuiHolder(targetUuid, displayTarget, mode, false);
+            Inventory gui = getServer().createInventory(holder, "ec".equals(mode) ? 36 : 54, Component.text(title));
+            holder.setInventory(gui);
+            populateInspectGuiFromOnline(viewer, gui, online, mode);
+            viewer.openInventory(gui);
+            return;
+        }
+
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            Path file = playerDataFile(targetUuid);
+            if (!Files.exists(file)) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (viewer.isOnline()) {
+                        viewer.sendMessage(tr(viewer,
+                            "§c[Инспекция] Файл данных игрока не найден на диске.",
+                            "§c[Inspect] Player data file not found on disk."));
+                    }
+                });
+                return;
+            }
+            try {
+                InventoryNbt nbt = InventoryNbt.read(Files.readAllBytes(file));
+                Map<Integer, Map<String, InventoryNbt.Tag>> rawMap = "ec".equals(mode) ? nbt.enderSlots() : nbt.slots();
+                List<Map.Entry<Integer, byte[]>> serialized = new ArrayList<>();
+                for (Map.Entry<Integer, Map<String, InventoryNbt.Tag>> entry : rawMap.entrySet()) {
+                    try {
+                        serialized.add(Map.entry(entry.getKey(), nbt.itemBytes(entry.getValue())));
+                    } catch (Exception ignored) {}
+                }
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!viewer.isOnline()) return;
+                    boolean enNow = isEnglish(getPlayerLang(viewer));
+                    String title = enNow
+                        ? ("ec".equals(mode) ? "Ender Chest (Offline): " + targetName : "Inventory (Offline): " + targetName)
+                        : ("ec".equals(mode) ? "Эндер-сундук (Офлайн): " + targetName : "Инвентарь (Офлайн): " + targetName);
+                    InspectGuiHolder holder = new InspectGuiHolder(targetUuid, targetName, mode, true);
+                    Inventory gui = getServer().createInventory(holder, "ec".equals(mode) ? 36 : 54, Component.text(title));
+                    holder.setInventory(gui);
+                    ItemStack[] decoded = new ItemStack["ec".equals(mode) ? 27 : 41];
+                    for (Map.Entry<Integer, byte[]> e : serialized) {
+                        int idx = e.getKey();
+                        if (idx >= 0 && idx < decoded.length) {
+                            try {
+                                decoded[idx] = ItemStack.deserializeBytes(e.getValue());
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                    populateInspectGuiArrays(viewer, gui, decoded, targetName, mode, true);
+                    viewer.openInventory(gui);
+                });
+            } catch (Exception err) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (viewer.isOnline()) {
+                        viewer.sendMessage(tr(viewer,
+                            "§c[Инспекция] Не удалось прочитать сохранённый инвентарь игрока.",
+                            "§c[Inspect] Failed to read saved player inventory."));
+                    }
+                });
+            }
+        });
+    }
+
+    private void refreshInspectGuis() {
+        for (Player viewer : getServer().getOnlinePlayers()) {
+            InventoryHolder topHolder = viewer.getOpenInventory().getTopInventory().getHolder();
+            if (!(topHolder instanceof InspectGuiHolder holder)) continue;
+            Player target = getServer().getPlayer(holder.targetUuid);
+            if (target != null && target.isOnline()) {
+                holder.offline = false;
+                populateInspectGuiFromOnline(viewer, holder.getInventory(), target, holder.mode);
+            } else if (!holder.offline) {
+                holder.offline = true;
+                ItemStack info = buildInspectInfoItem(viewer, holder.targetName, holder.mode, true);
+                holder.getInventory().setItem("ec".equals(holder.mode) ? 27 : 45, info);
+            }
+        }
+    }
+
+    private void populateInspectGuiFromOnline(Player viewer, Inventory gui, Player target, String mode) {
+        if ("ec".equals(mode)) {
+            ItemStack[] ec = target.getEnderChest().getContents();
+            ItemStack[] arr = new ItemStack[27];
+            for (int i = 0; i < 27 && i < ec.length; i++) {
+                if (ec[i] != null && !ec[i].getType().isAir()) arr[i] = ec[i].clone();
+            }
+            populateInspectGuiArrays(viewer, gui, arr, target.getName(), "ec", false);
+        } else {
+            PlayerInventory pinv = target.getInventory();
+            ItemStack[] arr = new ItemStack[41];
+            ItemStack[] storage = pinv.getStorageContents();
+            for (int i = 0; i < 36 && i < storage.length; i++) {
+                if (storage[i] != null && !storage[i].getType().isAir()) arr[i] = storage[i].clone();
+            }
+            ItemStack[] armor = pinv.getArmorContents();
+            for (int i = 0; i < 4 && i < armor.length; i++) {
+                if (armor[i] != null && !armor[i].getType().isAir()) arr[36 + i] = armor[i].clone();
+            }
+            ItemStack offhand = pinv.getItemInOffHand();
+            if (!offhand.getType().isAir()) arr[40] = offhand.clone();
+            populateInspectGuiArrays(viewer, gui, arr, target.getName(), "inv", false);
+        }
+    }
+
+    private void populateInspectGuiArrays(Player viewer, Inventory gui, ItemStack[] data, String targetName, String mode, boolean offline) {
+        boolean en = isEnglish(getPlayerLang(viewer));
+        ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta fm = filler.getItemMeta();
+        if (fm != null) {
+            fm.displayName(Component.text(" "));
+            filler.setItemMeta(fm);
+        }
+
+        if ("ec".equals(mode)) {
+            for (int i = 0; i < 27; i++) {
+                ItemStack it = i < data.length ? data[i] : null;
+                gui.setItem(i, (it != null && !it.getType().isAir()) ? it.clone() : null);
+            }
+            for (int i = 27; i < 36; i++) {
+                gui.setItem(i, filler.clone());
+            }
+            gui.setItem(27, buildInspectInfoItem(viewer, targetName, "ec", offline));
+            ItemStack toInv = new ItemStack(Material.CHEST);
+            ItemMeta im = toInv.getItemMeta();
+            if (im != null) {
+                im.displayName(Component.text(en ? "§b§lSwitch to Inventory" : "§b§lОткрыть инвентарь"));
+                im.lore(List.of(Component.text(en ? "§7Click to view main inventory, armor & hotbar" : "§7Нажмите, чтобы посмотреть инвентарь и броню")));
+                toInv.setItemMeta(im);
+            }
+            gui.setItem(31, toInv);
+        } else {
+            // Slots 0-26: main storage (Bukkit slots 9-35)
+            for (int i = 0; i < 27; i++) {
+                int src = i + 9;
+                ItemStack it = src < data.length ? data[src] : null;
+                gui.setItem(i, (it != null && !it.getType().isAir()) ? it.clone() : null);
+            }
+            // Slots 27-35: hotbar (Bukkit slots 0-8)
+            for (int i = 0; i < 9; i++) {
+                ItemStack it = i < data.length ? data[i] : null;
+                gui.setItem(27 + i, (it != null && !it.getType().isAir()) ? it.clone() : null);
+            }
+            // Slots 36-39: helmet, chestplate, leggings, boots (Bukkit 39, 38, 37, 36)
+            gui.setItem(36, (data.length > 39 && data[39] != null && !data[39].getType().isAir()) ? data[39].clone() : null);
+            gui.setItem(37, (data.length > 38 && data[38] != null && !data[38].getType().isAir()) ? data[38].clone() : null);
+            gui.setItem(38, (data.length > 37 && data[37] != null && !data[37].getType().isAir()) ? data[37].clone() : null);
+            gui.setItem(39, (data.length > 36 && data[36] != null && !data[36].getType().isAir()) ? data[36].clone() : null);
+            // Slot 40: offhand (Bukkit 40)
+            gui.setItem(40, (data.length > 40 && data[40] != null && !data[40].getType().isAir()) ? data[40].clone() : null);
+            for (int i = 41; i < 54; i++) {
+                gui.setItem(i, filler.clone());
+            }
+            gui.setItem(45, buildInspectInfoItem(viewer, targetName, "inv", offline));
+            ItemStack toEc = new ItemStack(Material.ENDER_CHEST);
+            ItemMeta ecm = toEc.getItemMeta();
+            if (ecm != null) {
+                ecm.displayName(Component.text(en ? "§d§lSwitch to Ender Chest" : "§d§lОткрыть эндер-сундук"));
+                ecm.lore(List.of(Component.text(en ? "§7Click to view player's ender chest" : "§7Нажмите, чтобы посмотреть эндер-сундук игрока")));
+                toEc.setItemMeta(ecm);
+            }
+            gui.setItem(49, toEc);
+        }
+    }
+
+    private ItemStack buildInspectInfoItem(Player viewer, String targetName, String mode, boolean offline) {
+        boolean en = isEnglish(getPlayerLang(viewer));
+        ItemStack info = new ItemStack(Material.PAPER);
+        ItemMeta pm = info.getItemMeta();
+        if (pm != null) {
+            pm.displayName(Component.text(en ? "§e§lRead-Only Inspection" : "§e§lПросмотр (только чтение)"));
+            pm.lore(en ? List.of(
+                Component.text("§7Player: §f" + targetName),
+                Component.text("§7Mode: §b" + ("ec".equals(mode) ? "Ender Chest" : "Inventory")),
+                Component.text("§7Status: " + (offline ? "§cOffline (saved playerdata)" : "§aOnline (live)")),
+                Component.text("§8Items cannot be taken or modified.")
+            ) : List.of(
+                Component.text("§7Игрок: §f" + targetName),
+                Component.text("§7Раздел: §b" + ("ec".equals(mode) ? "Эндер-сундук" : "Инвентарь")),
+                Component.text("§7Статус: " + (offline ? "§cОфлайн (сохранённые данные)" : "§aОнлайн (в реальном времени)")),
+                Component.text("§8Предметы нельзя забрать или изменить.")
+            ));
+            info.setItemMeta(pm);
+        }
+        return info;
     }
 
     private String slotJson(ItemStack item) {
@@ -13213,6 +13574,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     var entry = equipment.get(EQUIPMENT[i]);
                     if(entry != null && result.put(i+36,compound(entry)) != null) throw new IOException("Duplicate equipment");
                 }
+            }
+            return result;
+        }
+        Map<Integer, Map<String, Tag>> enderSlots() throws IOException {
+            var result = new TreeMap<Integer, Map<String, Tag>>();
+            Tag tag = root.get("EnderItems");
+            if (tag == null) return result;
+            if (tag.type != 9) throw new IOException("Unsupported EnderItems format");
+            Tags tags = (Tags) tag.value;
+            if (tags.type != 10 && !(tags.type == 0 && tags.values.isEmpty())) throw new IOException("Unsupported EnderItems entries");
+            for (var child : tags.values) {
+                var entry = compound(child);
+                Tag slotTag = entry.getOrDefault("Slot", entry.get("slot"));
+                if (slotTag == null || !(slotTag.value instanceof Number n)) continue;
+                int s = n.intValue() & 255;
+                if (s >= 0 && s < 27) result.put(s, item(entry));
             }
             return result;
         }

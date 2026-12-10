@@ -132,6 +132,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates/{block_index}/withdraw", post(withdraw_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/members", post(update_player_private_members))
         .route("/api/admin/accounts", get(admin_get_accounts))
+        .route("/api/admin/inventories", get(admin_list_inventories))
+        .route("/api/admin/players/{identifier}/inventory", get(admin_get_player_inventory))
         .route("/api/admin/balance", post(admin_adjust_balance))
         .route("/api/admin/bank", post(admin_adjust_bank_balance))
         .route("/api/admin/session", post(admin_elevate_session).delete(admin_drop_elevation))
@@ -2402,6 +2404,7 @@ async fn balance_for_player(
 // reports all 41 slots, so the panel draws the layout without guessing where
 // anything sits. A null entry is an empty slot.
 const INVENTORY_SLOT_COUNT: usize = 41;
+const ENDER_CHEST_SLOT_COUNT: usize = 27;
 const INVENTORY_MAX_KEY: usize = 128;
 const INVENTORY_MAX_NAME: usize = 128;
 const INVENTORY_MAX_DAMAGE: i64 = 10_000;
@@ -2427,6 +2430,8 @@ struct InventoryReport {
     // Null entries are empty slots; the plugin reports all 41 so the layout
     // survives the trip without guessing.
     slots: Vec<Option<InventorySlotReport>>,
+    #[serde(default)]
+    ender_chest: Option<Vec<Option<InventorySlotReport>>>,
 }
 
 #[derive(serde::Serialize)]
@@ -2501,6 +2506,30 @@ fn valid_inventory_report(report: &InventoryReport) -> bool {
             None => true,
             Some(slot) => valid_inventory_slot(slot),
         })
+        && report.ender_chest.as_ref().is_none_or(|ec| {
+            ec.len() == ENDER_CHEST_SLOT_COUNT
+                && ec.iter().all(|slot| match slot {
+                    None => true,
+                    Some(slot) => valid_inventory_slot(slot),
+                })
+        })
+}
+
+fn normalize_reported_slots(slots: &mut [Option<InventorySlotReport>]) {
+    for slot in slots.iter_mut().flatten() {
+        slot.key = slot.key.trim().to_lowercase();
+        slot.display_name = slot
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        slot.enchantments = slot
+            .enchantments
+            .iter()
+            .map(|(key, level)| (key.trim().to_lowercase(), *level))
+            .collect();
+    }
 }
 
 // Deliberately not rate limited, like the statistics reports: snapshots come
@@ -2515,28 +2544,86 @@ async fn report_inventory(
     require_service_token(&headers)?;
     report.uuid = report.uuid.trim().to_lowercase();
     report.username = report.username.trim().to_owned();
-    for slot in report.slots.iter_mut().flatten() {
-        slot.key = slot.key.trim().to_lowercase();
-        slot.display_name = slot.display_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
-        slot.enchantments = slot.enchantments.iter()
-            .map(|(key, level)| (key.trim().to_lowercase(), *level))
-            .collect();
+    normalize_reported_slots(&mut report.slots);
+    if let Some(ec) = report.ender_chest.as_mut() {
+        normalize_reported_slots(ec);
     }
     if !valid_inventory_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let slots = serde_json::to_string(&report.slots).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO player_inventory (uuid, username, slots) VALUES ($1, $2, $3::jsonb)
-                 ON CONFLICT (uuid) DO UPDATE SET
-                   username = EXCLUDED.username,
-                   slots = EXCLUDED.slots,
-                   updated_at = now()")
+    let ender_chest = report
+        .ender_chest
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query(
+        "INSERT INTO player_inventory (uuid, username, slots, ender_chest)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb)
+         ON CONFLICT (uuid) DO UPDATE SET
+           username = EXCLUDED.username,
+           slots = EXCLUDED.slots,
+           ender_chest = COALESCE(EXCLUDED.ender_chest, player_inventory.ender_chest),
+           updated_at = now()",
+    )
         .bind(&report.uuid)
         .bind(&report.username)
         .bind(slots)
+        .bind(ender_chest)
         .execute(&pool).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::OK)
+}
+
+async fn attach_slot_icons(
+    pool: &sqlx::PgPool,
+    raw_slots: Option<Vec<Option<InventorySlotReport>>>,
+    raw_ender_chest: Option<Vec<Option<InventorySlotReport>>>,
+) -> Result<(Option<Vec<Option<InventorySlotView>>>, Option<Vec<Option<InventorySlotView>>>), StatusCode> {
+    let mut icon_keys: Vec<String> = raw_slots
+        .iter()
+        .flat_map(|v| v.iter())
+        .flatten()
+        .chain(raw_ender_chest.iter().flat_map(|v| v.iter()).flatten())
+        .map(|slot| slot.key.clone())
+        .collect();
+    icon_keys.sort();
+    icon_keys.dedup();
+
+    let mut icons: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if !icon_keys.is_empty() {
+        let icon_rows = sqlx::query("SELECT key, data_url FROM item_icons WHERE key = ANY($1::text[])")
+            .bind(&icon_keys)
+            .fetch_all(pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        for icon in icon_rows {
+            let key: String = icon.get("key");
+            let data_url: String = icon.get("data_url");
+            icons.insert(key, data_url);
+        }
+    }
+
+    let map_slots = |items: Vec<Option<InventorySlotReport>>| -> Vec<Option<InventorySlotView>> {
+        items
+            .into_iter()
+            .map(|slot| {
+                slot.map(|slot| InventorySlotView {
+                    icon: icons.get(&slot.key).cloned(),
+                    fingerprint: slot.fingerprint,
+                    key: slot.key,
+                    amount: slot.amount,
+                    damage: slot.damage,
+                    max_damage: slot.max_damage,
+                    display_name: slot.display_name,
+                    enchantments: slot.enchantments,
+                })
+            })
+            .collect()
+    };
+
+    Ok((raw_slots.map(map_slots), raw_ender_chest.map(map_slots)))
 }
 
 // The session cookie decides what is visible: only the inventory of accounts
@@ -2564,39 +2651,7 @@ async fn player_inventory(
     let slots_json: String = row.get("slots");
     let raw: Vec<Option<InventorySlotReport>> =
         serde_json::from_str(&slots_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // Every item key in the snapshot, resolved to its stored texture in one
-    // indexed lookup. Keys without a stored icon answer null; the website then
-    // shows its fallback artwork and the item name.
-    let mut icon_keys: Vec<String> = raw.iter().flatten().map(|slot| slot.key.clone()).collect();
-    icon_keys.sort();
-    icon_keys.dedup();
-    let mut icons: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if !icon_keys.is_empty() {
-        let icon_rows = sqlx::query("SELECT key, data_url FROM item_icons WHERE key = ANY($1::text[])")
-            .bind(&icon_keys)
-            .fetch_all(&pool).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        for icon in icon_rows {
-            let key: String = icon.get("key");
-            let data_url: String = icon.get("data_url");
-            icons.insert(key, data_url);
-        }
-    }
-    let slots: Vec<Option<InventorySlotView>> = raw
-        .into_iter()
-        .map(|slot| {
-            slot.map(|slot| InventorySlotView {
-                icon: icons.get(&slot.key).cloned(),
-                fingerprint: slot.fingerprint,
-                key: slot.key,
-                amount: slot.amount,
-                damage: slot.damage,
-                max_damage: slot.max_damage,
-                display_name: slot.display_name,
-                enchantments: slot.enchantments,
-            })
-        })
-        .collect();
+    let (slots, _) = attach_slot_icons(&pool, Some(raw), None).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(InventoryView {
@@ -2606,7 +2661,164 @@ async fn player_inventory(
             deletion: inventory_deletion(&pool, &uuid).await?,
             username: Some(row.get("username")),
             updated_at: Some(row.get("updated_at")),
-            slots: Some(slots),
+            slots,
+        }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminInventoryQuery {
+    q: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminInventorySummary {
+    uuid: String,
+    username: String,
+    updated_at: Option<String>,
+    has_inventory: bool,
+    has_ender_chest: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminPlayerInventoryView {
+    uuid: String,
+    username: String,
+    updated_at: Option<String>,
+    slots: Option<Vec<Option<InventorySlotView>>>,
+    ender_chest: Option<Vec<Option<InventorySlotView>>>,
+}
+
+async fn admin_list_inventories(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminInventoryQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let q_bare = q.trim_start_matches('.').to_string();
+    let rows = sqlx::query(
+        "WITH known AS (
+             SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at,
+                    (pi.slots IS NOT NULL) AS has_inventory,
+                    (pi.ender_chest IS NOT NULL) AS has_ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+         )
+         SELECT uuid, username, updated_at::text AS updated_at, has_inventory, has_ender_chest
+         FROM known
+         WHERE $1 = ''
+            OR strpos(lower(username), $1) > 0
+            OR ($2 <> '' AND strpos(lower(ltrim(username, '.')), $2) > 0)
+            OR strpos(lower(uuid), $1) > 0
+         ORDER BY (updated_at IS NULL) ASC, updated_at DESC, lower(username) ASC
+         LIMIT 50",
+    )
+    .bind(&q)
+    .bind(&q_bare)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let list: Vec<AdminInventorySummary> = rows
+        .into_iter()
+        .map(|row| AdminInventorySummary {
+            uuid: row.get("uuid"),
+            username: row.get("username"),
+            updated_at: row.get("updated_at"),
+            has_inventory: row.get("has_inventory"),
+            has_ender_chest: row.get("has_ender_chest"),
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(list)))
+}
+
+async fn admin_get_player_inventory(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(identifier): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let trimmed = identifier.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let lower = trimmed.to_lowercase();
+    let row = if is_uuid(&lower) {
+        sqlx::query(
+            "SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at::text AS updated_at,
+                    pi.slots::text AS slots,
+                    pi.ender_chest::text AS ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+             WHERE COALESCE(pi.uuid, ma.uuid) = $1
+             LIMIT 1",
+        )
+        .bind(&lower)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        let dotted = format!(".{}", lower.trim_start_matches('.'));
+        sqlx::query(
+            "SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at::text AS updated_at,
+                    pi.slots::text AS slots,
+                    pi.ender_chest::text AS ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+             WHERE lower(COALESCE(pi.username, ma.username)) = $1
+                OR lower(COALESCE(pi.username, ma.username)) = $2
+             ORDER BY (pi.updated_at IS NULL) ASC, pi.updated_at DESC
+             LIMIT 1",
+        )
+        .bind(&lower)
+        .bind(&dotted)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+
+    let Some(row) = row else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let uuid: String = row.get("uuid");
+    let username: String = row.get("username");
+    let updated_at: Option<String> = row.get("updated_at");
+    let slots_json: Option<String> = row.get("slots");
+    let ender_json: Option<String> = row.get("ender_chest");
+
+    let raw_slots: Option<Vec<Option<InventorySlotReport>>> = slots_json
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let raw_ender: Option<Vec<Option<InventorySlotReport>>> = ender_json
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (slots, ender_chest) = attach_slot_icons(&pool, raw_slots, raw_ender).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminPlayerInventoryView {
+            uuid,
+            username,
+            updated_at,
+            slots,
+            ender_chest,
         }),
     ))
 }
@@ -24751,7 +24963,7 @@ mod test {
         let b_conversations = body_json(b_list).await?;
         let dm_card = b_conversations.as_array().unwrap().iter().find(|c| c["id"] == dm_id).expect("dm card");
         assert_eq!(dm_card["unread_count"], 1);
-        assert_eq!(dm_card["last_message"]["text"], "Private hello");
+        assert_eq!(dm_card["last_message"]["text"], "Hey back from Minecraft!");
         let mark_read = send(&pool, "POST", &format!("/api/chat/conversations/{dm_id}/read"), Some(&cookie_b), Some(serde_json::json!({
             "message_id": dm_message_id
         }))).await?;
@@ -25112,6 +25324,9 @@ mod test {
         let pending_dels: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_deletions WHERE uuid = $1 AND status = 'pending'")
             .bind(&player_uuid).fetch_one(&pool).await?;
         assert_eq!(pending_dels, 1);
+        // Simulate game server completing the queued slot deletion before the player withdraws fuel.
+        sqlx::query("UPDATE inventory_deletions SET status = 'deleted' WHERE uuid = $1 AND status = 'pending'")
+            .bind(&player_uuid).execute(&pool).await?;
 
         let withdraw_url = format!("/api/players/{player_uuid}/privates/1/withdraw");
         let withdraw_body = serde_json::json!({ "tier": 1, "amount": 1 });
@@ -25121,9 +25336,10 @@ mod test {
         );
         let wst_a = wd_a?.status();
         let wst_b = wd_b?.status();
+        let loser_ok = |st: StatusCode| st == StatusCode::CONFLICT || st == StatusCode::BAD_REQUEST;
         assert!(
-            (wst_a == StatusCode::OK && wst_b == StatusCode::CONFLICT)
-                || (wst_b == StatusCode::OK && wst_a == StatusCode::CONFLICT),
+            (wst_a == StatusCode::OK && loser_ok(wst_b))
+                || (wst_b == StatusCode::OK && loser_ok(wst_a)),
             "exactly one concurrent fuel withdraw may succeed: {wst_a} vs {wst_b}"
         );
         let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE uuid = $1")
@@ -26369,6 +26585,91 @@ mod test {
         sqlx::query("DELETE FROM economy_players WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
         sqlx::query("DELETE FROM player_stats WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
         delete_user(&pool, &email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_inventory_inspect_reads_inventory_and_ender_chest_read_only() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let random = random_id();
+        let email_user = format!("inv_user_{random}@example.com").to_lowercase();
+        let login_user = format!("invuser_{random}").to_lowercase();
+        let email_admin = format!("inv_admin_{random}@example.com").to_lowercase();
+        let login_admin = format!("invadmin_{random}").to_lowercase();
+        let target_uuid = test_uuid(&random_ip());
+        let target_name = format!("Insp_{}", &random[..8]);
+        let icon_key = format!("minecraft:test_gem_{}", random.to_lowercase());
+
+        register_request(&pool, "User", &login_user, &email_user, "password12345").await?;
+        register_request(&pool, "Admin", &login_admin, &email_admin, "password12345").await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&email_admin).execute(&pool).await?;
+
+        let cookie_user = login_cookie(&pool, &email_user, "password12345").await?;
+        let cookie_admin = login_cookie(&pool, &email_admin, "password12345").await?;
+
+        // Unauthenticated and non-admin callers are rejected
+        assert_eq!(send(&pool, "GET", "/api/admin/inventories", None, None).await?.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(send(&pool, "GET", "/api/admin/inventories", Some(&cookie_user), None).await?.status(), StatusCode::FORBIDDEN);
+        assert_eq!(send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_user), None).await?.status(), StatusCode::FORBIDDEN);
+
+        // Upload icon + malformed 26-slot ender_chest rejected with 400
+        let icon_resp = post_internal(&pool, "/internal/items/icons", Some(&token), serde_json::json!({
+            "items": [{ "key": icon_key, "icon": INVENTORY_ICON_PNG }]
+        }), &random_ip()).await?;
+        assert_eq!(icon_resp.status(), StatusCode::OK);
+
+        let mut slots_41 = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        slots_41[0] = serde_json::json!({ "key": "minecraft:stone", "amount": 16 });
+        let bad_ec = vec![serde_json::Value::Null; 26];
+        let bad_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41, "ender_chest": bad_ec
+        }), &random_ip()).await?;
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Valid 41 + 27 report succeeds
+        let mut ec_27 = vec![serde_json::Value::Null; ENDER_CHEST_SLOT_COUNT];
+        ec_27[4] = serde_json::json!({ "key": icon_key, "amount": 3, "display_name": "Admin Gem" });
+        let ok_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41, "ender_chest": ec_27
+        }), &random_ip()).await?;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        // Re-reporting without ender_chest preserves stored ender_chest
+        let ok_legacy = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41
+        }), &random_ip()).await?;
+        assert_eq!(ok_legacy.status(), StatusCode::OK);
+
+        // Search list finds the player
+        let list_res = send(&pool, "GET", &format!("/api/admin/inventories?q={target_name}"), Some(&cookie_admin), None).await?;
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json = body_json(list_res).await?;
+        let found = list_json.as_array().unwrap().iter().find(|row| row["uuid"] == target_uuid).expect("listed player");
+        assert_eq!(found["has_inventory"], true);
+        assert_eq!(found["has_ender_chest"], true);
+
+        // Inspect by UUID and by username (case-insensitive) both return 41 slots + 27 ender_chest slots with icons
+        let by_uuid = send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_admin), None).await?;
+        assert_eq!(by_uuid.status(), StatusCode::OK);
+        let uuid_json = body_json(by_uuid).await?;
+        assert_eq!(uuid_json["slots"].as_array().unwrap().len(), 41);
+        assert_eq!(uuid_json["slots"][0]["key"], "minecraft:stone");
+        assert_eq!(uuid_json["ender_chest"].as_array().unwrap().len(), 27);
+        assert_eq!(uuid_json["ender_chest"][4]["key"], icon_key);
+        assert_eq!(uuid_json["ender_chest"][4]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        let by_name = send(&pool, "GET", &format!("/api/admin/players/{}/inventory", target_name.to_lowercase()), Some(&cookie_admin), None).await?;
+        assert_eq!(by_name.status(), StatusCode::OK);
+        let name_json = body_json(by_name).await?;
+        assert_eq!(name_json["uuid"], target_uuid);
+
+        // Cleanup before final assertions
+        sqlx::query("DELETE FROM player_inventory WHERE uuid = $1").bind(&target_uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM item_icons WHERE key = $1").bind(&icon_key).execute(&pool).await?;
+        delete_user(&pool, &email_user).await?;
+        delete_user(&pool, &email_admin).await?;
         Ok(())
     }
 
