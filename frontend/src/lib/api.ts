@@ -714,10 +714,41 @@ export type AdminModerationList = {
   mutes: AdminModerationItem[]
 }
 
+export type AdminInventorySummary = {
+  uuid: string
+  username: string
+  updated_at: string | null
+  has_inventory: boolean
+  has_ender_chest: boolean
+}
+
+export type AdminPlayerInventory = {
+  uuid: string
+  username: string
+  updated_at: string | null
+  slots: InventorySlot[] | null
+  ender_chest: InventorySlot[] | null
+}
+
 export async function getAdminAccounts(): Promise<AdminAccount[]> {
   const response = await send('GET', '/api/admin/accounts')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminAccount[]
+}
+
+export async function getAdminInventories(query = ''): Promise<AdminInventorySummary[]> {
+  const params = new URLSearchParams()
+  if (query.trim()) params.set('q', query.trim())
+  const suffix = params.toString() ? `?${params}` : ''
+  const response = await send('GET', `/api/admin/inventories${suffix}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminInventorySummary[]
+}
+
+export async function getAdminPlayerInventory(identifier: string): Promise<AdminPlayerInventory> {
+  const response = await send('GET', `/api/admin/players/${encodeURIComponent(identifier)}/inventory`)
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminPlayerInventory
 }
 
 export async function adjustAdminBalance(input: {

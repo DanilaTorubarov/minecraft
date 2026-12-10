@@ -1,5 +1,5 @@
 name: LinkBridge
-version: '1.17.0'
+version: '1.18.0'
 main: dev.mcpanel.linkbridge.LinkBridgePlugin
 description: Links a Minecraft account to a web panel account and reports per-player statistics and inventory snapshots to the panel.
 api-version: '1.21'
@@ -97,7 +97,14 @@ commands:
         usage: /lang [ru|en]
         aliases: [language, язык]
         permission: linkbridge.lang
+    inspect:
+        description: Inspect another player's inventory or ender chest (read-only).
+        usage: /inspect <player> [inv|ec]
+        permission: linkbridge.inspect
 permissions:
+    linkbridge.inspect:
+        description: Inspect player inventories and ender chests in read-only mode.
+        default: op
     linkbridge.lang:
         description: Choose personal server message language (RU/EN).
         default: true
