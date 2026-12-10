@@ -240,7 +240,7 @@ export default function InventoryPage({
   const capacityPct = Math.min(100, Math.round((telemetry.occupiedSlots / telemetry.totalSlots) * 100))
   const hasFilter = filter !== 'all' || searchQuery.trim() !== ''
   const isDimmed = (slot: InventorySlot) =>
-    hasFilter && (slot === null || !matchesInventoryFilter(slot, filter, searchQuery))
+    hasFilter && (slot === null || !matchesInventoryFilter(slot, filter, searchQuery, locale))
 
   const slotLocationTag = (index: number) => {
     if (index === 39) return t('inv.armor.helmet')
@@ -253,7 +253,7 @@ export default function InventoryPage({
   }
 
   const selectedWear = selected ? durabilityParts(selected.item) : null
-  const selectedEnchants = selected ? enchantmentList(selected.item) : []
+  const selectedEnchants = selected ? enchantmentList(selected.item, locale) : []
   const selectedCustomIcon = selected ? getCustomItemIcon(selected.item) : null
   const selectedPreviewSrc = selected
     ? selectedCustomIcon ?? selected.item.icon ?? sidebarIcon
@@ -550,7 +550,7 @@ export default function InventoryPage({
                   <div className="inv-inspector-head-meta">
                     <span className="inv-slot-tag">{slotLocationTag(selected.index)}</span>
                     <h2 id={selectionId} ref={selectionHeading} tabIndex={-1}>
-                      {itemName(selected.item)}
+                      {itemName(selected.item, locale)}
                     </h2>
                   </div>
                   <button

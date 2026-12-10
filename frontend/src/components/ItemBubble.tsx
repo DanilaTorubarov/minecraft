@@ -57,7 +57,7 @@ export default function ItemBubble({
   badgeIndex?: number
   slotKind?: ArmorSlotKind
 }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const tooltipId = useId()
@@ -114,8 +114,8 @@ export default function ItemBubble({
     )
   }
 
-  const description = slotDescription(slot)
-  const enchants = enchantmentList(slot)
+  const description = slotDescription(slot, locale)
+  const enchants = enchantmentList(slot, locale)
   const enchanted = enchants.length > 0
   const wear = durabilityParts(slot)
   const worn = wear !== null && slot.damage !== null && slot.damage > 0
@@ -189,7 +189,7 @@ export default function ItemBubble({
             onMouseEnter={keepTooltip}
             onMouseLeave={hideTooltip}
           >
-            <strong>{itemName(slot)}</strong>
+            <strong>{itemName(slot, locale)}</strong>
             {slot.amount > 1 && <span>×{slot.amount}</span>}
             {wear && (
               <span>

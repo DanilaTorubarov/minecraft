@@ -338,9 +338,9 @@ export default function MarketplacePage({
         {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>{t('market.retryBtn')}</button></div>}
         {message && <p className="note" data-tone="success" role="status">{message}</p>}
         {selected && <section key={selected.id} className="note inv-selection" aria-labelledby={formId} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); dismiss() } }}>
-          <h2 ref={heading} tabIndex={-1} id={formId}>{itemName(selected.item)}</h2>
+          <h2 ref={heading} tabIndex={-1} id={formId}>{itemName(selected.item, locale)}</h2>
           <p>
-            {slotDescription(selected.item)} · {t('market.sellerPrefix')}{' '}
+            {slotDescription(selected.item, locale)} · {t('market.sellerPrefix')}{' '}
             {onOpenProfile ? (
               <button
                 type="button"
@@ -422,7 +422,7 @@ export default function MarketplacePage({
             <ItemBubble slot={listing.item} onSelect={() => choose(listing)} />
             <div className="market-listing-copy">
               <button className="market-item-name" onClick={() => choose(listing)}>
-                {itemName(listing.item)}
+                {itemName(listing.item, locale)}
                 {listing.item.damage !== null && listing.item.damage > 0 && durabilityText(listing.item) !== null && (
                   <span className="market-durability-pill">{t('market.durabilityPill', { text: durabilityText(listing.item) ?? '' })}</span>
                 )}
@@ -460,7 +460,7 @@ export default function MarketplacePage({
           <button className="btn" disabled={cursors.length === 0} onClick={() => setCursors((pages) => pages.slice(0, -1))}>{t('market.prevPage')}</button>
           <button className="btn" disabled={!market.next_cursor} onClick={() => { if (market.next_cursor) setCursors((pages) => [...pages, market.next_cursor!]) }}>{t('market.nextPage')}</button>
         </nav>}
-        {market && market.deliveries.length > 0 && <section className="market-deliveries"><h2>{t('market.deliveriesTitle')}</h2><p className="page-sub">{t('market.deliveriesSub')}</p><ul className="rows">{market.deliveries.map((delivery) => <li className="row" key={delivery.id}><span>{delivery.quantity} × {itemName(delivery.item)} → {displayPlayerName(delivery.username)}</span><strong>{delivery.status === 'done' ? t('market.deliveryDone') : t('market.deliveryWaiting')}</strong></li>)}</ul></section>}
+        {market && market.deliveries.length > 0 && <section className="market-deliveries"><h2>{t('market.deliveriesTitle')}</h2><p className="page-sub">{t('market.deliveriesSub')}</p><ul className="rows">{market.deliveries.map((delivery) => <li className="row" key={delivery.id}><span>{delivery.quantity} × {itemName(delivery.item, locale)} → {displayPlayerName(delivery.username)}</span><strong>{delivery.status === 'done' ? t('market.deliveryDone') : t('market.deliveryWaiting')}</strong></li>)}</ul></section>}
       </>
     )}
   </>

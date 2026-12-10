@@ -200,6 +200,7 @@ export const admin: LocaleDict = {
     'inv.emptySlotLabel': '{label}: empty slot',
     'inv.inspect': 'Inspect {item}',
     'inv.noTexture': 'Item texture unavailable',
+    'inv.slotDurability': '{text} durability',
   },
   ru: {
     'admin.title': 'Расширенная админ-панель',
@@ -400,5 +401,6 @@ export const admin: LocaleDict = {
     'inv.emptySlotLabel': '{label}: пустой слот',
     'inv.inspect': 'Осмотреть: {item}',
     'inv.noTexture': 'Текстура предмета недоступна',
+    'inv.slotDurability': 'прочн. {text}',
   },
 }

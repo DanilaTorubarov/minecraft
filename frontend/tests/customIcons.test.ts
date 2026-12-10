@@ -4,6 +4,7 @@ import {
   isProtectionCoreItem,
   getCustomItemKind,
   getFuelTierKind,
+  localizedCustomItemName,
 } from '../src/lib/customIcons.ts'
 import type { InventorySlot } from '../src/lib/api.ts'
 
@@ -129,5 +130,59 @@ describe('custom item and fuel crystal icons', () => {
       fingerprint: 'charge-1',
     }
     assert.equal(getCustomItemKind(breachCharge), 'breach_charge')
+  })
+
+  it('recognizes Russian custom item names and translates custom display names by locale', () => {
+    const ruCore: InventorySlot = {
+      key: 'minecraft:lodestone',
+      amount: 1,
+      damage: null,
+      max_damage: null,
+      display_name: '§6§l[Ядро привата]',
+      enchantments: {},
+      icon: null,
+      fingerprint: 'ru-core',
+    }
+    assert.equal(isProtectionCoreItem(ruCore), true)
+    assert.equal(getCustomItemKind(ruCore), 'protection_core')
+    assert.equal(localizedCustomItemName(ruCore, 'ru'), 'Ядро привата')
+    assert.equal(localizedCustomItemName(ruCore, 'en'), 'Protection Core')
+
+    const enFuel: InventorySlot = {
+      key: 'minecraft:echo_shard',
+      amount: 1,
+      damage: null,
+      max_damage: null,
+      display_name: '§d[Tier 4 Fuel: Astral Void Crystal]',
+      enchantments: {},
+      icon: null,
+      fingerprint: 'fuel-ru',
+    }
+    assert.equal(localizedCustomItemName(enFuel, 'ru'), 'Топливо 4 ур.: Астральный кристалл пустоты')
+
+    const ruFuel2: InventorySlot = {
+      key: 'minecraft:prismarine_crystals',
+      amount: 3,
+      damage: null,
+      max_damage: null,
+      display_name: '§b[Топливо 2 ур.: Кобальтовый кристалл]',
+      enchantments: {},
+      icon: null,
+      fingerprint: null,
+    }
+    assert.equal(getCustomItemKind(ruFuel2), 'fuel_2')
+    assert.equal(localizedCustomItemName(ruFuel2, 'en'), 'Tier 2 Fuel: Cobalt Crystal')
+
+    const pickaxe4: InventorySlot = {
+      key: 'minecraft:netherite_pickaxe',
+      amount: 1,
+      damage: 0,
+      max_damage: 2031,
+      display_name: 'Master Core Drill',
+      enchantments: {},
+      icon: null,
+      fingerprint: null,
+    }
+    assert.equal(localizedCustomItemName(pickaxe4, 'ru'), 'Кирка старателя 4 ур.')
   })
 })
