@@ -963,6 +963,24 @@ button.inv-bubble:active { transform: translateY(0); }
   font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
   color: var(--text); background: rgb(162 114 230 / 16%); border: 1px solid rgb(162 114 230 / 45%);
 }
+.inv-tooltip-contents {
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--frame);
+  display: grid; gap: 3px;
+}
+.inv-tooltip-contents-head { font-size: 11px; font-weight: 700; color: var(--text) !important; }
+.inv-tooltip-contents-empty { font-size: 11px; font-style: italic; }
+.inv-tooltip-contents-list {
+  margin: 0; padding-left: 14px; display: grid; gap: 2px;
+  font-size: 11px; color: var(--muted);
+}
+.admin-container-viewer {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.admin-container-subdetail {
+  padding: 8px 10px; border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--frame); display: flex; flex-direction: column; gap: 4px;
+}
 .inv-tab-ico { width: 15px; height: 15px; object-fit: contain; }
 .inv-inspector-empty-icons { display: flex; align-items: center; gap: 10px; }
 .inv-inspector-empty-icons img { width: 32px; height: 32px; object-fit: contain; }

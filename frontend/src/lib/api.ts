@@ -319,7 +319,7 @@ export type SkinView = {
 }
 
 /** One inventory slot as the game holds it; null means the slot is empty. */
-export type InventorySlot = {
+export type InventoryItem = {
   fingerprint: string | null
   /** registry key, e.g. `minecraft:diamond_sword` */
   key: string
@@ -333,7 +333,13 @@ export type InventorySlot = {
   enchantments: Record<string, number>
   /** data URL of the item texture from the server jar, or null when none is stored */
   icon: string | null
-} | null
+  /** optional container slot index (0..26 inside shulker boxes) */
+  slot?: number | null
+  /** nested contents reported for shulker boxes and bundles */
+  contents?: InventoryItem[]
+}
+
+export type InventorySlot = InventoryItem | null
 
 /**
  * The 41-slot layout the plugin reports: hotbar 0-8, main inventory 9-35,

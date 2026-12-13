@@ -295,6 +295,9 @@ export const core: LocaleDict = {
       'The game server has not reported this player’s inventory yet. Join the server once and it refreshes automatically every few seconds.',
     'inv.loading': 'Loading player inventory…',
     'inv.retry': 'Retry',
+    'inv.containerEmpty': 'Empty container',
+    'inv.containerItems': 'Contents ({count})',
+    'inv.containerMore': '+{count} more…',
   },
   ru: {
     // Menu bar, dock, windows, auth & alerts
@@ -590,5 +593,8 @@ export const core: LocaleDict = {
       'Игровой сервер ещё не прислал снимок инвентаря. Зайдите на сервер — синхронизация включается автоматически каждые несколько секунд.',
     'inv.loading': 'Загрузка инвентаря игрока…',
     'inv.retry': 'Повторить',
+    'inv.containerEmpty': 'Пустой контейнер',
+    'inv.containerItems': 'Содержимое ({count})',
+    'inv.containerMore': 'и ещё {count}…',
   },
 }
