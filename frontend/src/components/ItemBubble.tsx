@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { durabilityParts, enchantmentList, itemName, slotDescription } from '../lib/inventory'
+import {
+  durabilityParts,
+  enchantmentList,
+  isContainerSlot,
+  itemName,
+  slotDescription,
+} from '../lib/inventory'
 import { getCustomItemIcon } from '../lib/customIconSources'
 import { useI18n } from '../lib/useI18n'
 import type { InventorySlot } from '../lib/api'
@@ -117,6 +123,8 @@ export default function ItemBubble({
   const description = slotDescription(slot, locale)
   const enchants = enchantmentList(slot, locale)
   const enchanted = enchants.length > 0
+  const isContainer = isContainerSlot(slot)
+  const containerItems = Array.isArray(slot.contents) ? slot.contents : null
   const wear = durabilityParts(slot)
   const worn = wear !== null && slot.damage !== null && slot.damage > 0
   const durabilityLeft = wear === null ? 0 : Math.min(1, wear.remaining / wear.max)
@@ -203,6 +211,36 @@ export default function ItemBubble({
                     {ench.name} {ench.level}
                   </span>
                 ))}
+              </div>
+            )}
+            {isContainer && containerItems !== null && (
+              <div className="inv-tooltip-contents">
+                {containerItems.length === 0 ? (
+                  <span className="inv-tooltip-contents-empty">{t('inv.containerEmpty')}</span>
+                ) : (
+                  <>
+                    <span className="inv-tooltip-contents-head">
+                      {t('inv.containerItems', { count: containerItems.length })}
+                    </span>
+                    <ul className="inv-tooltip-contents-list">
+                      {containerItems.slice(0, 5).map((child, idx) => {
+                        const childEnchants = enchantmentList(child, locale)
+                        return (
+                          <li key={`${child.key}-${child.slot ?? idx}`}>
+                            {itemName(child, locale)}
+                            {child.amount > 1 ? ` ×${child.amount}` : ''}
+                            {childEnchants.length > 0
+                              ? ` (${childEnchants.map((e) => `${e.name} ${e.level}`).join(', ')})`
+                              : ''}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {containerItems.length > 5 && (
+                      <span>{t('inv.containerMore', { count: containerItems.length - 5 })}</span>
+                    )}
+                  </>
+                )}
               </div>
             )}
             {missingTexture && <span>{t('inv.noTexture')}</span>}

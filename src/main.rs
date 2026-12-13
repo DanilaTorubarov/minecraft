@@ -178,7 +178,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/chat/sync", post(sync_chat_messages))
         .route("/internal/skins/sync", post(sync_player_skins))
         .route("/internal/skins/report", post(report_player_skin))
-        .route("/internal/inventory/report", post(report_inventory))
+        .route("/internal/inventory/report", post(report_inventory)
+            .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/players/{uuid}/inventory/marketplace", post(create_market_listing))
         .route("/api/marketplace", get(marketplace))
         .route("/api/marketplace/quote", post(market_quote))
@@ -2410,6 +2411,8 @@ const INVENTORY_MAX_NAME: usize = 128;
 const INVENTORY_MAX_DAMAGE: i64 = 10_000;
 const INVENTORY_MAX_AMOUNT: i64 = 230;
 const INVENTORY_MAX_ENCHANTMENTS: usize = 32;
+const INVENTORY_MAX_CONTAINER_ITEMS: usize = 64;
+const INVENTORY_MAX_CONTAINER_DEPTH: usize = 2;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct InventorySlotReport {
@@ -2421,6 +2424,8 @@ struct InventorySlotReport {
     #[serde(default)] display_name: Option<String>,
     #[serde(default)] enchantments: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] fuel_tier: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] slot: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] contents: Option<Vec<InventorySlotReport>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -2444,6 +2449,8 @@ struct InventorySlotView {
     display_name: Option<String>,
     enchantments: std::collections::BTreeMap<String, i64>,
     icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] slot: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")] contents: Option<Vec<InventorySlotView>>,
 }
 
 #[derive(serde::Serialize)]
@@ -2474,6 +2481,10 @@ fn is_item_key(key: &str) -> bool {
 }
 
 fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
+    valid_inventory_slot_depth(slot, 0)
+}
+
+fn valid_inventory_slot_depth(slot: &InventorySlotReport, depth: usize) -> bool {
     // Durability only travels as a pair; half of it is a broken report, and the
     // website can only draw a wear bar from both numbers together.
     let durability = match (slot.damage, slot.max_damage) {
@@ -2484,6 +2495,16 @@ fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
                 && damage <= max
         }
         _ => false,
+    };
+    let contents_ok = match &slot.contents {
+        None => true,
+        Some(children) => {
+            depth < INVENTORY_MAX_CONTAINER_DEPTH
+                && children.len() <= INVENTORY_MAX_CONTAINER_ITEMS
+                && children
+                    .iter()
+                    .all(|child| valid_inventory_slot_depth(child, depth + 1))
+        }
     };
     slot.fingerprint.as_deref().is_none_or(valid_item_fingerprint)
         && is_item_key(&slot.key)
@@ -2496,6 +2517,8 @@ fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
         && slot.enchantments.len() <= INVENTORY_MAX_ENCHANTMENTS
         && slot.enchantments.iter().all(|(key, level)| is_item_key(key) && (1..=32_767).contains(level))
         && slot.fuel_tier.is_none_or(|t| (0..=4).contains(&t))
+        && slot.slot.is_none_or(|s| (0..64).contains(&s))
+        && contents_ok
 }
 
 fn valid_inventory_report(report: &InventoryReport) -> bool {
@@ -2515,20 +2538,29 @@ fn valid_inventory_report(report: &InventoryReport) -> bool {
         })
 }
 
+fn normalize_reported_slot(slot: &mut InventorySlotReport) {
+    slot.key = slot.key.trim().to_lowercase();
+    slot.display_name = slot
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    slot.enchantments = slot
+        .enchantments
+        .iter()
+        .map(|(key, level)| (key.trim().to_lowercase(), *level))
+        .collect();
+    if let Some(children) = slot.contents.as_mut() {
+        for child in children.iter_mut() {
+            normalize_reported_slot(child);
+        }
+    }
+}
+
 fn normalize_reported_slots(slots: &mut [Option<InventorySlotReport>]) {
     for slot in slots.iter_mut().flatten() {
-        slot.key = slot.key.trim().to_lowercase();
-        slot.display_name = slot
-            .display_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned);
-        slot.enchantments = slot
-            .enchantments
-            .iter()
-            .map(|(key, level)| (key.trim().to_lowercase(), *level))
-            .collect();
+        normalize_reported_slot(slot);
     }
 }
 
@@ -2576,18 +2608,50 @@ async fn report_inventory(
     Ok(StatusCode::OK)
 }
 
+fn collect_slot_icon_keys(slot: &InventorySlotReport, out: &mut Vec<String>) {
+    out.push(slot.key.clone());
+    if let Some(children) = &slot.contents {
+        for child in children {
+            collect_slot_icon_keys(child, out);
+        }
+    }
+}
+
+fn to_slot_view(
+    slot: InventorySlotReport,
+    icons: &std::collections::HashMap<String, String>,
+) -> InventorySlotView {
+    let icon = icons.get(&slot.key).cloned();
+    InventorySlotView {
+        icon,
+        fingerprint: slot.fingerprint,
+        key: slot.key,
+        amount: slot.amount,
+        damage: slot.damage,
+        max_damage: slot.max_damage,
+        display_name: slot.display_name,
+        enchantments: slot.enchantments,
+        slot: slot.slot,
+        contents: slot
+            .contents
+            .map(|children| children.into_iter().map(|c| to_slot_view(c, icons)).collect()),
+    }
+}
+
 async fn attach_slot_icons(
     pool: &sqlx::PgPool,
     raw_slots: Option<Vec<Option<InventorySlotReport>>>,
     raw_ender_chest: Option<Vec<Option<InventorySlotReport>>>,
 ) -> Result<(Option<Vec<Option<InventorySlotView>>>, Option<Vec<Option<InventorySlotView>>>), StatusCode> {
-    let mut icon_keys: Vec<String> = raw_slots
+    let mut icon_keys: Vec<String> = Vec::new();
+    for slot in raw_slots
         .iter()
         .flat_map(|v| v.iter())
         .flatten()
         .chain(raw_ender_chest.iter().flat_map(|v| v.iter()).flatten())
-        .map(|slot| slot.key.clone())
-        .collect();
+    {
+        collect_slot_icon_keys(slot, &mut icon_keys);
+    }
     icon_keys.sort();
     icon_keys.dedup();
 
@@ -2608,18 +2672,7 @@ async fn attach_slot_icons(
     let map_slots = |items: Vec<Option<InventorySlotReport>>| -> Vec<Option<InventorySlotView>> {
         items
             .into_iter()
-            .map(|slot| {
-                slot.map(|slot| InventorySlotView {
-                    icon: icons.get(&slot.key).cloned(),
-                    fingerprint: slot.fingerprint,
-                    key: slot.key,
-                    amount: slot.amount,
-                    damage: slot.damage,
-                    max_damage: slot.max_damage,
-                    display_name: slot.display_name,
-                    enchantments: slot.enchantments,
-                })
-            })
+            .map(|slot| slot.map(|slot| to_slot_view(slot, &icons)))
             .collect()
     };
 
@@ -26669,6 +26722,112 @@ mod test {
         sqlx::query("DELETE FROM player_inventory WHERE uuid = $1").bind(&target_uuid).execute(&pool).await?;
         sqlx::query("DELETE FROM item_icons WHERE key = $1").bind(&icon_key).execute(&pool).await?;
         delete_user(&pool, &email_user).await?;
+        delete_user(&pool, &email_admin).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_inventory_inspect_supports_shulkers_bundles_and_enchanted_books() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let random = random_id();
+        let email_admin = format!("insp_cont_admin_{random}@example.com").to_lowercase();
+        let login_admin = format!("inspc_{random}").to_lowercase();
+        let target_uuid = test_uuid(&random_ip());
+        let nested_icon_key = format!("minecraft:test_nested_gem_{}", random.to_lowercase());
+
+        register_request(&pool, "Admin", &login_admin, &email_admin, "password12345").await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&email_admin).execute(&pool).await?;
+        let cookie_admin = login_cookie(&pool, &email_admin, "password12345").await?;
+
+        let icon_resp = post_internal(&pool, "/internal/items/icons", Some(&token), serde_json::json!({
+            "items": [{ "key": nested_icon_key, "icon": INVENTORY_ICON_PNG }]
+        }), &random_ip()).await?;
+        assert_eq!(icon_resp.status(), StatusCode::OK);
+
+        let mut slots_41 = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        // Slot 0: Enchanted Book with stored spells
+        slots_41[0] = serde_json::json!({
+            "key": "minecraft:enchanted_book",
+            "amount": 1,
+            "enchantments": { "minecraft:mending": 1, "minecraft:efficiency": 5 }
+        });
+        // Slot 1: Yellow Bundle with a nested item
+        slots_41[1] = serde_json::json!({
+            "key": "minecraft:yellow_bundle",
+            "amount": 1,
+            "contents": [
+                { "key": nested_icon_key, "amount": 12 }
+            ]
+        });
+
+        let mut ec_27 = vec![serde_json::Value::Null; ENDER_CHEST_SLOT_COUNT];
+        // Ender chest slot 2: Blue Shulker Box containing an enchanted book (slot 4) and a bundle (slot 10)
+        ec_27[2] = serde_json::json!({
+            "key": "minecraft:blue_shulker_box",
+            "amount": 1,
+            "contents": [
+                {
+                    "slot": 4,
+                    "key": "minecraft:enchanted_book",
+                    "amount": 1,
+                    "enchantments": { "minecraft:sharpness": 5 }
+                },
+                {
+                    "slot": 10,
+                    "key": "minecraft:bundle",
+                    "amount": 1,
+                    "contents": [
+                        { "key": nested_icon_key, "amount": 3 }
+                    ]
+                }
+            ]
+        });
+
+        let ok_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": "ContainerUser", "slots": slots_41, "ender_chest": ec_27
+        }), &random_ip()).await?;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        // Depth > 2 (container -> container -> container -> item) is rejected with 400
+        let mut too_deep = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        too_deep[0] = serde_json::json!({
+            "key": "minecraft:shulker_box",
+            "amount": 1,
+            "contents": [{
+                "key": "minecraft:bundle",
+                "amount": 1,
+                "contents": [{
+                    "key": "minecraft:bundle",
+                    "amount": 1,
+                    "contents": [{ "key": "minecraft:stone", "amount": 1 }]
+                }]
+            }]
+        });
+        let deep_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": "ContainerUser", "slots": too_deep
+        }), &random_ip()).await?;
+        assert_eq!(deep_resp.status(), StatusCode::BAD_REQUEST);
+
+        let inspect_res = send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_admin), None).await?;
+        assert_eq!(inspect_res.status(), StatusCode::OK);
+        let inspect_json = body_json(inspect_res).await?;
+
+        assert_eq!(inspect_json["slots"][0]["key"], "minecraft:enchanted_book");
+        assert_eq!(inspect_json["slots"][0]["enchantments"]["minecraft:mending"], 1);
+        assert_eq!(inspect_json["slots"][1]["contents"][0]["key"], nested_icon_key);
+        assert_eq!(inspect_json["slots"][1]["contents"][0]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        let ec_shulker = &inspect_json["ender_chest"][2];
+        assert_eq!(ec_shulker["key"], "minecraft:blue_shulker_box");
+        assert_eq!(ec_shulker["contents"][0]["slot"], 4);
+        assert_eq!(ec_shulker["contents"][0]["enchantments"]["minecraft:sharpness"], 5);
+        assert_eq!(ec_shulker["contents"][1]["contents"][0]["key"], nested_icon_key);
+        assert_eq!(ec_shulker["contents"][1]["contents"][0]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        sqlx::query("DELETE FROM player_inventory WHERE uuid = $1").bind(&target_uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM item_icons WHERE key = $1").bind(&nested_icon_key).execute(&pool).await?;
         delete_user(&pool, &email_admin).await?;
         Ok(())
     }

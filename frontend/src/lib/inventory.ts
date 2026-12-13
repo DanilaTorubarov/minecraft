@@ -1,4 +1,4 @@
-import type { InventorySlot } from './api.ts'
+import type { InventoryItem, InventorySlot } from './api.ts'
 import { localizedCustomItemName } from './customIcons.ts'
 import { translate, type Locale } from './i18n.ts'
 import { MINECRAFT_ENCHANTMENT_NAMES, MINECRAFT_ITEM_NAMES } from './locales/minecraftNames.ts'
@@ -175,5 +175,54 @@ export function matchesInventoryFilter(
       (itemName(slot, 'en').toLowerCase().includes(trimmed) ||
         slotDescription(slot, 'en').toLowerCase().includes(trimmed)))
   )
+}
+
+export function isShulkerBoxKey(key: string): boolean {
+  const bare = key.replace(/^minecraft:/, '').toLowerCase()
+  return bare === 'shulker_box' || bare.endsWith('_shulker_box')
+}
+
+export function isBundleKey(key: string): boolean {
+  const bare = key.replace(/^minecraft:/, '').toLowerCase()
+  return bare === 'bundle' || bare.endsWith('_bundle')
+}
+
+export function isContainerSlot(slot: NonNullable<InventorySlot>): boolean {
+  return isShulkerBoxKey(slot.key) || isBundleKey(slot.key) || (Array.isArray(slot.contents) && slot.contents.length > 0)
+}
+
+export function buildShulkerGrid(contents: readonly InventoryItem[] | undefined): InventorySlot[] {
+  const grid: InventorySlot[] = new Array<InventorySlot>(27).fill(null)
+  if (!contents || contents.length === 0) {
+    return grid
+  }
+  const unplaced: InventoryItem[] = []
+  for (const item of contents) {
+    const idx = item.slot
+    if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < 27 && grid[idx] === null) {
+      grid[idx] = item
+    } else {
+      unplaced.push(item)
+    }
+  }
+  for (const item of unplaced) {
+    const freeIdx = grid.findIndex((entry) => entry === null)
+    if (freeIdx === -1) break
+    grid[freeIdx] = item
+  }
+  return grid
+}
+
+export function summarizeContainerContents(
+  contents: readonly InventoryItem[] | undefined,
+): { stacks: number; totalItems: number } {
+  if (!contents || contents.length === 0) {
+    return { stacks: 0, totalItems: 0 }
+  }
+  let totalItems = 0
+  for (const item of contents) {
+    totalItems += Math.max(1, item.amount)
+  }
+  return { stacks: contents.length, totalItems }
 }
 

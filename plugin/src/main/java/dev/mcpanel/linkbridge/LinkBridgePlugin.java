@@ -57,6 +57,7 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.ShulkerBox;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.type.Bed;
@@ -128,7 +129,10 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -5780,16 +5784,31 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private String slotJson(ItemStack item) {
+        return slotJson(item, 0, null);
+    }
+
+    @SuppressWarnings("UnstableApiUsage")
+    private String slotJson(ItemStack item, int depth, Integer containerSlot) {
         if (item == null || item.getType() == Material.AIR) {
             return "null";
         }
-        String fingerprint;
-        try { fingerprint = InventoryNbt.fingerprint(item.serializeAsBytes()); }
-        catch (Exception error) { throw new IllegalStateException("Cannot fingerprint inventory item", error); }
-        StringBuilder slot = new StringBuilder("{\"fingerprint\":\"").append(fingerprint).append("\",\"key\":\"")
-            .append(jsonEscape(item.getType().key().asString()))
+        StringBuilder slot = new StringBuilder("{");
+        if (containerSlot != null) {
+            slot.append("\"slot\":").append(containerSlot).append(',');
+        }
+        if (depth == 0) {
+            String fingerprint;
+            try { fingerprint = InventoryNbt.fingerprint(item.serializeAsBytes()); }
+            catch (Exception error) { throw new IllegalStateException("Cannot fingerprint inventory item", error); }
+            slot.append("\"fingerprint\":\"").append(fingerprint).append("\",");
+        } else {
+            slot.append("\"fingerprint\":null,");
+        }
+        String itemKey = item.getType().key().asString();
+        slot.append("\"key\":\"").append(jsonEscape(itemKey))
             .append("\",\"amount\":").append(item.getAmount());
-        if (item.getItemMeta() instanceof Damageable damageable && item.getType().getMaxDurability() > 0) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta instanceof Damageable damageable && item.getType().getMaxDurability() > 0) {
             int max = damageable.hasMaxDamage() ? damageable.getMaxDamage() : item.getType().getMaxDurability();
             int damage = Math.min(Math.max(0, damageable.getDamage()), max);
             slot.append(",\"damage\":").append(damage)
@@ -5799,8 +5818,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         String display = null;
         try {
-            var displayComponent = item.getItemMeta() != null && item.getItemMeta().hasDisplayName()
-                ? item.getItemMeta().displayName()
+            var displayComponent = meta != null && meta.hasDisplayName()
+                ? meta.displayName()
                 : null;
             if (displayComponent != null) {
                 display = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(displayComponent);
@@ -5809,22 +5828,79 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             display = null;
         }
         if (display != null) {
-            display = display.length() > 128 ? display.substring(0, 128) : display;
+            display = display.trim();
+            if (display.isEmpty()) {
+                display = null;
+            } else if (display.length() > 128) {
+                display = display.substring(0, 128);
+            }
         }
         slot.append(",\"display_name\":").append(display == null ? "null" : "\"" + jsonEscape(display) + "\"");
         int verifiedFuelTier = getFuelCrystalTier(item);
         slot.append(",\"fuel_tier\":").append(verifiedFuelTier);
-        slot.append(",\"enchantments\":{");
-        int enchantIndex = 0;
+
+        Map<String, Integer> enchants = new LinkedHashMap<>();
         for (Map.Entry<Enchantment, Integer> entry : item.getEnchantments().entrySet()) {
             NamespacedKey key = entry.getKey().getKey();
-            if (key == null) {
-                continue;
+            if (key != null && entry.getValue() != null && entry.getValue() > 0) {
+                enchants.put(key.asString(), entry.getValue());
             }
-            if (enchantIndex++ > 0) slot.append(',');
-            slot.append('"').append(jsonEscape(key.asString())).append("\":").append(entry.getValue());
         }
-        slot.append("}}");
+        if (meta instanceof EnchantmentStorageMeta storageMeta) {
+            for (Map.Entry<Enchantment, Integer> entry : storageMeta.getStoredEnchants().entrySet()) {
+                NamespacedKey key = entry.getKey().getKey();
+                if (key != null && entry.getValue() != null && entry.getValue() > 0) {
+                    enchants.putIfAbsent(key.asString(), entry.getValue());
+                }
+            }
+        }
+        slot.append(",\"enchantments\":{");
+        int enchantIndex = 0;
+        for (Map.Entry<String, Integer> entry : enchants.entrySet()) {
+            if (enchantIndex++ > 0) slot.append(',');
+            slot.append('"').append(jsonEscape(entry.getKey())).append("\":").append(entry.getValue());
+        }
+        slot.append('}');
+
+        if (depth < 2) {
+            if (meta instanceof BlockStateMeta blockStateMeta && itemKey.endsWith("shulker_box")) {
+                slot.append(",\"contents\":[");
+                try {
+                    if (blockStateMeta.hasBlockState() && blockStateMeta.getBlockState() instanceof ShulkerBox shulker) {
+                        ItemStack[] boxContents = shulker.getInventory().getContents();
+                        int written = 0;
+                        int limit = Math.min(27, boxContents.length);
+                        for (int i = 0; i < limit; i++) {
+                            ItemStack child = boxContents[i];
+                            if (child == null || child.getType() == Material.AIR) {
+                                continue;
+                            }
+                            if (written++ > 0) slot.append(',');
+                            slot.append(slotJson(child, depth + 1, i));
+                        }
+                    }
+                } catch (Exception ignored) {}
+                slot.append(']');
+            } else if (meta instanceof BundleMeta bundleMeta) {
+                slot.append(",\"contents\":[");
+                try {
+                    int written = 0;
+                    for (ItemStack child : bundleMeta.getItems()) {
+                        if (child == null || child.getType() == Material.AIR) {
+                            continue;
+                        }
+                        if (written >= 64) {
+                            break;
+                        }
+                        if (written++ > 0) slot.append(',');
+                        slot.append(slotJson(child, depth + 1, null));
+                    }
+                } catch (Exception ignored) {}
+                slot.append(']');
+            }
+        }
+
+        slot.append('}');
         return slot.toString();
     }
 
@@ -5840,12 +5916,36 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void queueIconKey(ItemStack item) {
+        queueIconKey(item, 0);
+    }
+
+    @SuppressWarnings("UnstableApiUsage")
+    private void queueIconKey(ItemStack item, int depth) {
         if (item == null || item.getType() == Material.AIR) {
             return;
         }
         String key = item.getType().key().asString();
         if (!iconsAccepted.contains(key)) {
             iconsQueued.add(key);
+        }
+        if (depth >= 2) {
+            return;
+        }
+        ItemMeta meta = item.getItemMeta();
+        if (meta instanceof BlockStateMeta blockStateMeta && key.endsWith("shulker_box")) {
+            try {
+                if (blockStateMeta.hasBlockState() && blockStateMeta.getBlockState() instanceof ShulkerBox shulker) {
+                    for (ItemStack child : shulker.getInventory().getContents()) {
+                        queueIconKey(child, depth + 1);
+                    }
+                }
+            } catch (Exception ignored) {}
+        } else if (meta instanceof BundleMeta bundleMeta) {
+            try {
+                for (ItemStack child : bundleMeta.getItems()) {
+                    queueIconKey(child, depth + 1);
+                }
+            } catch (Exception ignored) {}
         }
     }
 

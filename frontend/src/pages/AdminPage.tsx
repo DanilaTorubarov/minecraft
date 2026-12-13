@@ -34,7 +34,15 @@ import {
 import ItemBubble from '../components/ItemBubble'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
-import { durabilityParts, enchantmentList, itemName } from '../lib/inventory'
+import {
+  buildShulkerGrid,
+  durabilityParts,
+  enchantmentList,
+  isContainerSlot,
+  isShulkerBoxKey,
+  itemName,
+  summarizeContainerContents,
+} from '../lib/inventory'
 import { formatEconomyReason } from '../lib/marketplace'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
@@ -144,6 +152,7 @@ export default function AdminPage({ visible }: Props) {
   const [inspectLoading, setInspectLoading] = useState(false)
   const [inspectViewMode, setInspectViewMode] = useState<'inventory' | 'ender_chest'>('inventory')
   const [inspectSelectedSlot, setInspectSelectedSlot] = useState<number | null>(null)
+  const [inspectSubIndex, setInspectSubIndex] = useState<number | null>(null)
 
   useEffect(() => {
     if (!visible || isFullAdmin || unlockModalOpen) return
@@ -534,8 +543,14 @@ export default function AdminPage({ visible }: Props) {
     setError('')
     setSuccessMessage('')
     setInspectSelectedSlot(null)
+    setInspectSubIndex(null)
     setInspectTarget(identifier)
     setActiveTab('inventories')
+  }
+
+  const selectInspectSlot = (slotIndex: number) => {
+    setInspectSelectedSlot(slotIndex)
+    setInspectSubIndex(null)
   }
 
   const handleSubmitUnlock = async (e: React.FormEvent) => {
@@ -1998,6 +2013,7 @@ export default function AdminPage({ visible }: Props) {
               void loadInspectList(q)
               if (q) {
                 setInspectSelectedSlot(null)
+                setInspectSubIndex(null)
                 setInspectTarget(q)
               }
             }}
@@ -2151,6 +2167,7 @@ export default function AdminPage({ visible }: Props) {
                           playSound('click')
                           setInspectViewMode('inventory')
                           setInspectSelectedSlot(null)
+                          setInspectSubIndex(null)
                         }}
                       >
                         {t('admin.inv.modeInventory')}
@@ -2162,6 +2179,7 @@ export default function AdminPage({ visible }: Props) {
                           playSound('click')
                           setInspectViewMode('ender_chest')
                           setInspectSelectedSlot(null)
+                          setInspectSubIndex(null)
                         }}
                       >
                         {t('admin.inv.modeEnderChest')}
@@ -2184,28 +2202,28 @@ export default function AdminPage({ visible }: Props) {
                               label={t('inv.armor.helmet')}
                               slotKind="helmet"
                               selected={inspectSelectedSlot === 39}
-                              onSelect={() => setInspectSelectedSlot(39)}
+                              onSelect={() => selectInspectSlot(39)}
                             />
                             <ItemBubble
                               slot={inspectData.slots[38] ?? null}
                               label={t('inv.armor.chestplate')}
                               slotKind="chestplate"
                               selected={inspectSelectedSlot === 38}
-                              onSelect={() => setInspectSelectedSlot(38)}
+                              onSelect={() => selectInspectSlot(38)}
                             />
                             <ItemBubble
                               slot={inspectData.slots[37] ?? null}
                               label={t('inv.armor.leggings')}
                               slotKind="leggings"
                               selected={inspectSelectedSlot === 37}
-                              onSelect={() => setInspectSelectedSlot(37)}
+                              onSelect={() => selectInspectSlot(37)}
                             />
                             <ItemBubble
                               slot={inspectData.slots[36] ?? null}
                               label={t('inv.armor.boots')}
                               slotKind="boots"
                               selected={inspectSelectedSlot === 36}
-                              onSelect={() => setInspectSelectedSlot(36)}
+                              onSelect={() => selectInspectSlot(36)}
                             />
                           </div>
                           <div className="inv-equipment-sep" aria-hidden="true" />
@@ -2215,7 +2233,7 @@ export default function AdminPage({ visible }: Props) {
                               label={t('inv.armor.offhand')}
                               slotKind="offhand"
                               selected={inspectSelectedSlot === 40}
-                              onSelect={() => setInspectSelectedSlot(40)}
+                              onSelect={() => selectInspectSlot(40)}
                             />
                           </div>
                         </div>
@@ -2227,7 +2245,7 @@ export default function AdminPage({ visible }: Props) {
                               key={`adm-main-${index}`}
                               slot={slot}
                               selected={inspectSelectedSlot === index + 9}
-                              onSelect={() => setInspectSelectedSlot(index + 9)}
+                              onSelect={() => selectInspectSlot(index + 9)}
                             />
                           ))}
                         </div>
@@ -2240,7 +2258,7 @@ export default function AdminPage({ visible }: Props) {
                               slot={slot}
                               badgeIndex={index + 1}
                               selected={inspectSelectedSlot === index}
-                              onSelect={() => setInspectSelectedSlot(index)}
+                              onSelect={() => selectInspectSlot(index)}
                             />
                           ))}
                         </div>
@@ -2259,7 +2277,7 @@ export default function AdminPage({ visible }: Props) {
                             key={`adm-ec-${index}`}
                             slot={slot}
                             selected={inspectSelectedSlot === index}
-                            onSelect={() => setInspectSelectedSlot(index)}
+                            onSelect={() => selectInspectSlot(index)}
                           />
                         ))}
                       </div>
@@ -2279,6 +2297,22 @@ export default function AdminPage({ visible }: Props) {
                     }
                     const dur = durabilityParts(activeItem)
                     const enchants = enchantmentList(activeItem, locale)
+                    const isContainer = isContainerSlot(activeItem)
+                    const isShulker = isShulkerBoxKey(activeItem.key)
+                    const hasContentsField = Array.isArray(activeItem.contents)
+                    const containerGrid = hasContentsField
+                      ? isShulker
+                        ? buildShulkerGrid(activeItem.contents)
+                        : activeItem.contents!
+                      : []
+                    const containerSummary = summarizeContainerContents(activeItem.contents)
+                    const subItem =
+                      inspectSubIndex !== null && inspectSubIndex >= 0 && inspectSubIndex < containerGrid.length
+                        ? containerGrid[inspectSubIndex]
+                        : null
+                    const subDur = subItem ? durabilityParts(subItem) : null
+                    const subEnchants = subItem ? enchantmentList(subItem, locale) : []
+                    const subNested = subItem && Array.isArray(subItem.contents) ? subItem.contents : null
                     return (
                       <div
                         style={{
@@ -2308,6 +2342,80 @@ export default function AdminPage({ visible }: Props) {
                                 {ench.name}{ench.level ? ` ${ench.level}` : ''}
                               </span>
                             ))}
+                          </div>
+                        )}
+                        {isContainer && (
+                          <div className="admin-container-viewer">
+                            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
+                              {isShulker
+                                ? t('admin.inv.shulkerContents')
+                                : t('admin.inv.bundleContents', {
+                                    count: containerSummary.stacks,
+                                    items: containerSummary.totalItems,
+                                  })}
+                            </div>
+                            {!hasContentsField ? (
+                              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.containerStale')}</div>
+                            ) : activeItem.contents!.length === 0 ? (
+                              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.containerEmpty')}</div>
+                            ) : (
+                              <>
+                                <div className="inv-grid inv-main-grid">
+                                  {containerGrid.map((child, idx) => (
+                                    <ItemBubble
+                                      key={`adm-sub-${idx}`}
+                                      slot={child}
+                                      selected={inspectSubIndex === idx}
+                                      onSelect={() => {
+                                        if (child) {
+                                          playSound('click')
+                                          setInspectSubIndex((prev) => (prev === idx ? null : idx))
+                                        }
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                                {subItem && (
+                                  <div className="admin-container-subdetail">
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                      <strong style={{ fontSize: 12 }}>
+                                        {t('admin.inv.nestedDetailTitle')}: {itemName(subItem, locale)}
+                                      </strong>
+                                      <button
+                                        type="button"
+                                        className="btn btn-quiet"
+                                        style={{ fontSize: 11, padding: '2px 8px', minHeight: 22 }}
+                                        onClick={() => setInspectSubIndex(null)}
+                                      >
+                                        {t('admin.inv.closeNested')}
+                                      </button>
+                                    </div>
+                                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                      <code>{subItem.key}</code> · {t('admin.inv.amount', { count: subItem.amount })}
+                                      {subDur ? ` · ${t('admin.inv.durability', { dmg: subDur.remaining, max: subDur.max })}` : ''}
+                                    </div>
+                                    {subEnchants.length > 0 && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                                        {subEnchants.map((ench) => (
+                                          <span key={ench.name} className="aero-badge" style={{ fontSize: 10 }}>
+                                            {ench.name}{ench.level ? ` ${ench.level}` : ''}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {subNested && (
+                                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                                        {subNested.length === 0
+                                          ? t('admin.inv.containerEmpty')
+                                          : `${t('inv.containerItems', { count: subNested.length })}: ${subNested
+                                              .map((inner) => `${itemName(inner, locale)}${inner.amount > 1 ? ` ×${inner.amount}` : ''}`)
+                                              .join(', ')}`}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
