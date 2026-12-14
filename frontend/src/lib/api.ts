@@ -1582,6 +1582,63 @@ export async function cancelAdminMailParcel(parcelId: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+// --- Admin Server Controls, Broadcast & Maintenance -------------------------
+
+export type ServerMaintenanceState = {
+  enabled: boolean
+  message: string
+  updated_at: string
+  kicked?: number
+}
+
+export async function getServerMaintenance(): Promise<ServerMaintenanceState> {
+  const response = await send('GET', '/api/server/maintenance')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ServerMaintenanceState
+}
+
+export async function setAdminServerMaintenance(input: {
+  enabled: boolean
+  message?: string
+  kick_non_ops?: boolean
+}): Promise<ServerMaintenanceState> {
+  const response = await send('POST', '/api/admin/server/maintenance', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ServerMaintenanceState
+}
+
+export async function sendAdminBroadcast(input: {
+  title?: string
+  message: string
+  chat: boolean
+  title_screen: boolean
+  actionbar: boolean
+  web_notification: boolean
+}): Promise<{ queued_commands: number; notified_users: number }> {
+  const response = await send('POST', '/api/admin/server/broadcast', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { queued_commands: number; notified_users: number }
+}
+
+export async function runAdminWhitelistAction(input: {
+  action: 'add' | 'remove' | 'list' | 'reload'
+  username?: string
+}): Promise<string[]> {
+  const response = await send('POST', '/api/admin/server/whitelist', input)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { output: string[] }
+  return data.output
+}
+
+export async function runAdminWorldAction(
+  action: 'time_day' | 'time_night' | 'weather_clear' | 'weather_rain' | 'weather_thunder' | 'save_all',
+): Promise<string[]> {
+  const response = await send('POST', '/api/admin/server/world-action', { action })
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { output: string[] }
+  return data.output
+}
+
 // --- Clan & Factions System -------------------------------------------------
 
 export type PublicClan = {
