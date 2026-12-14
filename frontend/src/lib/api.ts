@@ -1280,6 +1280,179 @@ export async function setAdminReportStatus(
   if (!response.ok) throw new ApiError(response.status)
 }
 
+// --- Admin Security & Audit -------------------------------------------------
+
+export type AdminSecurityAuditEntry = {
+  id: number
+  at: string
+  event: string
+  user_id: number | null
+  login: string | null
+  email: string | null
+  detail: string | null
+  ip: string | null
+}
+
+export type AdminSecurityAuditResponse = {
+  entries: AdminSecurityAuditEntry[]
+  events: string[]
+}
+
+export type AdminSecurityMinecraftAccount = {
+  uuid: string
+  username: string
+  linked_at: string
+}
+
+export type AdminSecurityUserSummary = {
+  id: number
+  login: string
+  login_displayed: string
+  email: string
+  name: string
+  surname: string
+  active_sessions: number
+  last_ip: string | null
+  last_seen_at: string | null
+  locked_until: string | null
+  failed_count: number
+  minecraft_accounts: AdminSecurityMinecraftAccount[]
+}
+
+export type AdminSecuritySessionInfo = {
+  id: number
+  created_at: string
+  expires_at: string
+  ip: string | null
+  user_agent: string | null
+  is_current: boolean
+}
+
+export type AdminSecuritySharedIpUser = {
+  id: number
+  login_displayed: string
+  email: string
+  minecraft_usernames: string[]
+}
+
+export type AdminSecuritySharedIp = {
+  ip: string
+  users: AdminSecuritySharedIpUser[]
+}
+
+export type AdminSecurityLockout = {
+  failed_count: number
+  first_failed_at: string
+  locked_until: string | null
+}
+
+export type AdminSecurityUserDetail = {
+  user: {
+    id: number
+    login: string
+    login_displayed: string
+    email: string
+    name: string
+    surname: string
+  }
+  lockout: AdminSecurityLockout | null
+  minecraft_accounts: AdminSecurityMinecraftAccount[]
+  sessions: AdminSecuritySessionInfo[]
+  shared_ips: AdminSecuritySharedIp[]
+  recent_audit: AdminSecurityAuditEntry[]
+}
+
+export type AdminSecurityAltAccount = {
+  user_id: number
+  login_displayed: string
+  email: string
+  minecraft_usernames: string[]
+  last_seen_at: string
+}
+
+export type AdminSecurityAltGroup = {
+  ip: string
+  account_count: number
+  last_seen_at: string
+  accounts: AdminSecurityAltAccount[]
+}
+
+export async function getAdminSecurityAudit(query?: {
+  q?: string
+  event?: string
+  limit?: number
+  beforeId?: number
+}): Promise<AdminSecurityAuditResponse> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.event?.trim()) params.set('event', query.event.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  if (query?.beforeId) params.set('before_id', String(query.beforeId))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/audit${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminSecurityAuditResponse
+}
+
+export async function getAdminSecurityUsers(query?: {
+  q?: string
+  limit?: number
+}): Promise<AdminSecurityUserSummary[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/users${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { users: AdminSecurityUserSummary[] }
+  return data.users
+}
+
+export async function getAdminSecurityUserDetail(userId: number): Promise<AdminSecurityUserDetail> {
+  const response = await send('GET', `/api/admin/security/users/${userId}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminSecurityUserDetail
+}
+
+export async function getAdminSecurityAlts(q?: string): Promise<AdminSecurityAltGroup[]> {
+  const params = new URLSearchParams()
+  if (q?.trim()) params.set('q', q.trim())
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/alts${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { groups: AdminSecurityAltGroup[] }
+  return data.groups
+}
+
+export async function revokeAdminUserSession(userId: number, sessionId: number): Promise<number> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/sessions/${sessionId}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { revoked: number }
+  return data.revoked
+}
+
+export async function revokeAllAdminUserSessions(userId: number): Promise<number> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/sessions`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { revoked: number }
+  return data.revoked
+}
+
+export async function unlockAdminUserLogin(userId: number): Promise<boolean> {
+  const response = await send('POST', `/api/admin/security/users/${userId}/unlock`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { cleared: boolean }
+  return data.cleared
+}
+
+export async function unlinkAdminUserMinecraft(userId: number, uuid: string): Promise<void> {
+  const response = await send(
+    'DELETE',
+    `/api/admin/security/users/${userId}/minecraft/${encodeURIComponent(uuid)}`,
+  )
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 // --- Clan & Factions System -------------------------------------------------
 
 export type PublicClan = {
