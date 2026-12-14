@@ -6357,7 +6357,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void sendIconBatch(List<String> keys, Duration timeout) {
         Map<String, String> encoded = new LinkedHashMap<>();
         for (String key : keys) {
-            if (encoded.size() >= 100) {
+            if (encoded.size() >= 40) {
                 break;
             }
             byte[] bytes = iconBytes(key);
@@ -6396,6 +6396,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private byte[] iconBytes(String key) {
         String name = key.startsWith("minecraft:") ? key.substring("minecraft:".length()) : key;
         for (String path : List.of(
+            "assets/minecraft/rendered/" + name + ".png",
             "assets/minecraft/textures/item/" + name + ".png",
             "assets/minecraft/textures/block/" + name + ".png",
             "assets/minecraft/textures/block/" + name + "_top.png",
