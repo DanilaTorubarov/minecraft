@@ -160,6 +160,8 @@ public final class MinecraftIconRenderer {
             case "composite" -> {
                 List<Object> parts = asList(map.get("models"));
                 if (parts.isEmpty()) return null;
+                BufferedImage composite3d = renderComposite3d(itemName, parts);
+                if (composite3d != null) return composite3d;
                 BufferedImage canvas = new BufferedImage(ICON_SIZE, ICON_SIZE, BufferedImage.TYPE_INT_ARGB);
                 boolean any = false;
                 for (Object part : parts) {
@@ -258,13 +260,14 @@ public final class MinecraftIconRenderer {
                 return canvas.render(t);
             }
             case "shield" -> {
-                BufferedImage tex = loadTexture("minecraft:entity/shield_base_nopattern");
+                BufferedImage tex = loadTexture("minecraft:entity/shield/shield_base_nopattern");
+                if (tex == null) tex = loadTexture("minecraft:entity/shield/shield_base");
                 if (tex == null) return null;
                 Canvas3D canvas = new Canvas3D(ICON_SIZE);
                 // Upright 12x22 shield plate + handle matching Mojang ShieldModel proportions
                 canvas.addEntityBox(tex, 0, 0, 2, -3, 7.5, 12, 22, 1, 64, 64, 1.0f);
                 canvas.addEntityBox(tex, 26, 0, 7, 5, 8.5, 2, 6, 3, 64, 64, 1.0f);
-                Transform t = guiTransform(baseRef, 12, 200, -10, 0, 0, 0, 0.58);
+                Transform t = new Transform(15, 200, -5, 0, 0, 0, 0.58, 0.58, 0.58);
                 return canvas.render(t);
             }
             case "head" -> {
@@ -360,7 +363,7 @@ public final class MinecraftIconRenderer {
                 }
             }
             if (!layers.isEmpty()) {
-                double scale = model.guiScaleX > 0 ? model.guiScaleX : 1.0;
+                double scale = (model.hasGuiDisplay && model.guiScaleX > 0) ? model.guiScaleX : 1.0;
                 return drawFlatLayers(layers, layerTints, scale, model.isHandheld);
             }
             // Block without elements? Try particle/all texture as full cube
@@ -379,10 +382,91 @@ public final class MinecraftIconRenderer {
 
         // Render 3D cuboid elements matching Minecraft's model JSON
         Canvas3D canvas = new Canvas3D(ICON_SIZE);
+        addModelElementsToCanvas(canvas, model, tints, itemName, new double[] { 0, 0, 0 }, new double[] { 1, 1, 1 });
+
+        return canvas.render(
+            model.guiRotX, model.guiRotY, model.guiRotZ,
+            model.guiTransX, model.guiTransY, model.guiTransZ,
+            model.guiScaleX, model.guiScaleY, model.guiScaleZ
+        );
+    }
+
+    private BufferedImage renderComposite3d(String itemName, List<Object> parts) {
+        List<ResolvedModel> models = new ArrayList<>(parts.size());
+        List<List<Integer>> partTints = new ArrayList<>(parts.size());
+        List<double[]> partTranslations = new ArrayList<>(parts.size());
+        List<double[]> partScales = new ArrayList<>(parts.size());
+
+        for (Object partObj : parts) {
+            Map<String, Object> part = asMap(partObj);
+            if (!"model".equals(stripNs(str(part.get("type"))))) {
+                return null;
+            }
+            ResolvedModel resolved = resolveModel(str(part.get("model")));
+            if (resolved == null || resolved.elements.isEmpty()) {
+                return null;
+            }
+            models.add(resolved);
+            partTints.add(parseTints(part.get("tints"), itemName));
+            Map<String, Object> xform = asMap(part.get("transformation"));
+            double[] trans = vec3(xform.get("translation"), 0, 0, 0);
+            partTranslations.add(new double[] { trans[0] * 16.0, trans[1] * 16.0, trans[2] * 16.0 });
+            partScales.add(vec3(xform.get("scale"), 1, 1, 1));
+        }
+        if (models.isEmpty()) return null;
+
+        Canvas3D canvas = new Canvas3D(ICON_SIZE);
+        for (int i = 0; i < models.size(); i++) {
+            addModelElementsToCanvas(
+                canvas,
+                models.get(i),
+                partTints.get(i),
+                itemName,
+                partTranslations.get(i),
+                partScales.get(i)
+            );
+        }
+        ResolvedModel primary = models.get(0);
+        return canvas.render(
+            primary.guiRotX, primary.guiRotY, primary.guiRotZ,
+            primary.guiTransX, primary.guiTransY, primary.guiTransZ,
+            primary.guiScaleX, primary.guiScaleY, primary.guiScaleZ
+        );
+    }
+
+    private void addModelElementsToCanvas(
+        Canvas3D canvas,
+        ResolvedModel model,
+        List<Integer> tints,
+        String itemName,
+        double[] partTrans,
+        double[] partScale
+    ) {
         for (Map<String, Object> el : model.elements) {
-            double[] from = vec3(el.get("from"), 0, 0, 0);
-            double[] to = vec3(el.get("to"), 16, 16, 16);
-            Map<String, Object> rot = asMap(el.get("rotation"));
+            double[] rawFrom = vec3(el.get("from"), 0, 0, 0);
+            double[] rawTo = vec3(el.get("to"), 16, 16, 16);
+            double[] from = new double[] {
+                rawFrom[0] * partScale[0] + partTrans[0],
+                rawFrom[1] * partScale[1] + partTrans[1],
+                rawFrom[2] * partScale[2] + partTrans[2]
+            };
+            double[] to = new double[] {
+                rawTo[0] * partScale[0] + partTrans[0],
+                rawTo[1] * partScale[1] + partTrans[1],
+                rawTo[2] * partScale[2] + partTrans[2]
+            };
+            Map<String, Object> rawRot = asMap(el.get("rotation"));
+            Map<String, Object> rot = rawRot;
+            if (!rawRot.isEmpty() && (partTrans[0] != 0 || partTrans[1] != 0 || partTrans[2] != 0 || partScale[0] != 1 || partScale[1] != 1 || partScale[2] != 1)) {
+                double[] rawOrigin = vec3(rawRot.get("origin"), 8, 8, 8);
+                Map<String, Object> shiftedRot = new LinkedHashMap<>(rawRot);
+                shiftedRot.put("origin", List.of(
+                    rawOrigin[0] * partScale[0] + partTrans[0],
+                    rawOrigin[1] * partScale[1] + partTrans[1],
+                    rawOrigin[2] * partScale[2] + partTrans[2]
+                ));
+                rot = shiftedRot;
+            }
             Map<String, Object> faces = asMap(el.get("faces"));
             if (faces.isEmpty()) continue;
 
@@ -400,17 +484,11 @@ public final class MinecraftIconRenderer {
                     tintRgb = tintIndex < tints.size() ? tints.get(tintIndex) : defaultBlockTint(itemName);
                 }
 
-                double[] uv = uvRect(f.get("uv"), dir, from, to);
+                double[] uv = uvRect(f.get("uv"), dir, rawFrom, rawTo);
                 int uvRot = intOr(f.get("rotation"), 0);
                 canvas.addCuboidFace(from, to, dir, tex, uv, uvRot, tintRgb, rot);
             }
         }
-
-        return canvas.render(
-            model.guiRotX, model.guiRotY, model.guiRotZ,
-            model.guiTransX, model.guiTransY, model.guiTransZ,
-            model.guiScaleX, model.guiScaleY, model.guiScaleZ
-        );
     }
 
     private ResolvedModel resolveModel(String rawRef) {
@@ -452,6 +530,7 @@ public final class MinecraftIconRenderer {
             Map<String, Object> display = asMap(m.get("display"));
             Map<String, Object> gui = asMap(display.get("gui"));
             if (!gui.isEmpty()) {
+                result.hasGuiDisplay = true;
                 if (gui.containsKey("rotation")) {
                     double[] r = vec3(gui.get("rotation"), 30, 225, 0);
                     result.guiRotX = r[0]; result.guiRotY = r[1]; result.guiRotZ = r[2];
@@ -758,23 +837,20 @@ public final class MinecraftIconRenderer {
         final Map<String, String> textures = new HashMap<>();
         final List<Map<String, Object>> elements = new ArrayList<>();
         boolean isHandheld = false;
+        boolean hasGuiDisplay = false;
         double guiRotX = 30, guiRotY = 225, guiRotZ = 0;
         double guiTransX = 0, guiTransY = 0, guiTransZ = 0;
         double guiScaleX = 0.625, guiScaleY = 0.625, guiScaleZ = 0.625;
 
         String resolveTexture(String key) {
             if (key == null || key.isEmpty()) return null;
-            String cur = key;
+            String cur = key.startsWith("#") ? key : textures.get(key);
+            if (cur == null && !key.startsWith("#") && (key.contains("/") || key.contains(":"))) {
+                return key;
+            }
             int guard = 0;
             while (cur != null && cur.startsWith("#") && guard++ < 16) {
                 cur = textures.get(cur.substring(1));
-            }
-            if (cur == null && !key.startsWith("#")) {
-                cur = textures.get(key);
-                guard = 0;
-                while (cur != null && cur.startsWith("#") && guard++ < 16) {
-                    cur = textures.get(cur.substring(1));
-                }
             }
             return (cur == null || cur.startsWith("#")) ? null : cur;
         }
@@ -970,9 +1046,9 @@ public final class MinecraftIconRenderer {
             for (Quad q : quads) {
                 double[][] p = new double[4][3];
                 for (int i = 0; i < 4; i++) {
-                    double vx = (q.verts[i][0] - 8.0) * sx + tx;
-                    double vy = (q.verts[i][1] - 8.0) * sy + ty;
-                    double vz = (q.verts[i][2] - 8.0) * sz + tz;
+                    double vx = (q.verts[i][0] - 8.0) * sx;
+                    double vy = (q.verts[i][1] - 8.0) * sy;
+                    double vz = (q.verts[i][2] - 8.0) * sz;
 
                     // Y then X then Z rotation -> upright isometric GUI pose
                     double yx = vx * cy + vz * syr;
@@ -987,9 +1063,9 @@ public final class MinecraftIconRenderer {
                     double zy = xx * szr + xy * cz;
                     double zz = xz;
 
-                    p[i][0] = half + zx * pixelsPerUnit;
-                    p[i][1] = half - zy * pixelsPerUnit;
-                    p[i][2] = zz;
+                    p[i][0] = half + (zx + tx) * pixelsPerUnit;
+                    p[i][1] = half - (zy + ty) * pixelsPerUnit;
+                    p[i][2] = zz + tz;
                 }
 
                 // Back-face cull in screen space (shoelace area)

@@ -1309,8 +1309,7 @@ export type AdminSecurityUserSummary = {
   login: string
   login_displayed: string
   email: string
-  name: string
-  surname: string
+  displayed_nickname: string
   active_sessions: number
   last_ip: string | null
   last_seen_at: string | null
@@ -1352,8 +1351,7 @@ export type AdminSecurityUserDetail = {
     login: string
     login_displayed: string
     email: string
-    name: string
-    surname: string
+    displayed_nickname: string
   }
   lockout: AdminSecurityLockout | null
   minecraft_accounts: AdminSecurityMinecraftAccount[]

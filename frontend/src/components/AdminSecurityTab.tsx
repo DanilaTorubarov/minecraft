@@ -661,7 +661,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>{detail.user.email}</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {t('admin.sec.detail.fullName', { name: `${detail.user.name} ${detail.user.surname}`.trim() })}
+                    {t('admin.sec.detail.fullName', { name: detail.user.displayed_nickname || detail.user.login_displayed })}
                   </div>
                 </div>
 

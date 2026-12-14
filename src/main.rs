@@ -17489,8 +17489,7 @@ struct AdminSecurityUserSummary {
     login: String,
     login_displayed: String,
     email: String,
-    name: String,
-    surname: String,
+    displayed_nickname: String,
     active_sessions: i64,
     last_ip: Option<String>,
     last_seen_at: Option<String>,
@@ -17520,14 +17519,13 @@ async fn admin_list_security_users(
 
     let rows = sqlx::query(
         "WITH matched_users AS (
-             SELECT u.id, u.login, u.login_displayed, u.email, u.name, u.surname
+             SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname
              FROM users u
              WHERE $1 = ''
                 OR strpos(lower(u.login), $1) > 0
                 OR strpos(lower(u.login_displayed), $1) > 0
                 OR strpos(lower(u.email), $1) > 0
-                OR strpos(lower(u.name), $1) > 0
-                OR strpos(lower(u.surname), $1) > 0
+                OR strpos(lower(u.displayed_nickname), $1) > 0
                 OR EXISTS (
                     SELECT 1 FROM minecraft_accounts ma
                     WHERE ma.user_id = u.id
@@ -17542,7 +17540,7 @@ async fn admin_list_security_users(
                     WHERE a.user_id = u.id AND a.ip IS NOT NULL AND strpos(lower(a.ip), $1) > 0
                 )
          )
-         SELECT mu.id, mu.login, mu.login_displayed, mu.email, mu.name, mu.surname,
+         SELECT mu.id, mu.login, mu.login_displayed, mu.email, mu.displayed_nickname,
                 (SELECT COUNT(*)::bigint FROM sessions s WHERE s.user_id = mu.id AND s.expires_at > now()) AS active_sessions,
                 COALESCE(
                     (SELECT s.ip FROM sessions s WHERE s.user_id = mu.id AND s.ip IS NOT NULL AND s.ip <> '' ORDER BY s.created_at DESC LIMIT 1),
@@ -17582,8 +17580,7 @@ async fn admin_list_security_users(
             login: row.get("login"),
             login_displayed: row.get("login_displayed"),
             email: row.get("email"),
-            name: row.get("name"),
-            surname: row.get("surname"),
+            displayed_nickname: row.get("displayed_nickname"),
             active_sessions: row.get("active_sessions"),
             last_ip: row.get("last_ip"),
             last_seen_at: row.get("last_seen_at"),
@@ -17605,8 +17602,7 @@ struct AdminSecurityUserProfile {
     login: String,
     login_displayed: String,
     email: String,
-    name: String,
-    surname: String,
+    displayed_nickname: String,
 }
 
 #[derive(serde::Serialize)]
@@ -17661,7 +17657,7 @@ async fn admin_get_security_user_detail(
     }
 
     let user_row = sqlx::query(
-        "SELECT id, login, login_displayed, email, name, surname FROM users WHERE id = $1",
+        "SELECT id, login, login_displayed, email, displayed_nickname FROM users WHERE id = $1",
     )
     .bind(target_user_id)
     .fetch_optional(&pool)
@@ -17676,8 +17672,7 @@ async fn admin_get_security_user_detail(
         login: user_row.get("login"),
         login_displayed: login_displayed.clone(),
         email: email.clone(),
-        name: user_row.get("name"),
-        surname: user_row.get("surname"),
+        displayed_nickname: user_row.get("displayed_nickname"),
     };
 
     let lockout = sqlx::query(
