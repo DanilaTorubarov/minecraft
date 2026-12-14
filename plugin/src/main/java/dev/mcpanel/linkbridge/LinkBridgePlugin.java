@@ -13149,12 +13149,34 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     Material mat = Material.matchMaterial(key);
                                     if (mat == null) mat = Material.CHEST;
                                     stack = new ItemStack(mat, qty);
-                                    if (it.has("display_name") && !it.get("display_name").isJsonNull()) {
-                                        var meta = stack.getItemMeta();
-                                        if (meta != null) {
+                                    var meta = stack.getItemMeta();
+                                    if (meta != null) {
+                                        if (it.has("display_name") && !it.get("display_name").isJsonNull()) {
                                             meta.displayName(Component.text(it.get("display_name").getAsString()));
-                                            stack.setItemMeta(meta);
                                         }
+                                        if (it.has("enchantments") && it.get("enchantments").isJsonObject()) {
+                                            var enchRegistry = io.papermc.paper.registry.RegistryAccess
+                                                .registryAccess()
+                                                .getRegistry(io.papermc.paper.registry.RegistryKey.ENCHANTMENT);
+                                            var enchObj = it.getAsJsonObject("enchantments");
+                                            for (var enchEntry : enchObj.entrySet()) {
+                                                String rawKey = enchEntry.getKey().trim().toLowerCase(Locale.ROOT);
+                                                if (rawKey.startsWith("minecraft:")) {
+                                                    rawKey = rawKey.substring("minecraft:".length());
+                                                }
+                                                NamespacedKey enchKey = NamespacedKey.minecraft(rawKey);
+                                                Enchantment ench = enchRegistry.get(enchKey);
+                                                int level = Math.max(1, Math.min(10, enchEntry.getValue().getAsInt()));
+                                                if (ench != null) {
+                                                    if (meta instanceof EnchantmentStorageMeta storageMeta) {
+                                                        storageMeta.addStoredEnchant(ench, level, true);
+                                                    } else {
+                                                        meta.addEnchant(ench, level, true);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        stack.setItemMeta(meta);
                                     }
                                 }
 
