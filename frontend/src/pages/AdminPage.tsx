@@ -33,6 +33,7 @@ import {
 } from '../lib/api'
 import ItemBubble from '../components/ItemBubble'
 import AdminSecurityTab from '../components/AdminSecurityTab'
+import AdminMarketMailTab from '../components/AdminMarketMailTab'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
 import {
@@ -66,7 +67,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'market' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -950,6 +951,7 @@ export default function AdminPage({ visible }: Props) {
             { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
             { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
             { id: 'security', label: t('admin.tab.security'), icon: '🔐' },
+            { id: 'market', label: t('admin.tab.market'), icon: '📦' },
             { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
           ] as const
         ).map((tab) => {
@@ -2436,6 +2438,17 @@ export default function AdminPage({ visible }: Props) {
       {activeTab === 'security' && (
         <AdminSecurityTab
           visible={visible && activeTab === 'security'}
+          onError={setError}
+          onSuccess={setSuccessMessage}
+        />
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 7: MARKETPLACE MODERATION & SYSTEM MAIL                          */}
+      {/* ==================================================================== */}
+      {activeTab === 'market' && (
+        <AdminMarketMailTab
+          visible={visible && activeTab === 'market'}
           onError={setError}
           onSuccess={setSuccessMessage}
         />

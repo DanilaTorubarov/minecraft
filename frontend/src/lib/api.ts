@@ -1451,6 +1451,137 @@ export async function unlinkAdminUserMinecraft(userId: number, uuid: string): Pr
   if (!response.ok) throw new ApiError(response.status)
 }
 
+// --- Admin Marketplace Moderation & System Mail -----------------------------
+
+export type AdminMarketListingItem = {
+  key: string
+  amount: number
+  damage: number | null
+  max_damage: number | null
+  display_name: string | null
+  enchantments: Record<string, number>
+}
+
+export type AdminMarketListing = {
+  id: string
+  user_id: number
+  uuid: string
+  username: string
+  status: string
+  quantity: number
+  remaining: number
+  unit_price: number | null
+  lot_price: number | null
+  item: AdminMarketListingItem
+  icon: string | null
+  created_at: string
+}
+
+export type AdminMailItemOption = {
+  key: string
+  icon: string
+}
+
+export type AdminMailParcel = {
+  id: string
+  sender_uuid: string
+  sender_username: string
+  recipient_uuid: string
+  recipient_username: string
+  coins: number
+  item: {
+    key: string
+    amount?: number
+    display_name?: string | null
+    enchantments?: Record<string, number>
+  } | null
+  icon: string | null
+  quantity: number
+  message: string
+  status: 'pending' | 'claimed' | 'cancelled'
+  source: string
+  created_at: string
+  claimed_at: string | null
+}
+
+export type AdminMailSendInput = {
+  recipient_uuid?: string
+  broadcast_all: boolean
+  coins: number
+  message: string
+  item?: {
+    key: string
+    amount: number
+    display_name?: string
+    enchantments?: Record<string, number>
+  }
+}
+
+export async function getAdminMarketListings(query?: {
+  q?: string
+  status?: string
+  limit?: number
+}): Promise<AdminMarketListing[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.status?.trim()) params.set('status', query.status.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/marketplace/listings${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { listings: AdminMarketListing[] }
+  return data.listings
+}
+
+export async function removeAdminMarketListing(
+  id: string,
+  input: { mode: 'return' | 'confiscate'; reason?: string },
+): Promise<{ status: string; returned_quantity: number }> {
+  const response = await send('POST', `/api/admin/marketplace/listings/${encodeURIComponent(id)}/remove`, input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { status: string; returned_quantity: number }
+}
+
+export async function searchAdminMailItems(q = '', limit = 30): Promise<AdminMailItemOption[]> {
+  const params = new URLSearchParams()
+  if (q.trim()) params.set('q', q.trim())
+  params.set('limit', String(limit))
+  const response = await send('GET', `/api/admin/mail/items?${params.toString()}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { items: AdminMailItemOption[] }
+  return data.items
+}
+
+export async function getAdminMailParcels(query?: {
+  q?: string
+  status?: string
+  source?: string
+  limit?: number
+}): Promise<AdminMailParcel[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.status?.trim()) params.set('status', query.status.trim())
+  if (query?.source?.trim()) params.set('source', query.source.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/mail/parcels${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { parcels: AdminMailParcel[] }
+  return data.parcels
+}
+
+export async function sendAdminMailParcel(input: AdminMailSendInput): Promise<number> {
+  const response = await send('POST', '/api/admin/mail/send', input)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { sent_count: number }
+  return data.sent_count
+}
+
+export async function cancelAdminMailParcel(parcelId: string): Promise<void> {
+  const response = await send('POST', `/api/admin/mail/parcels/${encodeURIComponent(parcelId)}/cancel`, {})
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 // --- Clan & Factions System -------------------------------------------------
 
 export type PublicClan = {
