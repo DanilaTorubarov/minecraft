@@ -228,7 +228,12 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/reports/{id}/status", post(admin_set_report_status))
         .route("/api/admin/security/audit", get(admin_get_security_audit))
         .route("/api/admin/security/users", get(admin_list_security_users))
+        .route("/api/admin/security/staff", get(admin_list_security_staff))
         .route("/api/admin/security/users/{id}", get(admin_get_security_user_detail))
+        .route(
+            "/api/admin/security/users/{id}/moderator",
+            post(admin_set_user_moderator),
+        )
         .route("/api/admin/security/alts", get(admin_get_security_alts))
         .route("/api/admin/security/users/{id}/sessions", delete(admin_revoke_all_user_sessions))
         .route(
@@ -1043,6 +1048,7 @@ struct Me {
     email: String,
     login_displayed: String,
     is_admin: bool,
+    is_moderator: bool,
     is_full_admin: bool,
     bank_coins: i64,
     locale: String,
@@ -1142,18 +1148,70 @@ async fn is_user_admin(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
     Ok(check_admin_env(&email, &login))
 }
 
+async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, StatusCode> {
+    let row = sqlx::query("SELECT is_admin, is_moderator, email, login FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(row) = row else { return Ok(false); };
+    let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
+    let db_mod: bool = row.try_get("is_moderator").unwrap_or(false);
+    if db_admin || db_mod {
+        return Ok(true);
+    }
+    let email: String = row.try_get("email").unwrap_or_default();
+    let login: String = row.try_get("login").unwrap_or_default();
+    Ok(check_admin_env(&email, &login))
+}
+
+async fn is_target_staff(
+    pool: &sqlx::PgPool,
+    target_uuid: Option<&str>,
+    target_username: &str,
+) -> Result<bool, StatusCode> {
+    let clean_uuid = target_uuid
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| is_uuid(s));
+    let clean_name = target_username.trim().to_lowercase();
+    let rows = sqlx::query(
+        "SELECT u.is_admin, u.is_moderator, u.email, u.login
+         FROM minecraft_accounts ma
+         JOIN users u ON u.id = ma.user_id
+         WHERE ($1::text IS NOT NULL AND ma.uuid = $1)
+            OR ($2 <> '' AND lower(ma.username) = $2)",
+    )
+    .bind(clean_uuid.as_deref())
+    .bind(&clean_name)
+    .fetch_all(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for row in rows {
+        let is_adm: bool = row.try_get("is_admin").unwrap_or(false);
+        let is_mod: bool = row.try_get("is_moderator").unwrap_or(false);
+        let email: String = row.try_get("email").unwrap_or_default();
+        let login: String = row.try_get("login").unwrap_or_default();
+        if is_adm || is_mod || check_admin_env(&email, &login) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn current_user(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<Me>, StatusCode> {
     let row = sqlx
-        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, login, bank_coins, locale FROM users WHERE id = $1")
+        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, is_moderator, login, bank_coins, locale FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
+    let is_moderator: bool = row.try_get("is_moderator").unwrap_or(false);
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let is_admin = db_admin || check_admin_env(&email, &login);
@@ -1170,6 +1228,7 @@ async fn current_user(
                 .try_get("login_displayed")
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             is_admin,
+            is_moderator,
             is_full_admin,
             bank_coins,
             locale,
@@ -10876,7 +10935,7 @@ async fn admin_get_metrics(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
 ) -> Result<Json<AdminMetricsView>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let state = GLOBAL_ADMIN_STATE.read().await;
@@ -11402,12 +11461,16 @@ async fn admin_moderation_kick(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminKickRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
     let username = input.username.trim();
     if username.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if !caller_is_admin && is_target_staff(&pool, input.uuid.as_deref(), username).await? {
+        return Err(StatusCode::FORBIDDEN);
     }
     let reason = input.reason.unwrap_or_else(|| "Kicked by administrator".to_string());
     let action_id = new_session_token()?;
@@ -11577,14 +11640,32 @@ async fn admin_moderation_mute(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminMuteRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
     let username = input.username.trim();
     if username.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let reason = input.reason.unwrap_or_else(|| "Muted by administrator".to_string());
+    if !caller_is_admin {
+        if is_target_staff(&pool, input.uuid.as_deref(), username).await? {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        // Moderators can mute up to 24 hours (86,400s); permanent mute is disallowed.
+        match input.duration_seconds {
+            Some(dur) if (1..=86_400).contains(&dur) => {}
+            _ => return Err(StatusCode::BAD_REQUEST),
+        }
+    }
+    let actor_label = if caller_is_admin { "WebAdmin" } else { "WebModerator" };
+    let reason = input.reason.unwrap_or_else(|| {
+        if caller_is_admin {
+            "Muted by administrator".to_string()
+        } else {
+            "Muted by moderator".to_string()
+        }
+    });
     let action_id = new_session_token()?;
     let ip = client_ip(&headers);
 
@@ -11594,23 +11675,25 @@ async fn admin_moderation_mute(
         }
         sqlx::query(
             "INSERT INTO player_mutes (uuid, username, reason, muted_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', now() + make_interval(secs => $4), true)"
+             VALUES ($1, $2, $3, $5, now() + make_interval(secs => $4), true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
         .bind(dur as f64)
+        .bind(actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     } else {
         sqlx::query(
             "INSERT INTO player_mutes (uuid, username, reason, muted_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', NULL, true)"
+             VALUES ($1, $2, $3, $4, NULL, true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
+        .bind(actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -11651,7 +11734,7 @@ async fn admin_moderation_unmute(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminUnmuteRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let username = input.username.trim();
@@ -11709,31 +11792,34 @@ async fn admin_get_moderation_list(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
 ) -> Result<Json<AdminModerationListView>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
-
-    let ban_rows = sqlx::query(
-        "SELECT id::text AS id, uuid, username, reason, banned_by, expires_at::text AS expires_at, created_at::text AS created_at
-         FROM player_bans
-         WHERE active = true AND (expires_at IS NULL OR expires_at > now())
-         ORDER BY created_at DESC"
-    )
-    .fetch_all(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
 
     let mut bans = Vec::new();
-    for r in ban_rows {
-        bans.push(AdminModerationItemView {
-            id: r.get("id"),
-            uuid: r.get("uuid"),
-            username: r.get("username"),
-            reason: r.get("reason"),
-            banned_by_or_muted_by: r.get("banned_by"),
-            expires_at: r.get("expires_at"),
-            created_at: r.get("created_at"),
-        });
+    if caller_is_admin {
+        let ban_rows = sqlx::query(
+            "SELECT id::text AS id, uuid, username, reason, banned_by, expires_at::text AS expires_at, created_at::text AS created_at
+             FROM player_bans
+             WHERE active = true AND (expires_at IS NULL OR expires_at > now())
+             ORDER BY created_at DESC"
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        for r in ban_rows {
+            bans.push(AdminModerationItemView {
+                id: r.get("id"),
+                uuid: r.get("uuid"),
+                username: r.get("username"),
+                reason: r.get("reason"),
+                banned_by_or_muted_by: r.get("banned_by"),
+                expires_at: r.get("expires_at"),
+                created_at: r.get("created_at"),
+            });
+        }
     }
 
     let mute_rows = sqlx::query(
@@ -11774,7 +11860,7 @@ async fn admin_get_chat_logs(
     SessionUser { user_id }: SessionUser,
     Query(query): Query<AdminChatLogsQuery>,
 ) -> Result<Json<Vec<ChatMessageView>>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
@@ -17263,7 +17349,7 @@ async fn admin_list_reports(
     SessionUser { user_id }: SessionUser,
     Query(query): Query<AdminReportsQuery>,
 ) -> Result<Json<Vec<AdminReportView>>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let status = query.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -17321,7 +17407,7 @@ async fn admin_set_report_status(
     Path(report_id): Path<String>,
     Json(input): Json<AdminReportStatusInput>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let status = input.status.trim();
@@ -17504,6 +17590,8 @@ struct AdminSecurityUserSummary {
     login_displayed: String,
     email: String,
     displayed_nickname: String,
+    is_admin: bool,
+    is_moderator: bool,
     active_sessions: i64,
     last_ip: Option<String>,
     last_seen_at: Option<String>,
@@ -17533,7 +17621,7 @@ async fn admin_list_security_users(
 
     let rows = sqlx::query(
         "WITH matched_users AS (
-             SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname
+             SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname, u.is_admin, u.is_moderator
              FROM users u
              WHERE $1 = ''
                 OR strpos(lower(u.login), $1) > 0
@@ -17554,7 +17642,7 @@ async fn admin_list_security_users(
                     WHERE a.user_id = u.id AND a.ip IS NOT NULL AND strpos(lower(a.ip), $1) > 0
                 )
          )
-         SELECT mu.id, mu.login, mu.login_displayed, mu.email, mu.displayed_nickname,
+         SELECT mu.id, mu.login, mu.login_displayed, mu.email, mu.displayed_nickname, mu.is_admin, mu.is_moderator,
                 (SELECT COUNT(*)::bigint FROM sessions s WHERE s.user_id = mu.id AND s.expires_at > now()) AS active_sessions,
                 COALESCE(
                     (SELECT s.ip FROM sessions s WHERE s.user_id = mu.id AND s.ip IS NOT NULL AND s.ip <> '' ORDER BY s.created_at DESC LIMIT 1),
@@ -17595,6 +17683,8 @@ async fn admin_list_security_users(
             login_displayed: row.get("login_displayed"),
             email: row.get("email"),
             displayed_nickname: row.get("displayed_nickname"),
+            is_admin: row.get("is_admin"),
+            is_moderator: row.get("is_moderator"),
             active_sessions: row.get("active_sessions"),
             last_ip: row.get("last_ip"),
             last_seen_at: row.get("last_seen_at"),
@@ -17617,6 +17707,8 @@ struct AdminSecurityUserProfile {
     login_displayed: String,
     email: String,
     displayed_nickname: String,
+    is_admin: bool,
+    is_moderator: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -17671,7 +17763,7 @@ async fn admin_get_security_user_detail(
     }
 
     let user_row = sqlx::query(
-        "SELECT id, login, login_displayed, email, displayed_nickname FROM users WHERE id = $1",
+        "SELECT id, login, login_displayed, email, displayed_nickname, is_admin, is_moderator FROM users WHERE id = $1",
     )
     .bind(target_user_id)
     .fetch_optional(&pool)
@@ -17687,6 +17779,8 @@ async fn admin_get_security_user_detail(
         login_displayed: login_displayed.clone(),
         email: email.clone(),
         displayed_nickname: user_row.get("displayed_nickname"),
+        is_admin: user_row.get("is_admin"),
+        is_moderator: user_row.get("is_moderator"),
     };
 
     let lockout = sqlx::query(
@@ -18169,6 +18263,116 @@ async fn admin_unlink_user_minecraft(
     .await;
 
     Ok(Json(AdminUnlinkMinecraftResponse { unlinked: true }))
+}
+
+async fn admin_list_security_staff(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let rows = sqlx::query(
+        "SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname, u.is_admin, u.is_moderator,
+                (SELECT COUNT(*)::bigint FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()) AS active_sessions,
+                (SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip IS NOT NULL AND s.ip <> '' ORDER BY s.created_at DESC LIMIT 1) AS last_ip,
+                (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id)::text AS last_seen_at,
+                COALESCE(
+                    (SELECT jsonb_agg(jsonb_build_object('uuid', ma.uuid, 'username', ma.username, 'linked_at', ma.linked_at::text) ORDER BY ma.linked_at ASC)::text
+                     FROM minecraft_accounts ma WHERE ma.user_id = u.id),
+                    '[]'
+                ) AS mc_json
+         FROM users u
+         WHERE u.is_admin = true OR u.is_moderator = true
+         ORDER BY u.is_admin DESC, u.is_moderator DESC, u.id ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut users = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mc_json: String = row.get("mc_json");
+        let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
+            serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        users.push(AdminSecurityUserSummary {
+            id: row.get("id"),
+            login: row.get("login"),
+            login_displayed: row.get("login_displayed"),
+            email: row.get("email"),
+            displayed_nickname: row.get("displayed_nickname"),
+            is_admin: row.get("is_admin"),
+            is_moderator: row.get("is_moderator"),
+            active_sessions: row.get("active_sessions"),
+            last_ip: row.get("last_ip"),
+            last_seen_at: row.get("last_seen_at"),
+            locked_until: None,
+            failed_count: 0,
+            minecraft_accounts,
+        });
+    }
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityUsersResponse { users }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminSetModeratorInput {
+    is_moderator: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSetModeratorResponse {
+    id: i64,
+    is_moderator: bool,
+}
+
+async fn admin_set_user_moderator(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+    Json(input): Json<AdminSetModeratorInput>,
+) -> Result<Json<AdminSetModeratorResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let row = sqlx::query(
+        "UPDATE users
+         SET is_moderator = $2
+         WHERE id = $1
+         RETURNING id, is_moderator, login_displayed",
+    )
+    .bind(target_user_id)
+    .bind(input.is_moderator)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let login_displayed: String = row.get("login_displayed");
+    let ip = client_ip(&headers);
+    let detail = format!(
+        "target_user_id={target_user_id} login={login_displayed} is_moderator={}",
+        input.is_moderator
+    );
+    let _ = audit(
+        &pool,
+        "admin_moderator_role_changed",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminSetModeratorResponse {
+        id: row.get("id"),
+        is_moderator: row.get("is_moderator"),
+    }))
 }
 
 // --- Admin marketplace moderation & system mail ----------------------------

@@ -7,6 +7,7 @@ export type Me = {
   email: string
   login_displayed: string
   is_admin?: boolean
+  is_moderator?: boolean
   is_full_admin?: boolean
   bank_coins?: number
   locale?: Locale
@@ -1310,6 +1311,8 @@ export type AdminSecurityUserSummary = {
   login_displayed: string
   email: string
   displayed_nickname: string
+  is_admin: boolean
+  is_moderator: boolean
   active_sessions: number
   last_ip: string | null
   last_seen_at: string | null
@@ -1352,6 +1355,8 @@ export type AdminSecurityUserDetail = {
     login_displayed: string
     email: string
     displayed_nickname: string
+    is_admin: boolean
+    is_moderator: boolean
   }
   lockout: AdminSecurityLockout | null
   minecraft_accounts: AdminSecurityMinecraftAccount[]
@@ -1449,6 +1454,24 @@ export async function unlinkAdminUserMinecraft(userId: number, uuid: string): Pr
     `/api/admin/security/users/${userId}/minecraft/${encodeURIComponent(uuid)}`,
   )
   if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function getAdminSecurityStaff(): Promise<AdminSecurityUserSummary[]> {
+  const response = await send('GET', '/api/admin/security/staff')
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { users: AdminSecurityUserSummary[] }
+  return data.users
+}
+
+export async function setAdminUserModerator(
+  userId: number,
+  isModerator: boolean,
+): Promise<{ id: number; is_moderator: boolean }> {
+  const response = await send('POST', `/api/admin/security/users/${userId}/moderator`, {
+    is_moderator: isModerator,
+  })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { id: number; is_moderator: boolean }
 }
 
 // --- Admin Marketplace Moderation & System Mail -----------------------------

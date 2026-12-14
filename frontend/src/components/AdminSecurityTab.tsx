@@ -3,10 +3,12 @@ import {
   ApiError,
   getAdminSecurityAlts,
   getAdminSecurityAudit,
+  getAdminSecurityStaff,
   getAdminSecurityUserDetail,
   getAdminSecurityUsers,
   revokeAllAdminUserSessions,
   revokeAdminUserSession,
+  setAdminUserModerator,
   unlinkAdminUserMinecraft,
   unlockAdminUserLogin,
   type AdminSecurityAltGroup,
@@ -25,7 +27,7 @@ type Props = {
   onSuccess: (msg: string) => void
 }
 
-type SecuritySubTab = 'audit' | 'accounts' | 'alts'
+type SecuritySubTab = 'audit' | 'accounts' | 'alts' | 'staff'
 
 export default function AdminSecurityTab({ visible, onError, onSuccess }: Props) {
   const { locale, t } = useI18n()
@@ -49,6 +51,10 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
   // Alts (IP) state
   const [altGroups, setAltGroups] = useState<AdminSecurityAltGroup[]>([])
   const [altsLoading, setAltsLoading] = useState(false)
+
+  // Staff & Roles state
+  const [staffUsers, setStaffUsers] = useState<AdminSecurityUserSummary[]>([])
+  const [staffLoading, setStaffLoading] = useState(false)
 
   const [reloadSeq, setReloadSeq] = useState(0)
   const [snapshotNowMs, setSnapshotNowMs] = useState(0)
@@ -92,7 +98,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
         } finally {
           if (active) setUsersLoading(false)
         }
-      } else {
+      } else if (subTab === 'alts') {
         setAltsLoading(true)
         try {
           const list = await getAdminSecurityAlts(appliedQuery || undefined)
@@ -102,6 +108,17 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
           if (active) onError(t('admin.sec.err.load'))
         } finally {
           if (active) setAltsLoading(false)
+        }
+      } else {
+        setStaffLoading(true)
+        try {
+          const list = await getAdminSecurityStaff()
+          if (!active) return
+          setStaffUsers(list)
+        } catch {
+          if (active) onError(t('admin.sec.err.load'))
+        } finally {
+          if (active) setStaffLoading(false)
         }
       }
     }
@@ -242,6 +259,25 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
     }
   }
 
+  const handleToggleModerator = async (userId: number, login: string, nextValue: boolean) => {
+    const confirmKey = nextValue ? 'admin.sec.confirm.grantMod' : 'admin.sec.confirm.revokeMod'
+    if (!window.confirm(t(confirmKey, { login }))) return
+    playSound('click')
+    onError('')
+    onSuccess('')
+    setActionBusy('moderator')
+    try {
+      await setAdminUserModerator(userId, nextValue)
+      playSound('done')
+      onSuccess(t(nextValue ? 'admin.sec.ok.modGranted' : 'admin.sec.ok.modRevoked', { login }))
+      triggerRefresh()
+    } catch {
+      onError(t('admin.sec.err.action'))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
   const isActivelyLocked = (lockedUntil: string | null | undefined) => {
     if (!lockedUntil) return false
     const ms = Date.parse(lockedUntil)
@@ -317,6 +353,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
             { id: 'audit', label: t('admin.sec.subtab.audit'), icon: '📜' },
             { id: 'accounts', label: t('admin.sec.subtab.accounts'), icon: '👤' },
             { id: 'alts', label: t('admin.sec.subtab.alts'), icon: '🔗' },
+            { id: 'staff', label: t('admin.sec.subtab.staff'), icon: '⚖️' },
           ] as const
         ).map((tab) => (
           <button
@@ -502,6 +539,16 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                             <span style={{ fontSize: 12, color: 'var(--muted)' }}>{u.email}</span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            {u.is_admin && (
+                              <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                                {t('admin.sec.role.admin')}
+                              </span>
+                            )}
+                            {!u.is_admin && u.is_moderator && (
+                              <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                                {t('admin.sec.role.moderator')}
+                              </span>
+                            )}
                             {locked && (
                               <span className="aero-badge" data-tone="danger" style={{ fontSize: 10 }}>
                                 {t('admin.sec.accounts.lockedBadge')}
@@ -606,6 +653,78 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
               )}
             </>
           )}
+          {/* SUBTAB 4: STAFF & ROLES */}
+          {subTab === 'staff' && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.sec.staff.hint')}</div>
+              {staffLoading ? (
+                <div style={{ fontSize: 13, color: 'var(--muted)', padding: '16px 4px' }}>
+                  {t('admin.sec.staff.loading')}
+                </div>
+              ) : staffUsers.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--muted)', padding: '16px 4px' }}>
+                  {t('admin.sec.staff.empty')}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {staffUsers.map((u) => (
+                    <div
+                      key={u.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: selectedUserId === u.id ? '1px solid var(--link)' : '1px solid var(--line)',
+                        background: 'var(--surface-soft)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-quiet"
+                        style={{ padding: 0, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}
+                        onClick={() => openDossier(u.id)}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: 13 }}>{u.login_displayed}</strong>
+                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>{u.email}</span>
+                          {u.is_admin && (
+                            <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                              {t('admin.sec.role.admin')}
+                            </span>
+                          )}
+                          {!u.is_admin && u.is_moderator && (
+                            <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                              {t('admin.sec.role.moderator')}
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {u.minecraft_accounts.length > 0
+                            ? u.minecraft_accounts.map((mc) => displayPlayerName(mc.username)).join(', ')
+                            : t('admin.sec.accounts.noMc')}
+                        </span>
+                      </button>
+
+                      {!u.is_admin && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={actionBusy !== null}
+                          onClick={() => void handleToggleModerator(u.id, u.login_displayed, false)}
+                        >
+                          {t('admin.sec.detail.revokeMod')}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </section>
 
         {/* DOSSIER PANEL */}
@@ -662,6 +781,40 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>{detail.user.email}</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {t('admin.sec.detail.fullName', { name: detail.user.displayed_nickname || detail.user.login_displayed })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t('admin.sec.detail.roleTitle')}:</span>
+                      {detail.user.is_admin && (
+                        <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                          {t('admin.sec.role.admin')}
+                        </span>
+                      )}
+                      {detail.user.is_moderator && (
+                        <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                          {t('admin.sec.role.moderator')}
+                        </span>
+                      )}
+                      {!detail.user.is_admin && !detail.user.is_moderator && (
+                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>—</span>
+                      )}
+                    </div>
+                    {!detail.user.is_admin && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${detail.user.is_moderator ? 'btn-danger' : 'btn-primary'}`}
+                        disabled={actionBusy !== null}
+                        onClick={() =>
+                          void handleToggleModerator(
+                            detail.user.id,
+                            detail.user.login_displayed,
+                            !detail.user.is_moderator,
+                          )
+                        }
+                      >
+                        {detail.user.is_moderator ? t('admin.sec.detail.revokeMod') : t('admin.sec.detail.grantMod')}
+                      </button>
+                    )}
                   </div>
                 </div>
 

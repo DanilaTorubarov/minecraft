@@ -607,11 +607,11 @@ function Shell() {
       windowId: 'guide-window',
       action: openGuide,
     },
-    ...(user?.is_admin
+    ...(user?.is_admin || user?.is_moderator
       ? [
           {
             id: 'admin',
-            title: t('app.admin'),
+            title: user?.is_admin ? t('app.admin') : t('admin.modPanel.dock'),
             icon: <img src={adminIcon} alt="" />,
             isOpen: adminOpen,
             windowId: 'admin-window',
@@ -646,8 +646,10 @@ function Shell() {
           <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">{t('app.player')}</button>
           <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">{t('app.guide')}</button>
           <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">{t('app.settings')}</button>
-          {user?.is_admin && (
-            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">{t('app.admin')}</button>
+          {(user?.is_admin || user?.is_moderator) && (
+            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">
+              {user?.is_admin ? t('app.admin') : t('admin.modPanel.dock')}
+            </button>
           )}
         </nav>
         {activeAlerts.length > 0 && (
@@ -1116,8 +1118,19 @@ function Shell() {
             <p className="settings-footnote">{t('settings.footnote')}</p>
           </div>
         </DesktopWindow>
-        {user?.is_admin && (
-          <DesktopWindow id="admin-window" title={t('app.admin')} icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+        {(user?.is_admin || user?.is_moderator) && (
+          <DesktopWindow
+            id="admin-window"
+            title={user?.is_admin ? t('app.admin') : t('admin.modPanel.title')}
+            icon={adminIcon}
+            kind="admin"
+            open={adminOpen}
+            activation={activations.admin}
+            active={active === 'admin'}
+            onFocus={() => focusWindow('admin')}
+            onClose={hideAdmin}
+            onMinimize={hideAdmin}
+          >
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
@@ -1176,8 +1189,8 @@ function Shell() {
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>{t('app.map')}</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>{t('app.clan')}</span></button>
         <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount}` : t('app.player')}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>{t('app.player')}</span></button>
-        {user?.is_admin && (
-          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{t('app.admin')}</span></button>
+        {(user?.is_admin || user?.is_moderator) && (
+          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{user?.is_admin ? t('app.admin') : t('admin.modPanel.dock')}</span></button>
         )}
         <span className="dock-divider" />
         <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
