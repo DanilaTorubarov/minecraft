@@ -130,8 +130,9 @@ export default function ItemBubble({
   const durabilityLeft = wear === null ? 0 : Math.min(1, wear.remaining / wear.max)
   const durabilityLevel = durabilityLeft > 0.5 ? 'ok' : durabilityLeft > 0.25 ? 'warn' : 'low'
   const customIcon = getCustomItemIcon(slot)
-  const iconSrc = customIcon ?? (slot.icon !== null && failedIcon !== slot.icon ? slot.icon : sidebarIcon)
-  const missingTexture = customIcon === null && (slot.icon === null || failedIcon === slot.icon)
+  const hasServerIcon = slot.icon !== null && failedIcon !== slot.icon
+  const iconSrc = hasServerIcon ? slot.icon! : (customIcon ?? sidebarIcon)
+  const missingTexture = !hasServerIcon && customIcon === null
 
   return (
     <div className="inv-cell" data-dimmed={dimmed || undefined}>
@@ -161,9 +162,9 @@ export default function ItemBubble({
           alt=""
           loading="lazy"
           draggable={false}
-          style={customIcon !== null ? { imageRendering: 'pixelated' } : undefined}
+          style={!hasServerIcon && customIcon !== null ? { imageRendering: 'pixelated' } : undefined}
           onError={() => {
-            if (customIcon === null) {
+            if (hasServerIcon) {
               setFailedIcon(slot.icon)
             }
           }}
