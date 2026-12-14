@@ -195,7 +195,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/inventory/deletions", post(sync_inventory_deletions))
         .route("/internal/inventory/deletions/report", post(complete_inventory_deletion))
         .route("/internal/items/icons", post(report_item_icons)
-            .layer(axum::extract::DefaultBodyLimit::max(700 * 1024)))
+            .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/internal/link/claim", claim)
         .route("/internal/link/status", post(link_status))
         .route("/internal/link/email", post(link_email))

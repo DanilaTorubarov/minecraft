@@ -37,11 +37,7 @@ tasks.register('prepareItemTextures') {
             jar.bytes = bytes
         }
         delete(textureOutput)
-        copy {
-            from zipTree(jar)
-            include 'assets/minecraft/textures/item/**/*.png', 'assets/minecraft/textures/block/**/*.png'
-            into textureOutput
-        }
+        dev.mcpanel.icons.MinecraftIconRenderer.renderAll(jar, textureOutput.get().asFile)
     }
 }
 sourceSets.main.resources.srcDir(textureOutput)

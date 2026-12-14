@@ -32,6 +32,8 @@ Dockerfile.local
 /.plugin-build/
 /plugin/build/
 /plugin/.gradle/
+/plugin/buildSrc/build/
+/plugin/buildSrc/.gradle/
 
 # Local test binaries
 /phantom*
