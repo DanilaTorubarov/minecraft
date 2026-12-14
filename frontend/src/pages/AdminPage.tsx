@@ -32,6 +32,7 @@ import {
   type ConsoleLogEntry,
 } from '../lib/api'
 import ItemBubble from '../components/ItemBubble'
+import AdminSecurityTab from '../components/AdminSecurityTab'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
 import {
@@ -65,7 +66,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -948,6 +949,7 @@ export default function AdminPage({ visible }: Props) {
             { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
             { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
             { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
+            { id: 'security', label: t('admin.tab.security'), icon: '🔐' },
             { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
           ] as const
         ).map((tab) => {
@@ -2426,6 +2428,17 @@ export default function AdminPage({ visible }: Props) {
             </section>
           </div>
         </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 6: SECURITY & AUDIT                                              */}
+      {/* ==================================================================== */}
+      {activeTab === 'security' && (
+        <AdminSecurityTab
+          visible={visible && activeTab === 'security'}
+          onError={setError}
+          onSuccess={setSuccessMessage}
+        />
       )}
 
       {/* ==================================================================== */}
