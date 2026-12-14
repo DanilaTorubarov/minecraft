@@ -211,6 +211,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Set<String> iconsAccepted = ConcurrentHashMap.newKeySet();
     /** Item keys queued for a texture upload; failures re-queue on the next sample. */
     private final Set<String> iconsQueued = ConcurrentHashMap.newKeySet();
+    private final Object iconUploadLock = new Object();
 
     /** Players who entered a bed and have not left it yet, for the sleep counter. */
     private final Set<UUID> sleeping = ConcurrentHashMap.newKeySet();
@@ -430,6 +431,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimer(this, this::snapshotInventories, 100L, 100L);
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::flushInventories, 200L, 200L);
+        if (!iconsUrl.isBlank()) {
+            getServer().getScheduler()
+                .runTaskLaterAsynchronously(this, this::seedBundledIcons, 60L);
+        }
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
         setupAdminLogCapture();
@@ -6322,9 +6327,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void sendInventories() {
         if (!inventoryUrl.isBlank()) {
-            if (!iconsQueued.isEmpty()) {
-                sendIconBatch(new ArrayList<>(iconsQueued), requestTimeout);
-            }
+            drainQueuedIcons(requestTimeout);
             Map<UUID, String> pending = new LinkedHashMap<>();
             for (Map.Entry<UUID, String> entry : inventoryPending.entrySet()) {
                 pending.put(entry.getKey(), entry.getValue());
@@ -6347,29 +6350,86 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     /**
+     * Queues all pre-rendered item/block icons bundled inside the plugin jar
+     * and uploads them in batches so offline inventories, marketplace listings,
+     * and shulkers never miss textures after a cache refresh.
+     */
+    private void seedBundledIcons() {
+        if (iconsUrl.isBlank() || pluginShuttingDown) {
+            return;
+        }
+        java.io.File pluginFile = getFile();
+        if (pluginFile == null || !pluginFile.isFile()) {
+            return;
+        }
+        String prefix = "assets/minecraft/rendered/";
+        int queued = 0;
+        try (java.util.jar.JarFile jar = new java.util.jar.JarFile(pluginFile)) {
+            java.util.Enumeration<java.util.jar.JarEntry> entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                String entryName = entries.nextElement().getName();
+                if (!entryName.startsWith(prefix) || !entryName.endsWith(".png")) {
+                    continue;
+                }
+                String base = entryName.substring(prefix.length(), entryName.length() - 4).toLowerCase(Locale.ROOT);
+                if (base.isEmpty() || base.contains("/") || base.length() > 54 || !base.matches("[a-z0-9_.-]+")) {
+                    continue;
+                }
+                String key = "minecraft:" + base;
+                if (!iconsAccepted.contains(key) && iconsQueued.add(key)) {
+                    queued++;
+                }
+            }
+        } catch (IOException error) {
+            getLogger().warning("Could not scan bundled item icons: " + error.getMessage());
+        }
+        if (queued > 0) {
+            drainQueuedIcons(requestTimeout);
+        }
+    }
+
+    private void drainQueuedIcons(Duration timeout) {
+        if (iconsUrl.isBlank() || iconsQueued.isEmpty()) {
+            return;
+        }
+        synchronized (iconUploadLock) {
+            while (!iconsQueued.isEmpty() && !pluginShuttingDown) {
+                if (!sendIconBatch(new ArrayList<>(iconsQueued), timeout)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
      * Uploads one batch of item textures from the official version-matched
      * client PNGs packaged in this plugin, so an icon always matches the version that produced
      * the snapshot. Keys without a texture file are marked accepted so they
      * are never retried; the panel then answers no icon and the website shows
-     * its fallback artwork with the item name. A failed batch stays unmarked
-     * and is re-queued by the next sample.
+     * its fallback artwork with the item name. Failed batches stay in
+     * {@code iconsQueued} so the next flush pass retries them, and keys beyond the
+     * 40-item batch cap remain queued instead of being dropped.
      */
-    private void sendIconBatch(List<String> keys, Duration timeout) {
+    private boolean sendIconBatch(List<String> keys, Duration timeout) {
         Map<String, String> encoded = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
         for (String key : keys) {
             if (encoded.size() >= 40) {
                 break;
             }
             byte[] bytes = iconBytes(key);
-            if (bytes == null) {
-                iconsAccepted.add(key);
+            if (bytes == null || bytes.length == 0 || bytes.length > 48 * 1024) {
+                missing.add(key);
             } else {
                 encoded.put(key, java.util.Base64.getEncoder().encodeToString(bytes));
             }
         }
+        if (!missing.isEmpty()) {
+            iconsAccepted.addAll(missing);
+            iconsQueued.removeAll(missing);
+        }
         if (encoded.isEmpty()) {
-            iconsQueued.removeAll(keys);
-            return;
+            return true;
         }
         StringBuilder body = new StringBuilder("{\"items\":[");
         boolean first = true;
@@ -6383,8 +6443,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         HttpResponse<String> response = post(iconsUrl, body.toString(), timeout);
         if (response != null && response.statusCode() == 200) {
             iconsAccepted.addAll(encoded.keySet());
+            iconsQueued.removeAll(encoded.keySet());
+            return true;
         }
-        iconsQueued.removeAll(keys);
+        if (response != null) {
+            getLogger().warning("Panel rejected item icon batch (" + encoded.size() + " items) with HTTP " + response.statusCode());
+        }
+        return false;
     }
 
     /**
