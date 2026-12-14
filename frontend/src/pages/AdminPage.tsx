@@ -76,7 +76,9 @@ export default function AdminPage({ visible }: Props) {
   const { locale, t } = useI18n()
   const { user, refresh: refreshAuth } = useAuth()
   const [elevatedOverride, setElevatedOverride] = useState<boolean | null>(null)
-  const isFullAdmin = elevatedOverride ?? Boolean(user?.is_full_admin)
+  const isAdmin = Boolean(user?.is_admin)
+  const isModeratorOnly = !isAdmin && Boolean(user?.is_moderator)
+  const isFullAdmin = isAdmin && (elevatedOverride ?? Boolean(user?.is_full_admin))
 
   const [unlockModalOpen, setUnlockModalOpen] = useState(false)
   const [unlockInput, setUnlockInput] = useState('')
@@ -158,7 +160,7 @@ export default function AdminPage({ visible }: Props) {
   const [inspectSubIndex, setInspectSubIndex] = useState<number | null>(null)
 
   useEffect(() => {
-    if (!visible || isFullAdmin || unlockModalOpen) return
+    if (!visible || !isAdmin || isFullAdmin || unlockModalOpen) return
     const sequence = [
       'ArrowUp',
       'ArrowUp',
@@ -188,7 +190,7 @@ export default function AdminPage({ visible }: Props) {
       window.removeEventListener('keydown', handleKeyDown)
       keySequenceRef.current = []
     }
-  }, [visible, isFullAdmin, unlockModalOpen])
+  }, [visible, isAdmin, isFullAdmin, unlockModalOpen])
 
   // Auto-scroll terminal when logs change
   useEffect(() => {
@@ -868,12 +870,14 @@ export default function AdminPage({ visible }: Props) {
           <img src={adminIcon} alt="" style={{ width: 40, height: 40, flexShrink: 0 }} />
           <div>
             <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-              {t('admin.title')}
+              {isModeratorOnly ? t('admin.modPanel.title') : t('admin.title')}
             </h1>
             <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-              {isFullAdmin
-                ? t('admin.subtitleFull')
-                : t('admin.subtitleReadonly')}
+              {isModeratorOnly
+                ? t('admin.modPanel.subtitle')
+                : isFullAdmin
+                  ? t('admin.subtitleFull')
+                  : t('admin.subtitleReadonly')}
             </p>
           </div>
         </div>
@@ -944,18 +948,25 @@ export default function AdminPage({ visible }: Props) {
       {/* Tabs Navigation */}
       <nav role="tablist" className="aero-tabs">
         {(
-          [
-            { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
-            { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: '💻' },
-            { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
-            { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
-            { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
-            { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
-            { id: 'security', label: t('admin.tab.security'), icon: '🔐' },
-            { id: 'market', label: t('admin.tab.market'), icon: '📦' },
-            { id: 'server', label: t('admin.tab.server'), icon: '📢' },
-            { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
-          ] as const
+          isModeratorOnly
+            ? ([
+                { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
+                { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
+                { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
+                { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
+              ] as const)
+            : ([
+                { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
+                { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: '💻' },
+                { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
+                { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
+                { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
+                { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
+                { id: 'security', label: t('admin.tab.security'), icon: '🔐' },
+                { id: 'market', label: t('admin.tab.market'), icon: '📦' },
+                { id: 'server', label: t('admin.tab.server'), icon: '📢' },
+                { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
+              ] as const)
         ).map((tab) => {
           const isSelected = activeTab === tab.id
           return (
@@ -1251,22 +1262,24 @@ export default function AdminPage({ visible }: Props) {
                         </td>
                         <td style={{ padding: '10px 10px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              onClick={() => openPlayerInspect(p.uuid)}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 4,
-                                border: '1px solid rgba(14, 165, 233, 0.45)',
-                                background: 'rgba(14, 165, 233, 0.12)',
-                                color: '#0284c7',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {t('admin.players.inspect')}
-                            </button>
+                            {!isModeratorOnly && (
+                              <button
+                                type="button"
+                                onClick={() => openPlayerInspect(p.uuid)}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 4,
+                                  border: '1px solid rgba(14, 165, 233, 0.45)',
+                                  background: 'rgba(14, 165, 233, 0.12)',
+                                  color: '#0284c7',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {t('admin.players.inspect')}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openModerationModal(p.username, p.uuid, 'kick')}
@@ -1318,22 +1331,24 @@ export default function AdminPage({ visible }: Props) {
                                 {t('admin.players.mute')}
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => openModerationModal(p.username, p.uuid, 'ban')}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 4,
-                                border: '1px solid rgba(239, 68, 68, 0.4)',
-                                background: 'rgba(239, 68, 68, 0.1)',
-                                color: '#ef4444',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {t('admin.players.ban')}
-                            </button>
+                            {!isModeratorOnly && (
+                              <button
+                                type="button"
+                                onClick={() => openModerationModal(p.username, p.uuid, 'ban')}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 4,
+                                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                                  background: 'rgba(239, 68, 68, 0.1)',
+                                  color: '#ef4444',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {t('admin.players.ban')}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1593,7 +1608,8 @@ export default function AdminPage({ visible }: Props) {
             </button>
           </div>
 
-          {/* Active Bans Section */}
+          {/* Active Bans Section (hidden for moderators) */}
+          {!isModeratorOnly && (
           <section
             style={{
               padding: '16px 20px',
@@ -1675,6 +1691,7 @@ export default function AdminPage({ visible }: Props) {
               </div>
             )}
           </section>
+          )}
 
           {/* Active Mutes Section */}
           <section
@@ -3006,7 +3023,7 @@ export default function AdminPage({ visible }: Props) {
                   {t('admin.modal.actionType')}
                 </label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  {(['kick', 'mute', 'ban'] as ModerationAction[]).map((act) => {
+                  {((isModeratorOnly ? ['kick', 'mute'] : ['kick', 'mute', 'ban']) as ModerationAction[]).map((act) => {
                     const isSelected = modAction === act
                     const label =
                       act === 'kick'
@@ -3021,6 +3038,9 @@ export default function AdminPage({ visible }: Props) {
                         onClick={() => {
                           playSound('click')
                           setModAction(act)
+                          if (act !== 'kick' && (modDuration <= 0 || (isModeratorOnly && modDuration > 86400))) {
+                            setModDuration(3600)
+                          }
                         }}
                         style={{
                           flex: 1,
@@ -3067,9 +3087,13 @@ export default function AdminPage({ visible }: Props) {
                     <option value={900}>{t('admin.modal.dur.15m')}</option>
                     <option value={3600}>{t('admin.modal.dur.1h')}</option>
                     <option value={86400}>{t('admin.modal.dur.24h')}</option>
-                    <option value={604800}>{t('admin.modal.dur.7d')}</option>
-                    <option value={2592000}>{t('admin.modal.dur.30d')}</option>
-                    <option value={0}>{t('admin.modal.dur.perm')}</option>
+                    {!isModeratorOnly && (
+                      <>
+                        <option value={604800}>{t('admin.modal.dur.7d')}</option>
+                        <option value={2592000}>{t('admin.modal.dur.30d')}</option>
+                        <option value={0}>{t('admin.modal.dur.perm')}</option>
+                      </>
+                    )}
                   </select>
                 </div>
               )}
