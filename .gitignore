@@ -16,6 +16,7 @@
 # "Traps"). Never deploy these; main keeps the hardened images.
 compose.override.yaml
 Dockerfile.local
+/caddy-local/
 
 # Logs and machine-specific files
 *.log
