@@ -47,9 +47,11 @@ import {
   getChatConversations,
   getNotifications,
   getParcels,
+  getServerMaintenance,
   markNotificationsRead,
   setMyLocale,
   type NotificationItem,
+  type ServerMaintenanceState,
   type TerritoryAlert,
 } from '../lib/api'
 import { playSound } from '../lib/sounds'
@@ -124,6 +126,7 @@ function Shell() {
   const [reportPlayerLaunch, setReportPlayerLaunch] = useState<{ username: string; activation: number } | null>(null)
   const [mapFocusTarget, setMapFocusTarget] = useState<MapFocusTarget | null>(null)
   const [copiedAlertCoords, setCopiedAlertCoords] = useState(false)
+  const [maintenance, setMaintenance] = useState<ServerMaintenanceState | null>(null)
   const active = activeWindowInStack(openWindows)
   const accountOpen = isWindowOpen(openWindows, 'account')
   const settingsOpen = isWindowOpen(openWindows, 'settings')
@@ -216,6 +219,26 @@ function Shell() {
       document.removeEventListener('visibilitychange', onFocus)
     }
   }, [user, lowPerf, chatOpen, playerOpen])
+
+  useEffect(() => {
+    let active = true
+    const pollMaintenance = async () => {
+      try {
+        const next = await getServerMaintenance()
+        if (active) setMaintenance(next)
+      } catch {
+        // quiet failure
+      }
+    }
+    void pollMaintenance()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void pollMaintenance()
+    }, 45000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [location.pathname])
 
   useEffect(() => {
     if (!user) {
@@ -845,6 +868,35 @@ function Shell() {
       </header>
 
       <div className="desktop-stage">
+        {maintenance?.enabled && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              top: '52px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9998,
+              maxWidth: 'min(92vw, 540px)',
+              background: 'var(--content-glass)',
+              backdropFilter: 'blur(24px) saturate(145%)',
+              border: '1px solid rgba(245, 158, 11, 0.55)',
+              borderRadius: '10px',
+              padding: '8px 14px',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              fontSize: '12px',
+            }}
+          >
+            <img src={warningIcon} alt="" style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+            <div>
+              <strong style={{ color: '#f59e0b', marginRight: 6 }}>{t('maintenance.bannerTitle')}:</strong>
+              <span>{maintenance.message || t('maintenance.bannerDefault')}</span>
+            </div>
+          </div>
+        )}
         {topAlert && topAlertText && (
           <aside
             className="territory-alert-toast"
