@@ -34,6 +34,7 @@ import collabIcon from '../assets/icons/vista-collab.png'
 
 interface Props {
   visible: boolean
+  embedded?: boolean
   target: { identifier: string; activation: number } | null
   linkedAccounts: StatsAccount[]
   onSelectTarget: (identifier: string) => void
@@ -47,6 +48,7 @@ interface Props {
 
 export default function PlayerProfilePage({
   visible,
+  embedded = false,
   target,
   linkedAccounts,
   onSelectTarget,
@@ -93,7 +95,7 @@ export default function PlayerProfilePage({
     linkedAccounts.find((acc) => acc.uuid === senderUuid)?.uuid ?? linkedAccounts[0]?.uuid ?? ''
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || embedded) return
     let active = true
     const timer = window.setTimeout(async () => {
       try {
@@ -116,7 +118,7 @@ export default function PlayerProfilePage({
       active = false
       window.clearTimeout(timer)
     }
-  }, [visible, query, reloadKey, t])
+  }, [visible, embedded, query, reloadKey, t])
 
   useEffect(() => {
     if (!visible || !target) return
@@ -251,39 +253,39 @@ export default function PlayerProfilePage({
   const friendlyName = profile ? displayPlayerName(profile.username) : ''
   const statValues = profile?.stats ? countersOf(profile.stats) : null
 
-  return (
-    <div className="workspace stats-workspace">
-      <main className="main">
-        <div className="aero-list" style={{ gap: 16 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="search"
-              placeholder={t('profile.searchPlaceholder')}
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                if (target) onClearTarget()
-              }}
-              aria-label={t('profile.searchAria')}
-              style={{ flex: '1 1 220px', minWidth: 180 }}
-            />
-            {target && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onClearTarget()}
-              >
-                {t('profile.allPlayers')}
-              </button>
-            )}
+  const content = (
+    <div className="aero-list" style={{ gap: 16 }}>
+      {!embedded && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <input
+            type="search"
+            placeholder={t('profile.searchPlaceholder')}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              if (target) onClearTarget()
+            }}
+            aria-label={t('profile.searchAria')}
+            style={{ flex: '1 1 220px', minWidth: 180 }}
+          />
+          {target && (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => setReloadKey((k) => k + 1)}
+              onClick={() => onClearTarget()}
             >
-              {t('profile.refresh')}
+              {t('profile.allPlayers')}
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setReloadKey((k) => k + 1)}
+          >
+            {t('profile.refresh')}
+          </button>
+        </div>
+      )}
 
           {!target ? (
             <>
@@ -357,8 +359,12 @@ export default function PlayerProfilePage({
           ) : profileError ? (
             <div className="note" data-tone="error" role="alert">
               <p>{profileError}</p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onClearTarget()}>
-                {t('profile.browseAll')}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => (embedded ? setReloadKey((k) => k + 1) : onClearTarget())}
+              >
+                {embedded ? t('profile.refresh') : t('profile.browseAll')}
               </button>
             </div>
           ) : profile ? (
@@ -407,13 +413,15 @@ export default function PlayerProfilePage({
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
                   {profile.is_self ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onOpenPlayerControls(profile.uuid)}
-                    >
-                      {t('profile.openControls')}
-                    </button>
+                    !embedded && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onOpenPlayerControls(profile.uuid)}
+                      >
+                        {t('profile.openControls')}
+                      </button>
+                    )
                   ) : (
                     <>
                       <button
@@ -481,6 +489,16 @@ export default function PlayerProfilePage({
                   >
                     {t('profile.marketplaceBtn', { count: formatNumber(locale, profile.active_listings) })}
                   </button>
+
+                  {embedded && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setReloadKey((k) => k + 1)}
+                    >
+                      {t('profile.refresh')}
+                    </button>
+                  )}
 
                   {!profile.is_self && (
                     <button
@@ -736,8 +754,14 @@ export default function PlayerProfilePage({
               )}
             </>
           ) : null}
-        </div>
-      </main>
+    </div>
+  )
+
+  return embedded ? (
+    content
+  ) : (
+    <div className="workspace stats-workspace">
+      <main className="main">{content}</main>
     </div>
   )
 }

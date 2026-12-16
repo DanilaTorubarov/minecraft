@@ -156,6 +156,7 @@ export const core: LocaleDict = {
 
     // PlayerApp tabs
     'player.tab.statistics': 'Statistics',
+    'player.tab.profile': 'Profile',
     'player.tab.inventory': 'Inventory',
     'player.tab.privates': 'Privates',
     'player.tab.mail': 'Mail',
@@ -506,6 +507,7 @@ export const core: LocaleDict = {
 
     // PlayerApp tabs
     'player.tab.statistics': 'Статистика',
+    'player.tab.profile': 'Профиль',
     'player.tab.inventory': 'Инвентарь',
     'player.tab.privates': 'Приваты',
     'player.tab.mail': 'Почта',
