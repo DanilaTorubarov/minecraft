@@ -56,12 +56,31 @@ function initials(name: string): string {
   return value.toUpperCase() || '?'
 }
 
+function isSelfDm(conversation: ChatConversation | null, selfId?: number | null): boolean {
+  return (
+    conversation !== null &&
+    conversation.kind === 'dm' &&
+    selfId !== undefined &&
+    selfId !== null &&
+    conversation.participants.length === 1 &&
+    conversation.participants[0].user_id === selfId
+  )
+}
+
 function dmPartner(conversation: ChatConversation, selfId?: number): ChatParticipant | null {
   return (
     conversation.participants.find((participant) => participant.user_id !== selfId) ??
     conversation.participants[0] ??
     null
   )
+}
+
+function conversationDisplayTitle(
+  conversation: ChatConversation,
+  selfId: number | undefined | null,
+  locale: Locale,
+): string {
+  return isSelfDm(conversation, selfId) ? translate(locale, 'chat.savedMessagesTitle') : conversation.title
 }
 
 function ChatAvatar({ name, size = 28 }: { name: string; size?: number }) {
@@ -239,12 +258,15 @@ function ChatThread({
     }
   }
 
-  const title = conversation?.title ?? t('chat.realmTitle')
+  const selfChat = isSelfDm(conversation, userId)
+  const title = conversation ? conversationDisplayTitle(conversation, userId, locale) : t('chat.realmTitle')
   const placeholder = isRealm
     ? t('chat.placeholderRealm')
     : conversation?.kind === 'group'
       ? t('chat.placeholderGroup', { title })
-      : t('chat.placeholderDm', { title })
+      : selfChat
+        ? t('chat.placeholderSelfDm')
+        : t('chat.placeholderDm', { title })
 
   return (
     <>
@@ -269,7 +291,9 @@ function ChatThread({
                 ? t('chat.emptyRealmSub')
                 : conversation?.kind === 'group'
                   ? t('chat.emptyGroupSub')
-                  : t('chat.emptyDmSub')}
+                  : selfChat
+                    ? t('chat.emptySelfDmSub')
+                    : t('chat.emptyDmSub')}
             </p>
           </div>
         ) : (
@@ -472,6 +496,31 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
     setComposerError('')
   }
 
+  const openSelfChat = async () => {
+    if (!user || composerBusy) return
+    const existing = conversations.find((conversation) => isSelfDm(conversation, user.id))
+    if (existing) {
+      setSelection(existing.id)
+      return
+    }
+    setComposerBusy(true)
+    setSidebarError('')
+    try {
+      const conversation = await createChatConversation('dm', null, [user.id])
+      playSound('done')
+      setConversations((previous) => [
+        conversation,
+        ...previous.filter((item) => item.id !== conversation.id),
+      ])
+      setSelection(conversation.id)
+      refreshList()
+    } catch (caught) {
+      setSidebarError(composerMessage(caught, locale))
+    } finally {
+      setComposerBusy(false)
+    }
+  }
+
   const startDirectMessage = async (candidate: ChatUserSearchResult) => {
     if (!composer || composerBusy) return
     setComposerBusy(true)
@@ -592,13 +641,19 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <img src={messengerIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
-            <h1>{activeConversation ? activeConversation.title : t('chat.windowTitle')}</h1>
+            <h1>
+              {activeConversation
+                ? conversationDisplayTitle(activeConversation, user?.id, locale)
+                : t('chat.windowTitle')}
+            </h1>
             <p className="chat-thread-sub">
               {isRealm
                 ? t('chat.realmSub')
                 : activeConversation?.kind === 'group'
                   ? t('chat.groupSub', { count: activeConversation.participants.length })
-                  : t('chat.dmSub')}
+                  : isSelfDm(activeConversation, user?.id)
+                    ? t('chat.savedMessagesSub')
+                    : t('chat.dmSub')}
             </p>
           </div>
         </div>
@@ -632,24 +687,35 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
 
       <div className="chat-body">
         <aside className="chat-sidebar">
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                style={{ flex: 1 }}
+                onClick={() => openComposer('dm')}
+                disabled={!user}
+              >
+                {t('chat.newDmBtn')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                style={{ flex: 1 }}
+                onClick={() => openComposer('group')}
+                disabled={!user}
+              >
+                {t('chat.newGroupBtn')}
+              </button>
+            </div>
             <button
               type="button"
               className="btn btn-quiet btn-sm"
-              style={{ flex: 1 }}
-              onClick={() => openComposer('dm')}
-              disabled={!user}
+              style={{ width: '100%' }}
+              onClick={() => void openSelfChat()}
+              disabled={!user || composerBusy}
             >
-              {t('chat.newDmBtn')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-quiet btn-sm"
-              style={{ flex: 1 }}
-              onClick={() => openComposer('group')}
-              disabled={!user}
-            >
-              {t('chat.newGroupBtn')}
+              ★ {t('chat.savedMessagesBtn')}
             </button>
           </div>
 
@@ -675,16 +741,23 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             )}
             {user &&
               directMessages.map((conversation) => {
+                const selfChatItem = isSelfDm(conversation, user.id)
                 const partner = dmPartner(conversation, user.id)
                 return (
                   <ConversationButton
                     key={conversation.id}
                     active={activeSelection === conversation.id}
-                    title={conversation.title}
+                    title={conversationDisplayTitle(conversation, user.id, locale)}
                     preview={conversationPreview(conversation, locale)}
                     unread={conversation.unread_count}
                     unreadLabel={t('chat.unreadAria', { count: conversation.unread_count })}
-                    avatar={<ChatAvatar name={partner?.name ?? conversation.title} size={26} />}
+                    avatar={
+                      selfChatItem ? (
+                        <ChatAvatar name="★" size={26} />
+                      ) : (
+                        <ChatAvatar name={partner?.name ?? conversation.title} size={26} />
+                      )
+                    }
                     onClick={() => setSelection(conversation.id)}
                   />
                 )

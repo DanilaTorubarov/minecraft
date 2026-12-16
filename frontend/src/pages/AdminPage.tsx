@@ -121,7 +121,9 @@ export default function AdminPage({ visible }: Props) {
   const [targetUuid, setTargetUuid] = useState<string | undefined>(undefined)
   const [modAction, setModAction] = useState<ModerationAction>('kick')
   const [modReason, setModReason] = useState('')
-  const [modDuration, setModDuration] = useState<number>(3600) // seconds, 0 = permanent
+  const [modDurationValue, setModDurationValue] = useState('1')
+  const [modDurationUnit, setModDurationUnit] = useState<'minutes' | 'hours' | 'days'>('hours')
+  const [modPermanent, setModPermanent] = useState(false)
   const [modSubmitting, setModSubmitting] = useState(false)
 
   // --- Chat Logs State ---
@@ -412,7 +414,6 @@ export default function AdminPage({ visible }: Props) {
     setError('')
     setSuccessMessage('')
     try {
-      playSound('click')
       const note = reportNotes[reportId]?.trim()
       await setAdminReportStatus(reportId, {
         status,
@@ -627,14 +628,30 @@ export default function AdminPage({ visible }: Props) {
     }
   }
 
+  const durationUnitSeconds = (unit: 'minutes' | 'hours' | 'days'): number => {
+    if (unit === 'minutes') return 60
+    if (unit === 'hours') return 3600
+    return 86400
+  }
+
+  const computeCustomModDurationSeconds = (): number | null => {
+    if (modAction === 'kick') return 0
+    if (modPermanent && !isModeratorOnly) return 0
+    const raw = Number(modDurationValue.trim())
+    if (!Number.isInteger(raw) || raw < 1) return null
+    const seconds = raw * durationUnitSeconds(modDurationUnit)
+    const maxAllowed = isModeratorOnly ? 86400 : 315_360_000
+    if (seconds < 1 || seconds > maxAllowed) return null
+    return seconds
+  }
+
+  const computedModDuration = computeCustomModDurationSeconds()
+
   const formatModDurationLabel = (seconds: number): string => {
     if (seconds <= 0) return t('admin.modal.dur.perm').toLowerCase()
-    if (seconds === 900) return t('admin.modal.dur.15m')
-    if (seconds === 3600) return t('admin.modal.dur.1h')
-    if (seconds === 86400) return t('admin.modal.dur.24h')
-    if (seconds === 604800) return t('admin.modal.dur.7d')
-    if (seconds === 2592000) return t('admin.modal.dur.30d')
-    return `${Math.round(seconds / 60)}m`
+    if (seconds % 86400 === 0) return `${seconds / 86400} ${t('admin.modal.dur.days').toLowerCase()}`
+    if (seconds % 3600 === 0) return `${seconds / 3600} ${t('admin.modal.dur.hours').toLowerCase()}`
+    return `${Math.max(1, Math.round(seconds / 60))} ${t('admin.modal.dur.minutes').toLowerCase()}`
   }
 
   const ledgerLabel = (ledger: string): string => {
@@ -657,7 +674,9 @@ export default function AdminPage({ visible }: Props) {
           ? t('admin.modal.defaultBan')
           : t('admin.modal.defaultMute')
     )
-    setModDuration(defaultAction === 'kick' ? 0 : 3600)
+    setModDurationValue('1')
+    setModDurationUnit('hours')
+    setModPermanent(false)
     setModModalOpen(true)
     setError('')
     setSuccessMessage('')
@@ -666,6 +685,8 @@ export default function AdminPage({ visible }: Props) {
   const handleApplyModeration = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!targetUsername.trim()) return
+    const modDuration = computedModDuration
+    if (modAction !== 'kick' && modDuration === null) return
 
     setModSubmitting(true)
     setError('')
@@ -680,29 +701,31 @@ export default function AdminPage({ visible }: Props) {
         })
         setSuccessMessage(t('admin.ok.kicked', { player: displayPlayerName(targetUsername) }))
       } else if (modAction === 'ban') {
+        const dur = modDuration ?? 0
         await adminBanPlayer({
           username: targetUsername.trim(),
           uuid: targetUuid,
           reason: modReason.trim() || undefined,
-          duration_seconds: modDuration > 0 ? modDuration : undefined,
+          duration_seconds: dur > 0 ? dur : undefined,
         })
         setSuccessMessage(
           t('admin.ok.banned', {
             player: displayPlayerName(targetUsername),
-            duration: formatModDurationLabel(modDuration),
+            duration: formatModDurationLabel(dur),
           })
         )
       } else if (modAction === 'mute') {
+        const dur = modDuration ?? 0
         await adminMutePlayer({
           username: targetUsername.trim(),
           uuid: targetUuid,
           reason: modReason.trim() || undefined,
-          duration_seconds: modDuration > 0 ? modDuration : undefined,
+          duration_seconds: dur > 0 ? dur : undefined,
         })
         setSuccessMessage(
           t('admin.ok.muted', {
             player: displayPlayerName(targetUsername),
-            duration: formatModDurationLabel(modDuration),
+            duration: formatModDurationLabel(dur),
           })
         )
       }
@@ -3038,8 +3061,8 @@ export default function AdminPage({ visible }: Props) {
                         onClick={() => {
                           playSound('click')
                           setModAction(act)
-                          if (act !== 'kick' && (modDuration <= 0 || (isModeratorOnly && modDuration > 86400))) {
-                            setModDuration(3600)
+                          if (isModeratorOnly) {
+                            setModPermanent(false)
                           }
                         }}
                         style={{
@@ -3071,30 +3094,68 @@ export default function AdminPage({ visible }: Props) {
                   <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
                     {t('admin.modal.duration')}
                   </label>
-                  <select
-                    value={modDuration}
-                    onChange={(e) => setModDuration(Number(e.target.value))}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--frame)',
-                      background: 'var(--field, rgba(0,0,0,0.15))',
-                      color: 'var(--text)',
-                      fontSize: 13,
-                    }}
-                  >
-                    <option value={900}>{t('admin.modal.dur.15m')}</option>
-                    <option value={3600}>{t('admin.modal.dur.1h')}</option>
-                    <option value={86400}>{t('admin.modal.dur.24h')}</option>
-                    {!isModeratorOnly && (
-                      <>
-                        <option value={604800}>{t('admin.modal.dur.7d')}</option>
-                        <option value={2592000}>{t('admin.modal.dur.30d')}</option>
-                        <option value={0}>{t('admin.modal.dur.perm')}</option>
-                      </>
-                    )}
-                  </select>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={modDurationValue}
+                      onChange={(e) => setModDurationValue(e.target.value)}
+                      disabled={modPermanent && !isModeratorOnly}
+                      style={{
+                        flex: 1,
+                        padding: '8px 12px',
+                        borderRadius: 6,
+                        border: '1px solid var(--frame)',
+                        background: 'var(--field, rgba(0,0,0,0.15))',
+                        color: 'var(--text)',
+                        fontSize: 13,
+                      }}
+                    />
+                    <select
+                      value={modDurationUnit}
+                      onChange={(e) => setModDurationUnit(e.target.value as 'minutes' | 'hours' | 'days')}
+                      disabled={modPermanent && !isModeratorOnly}
+                      style={{
+                        width: 120,
+                        padding: '8px 10px',
+                        borderRadius: 6,
+                        border: '1px solid var(--frame)',
+                        background: 'var(--field, rgba(0,0,0,0.15))',
+                        color: 'var(--text)',
+                        fontSize: 13,
+                      }}
+                    >
+                      <option value="minutes">{t('admin.modal.dur.minutes')}</option>
+                      <option value="hours">{t('admin.modal.dur.hours')}</option>
+                      <option value="days">{t('admin.modal.dur.days')}</option>
+                    </select>
+                  </div>
+                  {!isModeratorOnly && (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        marginTop: 8,
+                        fontSize: 12,
+                        color: 'var(--text)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={modPermanent}
+                        onChange={(e) => setModPermanent(e.target.checked)}
+                      />
+                      <span>{t('admin.modal.dur.perm')}</span>
+                    </label>
+                  )}
+                  {computedModDuration === null && (
+                    <div style={{ marginTop: 4, fontSize: 11, color: '#f87171' }}>
+                      {isModeratorOnly ? t('admin.modal.dur.modMaxHint') : t('admin.modal.dur.invalid')}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3143,7 +3204,7 @@ export default function AdminPage({ visible }: Props) {
                 </button>
                 <button
                   type="submit"
-                  disabled={modSubmitting || !targetUsername.trim()}
+                  disabled={modSubmitting || !targetUsername.trim() || (modAction !== 'kick' && computedModDuration === null)}
                   className="btn"
                   style={{
                     flex: 1,
@@ -3159,7 +3220,10 @@ export default function AdminPage({ visible }: Props) {
                     border: 'none',
                     fontSize: 13,
                     fontWeight: 600,
-                    cursor: modSubmitting || !targetUsername.trim() ? 'not-allowed' : 'pointer',
+                    cursor:
+                      modSubmitting || !targetUsername.trim() || (modAction !== 'kick' && computedModDuration === null)
+                        ? 'not-allowed'
+                        : 'pointer',
                   }}
                 >
                   {modSubmitting

@@ -47,6 +47,32 @@ function isMinecraftName(value: string, rule: ReportTargetRule): boolean {
   )
 }
 
+export function sanitizeReportSubject(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ')
+}
+
+export function sanitizeReportBody(raw: string): string {
+  const normalized = raw.replace(/\r\n?/g, '\n')
+  const lines: string[] = []
+  let prevEmpty = false
+  for (const line of normalized.split('\n')) {
+    const cleanLine = line.trim().replace(/\s+/g, ' ')
+    if (cleanLine.length === 0) {
+      if (lines.length > 0 && !prevEmpty) {
+        lines.push('')
+        prevEmpty = true
+      }
+    } else {
+      lines.push(cleanLine)
+      prevEmpty = false
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop()
+  }
+  return lines.join('\n')
+}
+
 /**
  * Mirror of the server-side validation. Returns an error message, or null when
  * the draft may be sent. Never fabricates target data — the name is exactly
@@ -61,8 +87,8 @@ export function validateReportDraft(
   if (kind !== 'bug' && kind !== 'player' && kind !== 'other') {
     return translate(locale, 'reports.val.pickKind')
   }
-  const subject = draft.subject.trim()
-  const body = draft.body.trim()
+  const subject = sanitizeReportSubject(draft.subject)
+  const body = sanitizeReportBody(draft.body)
   if (subject.length === 0) return translate(locale, 'reports.val.emptySubject')
   if (subject.length > MAX_REPORT_SUBJECT) {
     return translate(locale, 'reports.val.longSubject', { max: MAX_REPORT_SUBJECT })
