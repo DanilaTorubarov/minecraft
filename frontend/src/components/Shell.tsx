@@ -1119,6 +1119,9 @@ function Shell() {
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
                 onGoToAccount={() => { navigate('/cabinet', { replace: true }); openAccount() }}
                 onOpenMarketplace={openMarket}
+                onOpenMarketplaceSeller={openMarketplaceSeller}
+                onOpenChatConversation={openChatConversation}
+                onOpenReportPlayer={openReportPlayer}
                 onOpenMapAt={openMapAt} />
             </div>)
             : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>{t('shell.retryPlayers')}</button></div>
