@@ -29229,6 +29229,81 @@ mod test {
         Ok(())
     }
 
+    #[test]
+    fn trout_achievements_unlock_powers_of_ten_and_specials() {
+        let (ach1, new1) = evaluate_trout_achievements(1, 0, false, &[]);
+        assert_eq!(ach1, vec!["clicks_1"]);
+        assert_eq!(new1, vec!["clicks_1"]);
+
+        let (ach2, new2) = evaluate_trout_achievements(1_050, 1, true, &ach1);
+        assert_eq!(new2, vec!["clicks_10", "clicks_100", "clicks_1000", "fast_combo", "golden_trout"]);
+        assert_eq!(ach2.len(), 6);
+
+        let (ach3, new3) = evaluate_trout_achievements(10_000_000, 1, false, &ach2);
+        assert_eq!(
+            new3,
+            vec!["clicks_10000", "clicks_100000", "clicks_1000000", "clicks_10000000"]
+        );
+        assert_eq!(ach3.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn trout_easter_egg_endpoints_persist_and_unlock() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let random = random_id();
+        let email = format!("trout_{random}@example.com").to_lowercase();
+        let login = format!("trout_{random}").to_lowercase();
+        register_request(&pool, "TroutTester", &login, &email, "password12345").await?;
+        let cookie = login_cookie(&pool, &email, "password12345").await?;
+
+        let unauth = send(&pool, "GET", "/api/easter/trout", None, None).await?;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let initial = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(initial.status(), StatusCode::OK);
+        let initial_json = body_json(initial).await?;
+        assert_eq!(initial_json["clicks"], 0);
+        assert_eq!(initial_json["golden_hits"], 0);
+        assert_eq!(initial_json["achievements"], serde_json::json!([]));
+
+        let bad = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 0 })),
+        )
+        .await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        let click_res = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 12, "golden": 1, "fast_combo": true })),
+        )
+        .await?;
+        assert_eq!(click_res.status(), StatusCode::OK);
+        let click_json = body_json(click_res).await?;
+        assert_eq!(click_json["clicks"], 12);
+        assert_eq!(click_json["golden_hits"], 1);
+        assert_eq!(
+            click_json["newly_unlocked"],
+            serde_json::json!(["clicks_1", "clicks_10", "fast_combo", "golden_trout"])
+        );
+
+        let reloaded = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(reloaded.status(), StatusCode::OK);
+        let reloaded_json = body_json(reloaded).await?;
+        assert_eq!(reloaded_json["clicks"], 12);
+        assert_eq!(reloaded_json["golden_hits"], 1);
+        assert_eq!(reloaded_json["newly_unlocked"], serde_json::json!([]));
+
+        delete_user(&pool, &email).await?;
+        drop_budget_pool(admin, pool, schema).await
+    }
+
 }
 
 // Test-only virtual world. There is no route, production RNG seed or real wallet.
@@ -31132,81 +31207,6 @@ mod economy_simulation {
                 "economic release acceptance failed; see {output}/summary.md and acceptance.json"
             );
         }
-    }
-
-    #[test]
-    fn trout_achievements_unlock_powers_of_ten_and_specials() {
-        let (ach1, new1) = evaluate_trout_achievements(1, 0, false, &[]);
-        assert_eq!(ach1, vec!["clicks_1"]);
-        assert_eq!(new1, vec!["clicks_1"]);
-
-        let (ach2, new2) = evaluate_trout_achievements(1_050, 1, true, &ach1);
-        assert_eq!(new2, vec!["clicks_10", "clicks_100", "clicks_1000", "fast_combo", "golden_trout"]);
-        assert_eq!(ach2.len(), 6);
-
-        let (ach3, new3) = evaluate_trout_achievements(10_000_000, 1, false, &ach2);
-        assert_eq!(
-            new3,
-            vec!["clicks_10000", "clicks_100000", "clicks_1000000", "clicks_10000000"]
-        );
-        assert_eq!(ach3.len(), 10);
-    }
-
-    #[tokio::test]
-    async fn trout_easter_egg_endpoints_persist_and_unlock() -> TestResult {
-        let (admin, pool, schema) = isolated_budget_pool().await?;
-        let random = random_id();
-        let email = format!("trout_{random}@example.com").to_lowercase();
-        let login = format!("trout_{random}").to_lowercase();
-        register_request(&pool, "TroutTester", &login, &email, "password12345").await?;
-        let cookie = login_cookie(&pool, &email, "password12345").await?;
-
-        let unauth = send(&pool, "GET", "/api/easter/trout", None, None).await?;
-        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
-
-        let initial = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
-        assert_eq!(initial.status(), StatusCode::OK);
-        let initial_json = body_json(initial).await?;
-        assert_eq!(initial_json["clicks"], 0);
-        assert_eq!(initial_json["golden_hits"], 0);
-        assert_eq!(initial_json["achievements"], serde_json::json!([]));
-
-        let bad = send(
-            &pool,
-            "POST",
-            "/api/easter/trout/click",
-            Some(&cookie),
-            Some(serde_json::json!({ "delta": 0 })),
-        )
-        .await?;
-        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-
-        let click_res = send(
-            &pool,
-            "POST",
-            "/api/easter/trout/click",
-            Some(&cookie),
-            Some(serde_json::json!({ "delta": 12, "golden": 1, "fast_combo": true })),
-        )
-        .await?;
-        assert_eq!(click_res.status(), StatusCode::OK);
-        let click_json = body_json(click_res).await?;
-        assert_eq!(click_json["clicks"], 12);
-        assert_eq!(click_json["golden_hits"], 1);
-        assert_eq!(
-            click_json["newly_unlocked"],
-            serde_json::json!(["clicks_1", "clicks_10", "fast_combo", "golden_trout"])
-        );
-
-        let reloaded = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
-        assert_eq!(reloaded.status(), StatusCode::OK);
-        let reloaded_json = body_json(reloaded).await?;
-        assert_eq!(reloaded_json["clicks"], 12);
-        assert_eq!(reloaded_json["golden_hits"], 1);
-        assert_eq!(reloaded_json["newly_unlocked"], serde_json::json!([]));
-
-        delete_user(&pool, &email).await?;
-        drop_budget_pool(admin, pool, schema).await
     }
 
 }
