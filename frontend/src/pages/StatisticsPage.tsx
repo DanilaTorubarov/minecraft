@@ -1,9 +1,12 @@
-import { formatDate, formatDuration, type StatsView } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { formatDate, formatDuration, getTroutProgress, type StatsView, type TroutProgress } from '../lib/api'
 import PlayerHead from '../components/PlayerHead'
+import { useAuth } from '../lib/auth-context'
 import { formatNumber } from '../lib/i18n'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { STAT_GROUPS, countersOf, type StatCounters } from '../lib/statsFormat'
+import { TROUT_ACHIEVEMENTS } from '../lib/trout'
 import { useI18n } from '../lib/useI18n'
 
 type Props = {
@@ -37,8 +40,60 @@ function MetricCards({ values }: { values: StatCounters }) {
   )
 }
 
-function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadError, onRetry }: Props) {
+function TroutStatsSection({ trout }: { trout: TroutProgress | null }) {
   const { locale, t } = useI18n()
+  if (trout === null || !trout.achievements.includes('clicks_1')) return null
+  return (
+    <section className="section" aria-label={t('stats.trout.title')}>
+      <div className="section-head">
+        <h2>{t('stats.trout.title')}</h2>
+      </div>
+      <div className="stat-grid">
+        <div className="stat-card">
+          <span className="stat-value">{formatNumber(locale, trout.clicks)}</span>
+          <span className="stat-label">{t('stats.trout.clicks')}</span>
+        </div>
+        <div className="stat-card">
+          <span className="stat-value">{formatNumber(locale, trout.golden_hits)}</span>
+          <span className="stat-label">{t('stats.trout.golden')}</span>
+        </div>
+        <div className="stat-card">
+          <span className="stat-value">
+            {trout.achievements.length} / {TROUT_ACHIEVEMENTS.length}
+          </span>
+          <span className="stat-label">{t('stats.trout.achievements')}</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadError, onRetry }: Props) {
+  const { user } = useAuth()
+  const { locale, t } = useI18n()
+  const currentUserId = user?.id ?? null
+  const [seenUserId, setSeenUserId] = useState<number | null>(currentUserId)
+  const [trout, setTrout] = useState<TroutProgress | null>(null)
+
+  if (currentUserId !== seenUserId) {
+    setSeenUserId(currentUserId)
+    setTrout(null)
+  }
+
+  useEffect(() => {
+    if (!user) return
+    let active = true
+    void getTroutProgress()
+      .then((data) => {
+        if (active) setTrout(data)
+      })
+      .catch(() => {
+        // Never break statistics if trout stats are unavailable.
+      })
+    return () => {
+      active = false
+    }
+  }, [user, stats])
   const retry = (
     <div className="note" data-tone="error" role="alert">
       <p>{loadError}</p>
@@ -78,6 +133,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
             {t('stats.linkAccountBtn')}
           </button>
         </div>
+        <TroutStatsSection trout={trout} />
       </>
     )
   }
@@ -117,6 +173,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
               <p>{t('stats.noActivityOne')}</p>
             </div>
           )}
+          <TroutStatsSection trout={trout} />
           <button type="button" className="btn" onClick={() => onSelectAccount('all')}>
             {t('stats.openGlobal')}
           </button>
@@ -218,6 +275,8 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
           </ul>
         </div>
       </section>
+
+      <TroutStatsSection trout={trout} />
     </>
   )
 }
