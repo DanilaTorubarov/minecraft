@@ -1965,3 +1965,26 @@ export async function getEconomyHistory(options?: {
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }
+
+export interface TroutProgress {
+  clicks: number
+  golden_hits: number
+  achievements: string[]
+  newly_unlocked: string[]
+}
+
+export async function getTroutProgress(): Promise<TroutProgress> {
+  const response = await send('GET', '/api/easter/trout')
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export async function recordTroutClicks(payload: {
+  delta: number
+  golden?: number
+  fast_combo?: boolean
+}): Promise<TroutProgress> {
+  const response = await send('POST', '/api/easter/trout/click', payload)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
