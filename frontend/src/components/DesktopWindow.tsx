@@ -28,6 +28,7 @@ const FOOTER: Record<WindowKind, [string, string]> = {
   profile: ['Player Profile', 'Stats, presence & direct actions'],
   guide: ['Server Guide', 'Interactive newcomer onboarding & commands'],
   trout: ['Secret Aquarium', 'Frutiger Aero Trout'],
+  music: ['Music Player', 'Background soundtrack'],
 }
 
 type Gesture = {
@@ -61,7 +62,7 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
   const settleAnimation = useRef<Animation | null>(null)
   const wasOpen = useRef(open)
   const moved = useRef(false)
-  const minimum = kind === 'settings' || kind === 'trout' ? 380 : 520
+  const minimum = kind === 'music' ? 360 : kind === 'settings' || kind === 'trout' ? 380 : 520
   const fitted = fitWindow(maximized ? { x: 12, y: 8, width: area.width, height: area.height } : rect, area, minimum)
 
   useEffect(() => {

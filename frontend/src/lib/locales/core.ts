@@ -153,6 +153,8 @@ export const core: LocaleDict = {
     'footer.profile.1': 'Stats, presence & direct actions',
     'footer.guide.0': 'Server Guide',
     'footer.guide.1': 'Interactive newcomer onboarding & commands',
+    'footer.music.0': 'Music Player',
+    'footer.music.1': 'Background soundtrack',
 
     // PlayerApp tabs
     'player.tab.statistics': 'Statistics',
@@ -504,6 +506,8 @@ export const core: LocaleDict = {
     'footer.profile.1': 'Статистика, онлайн и быстрые действия',
     'footer.guide.0': 'Гайд по серверу',
     'footer.guide.1': 'Интерактивный старт для новичков',
+    'footer.music.0': 'Музыкальный плеер',
+    'footer.music.1': 'Фоновый саундтрек',
 
     // PlayerApp tabs
     'player.tab.statistics': 'Статистика',

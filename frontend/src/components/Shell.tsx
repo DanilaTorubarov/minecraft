@@ -29,6 +29,7 @@ import adminIcon from '../assets/icons/vista-firewall-1.png'
 import guideIcon from '../assets/icons/vista-accessibility.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import movieIcon from '../assets/icons/vista-movie.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 import minigamesIcon from '../assets/icons/minigames-gamepad.png'
@@ -105,6 +106,7 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   profile: 0,
   guide: 0,
   trout: 0,
+  music: 0,
 }
 
 function Shell() {
@@ -148,12 +150,12 @@ function Shell() {
   const profileOpen = isWindowOpen(openWindows, 'profile')
   const guideOpen = isWindowOpen(openWindows, 'guide')
   const troutOpen = isWindowOpen(openWindows, 'trout')
+  const musicOpen = isWindowOpen(openWindows, 'music')
   const secretCaptionClicksRef = useRef<number[]>([])
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
     () => readOnboardingState().bannerDismissed,
   )
   const [mobileAppsOpen, setMobileAppsOpen] = useState(false)
-  const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
   const statsAccounts = stats?.accounts ?? []
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
@@ -310,6 +312,7 @@ function Shell() {
   const reportsDock = useRef<HTMLButtonElement>(null)
   const profileDock = useRef<HTMLButtonElement>(null)
   const guideDock = useRef<HTMLButtonElement>(null)
+  const musicDock = useRef<HTMLButtonElement>(null)
 
   function openWindow(id: DesktopWindowId) {
     setOpenWindows((stack) => openWindowInStack(stack, id))
@@ -359,6 +362,7 @@ function Shell() {
   function openReports() { openWindow('reports') }
   function openGuide() { openWindow('guide') }
   function openTrout() { openWindow('trout') }
+  function openMusic() { openWindow('music') }
   function hideAccount() { hideWindow('account', accountDock) }
   function hideSettings() { hideWindow('settings', settingsDock) }
   function hideStats() { hideWindow('stats', statsDock) }
@@ -371,6 +375,7 @@ function Shell() {
   function hideReports() { hideWindow('reports', reportsDock) }
   function hideGuide() { hideWindow('guide', guideDock) }
   function hideTrout() { hideWindow('trout') }
+  function hideMusic() { hideWindow('music', musicDock) }
   function handleCaptionSecretClick() {
     const { nextTimestamps, triggered } = advanceSecretTrigger(secretCaptionClicksRef.current, Date.now(), 5, 2500)
     secretCaptionClicksRef.current = nextTimestamps
@@ -624,6 +629,14 @@ function Shell() {
       windowId: 'guide-window',
       action: openGuide,
     },
+    {
+      id: 'music',
+      title: t('nav.music'),
+      icon: <img src={movieIcon} alt="" />,
+      isOpen: musicOpen,
+      windowId: 'music-window',
+      action: openMusic,
+    },
     ...(user?.is_admin || user?.is_moderator
       ? [
           {
@@ -662,6 +675,7 @@ function Shell() {
           <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">{t('app.map')}</button>
           <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">{t('app.player')}</button>
           <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">{t('app.guide')}</button>
+          <button onClick={openMusic} data-ui-sound={musicOpen ? 'click' : 'open'} aria-controls="music-window">{t('nav.music')}</button>
           <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">{t('app.settings')}</button>
           {(user?.is_admin || user?.is_moderator) && (
             <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">
@@ -1210,6 +1224,20 @@ function Shell() {
         >
           <TroutWindow visible={troutOpen} />
         </DesktopWindow>
+        <DesktopWindow
+          id="music-window"
+          title={t('nav.music')}
+          icon={movieIcon}
+          kind="music"
+          open={musicOpen}
+          activation={activations.music}
+          active={active === 'music'}
+          onFocus={() => focusWindow('music')}
+          onClose={hideMusic}
+          onMinimize={hideMusic}
+        >
+          <MusicPlayer embedded />
+        </DesktopWindow>
       </div>
       <nav className="desktop-dock" aria-label={t('shell.dockNav')}>
         <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>{t('app.account')}</span></button>
@@ -1228,6 +1256,7 @@ function Shell() {
         )}
         <span className="dock-divider" />
         <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
+        <button ref={musicDock} className="dock-app" data-ui-sound={musicOpen ? active === 'music' ? 'close' : 'click' : 'open'} onClick={musicOpen && active === 'music' ? hideMusic : openMusic} aria-controls="music-window" aria-expanded={musicOpen} data-open={musicOpen}><img src={movieIcon} alt="" /><span>{t('nav.music')}</span></button>
         <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>{t('app.settings')}</span></button>
       </nav>
 
@@ -1238,7 +1267,6 @@ function Shell() {
           data-ui-sound={mobileAppsOpen ? 'close' : 'open'}
           onClick={() => {
             setMobileAppsOpen((prev) => !prev)
-            setMobileMusicOpen(false)
           }}
           aria-label={t('shell.mobileAppsMenu')}
           aria-expanded={mobileAppsOpen}
@@ -1254,16 +1282,18 @@ function Shell() {
         <button
           type="button"
           className="mobile-music-btn"
-          data-ui-sound={mobileMusicOpen ? 'close' : 'open'}
+          data-ui-sound={musicOpen ? 'close' : 'open'}
           onClick={() => {
-            setMobileMusicOpen((prev) => !prev)
+            if (musicOpen && active === 'music') hideMusic()
+            else openMusic()
             setMobileAppsOpen(false)
           }}
           aria-label={t('nav.music')}
-          aria-expanded={mobileMusicOpen}
+          aria-controls="music-window"
+          aria-expanded={musicOpen}
         >
           <span className="mobile-music-icon" aria-hidden="true">♫</span>
-          <span>{mobileMusicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
+          <span>{musicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
         </button>
       </div>
 
@@ -1323,7 +1353,6 @@ function Shell() {
                   onClick={() => {
                     app.action()
                     setMobileAppsOpen(false)
-                    setMobileMusicOpen(false)
                     requestAnimationFrame(() => {
                       window.scrollTo({ top: 0, behavior: 'smooth' })
                     })
@@ -1341,12 +1370,6 @@ function Shell() {
           </div>
         </div>
       )}
-
-      <MusicPlayer
-        mobileOpen={mobileMusicOpen}
-        onToggleMobile={() => setMobileMusicOpen((prev) => !prev)}
-        showDefaultToggle={false}
-      />
     </div>
   )
 }

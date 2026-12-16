@@ -4,13 +4,15 @@ import { TRACK_SOURCES } from '../lib/playerSources'
 import { useI18n } from '../lib/useI18n'
 
 interface MusicPlayerProps {
+  embedded?: boolean
   mobileOpen?: boolean
   onToggleMobile?: () => void
   showDefaultToggle?: boolean
 }
 
-// Desktop transport; mobile keeps the controls behind a compact toggle.
+// Desktop transport; mobile keeps the controls behind a compact toggle unless embedded in a window.
 export default function MusicPlayer({
+  embedded = false,
   mobileOpen: controlledMobileOpen,
   onToggleMobile,
   showDefaultToggle = true,
@@ -65,7 +67,7 @@ export default function MusicPlayer({
   }, [])
 
   useEffect(() => {
-    if (!mobileOpen) return
+    if (!mobileOpen || embedded) return
     const keyboard = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && !creditsOpen && window.matchMedia('(max-width: 760px)').matches) {
         toggleMobile()
@@ -74,7 +76,7 @@ export default function MusicPlayer({
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [mobileOpen, creditsOpen, toggleMobile])
+  }, [mobileOpen, creditsOpen, toggleMobile, embedded])
 
   useEffect(() => {
     if (!creditsOpen) return
@@ -127,14 +129,14 @@ export default function MusicPlayer({
 
   return (
     <>
-    {showDefaultToggle && (
+    {!embedded && showDefaultToggle && (
       <button ref={toggleRef} type="button" className="btn music-mobile-toggle"
         aria-controls="music-player" aria-expanded={mobileOpen}
         onClick={toggleMobile}>
         {mobileOpen ? t('nav.hideMusic') : t('nav.music')}
       </button>
     )}
-    <aside id="music-player" ref={playerRef} className="music-player" data-mobile-open={mobileOpen} data-playing={playing} data-visible={pageVisible} aria-label={t('music.ariaPlayer')}>
+    <aside id="music-player" ref={playerRef} className={embedded ? 'music-player music-player-window' : 'music-player'} data-mobile-open={embedded || mobileOpen} data-playing={playing} data-visible={pageVisible} aria-label={t('music.ariaPlayer')}>
       <audio
         ref={audioRef}
         src={trackSrc}
