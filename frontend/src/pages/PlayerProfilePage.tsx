@@ -270,7 +270,7 @@ export default function PlayerProfilePage({
             {target && (
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn btn-secondary btn-sm"
                 onClick={() => onClearTarget()}
               >
                 {t('profile.allPlayers')}
@@ -278,7 +278,7 @@ export default function PlayerProfilePage({
             )}
             <button
               type="button"
-              className="btn btn-quiet"
+              className="btn btn-secondary btn-sm"
               onClick={() => setReloadKey((k) => k + 1)}
             >
               {t('profile.refresh')}
@@ -357,7 +357,7 @@ export default function PlayerProfilePage({
           ) : profileError ? (
             <div className="note" data-tone="error" role="alert">
               <p>{profileError}</p>
-              <button type="button" className="btn" onClick={() => onClearTarget()}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onClearTarget()}>
                 {t('profile.browseAll')}
               </button>
             </div>
@@ -409,7 +409,7 @@ export default function PlayerProfilePage({
                   {profile.is_self ? (
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-primary btn-sm"
                       onClick={() => onOpenPlayerControls(profile.uuid)}
                     >
                       {t('profile.openControls')}
@@ -418,7 +418,7 @@ export default function PlayerProfilePage({
                     <>
                       <button
                         type="button"
-                        className="btn btn-primary"
+                        className="btn btn-primary btn-sm"
                         disabled={actionBusy === 'dm' || (user !== null && !profile.chat_user_id)}
                         title={
                           user === null
@@ -440,7 +440,7 @@ export default function PlayerProfilePage({
 
                       <button
                         type="button"
-                        className="btn"
+                        className="btn btn-secondary btn-sm"
                         disabled={user !== null && linkedAccounts.length === 0}
                         title={
                           user === null
@@ -464,7 +464,7 @@ export default function PlayerProfilePage({
                       {user !== null && !profile.clan && (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn btn-secondary btn-sm"
                           disabled={actionBusy === 'clan'}
                           onClick={() => { void handleInviteClan() }}
                         >
@@ -476,7 +476,7 @@ export default function PlayerProfilePage({
 
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => onOpenMarketplaceSeller(profile.username)}
                   >
                     {t('profile.marketplaceBtn', { count: formatNumber(locale, profile.active_listings) })}
@@ -485,7 +485,7 @@ export default function PlayerProfilePage({
                   {!profile.is_self && (
                     <button
                       type="button"
-                      className="btn btn-quiet"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => {
                         if (!user) {
                           onOpenAccount()
@@ -561,10 +561,10 @@ export default function PlayerProfilePage({
                       </label>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                      <button type="button" className="btn btn-quiet" onClick={() => setMailOpen(false)}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setMailOpen(false)}>
                         {t('profile.cancel')}
                       </button>
-                      <button type="submit" className="btn btn-primary" disabled={actionBusy === 'mail'}>
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={actionBusy === 'mail'}>
                         {actionBusy === 'mail' ? t('profile.sendingParcel') : t('profile.sendParcelBtn', { name: friendlyName })}
                       </button>
                     </div>

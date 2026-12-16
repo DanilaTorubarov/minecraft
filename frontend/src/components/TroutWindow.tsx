@@ -8,9 +8,33 @@ import {
   evaluateTroutAchievements,
   isFastCombo,
   nextClickMilestone,
+  type TroutAchievementIconKey,
 } from '../lib/trout'
 import { playTroutSound } from '../lib/troutAudio'
 import { useI18n } from '../lib/useI18n'
+import coinIcon from '../assets/icons/coin.png'
+import bookIcon from '../assets/icons/vista-book-3.png'
+import collabIcon from '../assets/icons/vista-collab.png'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
+import getStartedIcon from '../assets/icons/vista-get-started.png'
+import netcenterIcon from '../assets/icons/vista-netcenter.png'
+import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import personalizationIcon from '../assets/icons/vista-personalization.png'
+import globeIcon from '../assets/icons/vista-search-globe.png'
+import gamepadIcon from '../assets/icons/minigames-gamepad.png'
+
+const TROUT_ICON_SRC: Record<TroutAchievementIconKey, string> = {
+  splash: getStartedIcon,
+  ripple: globeIcon,
+  bubble: personalizationIcon,
+  wave: netcenterIcon,
+  trident: collabIcon,
+  diamond: perfCenterIcon,
+  crown: firewallOnIcon,
+  abyss: bookIcon,
+  combo: gamepadIcon,
+  golden: coinIcon,
+}
 
 type Props = {
   visible: boolean
@@ -263,8 +287,12 @@ export default function TroutWindow({ visible }: Props) {
             <div className="trout-overlay-slot" aria-live="polite">
               {activeToast && (
                 <div className="note trout-toast" data-tone="success" role="status">
-                  <span>
-                    {TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? '🐟'}{' '}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <img
+                      src={TROUT_ICON_SRC[TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? 'splash']}
+                      alt=""
+                      style={{ width: 16, height: 16, objectFit: 'contain' }}
+                    />
                     {t('trout.unlockedToast', { title: t(`trout.ach.${activeToast}.title`) })}
                   </span>
                 </div>
@@ -462,9 +490,12 @@ export default function TroutWindow({ visible }: Props) {
                   className="trout-ach-card"
                   data-unlocked={unlocked ? 'true' : 'false'}
                 >
-                  <span className="trout-ach-icon" aria-hidden="true">
-                    {item.icon}
-                  </span>
+                  <img
+                    src={TROUT_ICON_SRC[item.icon]}
+                    alt=""
+                    className="trout-ach-icon"
+                    style={{ width: 20, height: 20, objectFit: 'contain' }}
+                  />
                   <div className="trout-ach-copy">
                     <div className="trout-ach-title">{t(`trout.ach.${item.id}.title`)}</div>
                     <div className="trout-ach-desc">{t(`trout.ach.${item.id}.desc`)}</div>

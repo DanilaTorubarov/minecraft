@@ -13,9 +13,21 @@ export type TroutAchievementId =
   | 'fast_combo'
   | 'golden_trout'
 
+export type TroutAchievementIconKey =
+  | 'splash'
+  | 'ripple'
+  | 'bubble'
+  | 'wave'
+  | 'trident'
+  | 'diamond'
+  | 'crown'
+  | 'abyss'
+  | 'combo'
+  | 'golden'
+
 export type TroutAchievementMeta = {
   id: TroutAchievementId
-  icon: string
+  icon: TroutAchievementIconKey
   threshold?: number
 }
 
@@ -31,16 +43,16 @@ export const TROUT_CLICK_MILESTONES: readonly number[] = [
 ]
 
 export const TROUT_ACHIEVEMENTS: readonly TroutAchievementMeta[] = [
-  { id: 'clicks_1', icon: '🐟', threshold: 1 },
-  { id: 'clicks_10', icon: '💦', threshold: 10 },
-  { id: 'clicks_100', icon: '🫧', threshold: 100 },
-  { id: 'clicks_1000', icon: '🌊', threshold: 1_000 },
-  { id: 'clicks_10000', icon: '🔱', threshold: 10_000 },
-  { id: 'clicks_100000', icon: '💎', threshold: 100_000 },
-  { id: 'clicks_1000000', icon: '👑', threshold: 1_000_000 },
-  { id: 'clicks_10000000', icon: '🌌', threshold: 10_000_000 },
-  { id: 'fast_combo', icon: '⚡' },
-  { id: 'golden_trout', icon: '✨' },
+  { id: 'clicks_1', icon: 'splash', threshold: 1 },
+  { id: 'clicks_10', icon: 'ripple', threshold: 10 },
+  { id: 'clicks_100', icon: 'bubble', threshold: 100 },
+  { id: 'clicks_1000', icon: 'wave', threshold: 1_000 },
+  { id: 'clicks_10000', icon: 'trident', threshold: 10_000 },
+  { id: 'clicks_100000', icon: 'diamond', threshold: 100_000 },
+  { id: 'clicks_1000000', icon: 'crown', threshold: 1_000_000 },
+  { id: 'clicks_10000000', icon: 'abyss', threshold: 10_000_000 },
+  { id: 'fast_combo', icon: 'combo' },
+  { id: 'golden_trout', icon: 'golden' },
 ]
 
 export function evaluateTroutAchievements(

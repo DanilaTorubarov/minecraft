@@ -30,6 +30,7 @@ import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import messengerIcon from '../assets/icons/vista-messenger.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 
 interface Props {
   visible: boolean
@@ -715,7 +716,8 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               onClick={() => void openSelfChat()}
               disabled={!user || composerBusy}
             >
-              ★ {t('chat.savedMessagesBtn')}
+              <img src={stickyNotesIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
+              <span>{t('chat.savedMessagesBtn')}</span>
             </button>
           </div>
 
@@ -753,7 +755,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                     unreadLabel={t('chat.unreadAria', { count: conversation.unread_count })}
                     avatar={
                       selfChatItem ? (
-                        <ChatAvatar name="★" size={26} />
+                        <img src={stickyNotesIcon} alt="" style={{ width: 26, height: 26, flexShrink: 0, objectFit: 'contain' }} />
                       ) : (
                         <ChatAvatar name={partner?.name ?? conversation.title} size={26} />
                       )

@@ -393,22 +393,22 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
         <strong style={{ fontSize: 13 }}>{t('admin.srv.world.title')}</strong>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-secondary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('time_day')}>
-            ☀️ {t('admin.srv.world.day')}
+            {t('admin.srv.world.day')}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('time_night')}>
-            🌙 {t('admin.srv.world.night')}
+            {t('admin.srv.world.night')}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('weather_clear')}>
-            🌤️ {t('admin.srv.world.clear')}
+            {t('admin.srv.world.clear')}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('weather_rain')}>
-            🌧️ {t('admin.srv.world.rain')}
+            {t('admin.srv.world.rain')}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('weather_thunder')}>
-            ⛈️ {t('admin.srv.world.thunder')}
+            {t('admin.srv.world.thunder')}
           </button>
           <button type="button" className="btn btn-primary btn-sm" disabled={cmdBusy} onClick={() => void handleWorldAction('save_all')}>
-            💾 {t('admin.srv.world.saveAll')}
+            {t('admin.srv.world.saveAll')}
           </button>
         </div>
 
