@@ -250,224 +250,234 @@ export default function TroutWindow({ visible }: Props) {
   const activeToast = toastQueue[0]
 
   return (
-    <div className="trout-shell">
-      {activeToast && (
-        <div className="note trout-toast" data-tone="success" role="status">
-          <span>
-            {TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? '🐟'}{' '}
-            {t('trout.unlockedToast', { title: t(`trout.ach.${activeToast}.title`) })}
-          </span>
-        </div>
-      )}
-
-      {goldenBanner && (
-        <div className="note trout-golden-banner" data-tone="warn" role="status">
-          {t('trout.goldenBanner')}
-        </div>
-      )}
-
-      <div className="trout-tank">
-        <div className="trout-tank-gloss" aria-hidden="true" />
-        <div className="trout-stats-row">
-          <div className="trout-stat-pill">
-            <span className="trout-stat-label">{t('trout.clicksLabel')}</span>
-            <strong className="trout-stat-value">{formatNumber(locale, clicks)}</strong>
-          </div>
-          <div className="trout-stat-pill" data-golden={goldenHits > 0 ? 'true' : undefined}>
-            <span className="trout-stat-label">{t('trout.goldenLabel')}</span>
-            <strong className="trout-stat-value">{formatNumber(locale, goldenHits)}</strong>
-          </div>
+    <div className="workspace stats-workspace">
+      <main className="main trout-main">
+        <div className="page-head">
+          <h1>{t('trout.windowTitle')}</h1>
+          <p className="page-sub">{t('trout.subtitle')}</p>
         </div>
 
-        <button
-          type="button"
-          className="trout-fish-btn"
-          data-ui-sound="none"
-          data-golden={goldenBanner ? 'true' : undefined}
-          onClick={handleTroutClick}
-          aria-label={t('trout.clickAria')}
-          style={{
-            transform: `scale(${squish.scaleX}, ${squish.scaleY}) rotate(${squish.rotate}deg)`,
-          }}
-        >
-          <svg viewBox="0 0 260 150" className="trout-svg" aria-hidden="true">
-            <defs>
-              <linearGradient id="troutBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor={goldenBanner ? '#fef08a' : '#7dd3fc'} />
-                <stop offset="48%" stopColor={goldenBanner ? '#f59e0b' : '#10b981'} />
-                <stop offset="100%" stopColor={goldenBanner ? '#b45309' : '#0284c7'} />
-              </linearGradient>
-              <linearGradient id="troutBellyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="rgba(255,255,255,0.65)" />
-                <stop offset="100%" stopColor={goldenBanner ? '#fde68a' : '#e0f2fe'} />
-              </linearGradient>
-              <linearGradient id="troutFinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor={goldenBanner ? '#fde047' : '#38bdf8'} stopOpacity="0.88" />
-                <stop offset="100%" stopColor={goldenBanner ? '#d97706' : '#0369a1'} stopOpacity="0.92" />
-              </linearGradient>
-              <linearGradient id="troutGloss" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="rgba(255,255,255,0.85)" />
-                <stop offset="100%" stopColor="rgba(255,255,255,0)" />
-              </linearGradient>
-            </defs>
-
-            {/* Tail fin */}
-            <path
-              d="M 188 74 L 244 36 C 234 62, 234 86, 244 114 Z"
-              fill="url(#troutFinGrad)"
-              stroke="rgba(255,255,255,0.7)"
-              strokeWidth="2"
-              strokeLinejoin="round"
-            />
-            {/* Dorsal fin */}
-            <path
-              d="M 104 34 Q 134 8, 162 36 Z"
-              fill="url(#troutFinGrad)"
-              stroke="rgba(255,255,255,0.65)"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            {/* Pelvic & anal fins */}
-            <path
-              d="M 118 112 Q 134 134, 152 110 Z"
-              fill="url(#troutFinGrad)"
-              stroke="rgba(255,255,255,0.55)"
-              strokeWidth="1.5"
-            />
-            {/* Main glossy body */}
-            <path
-              d="M 22 76 C 36 32, 112 22, 196 64 C 204 68, 204 82, 196 86 C 112 128, 36 118, 22 76 Z"
-              fill="url(#troutBodyGrad)"
-              stroke="rgba(255,255,255,0.85)"
-              strokeWidth="2.5"
-            />
-            {/* Iridescent belly */}
-            <path
-              d="M 28 79 C 56 108, 128 112, 188 84 C 138 96, 68 94, 28 79 Z"
-              fill="url(#troutBellyGrad)"
-              opacity="0.88"
-            />
-            {/* Pink-aqua trout stripe */}
-            <path
-              d="M 62 72 Q 124 66, 182 74 Q 124 81, 62 77 Z"
-              fill={goldenBanner ? 'rgba(254, 240, 138, 0.7)' : 'rgba(244, 114, 182, 0.45)'}
-            />
-            {/* Trout spots */}
-            <circle cx="96" cy="54" r="3" fill="rgba(12, 74, 110, 0.45)" />
-            <circle cx="114" cy="49" r="2.4" fill="rgba(12, 74, 110, 0.45)" />
-            <circle cx="132" cy="57" r="3.2" fill="rgba(12, 74, 110, 0.4)" />
-            <circle cx="150" cy="53" r="2.5" fill="rgba(12, 74, 110, 0.4)" />
-            <circle cx="166" cy="61" r="2.2" fill="rgba(12, 74, 110, 0.35)" />
-            {/* Aqua specular highlight */}
-            <path
-              d="M 38 64 C 66 36, 134 32, 178 58 C 134 45, 72 47, 38 64 Z"
-              fill="url(#troutGloss)"
-            />
-            {/* Pectoral fin */}
-            <path
-              d="M 78 82 Q 108 86, 102 104 Q 82 99, 78 82 Z"
-              fill="url(#troutFinGrad)"
-              stroke="rgba(255,255,255,0.75)"
-              strokeWidth="1.5"
-            />
-            {/* Gill curve */}
-            <path
-              d="M 66 56 Q 76 74, 66 94"
-              fill="none"
-              stroke="rgba(255,255,255,0.65)"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-            {/* Eye */}
-            <circle cx="46" cy="65" r="8" fill="#ffffff" stroke="rgba(14,116,144,0.5)" strokeWidth="1.5" />
-            <circle cx="44" cy="65" r="4.5" fill="#0f172a" />
-            <circle cx="42.5" cy="63" r="1.8" fill="#ffffff" />
-            {/* Smile */}
-            <path
-              d="M 24 77 Q 32 82, 39 78"
-              fill="none"
-              stroke="rgba(255,255,255,0.85)"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-
-          {bubbles.map((bubble) => (
-            <span
-              key={bubble.id}
-              className="trout-bubble"
-              data-golden={bubble.golden ? 'true' : undefined}
-              style={{
-                left: bubble.x,
-                top: bubble.y,
-                width: bubble.size,
-                height: bubble.size,
-              }}
-              aria-hidden="true"
-            />
-          ))}
-        </button>
-
-        <div className="trout-progress-wrap">
-          <div className="trout-progress-meta">
-            <span>
-              {nextGoal !== null
-                ? t('trout.nextMilestone', { target: formatNumber(locale, nextGoal) })
-                : t('trout.allMilestonesDone')}
-            </span>
-            <span>{Math.round(progressPct)}%</span>
-          </div>
-          <div className="trout-progress-track">
-            <div className="trout-progress-fill" style={{ width: `${progressPct}%` }} />
-          </div>
-        </div>
-      </div>
-
-      {!user && (
-        <p className="note" data-tone="info" style={{ margin: 0 }}>
-          {t('trout.guestNote')}
-        </p>
-      )}
-
-      {user && syncError && (
-        <p className="note" data-tone="error" style={{ margin: 0 }}>
-          {t('trout.syncError')}
-        </p>
-      )}
-
-      <div className="trout-achievements">
-        <div className="trout-achievements-head">
-          <h2>
-            {t('trout.achievementsTitle', {
-              done: achievements.length,
-              total: TROUT_ACHIEVEMENTS.length,
-            })}
-          </h2>
-        </div>
-        <div className="trout-achievements-grid">
-          {TROUT_ACHIEVEMENTS.map((item) => {
-            const unlocked = achievements.includes(item.id)
-            return (
-              <div
-                key={item.id}
-                className="trout-ach-card"
-                data-unlocked={unlocked ? 'true' : 'false'}
-              >
-                <span className="trout-ach-icon" aria-hidden="true">
-                  {item.icon}
-                </span>
-                <div className="trout-ach-copy">
-                  <div className="trout-ach-title">{t(`trout.ach.${item.id}.title`)}</div>
-                  <div className="trout-ach-desc">{t(`trout.ach.${item.id}.desc`)}</div>
+        <section className="section">
+          <div className="trout-tank">
+            <div className="trout-tank-gloss" aria-hidden="true" />
+            <div className="trout-overlay-slot" aria-live="polite">
+              {activeToast && (
+                <div className="note trout-toast" data-tone="success" role="status">
+                  <span>
+                    {TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? '🐟'}{' '}
+                    {t('trout.unlockedToast', { title: t(`trout.ach.${activeToast}.title`) })}
+                  </span>
                 </div>
-                <span className="aero-badge" data-tone={unlocked ? 'ok' : undefined}>
-                  {unlocked ? t('trout.unlockedBadge') : t('trout.lockedBadge')}
-                </span>
+              )}
+              {goldenBanner && (
+                <div className="note trout-golden-banner" data-tone="warn" role="status">
+                  {t('trout.goldenBanner')}
+                </div>
+              )}
+            </div>
+
+            <div className="trout-stats-row">
+              <div className="tile trout-stat-tile">
+                <span className="tile-label">{t('trout.clicksLabel')}</span>
+                <strong className="tile-value">{formatNumber(locale, clicks)}</strong>
               </div>
-            )
-          })}
-        </div>
-      </div>
+              <div className="tile trout-stat-tile" data-golden={goldenHits > 0 ? 'true' : undefined}>
+                <span className="tile-label">{t('trout.goldenLabel')}</span>
+                <strong className="tile-value">{formatNumber(locale, goldenHits)}</strong>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="trout-fish-btn"
+              data-ui-sound="none"
+              data-golden={goldenBanner ? 'true' : undefined}
+              onClick={handleTroutClick}
+              aria-label={t('trout.clickAria')}
+              style={{
+                transform: `scale(${squish.scaleX}, ${squish.scaleY}) rotate(${squish.rotate}deg)`,
+              }}
+            >
+              <svg viewBox="0 0 260 150" className="trout-svg" aria-hidden="true">
+                <defs>
+                  <linearGradient id="troutBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor={goldenBanner ? '#fef08a' : '#7dd3fc'} />
+                    <stop offset="48%" stopColor={goldenBanner ? '#f59e0b' : '#10b981'} />
+                    <stop offset="100%" stopColor={goldenBanner ? '#b45309' : '#0284c7'} />
+                  </linearGradient>
+                  <linearGradient id="troutBellyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="rgba(255,255,255,0.65)" />
+                    <stop offset="100%" stopColor={goldenBanner ? '#fde68a' : '#e0f2fe'} />
+                  </linearGradient>
+                  <linearGradient id="troutFinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor={goldenBanner ? '#fde047' : '#38bdf8'} stopOpacity="0.88" />
+                    <stop offset="100%" stopColor={goldenBanner ? '#d97706' : '#0369a1'} stopOpacity="0.92" />
+                  </linearGradient>
+                  <linearGradient id="troutGloss" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="rgba(255,255,255,0.85)" />
+                    <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+                  </linearGradient>
+                </defs>
+
+                {/* Tail fin */}
+                <path
+                  d="M 188 74 L 244 36 C 234 62, 234 86, 244 114 Z"
+                  fill="url(#troutFinGrad)"
+                  stroke="rgba(255,255,255,0.7)"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+                {/* Dorsal fin */}
+                <path
+                  d="M 104 34 Q 134 8, 162 36 Z"
+                  fill="url(#troutFinGrad)"
+                  stroke="rgba(255,255,255,0.65)"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+                {/* Pelvic & anal fins */}
+                <path
+                  d="M 118 112 Q 134 134, 152 110 Z"
+                  fill="url(#troutFinGrad)"
+                  stroke="rgba(255,255,255,0.55)"
+                  strokeWidth="1.5"
+                />
+                {/* Main glossy body */}
+                <path
+                  d="M 22 76 C 36 32, 112 22, 196 64 C 204 68, 204 82, 196 86 C 112 128, 36 118, 22 76 Z"
+                  fill="url(#troutBodyGrad)"
+                  stroke="rgba(255,255,255,0.85)"
+                  strokeWidth="2.5"
+                />
+                {/* Iridescent belly */}
+                <path
+                  d="M 28 79 C 56 108, 128 112, 188 84 C 138 96, 68 94, 28 79 Z"
+                  fill="url(#troutBellyGrad)"
+                  opacity="0.88"
+                />
+                {/* Pink-aqua trout stripe */}
+                <path
+                  d="M 62 72 Q 124 66, 182 74 Q 124 81, 62 77 Z"
+                  fill={goldenBanner ? 'rgba(254, 240, 138, 0.7)' : 'rgba(244, 114, 182, 0.45)'}
+                />
+                {/* Trout spots */}
+                <circle cx="96" cy="54" r="3" fill="rgba(12, 74, 110, 0.45)" />
+                <circle cx="114" cy="49" r="2.4" fill="rgba(12, 74, 110, 0.45)" />
+                <circle cx="132" cy="57" r="3.2" fill="rgba(12, 74, 110, 0.4)" />
+                <circle cx="150" cy="53" r="2.5" fill="rgba(12, 74, 110, 0.4)" />
+                <circle cx="166" cy="61" r="2.2" fill="rgba(12, 74, 110, 0.35)" />
+                {/* Aqua specular highlight */}
+                <path
+                  d="M 38 64 C 66 36, 134 32, 178 58 C 134 45, 72 47, 38 64 Z"
+                  fill="url(#troutGloss)"
+                />
+                {/* Pectoral fin */}
+                <path
+                  d="M 78 82 Q 108 86, 102 104 Q 82 99, 78 82 Z"
+                  fill="url(#troutFinGrad)"
+                  stroke="rgba(255,255,255,0.75)"
+                  strokeWidth="1.5"
+                />
+                {/* Gill curve */}
+                <path
+                  d="M 66 56 Q 76 74, 66 94"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.65)"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                {/* Eye */}
+                <circle cx="46" cy="65" r="8" fill="#ffffff" stroke="rgba(14,116,144,0.5)" strokeWidth="1.5" />
+                <circle cx="44" cy="65" r="4.5" fill="#0f172a" />
+                <circle cx="42.5" cy="63" r="1.8" fill="#ffffff" />
+                {/* Smile */}
+                <path
+                  d="M 24 77 Q 32 82, 39 78"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.85)"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+
+              {bubbles.map((bubble) => (
+                <span
+                  key={bubble.id}
+                  className="trout-bubble"
+                  data-golden={bubble.golden ? 'true' : undefined}
+                  style={{
+                    left: bubble.x,
+                    top: bubble.y,
+                    width: bubble.size,
+                    height: bubble.size,
+                  }}
+                  aria-hidden="true"
+                />
+              ))}
+            </button>
+
+            <div className="trout-progress-wrap">
+              <div className="trout-progress-meta">
+                <span>
+                  {nextGoal !== null
+                    ? t('trout.nextMilestone', { target: formatNumber(locale, nextGoal) })
+                    : t('trout.allMilestonesDone')}
+                </span>
+                <span>{Math.round(progressPct)}%</span>
+              </div>
+              <div className="trout-progress-track">
+                <div className="trout-progress-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {!user && (
+          <p className="note" data-tone="info" style={{ marginTop: 12 }}>
+            {t('trout.guestNote')}
+          </p>
+        )}
+
+        {user && syncError && (
+          <p className="note" data-tone="error" style={{ marginTop: 12 }}>
+            {t('trout.syncError')}
+          </p>
+        )}
+
+        <section className="section" style={{ marginTop: 18 }}>
+          <div className="section-head">
+            <h2>
+              {t('trout.achievementsTitle', {
+                done: achievements.length,
+                total: TROUT_ACHIEVEMENTS.length,
+              })}
+            </h2>
+          </div>
+          <div className="trout-achievements-grid">
+            {TROUT_ACHIEVEMENTS.map((item) => {
+              const unlocked = achievements.includes(item.id)
+              return (
+                <div
+                  key={item.id}
+                  className="trout-ach-card"
+                  data-unlocked={unlocked ? 'true' : 'false'}
+                >
+                  <span className="trout-ach-icon" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                  <div className="trout-ach-copy">
+                    <div className="trout-ach-title">{t(`trout.ach.${item.id}.title`)}</div>
+                    <div className="trout-ach-desc">{t(`trout.ach.${item.id}.desc`)}</div>
+                  </div>
+                  <span className="aero-badge" data-tone={unlocked ? 'ok' : undefined}>
+                    {unlocked ? t('trout.unlockedBadge') : t('trout.lockedBadge')}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      </main>
     </div>
   )
 }
