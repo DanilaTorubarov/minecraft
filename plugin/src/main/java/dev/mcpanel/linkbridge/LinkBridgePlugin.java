@@ -1290,6 +1290,26 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || materialName.contains("LEVER");
         }
 
+        public static boolean isProtectedContainerOrCore(String materialName) {
+            if (materialName == null) return false;
+            return materialName.equals("BEDROCK")
+                || materialName.equals("LODESTONE")
+                || materialName.contains("CHEST")
+                || materialName.contains("BARREL")
+                || materialName.contains("SHULKER_BOX")
+                || materialName.contains("HOPPER")
+                || materialName.contains("FURNACE")
+                || materialName.contains("SMOKER")
+                || materialName.contains("DROPPER")
+                || materialName.contains("DISPENSER")
+                || materialName.equals("BREWING_STAND")
+                || materialName.equals("CRAFTER")
+                || materialName.equals("CHISELED_BOOKSHELF")
+                || materialName.equals("JUKEBOX")
+                || materialName.equals("LECTERN")
+                || materialName.equals("DECORATED_POT");
+        }
+
         public static boolean isProtectedInteractable(String materialName) {
             if (materialName == null) return false;
             return canOpenInRaid(materialName)
@@ -1302,7 +1322,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static boolean canTntDamageBlock(String materialName, boolean isMember, boolean isRaidTnt, boolean isZoneUnderRaid) {
             if (isMember) return true;
             if (isRaidTnt && isZoneUnderRaid) {
-                return !canOpenInRaid(materialName);
+                return !isProtectedContainerOrCore(materialName);
             }
             return false;
         }
@@ -1892,10 +1912,25 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || materialName.equals("COCOA");
         }
 
+        public static boolean isGravityBlock(String materialName) {
+            if (materialName == null) return false;
+            return materialName.contains("ANVIL")
+                || materialName.equals("SAND")
+                || materialName.equals("RED_SAND")
+                || materialName.equals("GRAVEL")
+                || materialName.equals("SUSPICIOUS_SAND")
+                || materialName.equals("SUSPICIOUS_GRAVEL")
+                || materialName.endsWith("_CONCRETE_POWDER")
+                || materialName.equals("DRAGON_EGG")
+                || materialName.equals("SCAFFOLDING")
+                || materialName.equals("POINTED_DRIPSTONE");
+        }
+
         public static boolean isSupportedAboveCandidate(String materialName, boolean isSolid) {
             if (materialName == null) return false;
             if (!isSolid) return true;
-            return materialName.endsWith("_DOOR")
+            return isGravityBlock(materialName)
+                || materialName.endsWith("_DOOR")
                 || materialName.endsWith("_BED")
                 || materialName.endsWith("_CARPET")
                 || materialName.contains("TORCH")
@@ -1908,12 +1943,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || materialName.contains("FLOWER")
                 || materialName.contains("SAPLING")
                 || materialName.contains("POT")
+                || materialName.equals("BELL")
+                || materialName.equals("GRINDSTONE")
+                || materialName.contains("CAMPFIRE")
+                || materialName.equals("CAKE")
+                || materialName.contains("CANDLE")
+                || materialName.equals("CACTUS")
+                || materialName.equals("SUGAR_CANE")
+                || materialName.equals("BAMBOO")
+                || materialName.contains("BANNER")
                 || isTwoBlockTall(materialName);
         }
 
         public static int restorePassPriority(String materialName, boolean isSolid) {
             if (materialName == null) return 0;
-            if (materialName.endsWith("_DOOR")
+            if (isGravityBlock(materialName)
+                || materialName.endsWith("_DOOR")
                 || materialName.endsWith("_BED")
                 || isTwoBlockTall(materialName)
                 || isWallAttachable(materialName)
@@ -9136,17 +9181,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private static boolean isProtectedContainerOrCoreMaterial(Material type) {
-        if (type == null) return false;
-        if (type == Material.BEDROCK || type == Material.LODESTONE) return true;
-        String name = type.name();
-        return name.contains("CHEST")
-            || name.contains("BARREL")
-            || name.contains("SHULKER_BOX")
-            || name.contains("HOPPER")
-            || name.contains("FURNACE")
-            || name.contains("SMOKER")
-            || name.contains("DROPPER")
-            || name.contains("DISPENSER");
+        return type != null && PrivateRules.isProtectedContainerOrCore(type.name());
     }
 
     private void recordBreachedBlockWithPartners(ActiveBreach breach, Block b, boolean clearBlock) {

@@ -723,6 +723,8 @@ public final class InventoryNbtTest {
         capTest.addFuel(1, 7200L);
         check(capTest.tier1Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, "addFuel clamps at 72h cap");
 
+        RaidRestoreTest.runChecks();
+
         System.out.println("Inventory NBT regression checks passed");
     }
 }

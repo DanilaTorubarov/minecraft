@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { fitWindow, initialWindow, type WindowKind, type WindowRect } from '../lib/windowGeometry'
+import { fitWindow, initialWindow, resizeWindow, type ResizeDirection, type WindowKind, type WindowRect } from '../lib/windowGeometry'
 import { useI18n } from '../lib/useI18n'
 
 type Props = {
@@ -37,10 +37,12 @@ type Gesture = {
   lastX: number
   lastY: number
   rect: WindowRect
-  resize: boolean
+  resize: ResizeDirection | null
   wobbleX: number
   wobbleY: number
 }
+
+const RESIZE_EDGES: readonly Exclude<ResizeDirection, 'se'>[] = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw']
 
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, value))
@@ -130,10 +132,10 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
     playWobble(-3.6, 1.7, 880)
   }
 
-  function begin(event: PointerEvent<HTMLElement>, resize: boolean) {
+  function begin(event: PointerEvent<HTMLElement>, resize: ResizeDirection | null) {
     if (event.button !== 0 || maximized || window.innerWidth <= 760) return
     // The lights and any title-bar controls belong to the control, not the drag.
-    if (!resize && (event.target as HTMLElement).closest('button, select')) return
+    if (resize === null && (event.target as HTMLElement).closest('button, select')) return
     onFocus()
     settleAnimation.current?.cancel()
     windowRef.current?.getAnimations().forEach((animation) => animation.cancel())
@@ -158,8 +160,8 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
     if (!start) return
     const dx = event.clientX - start.startX
     const dy = event.clientY - start.startY
-    if (!start.resize && Math.abs(dx) + Math.abs(dy) > 6) moved.current = true
-    if (!start.resize && windowRef.current !== null) {
+    if (start.resize === null && Math.abs(dx) + Math.abs(dy) > 6) moved.current = true
+    if (start.resize === null && windowRef.current !== null) {
       const velocityX = event.clientX - start.lastX
       const velocityY = event.clientY - start.lastY
       start.wobbleX = start.wobbleX * 0.44 + clamp(velocityX * 0.26, -5.8, 5.8) * 0.56
@@ -169,9 +171,9 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
       windowRef.current.style.transformOrigin = `${event.clientX - fitted.x}px ${event.clientY - fitted.y}px`
       windowRef.current.style.transform = wobbleTransform(start.wobbleX, start.wobbleY)
     }
-    setRect(fitWindow(start.resize
-      ? { ...start.rect, width: start.rect.width + dx, height: start.rect.height + dy }
-      : { ...start.rect, x: start.rect.x + dx, y: start.rect.y + dy }, area, minimum))
+    setRect(start.resize !== null
+      ? resizeWindow(start.rect, start.resize, dx, dy, area, minimum)
+      : fitWindow({ ...start.rect, x: start.rect.x + dx, y: start.rect.y + dy }, area, minimum))
   }
   function end() {
     const start = gesture.current
@@ -181,7 +183,7 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
     const node = windowRef.current
     if (node !== null) node.style.transform = ''
     if (
-      node !== null && !start.resize && moved.current &&
+      node !== null && start.resize === null && moved.current &&
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
       const x = start.wobbleX || clamp((start.lastX - start.startX) * 0.032, -4.8, 4.8)
@@ -211,7 +213,7 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
       style={{ left: fitted.x, top: fitted.y, width: fitted.width, height: fitted.height }}>
       <div className="window-titlebar" ref={titleRef} tabIndex={0} role="toolbar"
         aria-label={t('window.ariaControls', { title })} aria-describedby={`${id}-help`}
-        onPointerDown={(event) => begin(event, false)} onPointerMove={move}
+        onPointerDown={(event) => begin(event, null)} onPointerMove={move}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
         onKeyDown={(event) => keyboard(event, false)}
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button, select')) toggleMaximized() }}>
@@ -227,8 +229,21 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
       <p id={`${id}-help`} className="visually-hidden">{t('window.helpText')}</p>
       <div className="window-body">{children}</div>
       <footer className="window-footer"><span>{footerLeft}</span><span>{footerRight}</span></footer>
+      {RESIZE_EDGES.map((direction) => (
+        <div
+          key={direction}
+          className={`window-resize-edge window-resize-${direction}`}
+          data-ui-sound="none"
+          aria-hidden="true"
+          onPointerDown={(event) => begin(event, direction)}
+          onPointerMove={move}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onLostPointerCapture={end}
+        />
+      ))}
       <button className="window-resize" data-ui-sound="none" aria-label={t('window.ariaResize', { title })}
-        onPointerDown={(event) => begin(event, true)} onPointerMove={move}
+        onPointerDown={(event) => begin(event, 'se')} onPointerMove={move}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
         onKeyDown={(event) => keyboard(event, true)} />
     </section>
