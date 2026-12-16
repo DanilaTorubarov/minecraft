@@ -1,6 +1,6 @@
 export type WindowRect = { x: number; y: number; width: number; height: number }
 export type DesktopSize = { width: number; height: number }
-export type WindowKind = 'account' | 'settings' | 'stats' | 'player' | 'casino' | 'marketplace' | 'admin' | 'chat' | 'map' | 'leaderboards' | 'clan' | 'reports' | 'profile' | 'guide' | 'trout'
+export type WindowKind = 'account' | 'settings' | 'stats' | 'player' | 'casino' | 'marketplace' | 'admin' | 'chat' | 'map' | 'leaderboards' | 'clan' | 'reports' | 'profile' | 'guide' | 'trout' | 'music'
 
 export function fitWindow(rect: WindowRect, area: DesktopSize, minWidth = 520): WindowRect {
   const width = Math.max(1, Math.min(area.width - 24, Math.max(minWidth, rect.width)))
@@ -84,6 +84,16 @@ export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): 
       x: (area.width - width) / 2,
       y: 24,
     }, area, 380)
+  }
+  if (kind === 'music') {
+    const width = Math.min(400, Math.max(320, area.width - 36))
+    const height = 240
+    return fitWindow({
+      width,
+      height,
+      x: area.width - width - 18,
+      y: area.height - height - 12,
+    }, area, 360)
   }
   if (kind === 'stats' || kind === 'player' || kind === 'marketplace' || kind === 'admin' || kind === 'clan') {
     const width = Math.min(900, area.width - 96)
