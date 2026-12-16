@@ -1185,26 +1185,6 @@ async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
     Ok(check_admin_env(&email, &login))
 }
 
-async fn resolve_staff_display_name(
-    pool: &sqlx::PgPool,
-    user_id: i64,
-    fallback: &str,
-) -> Result<String, StatusCode> {
-    let name: Option<String> = sqlx::query_scalar(
-        "SELECT COALESCE(NULLIF(TRIM(displayed_nickname), ''), login_displayed)
-         FROM users
-         WHERE id = $1",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(name
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fallback.to_string()))
-}
-
 async fn is_target_staff(
     pool: &sqlx::PgPool,
     target_uuid: Option<&str>,
