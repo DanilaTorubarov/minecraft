@@ -104,12 +104,12 @@
 .theme-control img { width: 24px; height: 24px; }
 .theme-control select { min-height: 38px; min-width: 110px; padding: 7px 10px; border: 1px solid var(--frame); border-radius: 5px; color: var(--text); background: linear-gradient(var(--reflection), transparent 55%), var(--field); box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -2px 3px rgb(15 55 70 / 8%); }
 .settings-footnote { border-top: 1px solid var(--line); padding-top: 16px; }
-.desktop-dock { position: fixed; z-index: 40; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 18px 10px; border: 1px solid var(--glass-edge); border-radius: 15px; background: linear-gradient(rgb(255 255 255 / 65%), transparent 52%), var(--glass); backdrop-filter: blur(24px) saturate(145%); -webkit-backdrop-filter: blur(24px) saturate(145%); box-shadow: inset 0 1px 0 var(--glass-edge), 0 8px 20px rgb(0 25 50 / 32%); }
-.dock-app { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 76px; padding: 1px 6px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); transition: transform 260ms var(--motion-glide), background 180ms; }
+.desktop-dock { position: fixed; z-index: 40; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: clamp(2px, 0.65vw, 12px); padding: 8px clamp(8px, 1.1vw, 18px) 10px; border: 1px solid var(--glass-edge); border-radius: 15px; background: linear-gradient(rgb(255 255 255 / 65%), transparent 52%), var(--glass); backdrop-filter: blur(24px) saturate(145%); -webkit-backdrop-filter: blur(24px) saturate(145%); box-shadow: inset 0 1px 0 var(--glass-edge), 0 8px 20px rgb(0 25 50 / 32%); }
+.dock-app { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; flex: 0 1 auto; padding: 1px clamp(3px, 0.4vw, 6px) 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); transition: transform 260ms var(--motion-glide), background 180ms; }
 .dock-app:hover { transform: translateY(-6px); background: var(--reflection); }
-.dock-app img, .dock-app .player-head { width: 49px; height: 49px; object-fit: contain; filter: drop-shadow(0 3px 2px rgb(0 30 60 / 25%)); }
-.dock-app .player-head { width: 36px; height: 36px; margin: 6.5px 0; }
-.dock-app span { font-size: 11px; line-height: 1.5; font-weight: 600; }
+.dock-app img, .dock-app .player-head { width: clamp(32px, 3vw, 49px); height: clamp(32px, 3vw, 49px); object-fit: contain; filter: drop-shadow(0 3px 2px rgb(0 30 60 / 25%)); }
+.dock-app .player-head { width: clamp(24px, 2.3vw, 36px); height: clamp(24px, 2.3vw, 36px); margin: 6.5px 0; }
+.dock-app span { font-size: clamp(10px, 0.72vw, 11px); line-height: 1.5; font-weight: 600; }
 .dock-app[data-open='true']::after { content: ''; position: absolute; bottom: -3px; width: 4px; height: 4px; border-radius: 50%; background: var(--text); }
 .dock-badge {
   position: absolute;
@@ -997,9 +997,9 @@ button.inv-bubble:active { transform: translateY(0); }
 }
 .desktop-menu { min-width: 0; overflow-x: auto; }
 .desktop-menu > button { flex: none; }
-.desktop-dock { max-width: calc(100vw - 24px); overflow-x: auto; overflow-y: hidden; }
-.dock-app { flex: none; }
-.dock-app span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-dock { width: max-content; max-width: calc(100vw - 24px); overflow: visible; }
+.dock-app { flex: 0 1 auto; }
+.dock-app span { max-width: clamp(54px, 5.8vw, 96px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-divider { flex: none; }
 .window-title { max-width: calc(100% - 260px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 760px) {
@@ -1008,8 +1008,8 @@ button.inv-bubble:active { transform: translateY(0); }
   .desktop-menubar .desktop-brand { flex: none; }
 }
 
-@media (min-width: 1101px) {
-  .desktop-dock { max-width: calc(100vw - 780px); }
+@media (max-width: 1760px) and (min-width: 961px) {
+  .music-player { bottom: calc(var(--desktop-dock-height) + 26px); }
 }
 
 .player-toolbar [aria-current='page'] { border-color: var(--focus); background: var(--reflection); }
