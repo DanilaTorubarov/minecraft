@@ -1148,6 +1148,26 @@ async fn is_user_admin(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
     Ok(check_admin_env(&email, &login))
 }
 
+async fn resolve_staff_display_name(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    fallback: &str,
+) -> Result<String, StatusCode> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(displayed_nickname), ''), login_displayed)
+         FROM users
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string()))
+}
+
 async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, StatusCode> {
     let row = sqlx::query("SELECT is_admin, is_moderator, email, login FROM users WHERE id = $1")
         .bind(user_id)
@@ -1163,6 +1183,26 @@ async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
     let email: String = row.try_get("email").unwrap_or_default();
     let login: String = row.try_get("login").unwrap_or_default();
     Ok(check_admin_env(&email, &login))
+}
+
+async fn resolve_staff_display_name(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    fallback: &str,
+) -> Result<String, StatusCode> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(displayed_nickname), ''), login_displayed)
+         FROM users
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string()))
 }
 
 async fn is_target_staff(
@@ -11488,6 +11528,15 @@ async fn admin_moderation_kick(
     .execute(&pool)
     .await;
 
+    let _ = audit(
+        &pool,
+        "admin_kick",
+        Some(user_id),
+        Some(&format!("target={username}; reason={reason}")),
+        Some(&ip),
+    )
+    .await;
+
     let mut state = GLOBAL_ADMIN_STATE.write().await;
     state.pending_moderation_actions.push(PendingModerationAction {
         id: action_id,
@@ -11523,6 +11572,7 @@ async fn admin_moderation_ban(
         return Err(StatusCode::BAD_REQUEST);
     }
     let reason = input.reason.unwrap_or_else(|| "Banned by administrator".to_string());
+    let actor_label = resolve_staff_display_name(&pool, user_id, "WebAdmin").await?;
     let action_id = new_session_token()?;
     let ip = client_ip(&headers);
 
@@ -11532,23 +11582,25 @@ async fn admin_moderation_ban(
         }
         sqlx::query(
             "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', now() + make_interval(secs => $4), true)"
+             VALUES ($1, $2, $3, $5, now() + make_interval(secs => $4), true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
         .bind(dur as f64)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     } else {
         sqlx::query(
             "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', NULL, true)"
+             VALUES ($1, $2, $3, $4, NULL, true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -11564,6 +11616,19 @@ async fn admin_moderation_ban(
     .bind(&reason)
     .bind(serde_json::json!({ "duration_seconds": input.duration_seconds, "ip": ip }))
     .execute(&pool)
+    .await;
+
+    let dur_str = input
+        .duration_seconds
+        .map(|d| format!("{d}s"))
+        .unwrap_or_else(|| "permanent".to_string());
+    let _ = audit(
+        &pool,
+        "admin_ban",
+        Some(user_id),
+        Some(&format!("target={username}; duration={dur_str}; reason={reason}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -11586,6 +11651,7 @@ struct AdminUnbanRequest {
 
 async fn admin_moderation_unban(
     State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminUnbanRequest>,
 ) -> Result<StatusCode, StatusCode> {
@@ -11597,6 +11663,7 @@ async fn admin_moderation_unban(
         return Err(StatusCode::BAD_REQUEST);
     }
     let action_id = new_session_token()?;
+    let ip = client_ip(&headers);
 
     sqlx::query("UPDATE player_bans SET active = false WHERE lower(username) = lower($1)")
         .bind(username)
@@ -11611,6 +11678,15 @@ async fn admin_moderation_unban(
     .bind(user_id)
     .bind(username)
     .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_unban",
+        Some(user_id),
+        Some(&format!("target={username}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -11658,7 +11734,12 @@ async fn admin_moderation_mute(
             _ => return Err(StatusCode::BAD_REQUEST),
         }
     }
-    let actor_label = if caller_is_admin { "WebAdmin" } else { "WebModerator" };
+    let actor_label = resolve_staff_display_name(
+        &pool,
+        user_id,
+        if caller_is_admin { "WebAdmin" } else { "WebModerator" },
+    )
+    .await?;
     let reason = input.reason.unwrap_or_else(|| {
         if caller_is_admin {
             "Muted by administrator".to_string()
@@ -11681,7 +11762,7 @@ async fn admin_moderation_mute(
         .bind(username)
         .bind(&reason)
         .bind(dur as f64)
-        .bind(actor_label)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -11693,7 +11774,7 @@ async fn admin_moderation_mute(
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
-        .bind(actor_label)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -11709,6 +11790,19 @@ async fn admin_moderation_mute(
     .bind(&reason)
     .bind(serde_json::json!({ "duration_seconds": input.duration_seconds, "ip": ip }))
     .execute(&pool)
+    .await;
+
+    let dur_str = input
+        .duration_seconds
+        .map(|d| format!("{d}s"))
+        .unwrap_or_else(|| "permanent".to_string());
+    let _ = audit(
+        &pool,
+        "admin_mute",
+        Some(user_id),
+        Some(&format!("target={username}; duration={dur_str}; reason={reason}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -11731,6 +11825,7 @@ struct AdminUnmuteRequest {
 
 async fn admin_moderation_unmute(
     State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminUnmuteRequest>,
 ) -> Result<StatusCode, StatusCode> {
@@ -11742,6 +11837,7 @@ async fn admin_moderation_unmute(
         return Err(StatusCode::BAD_REQUEST);
     }
     let action_id = new_session_token()?;
+    let ip = client_ip(&headers);
 
     sqlx::query("UPDATE player_mutes SET active = false WHERE lower(username) = lower($1)")
         .bind(username)
@@ -11756,6 +11852,15 @@ async fn admin_moderation_unmute(
     .bind(user_id)
     .bind(username)
     .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_unmute",
+        Some(user_id),
+        Some(&format!("target={username}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -15217,7 +15322,13 @@ async fn chat_conversation_views(
                 .iter()
                 .find(|p| p.user_id != viewer_id)
                 .map(|p| p.name.clone())
-                .unwrap_or_else(|| "Deleted account".to_string())
+                .unwrap_or_else(|| {
+                    if members.len() == 1 && members[0].user_id == viewer_id {
+                        members[0].name.clone()
+                    } else {
+                        "Deleted account".to_string()
+                    }
+                })
         } else {
             name.unwrap_or_else(|| "Group".to_string())
         };
@@ -15251,7 +15362,7 @@ async fn create_chat_conversation(
     let mut member_ids = input.user_ids;
     member_ids.sort_unstable();
     member_ids.dedup();
-    if member_ids.iter().any(|id| *id == user_id) {
+    if kind != "dm" && member_ids.iter().any(|id| *id == user_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     if !member_ids.is_empty() {
@@ -15294,19 +15405,32 @@ async fn create_chat_conversation(
                     (row.get::<String, _>("id"), false)
                 }
             };
-            // Re-adding both sides also repairs a DM whose other participant
-            // had left or deleted their account.
-            sqlx::query(
-                "INSERT INTO chat_participants (conversation_id, user_id)
-                 VALUES ($1::uuid, $2), ($1::uuid, $3)
-                 ON CONFLICT DO NOTHING"
-            )
-            .bind(&id)
-            .bind(user_id)
-            .bind(other)
-            .execute(&pool)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if other == user_id {
+                sqlx::query(
+                    "INSERT INTO chat_participants (conversation_id, user_id)
+                     VALUES ($1::uuid, $2)
+                     ON CONFLICT DO NOTHING"
+                )
+                .bind(&id)
+                .bind(user_id)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            } else {
+                // Re-adding both sides also repairs a DM whose other participant
+                // had left or deleted their account.
+                sqlx::query(
+                    "INSERT INTO chat_participants (conversation_id, user_id)
+                     VALUES ($1::uuid, $2), ($1::uuid, $3)
+                     ON CONFLICT DO NOTHING"
+                )
+                .bind(&id)
+                .bind(user_id)
+                .bind(other)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
 
             let view = chat_conversation_views(&pool, Some(&[id]), user_id)
                 .await?
@@ -17110,6 +17234,28 @@ struct NormalizedReport {
     target_username: Option<String>,
 }
 
+fn sanitize_report_body(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    let mut prev_empty = false;
+    for line in normalized.split('\n') {
+        let clean_line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean_line.is_empty() {
+            if !lines.is_empty() && !prev_empty {
+                lines.push(String::new());
+                prev_empty = true;
+            }
+        } else {
+            lines.push(clean_line);
+            prev_empty = false;
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 fn normalize_report(
     kind: &str,
     subject: &str,
@@ -17120,8 +17266,8 @@ fn normalize_report(
     if !matches!(kind.as_str(), "bug" | "player" | "other") {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let subject = subject.trim();
-    let body = body.trim();
+    let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = sanitize_report_body(body);
     if subject.is_empty() || body.is_empty()
         || subject.chars().count() > REPORT_SUBJECT_MAX
         || body.chars().count() > REPORT_BODY_MAX
@@ -17141,7 +17287,7 @@ fn normalize_report(
         (_, Some(_)) | ("player", None) => return Err(StatusCode::BAD_REQUEST),
         _ => None,
     };
-    Ok(NormalizedReport { kind, subject: subject.to_owned(), body: body.to_owned(), target_username: target })
+    Ok(NormalizedReport { kind, subject, body, target_username: target })
 }
 
 #[derive(serde::Serialize)]
@@ -18936,6 +19082,8 @@ async fn admin_send_mail_parcel(
         }
     };
 
+    let sender_name = resolve_staff_display_name(&pool, admin_user_id, "Admin").await?;
+
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     for (_, rec_uuid, rec_username) in &recipients {
         sqlx::query(
@@ -18944,10 +19092,11 @@ async fn admin_send_mail_parcel(
                  recipient_uuid, recipient_username,
                  coins, item, item_bytes, quantity, message, status, source
              )
-             VALUES ($1, $2, 'Admin', $3, $4, $5, $6, NULL, $7, $8, 'pending', 'direct')",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, 'pending', 'direct')",
         )
         .bind(admin_user_id)
         .bind(ADMIN_SYSTEM_SENDER_UUID)
+        .bind(&sender_name)
         .bind(rec_uuid)
         .bind(rec_username)
         .bind(input.coins)
@@ -27002,11 +27151,22 @@ mod test {
         let id_c: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_c).fetch_one(&pool).await?;
         let id_d: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_d).fetch_one(&pool).await?;
 
-        // A direct message can only target one other user and never yourself.
+        // Personal chat with yourself ("Saved Messages") is allowed and remains private.
         let self_dm = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
             "kind": "dm", "user_ids": [id_a]
         }))).await?;
-        assert_eq!(self_dm.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(self_dm.status(), StatusCode::CREATED);
+        let self_dm_json = body_json(self_dm).await?;
+        let self_dm_id = self_dm_json["id"].as_str().expect("self dm id").to_owned();
+        assert_eq!(self_dm_json["kind"], "dm");
+        assert_eq!(self_dm_json["participants"].as_array().unwrap().len(), 1);
+        let self_dm_again = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
+            "kind": "dm", "user_ids": [id_a]
+        }))).await?;
+        assert_eq!(self_dm_again.status(), StatusCode::OK);
+        assert_eq!(body_json(self_dm_again).await?["id"], self_dm_id);
+        let b_self_read = send(&pool, "GET", &format!("/api/chat/conversations/{self_dm_id}/messages"), Some(&cookie_b), None).await?;
+        assert_eq!(b_self_read.status(), StatusCode::NOT_FOUND);
         let bad_kind = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
             "kind": "channel", "user_ids": [id_b]
         }))).await?;

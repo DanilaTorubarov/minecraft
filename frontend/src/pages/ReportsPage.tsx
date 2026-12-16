@@ -9,6 +9,8 @@ import {
   MAX_REPORT_SUBJECT,
   reportKindLabel,
   reportStatusLabel,
+  sanitizeReportBody,
+  sanitizeReportSubject,
   validateReportDraft,
   type ReportKind,
 } from '../lib/reports'
@@ -83,8 +85,8 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       try {
         await submitReport({
           kind,
-          subject,
-          body,
+          subject: sanitizeReportSubject(subject),
+          body: sanitizeReportBody(body),
           ...(kind === 'player' ? { target_username: target.trim() } : {}),
         })
         setSuccessNote(t('reports.success'))
