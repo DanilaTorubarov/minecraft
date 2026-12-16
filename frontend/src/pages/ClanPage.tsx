@@ -24,7 +24,11 @@ import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import coinIcon from '../assets/icons/coin.png'
+import collabIcon from '../assets/icons/vista-collab.png'
+import firewallIcon from '../assets/icons/vista-firewall-1.png'
+import messengerIcon from '../assets/icons/vista-messenger.png'
 import netcenterIcon from '../assets/icons/vista-netcenter.png'
+import personalizationIcon from '../assets/icons/vista-personalization.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 import StatusBadge from '../components/StatusBadge'
 
@@ -392,17 +396,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             {onOpenMap && (
               <button
                 type="button"
+                className="btn btn-secondary btn-sm"
                 onClick={onOpenMap}
-                style={{
-                  padding: '2px 8px',
-                  borderRadius: 4,
-                  border: '1px solid var(--line)',
-                  background: 'var(--surface-soft)',
-                  color: 'var(--primary-bottom, #0284c7)',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
               >
                 {t('clan.mapBtn')}
               </button>
@@ -420,7 +415,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
       {successMsg && (
         <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
-          ✓ {successMsg}
+          {successMsg}
         </div>
       )}
 
@@ -435,11 +430,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           <nav role="tablist" className="aero-tabs">
             {(
               [
-                { id: 'roster', label: t('clan.tab.roster', { count: clanData.members.length }), icon: '👥' },
-                { id: 'treasury', label: t('clan.tab.treasury', { coins: formatNumber(locale, clan.coins) }), icon: '💰' },
-                { id: 'diplomacy', label: t('clan.tab.diplomacy', { count: clanData.allies.length + clanData.wars.length }), icon: '⚔️' },
-                { id: 'territories', label: t('clan.tab.territories', { count: clanData.bases.length }), icon: '🏰' },
-                { id: 'settings', label: t('clan.tab.settings'), icon: '⚙️' },
+                { id: 'roster', label: t('clan.tab.roster', { count: clanData.members.length }), icon: collabIcon },
+                { id: 'treasury', label: t('clan.tab.treasury', { coins: formatNumber(locale, clan.coins) }), icon: coinIcon },
+                { id: 'diplomacy', label: t('clan.tab.diplomacy', { count: clanData.allies.length + clanData.wars.length }), icon: firewallIcon },
+                { id: 'territories', label: t('clan.tab.territories', { count: clanData.bases.length }), icon: netcenterIcon },
+                { id: 'settings', label: t('clan.tab.settings'), icon: personalizationIcon },
               ] as const
             ).map((tab) => {
               const isSelected = activeTab === tab.id
@@ -457,7 +452,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     setSuccessMsg('')
                   }}
                 >
-                  <span>{tab.icon}</span>
+                  <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
                   <span>{tab.label}</span>
                 </button>
               )
@@ -590,16 +585,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 {isLeader && m.role === 'member' && (
                                   <button
                                     type="button"
+                                    className="btn btn-secondary btn-sm"
                                     onClick={() => handlePromote(m.uuid, displayPlayerName(m.username), 'officer')}
-                                    style={{
-                                      padding: '3px 8px',
-                                      borderRadius: 4,
-                                      border: '1px solid var(--line)',
-                                      background: 'var(--surface-soft)',
-                                      color: 'var(--text)',
-                                      fontSize: 11,
-                                      cursor: 'pointer',
-                                    }}
                                   >
                                     {t('clan.promoteBtn')}
                                   </button>
@@ -607,16 +594,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 {isLeader && m.role === 'officer' && (
                                   <button
                                     type="button"
+                                    className="btn btn-secondary btn-sm"
                                     onClick={() => handlePromote(m.uuid, displayPlayerName(m.username), 'member')}
-                                    style={{
-                                      padding: '3px 8px',
-                                      borderRadius: 4,
-                                      border: '1px solid var(--line)',
-                                      background: 'var(--surface-soft)',
-                                      color: 'var(--text)',
-                                      fontSize: 11,
-                                      cursor: 'pointer',
-                                    }}
                                   >
                                     {t('clan.demoteBtn')}
                                   </button>
@@ -624,16 +603,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 {isLeader && (
                                   <button
                                     type="button"
+                                    className="btn btn-secondary btn-sm"
                                     onClick={() => handlePromote(m.uuid, displayPlayerName(m.username), 'leader')}
-                                    style={{
-                                      padding: '3px 8px',
-                                      borderRadius: 4,
-                                      border: '1px solid rgba(234, 179, 8, 0.4)',
-                                      background: 'rgba(234, 179, 8, 0.1)',
-                                      color: '#ca8a04',
-                                      fontSize: 11,
-                                      cursor: 'pointer',
-                                    }}
                                   >
                                     {t('clan.makeLeaderBtn')}
                                   </button>
@@ -641,16 +612,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 {(isLeader || (clanData.my_role === 'officer' && m.role === 'member')) && (
                                   <button
                                     type="button"
+                                    className="btn btn-danger btn-sm"
                                     onClick={() => handleKick(m.uuid, displayPlayerName(m.username))}
-                                    style={{
-                                      padding: '3px 8px',
-                                      borderRadius: 4,
-                                      border: '1px solid rgba(239, 68, 68, 0.4)',
-                                      background: 'rgba(239, 68, 68, 0.1)',
-                                      color: '#ef4444',
-                                      fontSize: 11,
-                                      cursor: 'pointer',
-                                    }}
                                   >
                                     {t('clan.kickBtn')}
                                   </button>
@@ -697,7 +660,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-primary btn-sm"
                     onClick={() => {
                       playSound('click')
                       setBankOp('deposit')
@@ -709,7 +672,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   {isOfficerOrLeader && (
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => {
                         playSound('click')
                         setBankOp('withdraw')
@@ -807,19 +770,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 {isOfficerOrLeader && (
                   <button
                     type="button"
+                    className="btn btn-primary btn-sm"
                     onClick={() => {
                       playSound('click')
                       setRelationModalOpen(true)
-                    }}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 6,
-                      background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                      color: '#ffffff',
-                      border: '1px solid var(--primary-edge, #0284c7)',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
                     }}
                   >
                     {t('clan.declareRelationBtn')}
@@ -992,23 +946,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 {onOpenMap && (
                   <button
                     type="button"
+                    className="btn btn-secondary btn-sm"
                     onClick={onOpenMap}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '6px 14px',
-                      borderRadius: 6,
-                      background: 'var(--surface-soft)',
-                      border: '1px solid var(--line)',
-                      color: 'var(--text)',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
                   >
-                    <img src={globeIcon} alt="" style={{ width: 16, height: 16 }} />
-                    {t('clan.viewMapBtn')}
+                    <img src={globeIcon} alt="" style={{ width: 15, height: 15 }} />
+                    <span>{t('clan.viewMapBtn')}</span>
                   </button>
                 )}
               </div>
@@ -1107,17 +1049,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   </div>
                   <button
                     type="button"
+                    className="btn btn-danger btn-sm"
                     onClick={handleLeave}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 4,
-                      border: '1px solid rgba(239, 68, 68, 0.4)',
-                      background: 'rgba(239, 68, 68, 0.1)',
-                      color: '#ef4444',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
                   >
                     {t('clan.leaveBtn')}
                   </button>
@@ -1133,17 +1066,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     </div>
                     <button
                       type="button"
+                      className="btn btn-danger btn-sm"
                       onClick={handleDisband}
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 4,
-                        border: 'none',
-                        background: '#ef4444',
-                        color: '#ffffff',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
                     >
                       {t('clan.disbandBtn')}
                     </button>
@@ -1162,9 +1086,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           <nav role="tablist" className="aero-tabs">
             {(
               [
-                { id: 'create', label: t('clan.noClan.tabCreate'), icon: '⚔️' },
-                { id: 'invites', label: t('clan.noClan.tabInvites', { count: clanData?.pending_invites?.length ?? 0 }), icon: '✉️' },
-                { id: 'browse', label: t('clan.noClan.tabBrowse', { count: publicClans.length }), icon: '🌐' },
+                { id: 'create', label: t('clan.noClan.tabCreate'), icon: firewallIcon },
+                { id: 'invites', label: t('clan.noClan.tabInvites', { count: clanData?.pending_invites?.length ?? 0 }), icon: messengerIcon },
+                { id: 'browse', label: t('clan.noClan.tabBrowse', { count: publicClans.length }), icon: globeIcon },
               ] as const
             ).map((tab) => {
               const isSelected = noClanTab === tab.id
@@ -1182,7 +1106,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     setSuccessMsg('')
                   }}
                 >
-                  <span>{tab.icon}</span>
+                  <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
                   <span>{tab.label}</span>
                 </button>
               )
@@ -1282,18 +1206,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 <button
                   type="submit"
                   disabled={submittingCreate || !createTag.trim() || !createName.trim()}
-                  className="btn"
-                  style={{
-                    marginTop: 6,
-                    padding: '10px 20px',
-                    borderRadius: 6,
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: submittingCreate ? 'not-allowed' : 'pointer',
-                  }}
+                  className="btn btn-primary"
+                  style={{ marginTop: 6 }}
                 >
                   {submittingCreate ? t('clan.creatingBtn') : t('clan.createSubmitBtn')}
                 </button>
@@ -1355,32 +1269,15 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
                           type="button"
+                          className="btn btn-primary btn-sm"
                           onClick={() => handleAcceptInvite(inv.id, inv.clan_tag)}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: 4,
-                            border: '1px solid rgba(34, 197, 94, 0.4)',
-                            background: 'rgba(34, 197, 94, 0.15)',
-                            color: '#16a34a',
-                            fontSize: 12,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
                         >
                           {t('clan.acceptBtn')}
                         </button>
                         <button
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           onClick={() => handleDeclineInvite(inv.id)}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: 4,
-                            border: '1px solid var(--frame)',
-                            background: 'transparent',
-                            color: 'var(--muted)',
-                            fontSize: 12,
-                            cursor: 'pointer',
-                          }}
                         >
                           {t('clan.declineBtn')}
                         </button>
@@ -1528,10 +1425,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               </h3>
               <button
                 type="button"
+                className="btn btn-ghost btn-sm"
                 onClick={() => setInviteModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
               >
-                ✕
+                ×
               </button>
             </div>
 
@@ -1555,35 +1452,17 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
                   onClick={() => setInviteModalOpen(false)}
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                  }}
                 >
                   {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingInvite || !inviteUsername.trim()}
-                  className="btn"
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: submittingInvite ? 'not-allowed' : 'pointer',
-                  }}
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
                 >
                   {submittingInvite ? t('clan.modalInviteBusy') : t('clan.modalInviteSubmit')}
                 </button>
@@ -1631,10 +1510,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               </h3>
               <button
                 type="button"
+                className="btn btn-ghost btn-sm"
                 onClick={() => setBankModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
               >
-                ✕
+                ×
               </button>
             </div>
 
@@ -1664,16 +1543,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   <button
                     key={amt}
                     type="button"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => setBankAmountInput(amt.toString())}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: 4,
-                      border: '1px solid var(--line)',
-                      background: 'var(--surface-soft)',
-                      color: 'var(--text)',
-                      fontSize: 11,
-                      cursor: 'pointer',
-                    }}
                   >
                     +{formatNumber(locale, amt)}
                   </button>
@@ -1683,35 +1554,17 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
                   onClick={() => setBankModalOpen(false)}
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                  }}
                 >
                   {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingBank || !bankAmountInput.trim()}
-                  className="btn"
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: submittingBank ? 'not-allowed' : 'pointer',
-                  }}
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
                 >
                   {submittingBank
                     ? t('clan.modalBankBusy')
@@ -1763,10 +1616,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               </h3>
               <button
                 type="button"
+                className="btn btn-ghost btn-sm"
                 onClick={() => setRelationModalOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
               >
-                ✕
+                ×
               </button>
             </div>
 
@@ -1802,29 +1655,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
                   {(['ally', 'truce', 'war', 'neutral'] as const).map((st) => {
                     const isSelected = relationStatus === st
+                    const toneClass = !isSelected
+                      ? 'btn-secondary'
+                      : st === 'war'
+                        ? 'btn-danger'
+                        : 'btn-primary'
                     return (
                       <button
                         key={st}
                         type="button"
+                        className={`btn btn-sm ${toneClass}`}
                         onClick={() => {
                           playSound('click')
                           setRelationStatus(st)
-                        }}
-                        style={{
-                          padding: '6px',
-                          borderRadius: 6,
-                          border: isSelected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid var(--frame)',
-                          background: isSelected
-                            ? st === 'war'
-                              ? '#ef4444'
-                              : st === 'ally'
-                                ? '#16a34a'
-                                : 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))'
-                            : 'var(--surface-soft)',
-                          color: isSelected ? '#ffffff' : 'var(--text)',
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: 'pointer',
                         }}
                       >
                         {t(`clan.relation.${st}`)}
@@ -1837,35 +1680,17 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
                   onClick={() => setRelationModalOpen(false)}
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                  }}
                 >
                   {t('clan.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingRelation || !relationTag.trim()}
-                  className="btn"
-                  style={{
-                    flex: 1,
-                    padding: '8px',
-                    borderRadius: 6,
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: submittingRelation ? 'not-allowed' : 'pointer',
-                  }}
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
                 >
                   {submittingRelation ? t('clan.modalRelationBusy') : t('clan.modalRelationSubmit')}
                 </button>

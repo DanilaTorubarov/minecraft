@@ -56,6 +56,14 @@ import { useI18n } from '../lib/useI18n'
 import adminIcon from '../assets/icons/vista-firewall-1.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
 import coinIcon from '../assets/icons/coin.png'
+import bookIcon from '../assets/icons/vista-book-3.png'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
+import marketplaceIcon from '../assets/icons/vista-marketplace.png'
+import messengerIcon from '../assets/icons/vista-messenger.png'
+import netcenterIcon from '../assets/icons/vista-netcenter.png'
+import pcIcon from '../assets/icons/vista-pc-1.png'
+import pc2Icon from '../assets/icons/vista-pc-2.png'
+import warningIcon from '../assets/icons/vista-warning.png'
 
 const LOG_LEVEL_PREFIX = /^\[[A-Z]+\]\s*/
 
@@ -910,17 +918,8 @@ export default function AdminPage({ visible }: Props) {
           {isFullAdmin && (
             <button
               type="button"
+              className="btn btn-secondary btn-sm"
               onClick={() => void handleDropElevation()}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface)',
-                color: 'var(--text)',
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
             >
               {t('admin.lock')}
             </button>
@@ -973,22 +972,22 @@ export default function AdminPage({ visible }: Props) {
         {(
           isModeratorOnly
             ? ([
-                { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
-                { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
-                { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
-                { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
+                { id: 'metrics', label: t('admin.tab.metrics'), icon: perfCenterIcon },
+                { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
+                { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
+                { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
               ] as const)
             : ([
-                { id: 'metrics', label: t('admin.tab.metrics'), icon: '📊' },
-                { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: '💻' },
-                { id: 'moderation', label: t('admin.tab.moderation'), icon: '🛡️' },
-                { id: 'chat', label: t('admin.tab.chat'), icon: '💬' },
-                { id: 'reports', label: t('admin.tab.reports'), icon: '📋' },
-                { id: 'inventories', label: t('admin.tab.inventories'), icon: '🎒' },
-                { id: 'security', label: t('admin.tab.security'), icon: '🔐' },
-                { id: 'market', label: t('admin.tab.market'), icon: '📦' },
-                { id: 'server', label: t('admin.tab.server'), icon: '📢' },
-                { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: '💰' },
+                { id: 'metrics', label: t('admin.tab.metrics'), icon: perfCenterIcon },
+                { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: pcIcon },
+                { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
+                { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
+                { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
+                { id: 'inventories', label: t('admin.tab.inventories'), icon: bookIcon },
+                { id: 'security', label: t('admin.tab.security'), icon: firewallOnIcon },
+                { id: 'market', label: t('admin.tab.market'), icon: marketplaceIcon },
+                { id: 'server', label: t('admin.tab.server'), icon: netcenterIcon },
+                { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: coinIcon },
               ] as const)
         ).map((tab) => {
           const isSelected = activeTab === tab.id
@@ -1006,7 +1005,7 @@ export default function AdminPage({ visible }: Props) {
                 setSuccessMessage('')
               }}
             >
-              <span>{tab.icon}</span>
+              <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
               <span>{tab.label}</span>
               {tab.id === 'metrics' && metrics && (
                 <span className="aero-badge" style={{ marginLeft: 2, fontSize: 10 }}>
@@ -1032,7 +1031,7 @@ export default function AdminPage({ visible }: Props) {
 
       {successMessage && (
         <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
-          ✓ {successMessage}
+          {successMessage}
         </div>
       )}
 
@@ -1260,10 +1259,10 @@ export default function AdminPage({ visible }: Props) {
                           {p.world}: {p.x}, {p.y}, {p.z}
                         </td>
                         <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums' }}>
-                          ❤️ {p.health} / 20
+                          {p.health} / 20
                         </td>
                         <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? '#16a34a' : '#d97706' }}>
-                          ⚡ {t('admin.players.pingMs', { ms: p.ping })}
+                          {t('admin.players.pingMs', { ms: p.ping })}
                         </td>
                         <td style={{ padding: '10px 10px' }}>
                           {p.is_muted ? (
@@ -1288,68 +1287,32 @@ export default function AdminPage({ visible }: Props) {
                             {!isModeratorOnly && (
                               <button
                                 type="button"
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => openPlayerInspect(p.uuid)}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 4,
-                                  border: '1px solid rgba(14, 165, 233, 0.45)',
-                                  background: 'rgba(14, 165, 233, 0.12)',
-                                  color: '#0284c7',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
                               >
                                 {t('admin.players.inspect')}
                               </button>
                             )}
                             <button
                               type="button"
+                              className="btn btn-secondary btn-sm"
                               onClick={() => openModerationModal(p.username, p.uuid, 'kick')}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 4,
-                                border: '1px solid var(--frame)',
-                                background: 'var(--surface-soft)',
-                                color: 'var(--text)',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
                             >
                               {t('admin.players.kick')}
                             </button>
                             {p.is_muted ? (
                               <button
                                 type="button"
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => handleUnmute(p.username)}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 4,
-                                  border: '1px solid rgba(34, 197, 94, 0.4)',
-                                  background: 'rgba(34, 197, 94, 0.1)',
-                                  color: '#16a34a',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
                               >
                                 {t('admin.players.unmute')}
                               </button>
                             ) : (
                               <button
                                 type="button"
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => openModerationModal(p.username, p.uuid, 'mute')}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 4,
-                                  border: '1px solid rgba(245, 158, 11, 0.4)',
-                                  background: 'rgba(245, 158, 11, 0.1)',
-                                  color: '#f59e0b',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
                               >
                                 {t('admin.players.mute')}
                               </button>
@@ -1357,17 +1320,8 @@ export default function AdminPage({ visible }: Props) {
                             {!isModeratorOnly && (
                               <button
                                 type="button"
+                                className="btn btn-danger btn-sm"
                                 onClick={() => openModerationModal(p.username, p.uuid, 'ban')}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 4,
-                                  border: '1px solid rgba(239, 68, 68, 0.4)',
-                                  background: 'rgba(239, 68, 68, 0.1)',
-                                  color: '#ef4444',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
                               >
                                 {t('admin.players.ban')}
                               </button>
@@ -1404,18 +1358,10 @@ export default function AdminPage({ visible }: Props) {
               </label>
               <button
                 type="button"
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   playSound('click')
                   setConsoleLogs([])
-                }}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 4,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--surface-soft)',
-                  color: 'var(--muted)',
-                  fontSize: 11,
-                  cursor: 'pointer',
                 }}
               >
                 {t('admin.console.clear')}
@@ -1517,18 +1463,7 @@ export default function AdminPage({ visible }: Props) {
               <button
                 type="submit"
                 disabled={executingCommand || !commandInput.trim()}
-                className="btn"
-                style={{
-                  padding: '6px 16px',
-                  borderRadius: 6,
-                  background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                  color: '#ffffff',
-                  border: '1px solid var(--primary-edge, #0284c7)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: executingCommand || !commandInput.trim() ? 'not-allowed' : 'pointer',
-                  opacity: executingCommand || !commandInput.trim() ? 0.6 : 1,
-                }}
+                className="btn btn-primary btn-sm"
               >
                 {executingCommand ? t('admin.console.executing') : t('admin.console.execute')}
               </button>
@@ -1550,20 +1485,12 @@ export default function AdminPage({ visible }: Props) {
               </h2>
               <button
                 type="button"
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   playSound('click')
                   void refreshConsoleHistory()
                 }}
                 disabled={consoleHistoryLoading}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 4,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--surface-soft)',
-                  color: 'var(--text)',
-                  fontSize: 11,
-                  cursor: 'pointer',
-                }}
               >
                 {consoleHistoryLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
               </button>
@@ -1615,17 +1542,8 @@ export default function AdminPage({ visible }: Props) {
             </h2>
             <button
               type="button"
+              className="btn btn-primary btn-sm"
               onClick={() => openModerationModal('', undefined, 'ban')}
-              style={{
-                padding: '6px 14px',
-                borderRadius: 6,
-                background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                color: '#ffffff',
-                border: '1px solid var(--primary-edge, #0284c7)',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
             >
               {t('admin.mod.issue')}
             </button>
@@ -1692,17 +1610,8 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
                             type="button"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => handleUnban(b.username)}
-                            style={{
-                              padding: '3px 10px',
-                              borderRadius: 4,
-                              border: '1px solid rgba(34, 197, 94, 0.4)',
-                              background: 'rgba(34, 197, 94, 0.1)',
-                              color: '#16a34a',
-                              fontSize: 11,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
                           >
                             {t('admin.mod.unban')}
                           </button>
@@ -1776,17 +1685,8 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
                             type="button"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => handleUnmute(m.username)}
-                            style={{
-                              padding: '3px 10px',
-                              borderRadius: 4,
-                              border: '1px solid rgba(34, 197, 94, 0.4)',
-                              background: 'rgba(34, 197, 94, 0.1)',
-                              color: '#16a34a',
-                              fontSize: 11,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
                           >
                             {t('admin.mod.unmute')}
                           </button>
@@ -1855,17 +1755,7 @@ export default function AdminPage({ visible }: Props) {
             <button
               type="submit"
               disabled={chatLoading}
-              className="btn"
-              style={{
-                padding: '6px 16px',
-                borderRadius: 6,
-                background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                color: '#ffffff',
-                border: '1px solid var(--primary-edge, #0284c7)',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: chatLoading ? 'not-allowed' : 'pointer',
-              }}
+              className="btn btn-primary btn-sm"
             >
               {chatLoading ? t('admin.chat.filtering') : t('admin.chat.filterBtn')}
             </button>
@@ -2047,8 +1937,9 @@ export default function AdminPage({ visible }: Props) {
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.inv.title')}</h3>
               <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.subtitle')}</p>
             </div>
-            <span className="aero-badge" data-tone="good" style={{ fontSize: 11 }}>
-              🔒 {t('admin.inv.readOnlyBadge')}
+            <span className="aero-badge" data-tone="good" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <img src={pc2Icon} alt="" style={{ width: 13, height: 13, objectFit: 'contain' }} />
+              <span>{t('admin.inv.readOnlyBadge')}</span>
             </span>
           </div>
 
@@ -2673,38 +2564,19 @@ export default function AdminPage({ visible }: Props) {
                         <button
                           key={preset.amount}
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           disabled={submittingEconomy}
                           onClick={() => handleApplyEconomy('add', preset.amount)}
-                          style={{
-                            padding: '8px 14px',
-                            borderRadius: 6,
-                            border: '1px solid var(--frame)',
-                            background: 'var(--surface-soft)',
-                            color: 'var(--text)',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: submittingEconomy ? 'not-allowed' : 'pointer',
-                            transition: 'background 150ms ease',
-                          }}
                         >
                           {preset.label}
                         </button>
                       ))}
                       <button
                         type="button"
+                        className="btn btn-danger btn-sm"
                         disabled={submittingEconomy}
                         onClick={() => handleApplyEconomy('set', 0)}
-                        style={{
-                          padding: '8px 14px',
-                          borderRadius: 6,
-                          border: '1px solid rgba(239, 68, 68, 0.4)',
-                          background: 'rgba(239, 68, 68, 0.08)',
-                          color: '#ef4444',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          cursor: submittingEconomy ? 'not-allowed' : 'pointer',
-                          marginLeft: 'auto',
-                        }}
+                        style={{ marginLeft: 'auto' }}
                       >
                         {t('admin.econ.resetZero')}
                       </button>
@@ -2749,19 +2621,10 @@ export default function AdminPage({ visible }: Props) {
                           <button
                             key={op}
                             type="button"
+                            className={`btn btn-sm ${active ? 'btn-primary' : 'btn-ghost'}`}
                             onClick={() => {
                               playSound('click')
                               setOperation(op)
-                            }}
-                            style={{
-                              padding: '6px 14px',
-                              borderRadius: 4,
-                              border: active ? '1px solid var(--primary-edge, #0284c7)' : '1px solid transparent',
-                              background: active ? 'var(--primary-bottom, #0284c7)' : 'transparent',
-                              color: active ? '#ffffff' : 'var(--text)',
-                              fontSize: 12,
-                              fontWeight: active ? 600 : 500,
-                              cursor: 'pointer',
                             }}
                           >
                             {labels[op]}
@@ -2805,18 +2668,7 @@ export default function AdminPage({ visible }: Props) {
                         <button
                           type="submit"
                           disabled={submittingEconomy || !validAmount}
-                          className="btn"
-                          style={{
-                            minHeight: 40,
-                            padding: '0 20px',
-                            background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                            color: 'var(--primary-text, #ffffff)',
-                            border: '1px solid var(--primary-edge, #0284c7)',
-                            borderRadius: 6,
-                            fontWeight: 600,
-                            cursor: submittingEconomy || !validAmount ? 'not-allowed' : 'pointer',
-                            opacity: submittingEconomy || !validAmount ? 0.6 : 1,
-                          }}
+                          className="btn btn-primary"
                         >
                           {submittingEconomy ? t('admin.econ.applying') : t('admin.econ.apply')}
                         </button>
@@ -2867,20 +2719,12 @@ export default function AdminPage({ visible }: Props) {
                 </label>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => {
                     playSound('click')
                     void refreshTransactions(onlyAdminGrants)
                   }}
                   disabled={transactionsLoading}
-                  style={{
-                    padding: '5px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                  }}
                 >
                   {transactionsLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
                 </button>
@@ -3000,19 +2844,13 @@ export default function AdminPage({ visible }: Props) {
               </h3>
               <button
                 type="button"
+                className="btn btn-ghost btn-sm"
                 onClick={() => {
                   playSound('close')
                   setModModalOpen(false)
                 }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  fontSize: 18,
-                  color: 'var(--muted)',
-                  cursor: 'pointer',
-                }}
               >
-                ✕
+                ×
               </button>
             </div>
 
@@ -3058,27 +2896,14 @@ export default function AdminPage({ visible }: Props) {
                       <button
                         key={act}
                         type="button"
+                        className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ flex: 1 }}
                         onClick={() => {
                           playSound('click')
                           setModAction(act)
                           if (isModeratorOnly) {
                             setModPermanent(false)
                           }
-                        }}
-                        style={{
-                          flex: 1,
-                          padding: '6px 10px',
-                          borderRadius: 6,
-                          border: isSelected
-                            ? '1px solid var(--primary-edge, #0284c7)'
-                            : '1px solid var(--frame)',
-                          background: isSelected
-                            ? 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))'
-                            : 'var(--surface-soft)',
-                          color: isSelected ? '#ffffff' : 'var(--text)',
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: 'pointer',
                         }}
                       >
                         {label}
@@ -3185,19 +3010,11 @@ export default function AdminPage({ visible }: Props) {
               <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
                   onClick={() => {
                     playSound('close')
                     setModModalOpen(false)
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: '8px 14px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                    cursor: 'pointer',
                   }}
                 >
                   {t('admin.modal.cancel')}
@@ -3205,26 +3022,8 @@ export default function AdminPage({ visible }: Props) {
                 <button
                   type="submit"
                   disabled={modSubmitting || !targetUsername.trim() || (modAction !== 'kick' && computedModDuration === null)}
-                  className="btn"
-                  style={{
-                    flex: 1,
-                    padding: '8px 14px',
-                    borderRadius: 6,
-                    background:
-                      modAction === 'ban'
-                        ? '#ef4444'
-                        : modAction === 'mute'
-                          ? '#f59e0b'
-                          : 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: 'none',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor:
-                      modSubmitting || !targetUsername.trim() || (modAction !== 'kick' && computedModDuration === null)
-                        ? 'not-allowed'
-                        : 'pointer',
-                  }}
+                  className={`btn btn-sm ${modAction === 'ban' ? 'btn-danger' : 'btn-primary'}`}
+                  style={{ flex: 1 }}
                 >
                   {modSubmitting
                     ? t('admin.modal.applying')
@@ -3248,20 +3047,14 @@ export default function AdminPage({ visible }: Props) {
               </h3>
               <button
                 type="button"
+                className="btn btn-ghost btn-sm"
                 onClick={() => {
                   setUnlockInput('')
                   setUnlockError('')
                   setUnlockModalOpen(false)
                 }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  fontSize: 18,
-                  color: 'var(--muted)',
-                  cursor: 'pointer',
-                }}
               >
-                ✕
+                ×
               </button>
             </div>
             <form onSubmit={handleSubmitUnlock} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -3287,20 +3080,12 @@ export default function AdminPage({ visible }: Props) {
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
                   onClick={() => {
                     setUnlockInput('')
                     setUnlockError('')
                     setUnlockModalOpen(false)
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: '7px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    cursor: 'pointer',
                   }}
                 >
                   {t('admin.modal.cancel')}
@@ -3308,18 +3093,8 @@ export default function AdminPage({ visible }: Props) {
                 <button
                   type="submit"
                   disabled={unlockSubmitting || !unlockInput.trim()}
-                  className="btn"
-                  style={{
-                    flex: 1,
-                    padding: '7px 12px',
-                    borderRadius: 6,
-                    background: 'linear-gradient(var(--primary-top, #38bdf8), var(--primary-bottom, #0284c7))',
-                    color: '#ffffff',
-                    border: '1px solid var(--primary-edge, #0284c7)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: unlockSubmitting || !unlockInput.trim() ? 'not-allowed' : 'pointer',
-                  }}
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
                 >
                   {unlockSubmitting ? t('admin.unlock.checking') : t('admin.unlock.confirm')}
                 </button>

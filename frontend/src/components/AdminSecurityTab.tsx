@@ -20,6 +20,10 @@ import { formatDateTime } from '../lib/i18n'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
+import bookIcon from '../assets/icons/vista-book-3.png'
+import collabIcon from '../assets/icons/vista-collab.png'
+import firewallIcon from '../assets/icons/vista-firewall-1.png'
+import netcenterIcon from '../assets/icons/vista-netcenter.png'
 
 type Props = {
   visible: boolean
@@ -350,10 +354,10 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
       <div className="aero-tabs" role="tablist" aria-label={t('admin.sec.title')}>
         {(
           [
-            { id: 'audit', label: t('admin.sec.subtab.audit'), icon: '📜' },
-            { id: 'accounts', label: t('admin.sec.subtab.accounts'), icon: '👤' },
-            { id: 'alts', label: t('admin.sec.subtab.alts'), icon: '🔗' },
-            { id: 'staff', label: t('admin.sec.subtab.staff'), icon: '⚖️' },
+            { id: 'audit', label: t('admin.sec.subtab.audit'), icon: bookIcon },
+            { id: 'accounts', label: t('admin.sec.subtab.accounts'), icon: collabIcon },
+            { id: 'alts', label: t('admin.sec.subtab.alts'), icon: netcenterIcon },
+            { id: 'staff', label: t('admin.sec.subtab.staff'), icon: firewallIcon },
           ] as const
         ).map((tab) => (
           <button
@@ -367,7 +371,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
               setSubTab(tab.id)
             }}
           >
-            <span>{tab.icon}</span>
+            <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
             <span>{tab.label}</span>
           </button>
         ))}

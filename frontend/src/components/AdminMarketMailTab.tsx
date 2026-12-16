@@ -18,6 +18,9 @@ import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
+import marketplaceIcon from '../assets/icons/vista-marketplace.png'
+import messengerIcon from '../assets/icons/vista-messenger.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 
 type Props = {
   visible: boolean
@@ -293,9 +296,9 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
       <div className="aero-tabs" role="tablist" aria-label={t('admin.mkt.title')}>
         {(
           [
-            { id: 'listings', label: t('admin.mkt.subtab.listings'), icon: '🏷️' },
-            { id: 'compose', label: t('admin.mkt.subtab.compose'), icon: '🎁' },
-            { id: 'log', label: t('admin.mkt.subtab.log'), icon: '📦' },
+            { id: 'listings', label: t('admin.mkt.subtab.listings'), icon: marketplaceIcon },
+            { id: 'compose', label: t('admin.mkt.subtab.compose'), icon: stickyNotesIcon },
+            { id: 'log', label: t('admin.mkt.subtab.log'), icon: messengerIcon },
           ] as const
         ).map((tab) => (
           <button
@@ -309,7 +312,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
               setSubTab(tab.id)
             }}
           >
-            <span>{tab.icon}</span>
+            <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
             <span>{tab.label}</span>
           </button>
         ))}

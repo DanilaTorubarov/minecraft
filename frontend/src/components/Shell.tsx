@@ -1196,11 +1196,7 @@ function Shell() {
         <DesktopWindow
           id="trout-window"
           title={t('trout.windowTitle')}
-          icon={
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M2 12c2-4 8-5 15-1l4-3v8l-4-3c-7 4-13 3-15-1z" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.2" />
-            </svg>
-          }
+          icon={globeIcon}
           kind="trout"
           open={troutOpen}
           activation={activations.trout}
