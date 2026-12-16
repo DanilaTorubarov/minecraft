@@ -111,6 +111,15 @@
 .theme-control { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 9px; margin-top: 20px; font-size: 13px; font-weight: 600; }
 .theme-control img { width: 24px; height: 24px; }
 .theme-control select { min-height: 38px; min-width: 110px; padding: 7px 10px; border: 1px solid var(--frame); border-radius: 5px; color: var(--text); background: linear-gradient(var(--reflection), transparent 55%), var(--field); box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -2px 3px rgb(15 55 70 / 8%); }
+.wallpaper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-top: 14px; }
+.wallpaper-option { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--frame); border-radius: 7px; background: linear-gradient(var(--reflection), transparent 55%), var(--surface-soft); color: var(--text); text-align: left; cursor: pointer; transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease; }
+.wallpaper-option:hover { transform: translateY(-1px); border-color: var(--focus); }
+.wallpaper-option[data-selected='true'] { border-color: var(--primary-edge); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent), inset 0 1px 0 var(--glass-edge); background: linear-gradient(var(--reflection), transparent 55%), var(--panel-glass); }
+.wallpaper-option-thumb, .wallpaper-auto-preview { width: 100%; height: 62px; border-radius: 4px; overflow: hidden; display: block; border: 1px solid var(--line); }
+.wallpaper-option-thumb { object-fit: cover; }
+.wallpaper-auto-preview { display: grid; grid-template-columns: 1fr 1fr; }
+.wallpaper-auto-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wallpaper-option-label { font-size: 11px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .settings-footnote { border-top: 1px solid var(--line); padding-top: 16px; }
 .desktop-dock { position: fixed; z-index: 40; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: clamp(2px, 0.65vw, 12px); padding: 8px clamp(8px, 1.1vw, 18px) 10px; border: 1px solid var(--glass-edge); border-radius: 15px; background: linear-gradient(rgb(255 255 255 / 65%), transparent 52%), var(--glass); backdrop-filter: blur(24px) saturate(145%); -webkit-backdrop-filter: blur(24px) saturate(145%); box-shadow: inset 0 1px 0 var(--glass-edge), 0 8px 20px rgb(0 25 50 / 32%); }
 .dock-app { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; flex: 0 1 auto; padding: 1px clamp(3px, 0.4vw, 6px) 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); transition: transform 260ms var(--motion-glide), background 180ms; }

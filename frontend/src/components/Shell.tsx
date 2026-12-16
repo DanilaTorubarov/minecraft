@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth-context'
 import ThemeControl from './ThemeControl'
+import WallpaperControl from './WallpaperControl'
 import LanguageControl from './LanguageControl'
 import PerformanceControl from './PerformanceControl'
 import SoundControl from './SoundControl'
@@ -1147,6 +1148,7 @@ function Shell() {
             <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
             <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
             <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
+            <section className="settings-appearance" aria-labelledby="wallpaper-heading"><h2 id="wallpaper-heading">{t('settings.wallpaper')}</h2><p>{t('settings.wallpaperDesc')}</p><WallpaperControl /></section>
             <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
             <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
             <p className="settings-footnote">{t('settings.footnote')}</p>

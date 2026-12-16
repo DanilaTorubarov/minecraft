@@ -1,7 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
-import lightWallpaperUrl from '../assets/asadal-stock-18.webp'
-import nightWallpaperUrl from '../assets/night-park.webp'
 import { lowPerformanceEnabled, subscribeLowPerformanceSetting, useLowPerformanceSetting } from '../lib/performanceSetting'
+import { getWallpaperPreference, resolveWallpaper, subscribeWallpaper, type WallpaperPreset, type WallpaperPresetId } from '../lib/wallpaper'
+import { WALLPAPER_SOURCES } from '../lib/wallpaperSources'
 
 const VERTEX_SHADER = `
   attribute vec2 a_position;
@@ -221,23 +221,36 @@ export default function LiveWallpaper() {
     ) return
 
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const lightImage = new Image()
-    const nightImage = new Image()
+    const images = new Map<WallpaperPresetId, HTMLImageElement>()
     const ripples: Ripple[] = []
     const rippleData = new Float32Array(18)
     const pointerTarget = { x: 0.5, y: 0.5 }
     const pointerSmooth = { x: 0.5, y: 0.5 }
     let activeImage: HTMLImageElement | null = null
+    let activePreset: WallpaperPreset = resolveWallpaper(getWallpaperPreference(), false)
     let frame = 0
     let running = false
     let lastRippleAt = 0
     const startedAt = performance.now()
 
     const isNight = () => document.documentElement.dataset.theme === 'dark'
-    const wantedImage = () => (isNight() ? nightImage : lightImage)
+    const currentPreset = () => resolveWallpaper(getWallpaperPreference(), isNight())
     const isLoaded = (image: HTMLImageElement) => image.naturalWidth > 0
 
-    function bindTexture(image: HTMLImageElement) {
+    function ensureImage(id: WallpaperPresetId): HTMLImageElement {
+      const existing = images.get(id)
+      if (existing) return existing
+      const image = new Image()
+      image.decoding = 'async'
+      image.onload = handleLoad
+      image.src = WALLPAPER_SOURCES[id]
+      images.set(id, image)
+      return image
+    }
+
+    const wantedImage = () => ensureImage(currentPreset().id)
+
+    function bindTexture(image: HTMLImageElement, preset: WallpaperPreset) {
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, texture)
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
@@ -247,11 +260,13 @@ export default function LiveWallpaper() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
       activeImage = image
+      activePreset = preset
     }
 
     function syncTexture() {
-      const wanted = wantedImage()
-      if (isLoaded(wanted) && wanted !== activeImage) bindTexture(wanted)
+      const preset = currentPreset()
+      const wanted = ensureImage(preset.id)
+      if (isLoaded(wanted) && wanted !== activeImage) bindTexture(wanted, preset)
     }
 
     function resize() {
@@ -305,9 +320,9 @@ export default function LiveWallpaper() {
       gl.uniform2f(imageResolution, activeImage.naturalWidth, activeImage.naturalHeight)
       gl.uniform1f(timeUniform, (now - startedAt) / 1000)
       gl.uniform1f(darkUniform, isNight() ? 1 : 0)
-      gl.uniform1f(nightUniform, activeImage === nightImage ? 1 : 0)
-      // Shifting the night scene exposes its top edge as stretched columns.
-      gl.uniform1f(sceneOffset, activeImage === nightImage ? 0 : 130 / Math.max(1, window.innerHeight))
+      gl.uniform1f(nightUniform, activePreset.isNight ? 1 : 0)
+      // Shifting the default Asadal scene frames the shoreline above the dock.
+      gl.uniform1f(sceneOffset, activePreset.sceneOffset ? 130 / Math.max(1, window.innerHeight) : 0)
       pointerSmooth.x += (pointerTarget.x - pointerSmooth.x) * 0.055
       pointerSmooth.y += (pointerTarget.y - pointerSmooth.y) * 0.055
       gl.uniform2f(pointerUniform, pointerSmooth.x, pointerSmooth.y)
@@ -333,8 +348,8 @@ export default function LiveWallpaper() {
       gl.uniform2f(imageResolution, activeImage.naturalWidth, activeImage.naturalHeight)
       gl.uniform1f(timeUniform, 0)
       gl.uniform1f(darkUniform, isNight() ? 1 : 0)
-      gl.uniform1f(nightUniform, activeImage === nightImage ? 1 : 0)
-      gl.uniform1f(sceneOffset, activeImage === nightImage ? 0 : 130 / Math.max(1, window.innerHeight))
+      gl.uniform1f(nightUniform, activePreset.isNight ? 1 : 0)
+      gl.uniform1f(sceneOffset, activePreset.sceneOffset ? 130 / Math.max(1, window.innerHeight) : 0)
       gl.uniform2f(pointerUniform, 0.5, 0.5)
       rippleData.fill(99)
       gl.uniform3fv(ripplesUniform, rippleData)
@@ -367,16 +382,15 @@ export default function LiveWallpaper() {
       syncPlayback()
     }
 
-    lightImage.decoding = 'async'
-    nightImage.decoding = 'async'
-    lightImage.onload = handleLoad
-    nightImage.onload = handleLoad
-    lightImage.src = lightWallpaperUrl
-    nightImage.src = nightWallpaperUrl
+    ensureImage(currentPreset().id)
+    if (getWallpaperPreference() === 'auto') {
+      ensureImage(isNight() ? 'asadal-stock-18' : 'night-park')
+    }
 
     const themeObserver = new MutationObserver(syncPlayback)
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     const unsubPerf = subscribeLowPerformanceSetting(syncPlayback)
+    const unsubWallpaper = subscribeWallpaper(syncPlayback)
     window.addEventListener('resize', syncPlayback, { passive: true })
     window.addEventListener('pointermove', addRipple, { passive: true })
     window.addEventListener('pointerdown', addRipple, { passive: true })
@@ -387,6 +401,7 @@ export default function LiveWallpaper() {
       stop()
       themeObserver.disconnect()
       unsubPerf()
+      unsubWallpaper()
       window.removeEventListener('resize', syncPlayback)
       window.removeEventListener('pointermove', addRipple)
       window.removeEventListener('pointerdown', addRipple)
