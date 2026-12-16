@@ -41,6 +41,7 @@ import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
+import TroutWindow from './TroutWindow'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import {
@@ -54,6 +55,9 @@ import {
   type ServerMaintenanceState,
   type TerritoryAlert,
 } from '../lib/api'
+import {
+  advanceSecretTrigger,
+} from '../lib/trout'
 import { playSound } from '../lib/sounds'
 import {
   countPendingParcels,
@@ -100,6 +104,7 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   player: 0,
   profile: 0,
   guide: 0,
+  trout: 0,
 }
 
 function Shell() {
@@ -142,6 +147,8 @@ function Shell() {
   const playerOpen = isWindowOpen(openWindows, 'player')
   const profileOpen = isWindowOpen(openWindows, 'profile')
   const guideOpen = isWindowOpen(openWindows, 'guide')
+  const troutOpen = isWindowOpen(openWindows, 'trout')
+  const secretCaptionClicksRef = useRef<number[]>([])
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
     () => readOnboardingState().bannerDismissed,
   )
@@ -351,6 +358,7 @@ function Shell() {
   function openLeaderboards() { openWindow('leaderboards') }
   function openReports() { openWindow('reports') }
   function openGuide() { openWindow('guide') }
+  function openTrout() { openWindow('trout') }
   function hideAccount() { hideWindow('account', accountDock) }
   function hideSettings() { hideWindow('settings', settingsDock) }
   function hideStats() { hideWindow('stats', statsDock) }
@@ -362,6 +370,15 @@ function Shell() {
   function hideLeaderboards() { hideWindow('leaderboards', leaderboardsDock) }
   function hideReports() { hideWindow('reports', reportsDock) }
   function hideGuide() { hideWindow('guide', guideDock) }
+  function hideTrout() { hideWindow('trout') }
+  function handleCaptionSecretClick() {
+    const { nextTimestamps, triggered } = advanceSecretTrigger(secretCaptionClicksRef.current, Date.now(), 5, 2500)
+    secretCaptionClicksRef.current = nextTimestamps
+    if (triggered) {
+      playSound('open')
+      openTrout()
+    }
+  }
   function openProfile(identifier?: string) {
     if (identifier) {
       setProfileTarget((current) => ({
@@ -737,7 +754,7 @@ function Shell() {
             </span>
           </button>
         )}
-        <span className="desktop-menu-caption">{t('brand.caption')}</span>
+        <span className="desktop-menu-caption" onClick={handleCaptionSecretClick}>{t('brand.caption')}</span>
         {user !== null && (
           <div className="notification-bell-wrap" ref={notifWrapRef}>
             <button
@@ -1175,6 +1192,24 @@ function Shell() {
             onOpenCasino={openCasino}
             onOpenLeaderboards={openLeaderboards}
           />
+        </DesktopWindow>
+        <DesktopWindow
+          id="trout-window"
+          title={t('trout.windowTitle')}
+          icon={
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M2 12c2-4 8-5 15-1l4-3v8l-4-3c-7 4-13 3-15-1z" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.2" />
+            </svg>
+          }
+          kind="trout"
+          open={troutOpen}
+          activation={activations.trout}
+          active={active === 'trout'}
+          onFocus={() => focusWindow('trout')}
+          onClose={hideTrout}
+          onMinimize={hideTrout}
+        >
+          <TroutWindow visible={troutOpen} />
         </DesktopWindow>
       </div>
       <nav className="desktop-dock" aria-label={t('shell.dockNav')}>

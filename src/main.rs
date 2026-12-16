@@ -259,6 +259,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/server/broadcast", post(admin_server_broadcast))
         .route("/api/admin/server/whitelist", post(admin_server_whitelist))
         .route("/api/admin/server/world-action", post(admin_server_world_action))
+        .route("/api/easter/trout", get(get_trout_progress))
+        .route("/api/easter/trout/click", post(record_trout_clicks))
         // An unmatched API path answers 404 instead of falling through to the SPA
         // shell, so a wrong endpoint never returns an HTML page with a 200.
         .route("/api/{*rest}", any(not_found))
@@ -19586,6 +19588,156 @@ async fn admin_server_world_action(
     Ok(Json(AdminCommandOutputResponse { output }))
 }
 
+// --- Easter egg: Trout ("Форель") ------------------------------------------
+
+const TROUT_CLICK_MILESTONES: &[(i64, &str)] = &[
+    (1, "clicks_1"),
+    (10, "clicks_10"),
+    (100, "clicks_100"),
+    (1_000, "clicks_1000"),
+    (10_000, "clicks_10000"),
+    (100_000, "clicks_100000"),
+    (1_000_000, "clicks_1000000"),
+    (10_000_000, "clicks_10000000"),
+];
+
+#[derive(serde::Serialize)]
+struct TroutProgressView {
+    clicks: i64,
+    golden_hits: i32,
+    achievements: Vec<String>,
+    newly_unlocked: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct TroutClickInput {
+    delta: i64,
+    #[serde(default)]
+    golden: Option<i32>,
+    #[serde(default)]
+    fast_combo: Option<bool>,
+}
+
+fn evaluate_trout_achievements(
+    clicks: i64,
+    golden_hits: i32,
+    fast_combo: bool,
+    existing: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut merged = existing.to_vec();
+    let mut newly_unlocked = Vec::new();
+    let mut unlock = |id: &str| {
+        if !merged.iter().any(|item| item == id) {
+            let owned = id.to_string();
+            merged.push(owned.clone());
+            newly_unlocked.push(owned);
+        }
+    };
+    for &(threshold, id) in TROUT_CLICK_MILESTONES {
+        if clicks >= threshold {
+            unlock(id);
+        }
+    }
+    if fast_combo {
+        unlock("fast_combo");
+    }
+    if golden_hits > 0 {
+        unlock("golden_trout");
+    }
+    (merged, newly_unlocked)
+}
+
+async fn get_trout_progress(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<TroutProgressView>, StatusCode> {
+    let row = sqlx::query(
+        "SELECT clicks, golden_hits, achievements FROM user_trout_progress WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(row) = row else {
+        return Ok(Json(TroutProgressView {
+            clicks: 0,
+            golden_hits: 0,
+            achievements: Vec::new(),
+            newly_unlocked: Vec::new(),
+        }));
+    };
+
+    Ok(Json(TroutProgressView {
+        clicks: row.get("clicks"),
+        golden_hits: row.get("golden_hits"),
+        achievements: row.get("achievements"),
+        newly_unlocked: Vec::new(),
+    }))
+}
+
+async fn record_trout_clicks(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<TroutClickInput>,
+) -> Result<Json<TroutProgressView>, StatusCode> {
+    if !(1..=500).contains(&input.delta) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let golden = input.golden.unwrap_or(0);
+    let max_golden = input.delta.min(50) as i32;
+    if golden < 0 || golden > max_golden {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "INSERT INTO user_trout_progress (user_id, clicks, golden_hits)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE
+         SET clicks = user_trout_progress.clicks + EXCLUDED.clicks,
+             golden_hits = user_trout_progress.golden_hits + EXCLUDED.golden_hits,
+             updated_at = now()
+         RETURNING clicks, golden_hits, achievements",
+    )
+    .bind(user_id)
+    .bind(input.delta)
+    .bind(golden)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let clicks: i64 = row.get("clicks");
+    let golden_hits: i32 = row.get("golden_hits");
+    let existing: Vec<String> = row.get("achievements");
+    let (achievements, newly_unlocked) = evaluate_trout_achievements(
+        clicks,
+        golden_hits,
+        input.fast_combo.unwrap_or(false),
+        &existing,
+    );
+
+    if !newly_unlocked.is_empty() {
+        sqlx::query(
+            "UPDATE user_trout_progress SET achievements = $2, updated_at = now() WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .bind(&achievements)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(TroutProgressView {
+        clicks,
+        golden_hits,
+        achievements,
+        newly_unlocked,
+    }))
+}
+
 // --- Player skins ----------------------------------------------------------
 
 const MAX_SKIN_BYTES: usize = 256 * 1024;
@@ -30980,6 +31132,81 @@ mod economy_simulation {
                 "economic release acceptance failed; see {output}/summary.md and acceptance.json"
             );
         }
+    }
+
+    #[test]
+    fn trout_achievements_unlock_powers_of_ten_and_specials() {
+        let (ach1, new1) = evaluate_trout_achievements(1, 0, false, &[]);
+        assert_eq!(ach1, vec!["clicks_1"]);
+        assert_eq!(new1, vec!["clicks_1"]);
+
+        let (ach2, new2) = evaluate_trout_achievements(1_050, 1, true, &ach1);
+        assert_eq!(new2, vec!["clicks_10", "clicks_100", "clicks_1000", "fast_combo", "golden_trout"]);
+        assert_eq!(ach2.len(), 6);
+
+        let (ach3, new3) = evaluate_trout_achievements(10_000_000, 1, false, &ach2);
+        assert_eq!(
+            new3,
+            vec!["clicks_10000", "clicks_100000", "clicks_1000000", "clicks_10000000"]
+        );
+        assert_eq!(ach3.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn trout_easter_egg_endpoints_persist_and_unlock() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let random = random_id();
+        let email = format!("trout_{random}@example.com").to_lowercase();
+        let login = format!("trout_{random}").to_lowercase();
+        register_request(&pool, "TroutTester", &login, &email, "password12345").await?;
+        let cookie = login_cookie(&pool, &email, "password12345").await?;
+
+        let unauth = send(&pool, "GET", "/api/easter/trout", None, None).await?;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let initial = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(initial.status(), StatusCode::OK);
+        let initial_json = body_json(initial).await?;
+        assert_eq!(initial_json["clicks"], 0);
+        assert_eq!(initial_json["golden_hits"], 0);
+        assert_eq!(initial_json["achievements"], serde_json::json!([]));
+
+        let bad = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 0 })),
+        )
+        .await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        let click_res = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 12, "golden": 1, "fast_combo": true })),
+        )
+        .await?;
+        assert_eq!(click_res.status(), StatusCode::OK);
+        let click_json = body_json(click_res).await?;
+        assert_eq!(click_json["clicks"], 12);
+        assert_eq!(click_json["golden_hits"], 1);
+        assert_eq!(
+            click_json["newly_unlocked"],
+            serde_json::json!(["clicks_1", "clicks_10", "fast_combo", "golden_trout"])
+        );
+
+        let reloaded = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(reloaded.status(), StatusCode::OK);
+        let reloaded_json = body_json(reloaded).await?;
+        assert_eq!(reloaded_json["clicks"], 12);
+        assert_eq!(reloaded_json["golden_hits"], 1);
+        assert_eq!(reloaded_json["newly_unlocked"], serde_json::json!([]));
+
+        delete_user(&pool, &email).await?;
+        drop_budget_pool(admin, pool, schema).await
     }
 
 }
