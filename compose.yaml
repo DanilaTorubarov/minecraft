@@ -63,7 +63,7 @@ services:
   # Development-only email catcher. No SMTP port is published, and its inbox is
   # reachable only from this machine. Use a real SMTP provider in production.
   mailpit:
-    image: axllent/mailpit:v1.29
+    image: ghcr.io/axllent/mailpit:v1.29
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
