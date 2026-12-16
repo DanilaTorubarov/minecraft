@@ -261,6 +261,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/server/world-action", post(admin_server_world_action))
         .route("/api/easter/trout", get(get_trout_progress))
         .route("/api/easter/trout/click", post(record_trout_clicks))
+        .route("/api/easter/trout/leaderboard", get(get_trout_leaderboard))
         // An unmatched API path answers 404 instead of falling through to the SPA
         // shell, so a wrong endpoint never returns an HTML page with a 200.
         .route("/api/{*rest}", any(not_found))
@@ -19738,6 +19739,58 @@ async fn record_trout_clicks(
     }))
 }
 
+#[derive(serde::Serialize)]
+struct TroutLeaderboardEntry {
+    rank: i64,
+    display_name: String,
+    clicks: i64,
+    golden_hits: i32,
+    achievements_count: usize,
+    is_self: bool,
+}
+
+async fn get_trout_leaderboard(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<TroutLeaderboardEntry>>, StatusCode> {
+    let viewer_id = optional_session_user_id(&pool, &headers).await;
+
+    let rows = sqlx::query(
+        "SELECT u.id AS user_id,
+                COALESCE(NULLIF(TRIM(u.displayed_nickname), ''), u.login_displayed) AS display_name,
+                p.clicks,
+                p.golden_hits,
+                p.achievements
+         FROM user_trout_progress p
+         JOIN users u ON u.id = p.user_id
+         WHERE p.clicks > 0
+         ORDER BY p.clicks DESC, p.updated_at ASC
+         LIMIT 50",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let entries = rows
+        .into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            let row_user_id: i64 = row.get("user_id");
+            let achievements: Vec<String> = row.get("achievements");
+            TroutLeaderboardEntry {
+                rank: (idx + 1) as i64,
+                display_name: row.get("display_name"),
+                clicks: row.get("clicks"),
+                golden_hits: row.get("golden_hits"),
+                achievements_count: achievements.len(),
+                is_self: viewer_id == Some(row_user_id),
+            }
+        })
+        .collect();
+
+    Ok(Json(entries))
+}
+
 // --- Player skins ----------------------------------------------------------
 
 const MAX_SKIN_BYTES: usize = 256 * 1024;
@@ -29299,6 +29352,18 @@ mod test {
         assert_eq!(reloaded_json["clicks"], 12);
         assert_eq!(reloaded_json["golden_hits"], 1);
         assert_eq!(reloaded_json["newly_unlocked"], serde_json::json!([]));
+
+        let lb_res = send(&pool, "GET", "/api/easter/trout/leaderboard", Some(&cookie), None).await?;
+        assert_eq!(lb_res.status(), StatusCode::OK);
+        let lb_json = body_json(lb_res).await?;
+        let entries = lb_json.as_array().expect("leaderboard array");
+        let self_entry = entries
+            .iter()
+            .find(|e| e["is_self"] == serde_json::json!(true))
+            .expect("self entry in leaderboard");
+        assert_eq!(self_entry["clicks"], 12);
+        assert_eq!(self_entry["golden_hits"], 1);
+        assert_eq!(self_entry["achievements_count"], 4);
 
         delete_user(&pool, &email).await?;
         drop_budget_pool(admin, pool, schema).await

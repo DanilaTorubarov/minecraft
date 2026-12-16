@@ -1988,3 +1988,18 @@ export async function recordTroutClicks(payload: {
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }
+
+export interface TroutLeaderboardEntry {
+  rank: number
+  display_name: string
+  clicks: number
+  golden_hits: number
+  achievements_count: number
+  is_self: boolean
+}
+
+export async function getTroutLeaderboard(): Promise<TroutLeaderboardEntry[]> {
+  const response = await send('GET', '/api/easter/trout/leaderboard')
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}

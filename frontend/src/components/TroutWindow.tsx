@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getTroutProgress, recordTroutClicks } from '../lib/api'
+import {
+  getTroutLeaderboard,
+  getTroutProgress,
+  recordTroutClicks,
+  type TroutLeaderboardEntry,
+} from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { formatNumber } from '../lib/i18n'
+import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
 import {
   TROUT_ACHIEVEMENTS,
@@ -54,6 +60,11 @@ export default function TroutWindow({ visible }: Props) {
 
   const currentUserId = user?.id ?? null
   const [seenUserId, setSeenUserId] = useState<number | null>(currentUserId)
+  const [activeTab, setActiveTab] = useState<'aquarium' | 'leaderboard'>('aquarium')
+  const [leaderboard, setLeaderboard] = useState<TroutLeaderboardEntry[]>([])
+  const [lbLoaded, setLbLoaded] = useState(false)
+  const [lbLoading, setLbLoading] = useState(false)
+  const [lbError, setLbError] = useState(false)
   const [clicks, setClicks] = useState(0)
   const [goldenHits, setGoldenHits] = useState(0)
   const [achievements, setAchievements] = useState<string[]>([])
@@ -273,6 +284,45 @@ export default function TroutWindow({ visible }: Props) {
 
   const activeToast = toastQueue[0]
 
+  const refreshLeaderboard = useCallback(async () => {
+    setLbLoading(true)
+    setLbError(false)
+    try {
+      if (pendingDeltaRef.current > 0 && userIdRef.current !== null) {
+        await flushClicks()
+      }
+      const rows = await getTroutLeaderboard()
+      setLeaderboard(rows)
+      setLbLoaded(true)
+    } catch {
+      setLbError(true)
+    } finally {
+      setLbLoading(false)
+    }
+  }, [flushClicks])
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'leaderboard') return
+    let active = true
+    void (async () => {
+      try {
+        if (pendingDeltaRef.current > 0 && userIdRef.current !== null) {
+          await flushClicks()
+        }
+        const rows = await getTroutLeaderboard()
+        if (!active) return
+        setLeaderboard(rows)
+        setLbLoaded(true)
+        setLbError(false)
+      } catch {
+        if (active) setLbError(true)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [visible, activeTab, flushClicks])
+
   return (
     <div className="workspace stats-workspace">
       <main className="main trout-main">
@@ -281,39 +331,70 @@ export default function TroutWindow({ visible }: Props) {
           <p className="page-sub">{t('trout.subtitle')}</p>
         </div>
 
-        <section className="section">
-          <div className="trout-tank">
-            <div className="trout-tank-gloss" aria-hidden="true" />
-            <div className="trout-overlay-slot" aria-live="polite">
-              {activeToast && (
-                <div className="note trout-toast" data-tone="success" role="status">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <img
-                      src={TROUT_ICON_SRC[TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? 'splash']}
-                      alt=""
-                      style={{ width: 16, height: 16, objectFit: 'contain' }}
-                    />
-                    {t('trout.unlockedToast', { title: t(`trout.ach.${activeToast}.title`) })}
-                  </span>
-                </div>
-              )}
-              {goldenBanner && (
-                <div className="note trout-golden-banner" data-tone="warn" role="status">
-                  {t('trout.goldenBanner')}
-                </div>
-              )}
-            </div>
+        <nav className="aero-tabs" role="tablist" aria-label={t('trout.windowTitle')} style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'aquarium'}
+            className="aero-tab"
+            onClick={() => {
+              playSound('click')
+              setActiveTab('aquarium')
+            }}
+          >
+            <img src={globeIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
+            <span>{t('trout.tab.aquarium')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'leaderboard'}
+            className="aero-tab"
+            onClick={() => {
+              playSound('click')
+              setActiveTab('leaderboard')
+            }}
+          >
+            <img src={perfCenterIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
+            <span>{t('trout.tab.leaderboard')}</span>
+          </button>
+        </nav>
 
-            <div className="trout-stats-row">
-              <div className="tile trout-stat-tile">
-                <span className="tile-label">{t('trout.clicksLabel')}</span>
-                <strong className="tile-value">{formatNumber(locale, clicks)}</strong>
-              </div>
-              <div className="tile trout-stat-tile" data-golden={goldenHits > 0 ? 'true' : undefined}>
-                <span className="tile-label">{t('trout.goldenLabel')}</span>
-                <strong className="tile-value">{formatNumber(locale, goldenHits)}</strong>
-              </div>
-            </div>
+        {activeTab === 'aquarium' ? (
+          <>
+            <section className="section">
+              <div className="trout-tank">
+                <div className="trout-tank-gloss" aria-hidden="true" />
+                <div className="trout-overlay-slot" aria-live="polite">
+                  {activeToast && (
+                    <div className="note trout-toast" data-tone="success" role="status">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <img
+                          src={TROUT_ICON_SRC[TROUT_ACHIEVEMENTS.find((item) => item.id === activeToast)?.icon ?? 'splash']}
+                          alt=""
+                          style={{ width: 16, height: 16, objectFit: 'contain' }}
+                        />
+                        {t('trout.unlockedToast', { title: t(`trout.ach.${activeToast}.title`) })}
+                      </span>
+                    </div>
+                  )}
+                  {goldenBanner && (
+                    <div className="note trout-golden-banner" data-tone="warn" role="status">
+                      {t('trout.goldenBanner')}
+                    </div>
+                  )}
+                </div>
+
+                <div className="trout-stats-row">
+                  <div className="stat-card trout-stat-card">
+                    <span className="stat-value">{formatNumber(locale, clicks)}</span>
+                    <span className="stat-label">{t('trout.clicksLabel')}</span>
+                  </div>
+                  <div className="stat-card trout-stat-card" data-golden={goldenHits > 0 ? 'true' : undefined}>
+                    <span className="stat-value">{formatNumber(locale, goldenHits)}</span>
+                    <span className="stat-label">{t('trout.goldenLabel')}</span>
+                  </div>
+                </div>
 
             <button
               type="button"
@@ -506,8 +587,79 @@ export default function TroutWindow({ visible }: Props) {
                 </div>
               )
             })}
-          </div>
-        </section>
+              </div>
+            </section>
+          </>
+        ) : (
+          <section className="section">
+            <div className="section-head">
+              <h2>{t('trout.lb.title')}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm section-action"
+                disabled={lbLoading}
+                onClick={() => {
+                  playSound('click')
+                  void refreshLeaderboard()
+                }}
+              >
+                {t('trout.lb.refresh')}
+              </button>
+            </div>
+
+            {lbError ? (
+              <p className="note" data-tone="error" role="alert">
+                {t('trout.lb.errLoad')}
+              </p>
+            ) : !lbLoaded ? (
+              <p className="loading">{t('trout.lb.loading')}</p>
+            ) : leaderboard.length === 0 ? (
+              <div className="note">
+                <p>{t('trout.lb.empty')}</p>
+              </div>
+            ) : (
+              <div className="panel" style={{ overflowX: 'auto' }}>
+                <table className="trout-lb-table">
+                  <thead>
+                    <tr>
+                      <th>{t('trout.lb.colRank')}</th>
+                      <th>{t('trout.lb.colPlayer')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('trout.lb.colClicks')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('trout.lb.colGolden')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('trout.lb.colAch')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leaderboard.map((entry) => (
+                      <tr key={`${entry.rank}-${entry.display_name}`} data-self={entry.is_self ? 'true' : undefined}>
+                        <td className="trout-lb-rank">#{entry.rank}</td>
+                        <td>
+                          <span style={{ fontWeight: entry.is_self ? 700 : 600 }}>
+                            {displayPlayerName(entry.display_name)}
+                          </span>
+                          {entry.is_self && (
+                            <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
+                              {t('trout.lb.youBadge')}
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                          {formatNumber(locale, entry.clicks)}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {formatNumber(locale, entry.golden_hits)}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {entry.achievements_count} / {TROUT_ACHIEVEMENTS.length}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
       </main>
     </div>
   )
