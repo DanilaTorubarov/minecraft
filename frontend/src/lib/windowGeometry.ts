@@ -1,6 +1,7 @@
 export type WindowRect = { x: number; y: number; width: number; height: number }
 export type DesktopSize = { width: number; height: number }
 export type WindowKind = 'account' | 'settings' | 'stats' | 'player' | 'casino' | 'marketplace' | 'admin' | 'chat' | 'map' | 'leaderboards' | 'clan' | 'reports' | 'profile' | 'guide' | 'trout' | 'music'
+export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 export function fitWindow(rect: WindowRect, area: DesktopSize, minWidth = 520): WindowRect {
   const width = Math.max(1, Math.min(area.width - 24, Math.max(minWidth, rect.width)))
@@ -10,6 +11,38 @@ export function fitWindow(rect: WindowRect, area: DesktopSize, minWidth = 520): 
     x: Math.max(12, Math.min(rect.x, area.width - width - 12)),
     y: Math.max(8, Math.min(rect.y, area.height - height - 8)),
   }
+}
+
+export function resizeWindow(
+  start: WindowRect,
+  direction: ResizeDirection,
+  dx: number,
+  dy: number,
+  area: DesktopSize,
+  minWidth = 520,
+  minHeight = 240,
+): WindowRect {
+  const effectiveMinWidth = Math.max(1, Math.min(area.width - 24, minWidth))
+  const effectiveMinHeight = Math.max(1, Math.min(area.height - 16, minHeight))
+  let left = start.x
+  let right = start.x + start.width
+  let top = start.y
+  let bottom = start.y + start.height
+
+  if (direction.includes('e')) {
+    right = Math.min(area.width - 12, Math.max(left + effectiveMinWidth, right + dx))
+  }
+  if (direction.includes('w')) {
+    left = Math.max(12, Math.min(right - effectiveMinWidth, left + dx))
+  }
+  if (direction.includes('s')) {
+    bottom = Math.min(area.height - 8, Math.max(top + effectiveMinHeight, bottom + dy))
+  }
+  if (direction.includes('n')) {
+    top = Math.max(8, Math.min(bottom - effectiveMinHeight, top + dy))
+  }
+
+  return fitWindow({ x: left, y: top, width: right - left, height: bottom - top }, area, minWidth)
 }
 
 export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): WindowRect {
