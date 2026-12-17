@@ -1290,11 +1290,26 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || materialName.contains("LEVER");
         }
 
-        public static boolean isProtectedContainerOrCore(String materialName) {
+        public static boolean isIndestructibleCoreMaterial(String materialName) {
             if (materialName == null) return false;
             return materialName.equals("BEDROCK")
                 || materialName.equals("LODESTONE")
-                || materialName.contains("CHEST")
+                || materialName.equals("BARRIER")
+                || materialName.equals("COMMAND_BLOCK")
+                || materialName.equals("CHAIN_COMMAND_BLOCK")
+                || materialName.equals("REPEATING_COMMAND_BLOCK")
+                || materialName.equals("END_PORTAL_FRAME")
+                || materialName.equals("STRUCTURE_BLOCK")
+                || materialName.equals("STRUCTURE_VOID")
+                || materialName.equals("JIGSAW")
+                || materialName.equals("LIGHT")
+                || materialName.equals("REINFORCED_DEEPSLATE");
+        }
+
+        public static boolean isRaidLootContainer(String materialName) {
+            if (materialName == null) return false;
+            if (materialName.equals("ENDER_CHEST")) return false;
+            return materialName.contains("CHEST")
                 || materialName.contains("BARREL")
                 || materialName.contains("SHULKER_BOX")
                 || materialName.contains("HOPPER")
@@ -1310,6 +1325,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || materialName.equals("DECORATED_POT");
         }
 
+        public static boolean isHighBlastRaidBreakable(String materialName) {
+            if (materialName == null) return false;
+            return materialName.equals("OBSIDIAN")
+                || materialName.equals("CRYING_OBSIDIAN")
+                || materialName.equals("ANCIENT_DEBRIS")
+                || materialName.equals("RESPAWN_ANCHOR")
+                || materialName.equals("ENCHANTING_TABLE")
+                || materialName.equals("ENDER_CHEST")
+                || materialName.equals("NETHERITE_BLOCK")
+                || materialName.endsWith("ANVIL");
+        }
+
+        public static boolean isProtectedContainerOrCore(String materialName) {
+            if (materialName == null) return false;
+            return isIndestructibleCoreMaterial(materialName) || isRaidLootContainer(materialName);
+        }
+
         public static boolean isProtectedInteractable(String materialName) {
             if (materialName == null) return false;
             return canOpenInRaid(materialName)
@@ -1320,11 +1352,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         public static boolean canTntDamageBlock(String materialName, boolean isMember, boolean isRaidTnt, boolean isZoneUnderRaid) {
-            if (isMember) return true;
-            if (isRaidTnt && isZoneUnderRaid) {
-                return !isProtectedContainerOrCore(materialName);
+            if (!isRaidTnt || !isZoneUnderRaid) {
+                return false;
             }
-            return false;
+            return !isIndestructibleCoreMaterial(materialName);
         }
 
         public static boolean canStrangerInteract(String materialName, boolean isZoneUnderRaid) {
@@ -1339,27 +1370,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         public static boolean canStrangerPlaceRaidBlock(String materialName) {
             if (materialName == null || materialName.isBlank()) return false;
-            if (canOpenInRaid(materialName)) return false;
-            if (materialName.equals("TNT")
-                || materialName.equals("BEDROCK")
-                || materialName.equals("BARRIER")
-                || materialName.equals("COMMAND_BLOCK")
-                || materialName.equals("END_PORTAL_FRAME")
-                || materialName.equals("RESPAWN_ANCHOR")
-                || materialName.equals("OBSIDIAN")
-                || materialName.equals("CRYING_OBSIDIAN")
-                || materialName.equals("LODESTONE")
-                || materialName.contains("PISTON")
-                || materialName.endsWith("_BED")
-                || materialName.contains("FURNACE")
-                || materialName.contains("SMOKER")
-                || materialName.contains("HOPPER")
-                || materialName.contains("DISPENSER")
-                || materialName.contains("DROPPER")
-                || materialName.contains("BREWING_STAND")) {
-                return false;
-            }
-            return true;
+            return !materialName.equals("TNT") && !isIndestructibleCoreMaterial(materialName);
         }
 
         public static int[] nearestOutsidePoint(int px, int pz, int coreX, int coreZ, int radius, int margin) {
@@ -1853,12 +1864,24 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    public static final class TrackedRaidDrop {
+        public final String containerKey;
+        public final UUID entityUuid;
+        public final Location dropLocation;
+        public TrackedRaidDrop(String containerKey, UUID entityUuid, Location dropLocation) {
+            this.containerKey = containerKey;
+            this.entityUuid = entityUuid;
+            this.dropLocation = dropLocation;
+        }
+    }
+
     public static final class ActiveBreach {
         public final String coreKey;
         public volatile long expiresAtMs;
         public final Map<String, BreachedBlock> restoredBlocksByKey = new ConcurrentHashMap<>();
         public final Map<String, Location> raiderPlacedBlocks = new ConcurrentHashMap<>();
         public final Map<String, UUID> raiderPlacedBy = new ConcurrentHashMap<>();
+        public final List<TrackedRaidDrop> trackedDrops = new java.util.concurrent.CopyOnWriteArrayList<>();
         public final net.kyori.adventure.bossbar.BossBar raidBossBar;
         public final net.kyori.adventure.bossbar.BossBar raidBossBarEn;
         public final Set<UUID> bossBarViewers = ConcurrentHashMap.newKeySet();
@@ -3032,6 +3055,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         }
         syncPlayerLocaleFromPanel(player);
+        refreshRaidBossBarsForPlayerNextTick(player);
     }
 
     /**
@@ -3045,6 +3069,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         syncPlayerLocaleFromPanel(event.getPlayer());
+        refreshRaidBossBarsForPlayerNextTick(event.getPlayer());
         announce(event.getPlayer());
         checkPendingMail(event.getPlayer());
         sendHelpWelcomeTip(event.getPlayer());
@@ -9185,10 +9210,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void recordBreachedBlockWithPartners(ActiveBreach breach, Block b, boolean clearBlock) {
+        recordBreachedBlockWithPartners(breach, b, clearBlock, false);
+    }
+
+    private void recordBreachedBlockWithPartners(ActiveBreach breach, Block b, boolean clearBlock, boolean includeContainers) {
         if (breach == null || b == null) return;
         Material type = b.getType();
         if (type.isAir() || type == Material.CAVE_AIR || type == Material.VOID_AIR) return;
-        if (getPlacedCoreAt(b.getLocation()) != null || isProtectedContainerOrCoreMaterial(type)) return;
+        if (getPlacedCoreAt(b.getLocation()) != null || PrivateRules.isIndestructibleCoreMaterial(type.name())) return;
+        if (!includeContainers && isProtectedContainerOrCoreMaterial(type)) return;
 
         org.bukkit.block.data.BlockData data = b.getBlockData().clone();
         String key = blockKey(b.getLocation());
@@ -9196,6 +9226,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             breach.raiderPlacedBlocks.remove(key);
             breach.raiderPlacedBy.remove(key);
             if (clearBlock) {
+                if (b.getState() instanceof org.bukkit.block.Chest cState) {
+                    cState.getBlockInventory().clear();
+                    cState.update(true, false);
+                } else if (b.getState() instanceof InventoryHolder holder) {
+                    holder.getInventory().clear();
+                    b.getState().update(true, false);
+                }
                 b.setType(Material.AIR, false);
             }
             return;
@@ -9210,7 +9247,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             BlockFace partnerFace = bisected.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP;
             Block partner = b.getRelative(partnerFace);
             if (partner.getType() == type) {
-                recordBreachedBlockWithPartners(breach, partner, true);
+                recordBreachedBlockWithPartners(breach, partner, true, false);
             }
         }
         // Capture 2-block horizontal Bed partner (HEAD <-> FOOT)
@@ -9220,7 +9257,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 : bed.getFacing();
             Block partner = b.getRelative(partnerFace);
             if (partner.getType() == type) {
-                recordBreachedBlockWithPartners(breach, partner, true);
+                recordBreachedBlockWithPartners(breach, partner, true, false);
             }
         }
         // Capture supported blocks standing on top (doors, beds, torches, carpets, rails, etc.)
@@ -9229,7 +9266,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!aboveType.isAir()
             && !isProtectedContainerOrCoreMaterial(aboveType)
             && BreachRestoreRules.isSupportedAboveCandidate(aboveType.name(), aboveType.isSolid())) {
-            recordBreachedBlockWithPartners(breach, above, true);
+            recordBreachedBlockWithPartners(breach, above, true, false);
         }
         // Capture horizontally wall-attached blocks (wall torches, ladders, wall signs, levers, buttons)
         for (BlockFace face : new BlockFace[] { BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST }) {
@@ -9241,11 +9278,67 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (nData instanceof Directional dir && dir.getFacing() != face) {
                 continue;
             }
-            recordBreachedBlockWithPartners(breach, neighbor, true);
+            recordBreachedBlockWithPartners(breach, neighbor, true, false);
         }
 
         if (clearBlock) {
             b.setType(Material.AIR, false);
+        }
+    }
+
+    private void explodeRaidContainer(ActiveBreach breach, Block b) {
+        if (breach == null || b == null) return;
+        Material type = b.getType();
+        if (type.isAir() || type == Material.CAVE_AIR || type == Material.VOID_AIR) return;
+        if (getPlacedCoreAt(b.getLocation()) != null || PrivateRules.isIndestructibleCoreMaterial(type.name())) return;
+
+        String key = blockKey(b.getLocation());
+        boolean isRaiderOwned = breach.raiderPlacedBlocks.containsKey(key) && !breach.restoredBlocksByKey.containsKey(key);
+
+        List<ItemStack> drops = new ArrayList<>();
+        org.bukkit.block.BlockState state = b.getState();
+        if (state instanceof org.bukkit.block.Chest chestState) {
+            Inventory inv = chestState.getBlockInventory();
+            for (ItemStack item : inv.getContents()) {
+                if (item != null && !item.getType().isAir() && item.getAmount() > 0) {
+                    drops.add(item.clone());
+                }
+            }
+            inv.clear();
+            chestState.update(true, false);
+        } else if (state instanceof InventoryHolder holder) {
+            Inventory inv = holder.getInventory();
+            for (ItemStack item : inv.getContents()) {
+                if (item != null && !item.getType().isAir() && item.getAmount() > 0) {
+                    drops.add(item.clone());
+                }
+            }
+            inv.clear();
+            state.update(true, false);
+        } else if (state instanceof org.bukkit.block.Jukebox jukebox) {
+            ItemStack rec = jukebox.getRecord();
+            if (rec != null && !rec.getType().isAir() && rec.getAmount() > 0) {
+                drops.add(rec.clone());
+            }
+            jukebox.setRecord(null);
+            jukebox.update(true, false);
+        }
+
+        if (isRaiderOwned) {
+            breach.raiderPlacedBlocks.remove(key);
+            breach.raiderPlacedBy.remove(key);
+            b.setType(Material.AIR, false);
+        } else {
+            recordBreachedBlockWithPartners(breach, b, true, true);
+        }
+
+        World w = b.getWorld();
+        Location dropLoc = b.getLocation().clone().add(0.5, 0.5, 0.5);
+        for (ItemStack stack : drops) {
+            org.bukkit.entity.Item dropped = w.dropItemNaturally(dropLoc, stack);
+            if (!isRaiderOwned && dropped != null) {
+                breach.trackedDrops.add(new TrackedRaidDrop(key, dropped.getUniqueId(), dropLoc.clone()));
+            }
         }
     }
 
@@ -9318,6 +9411,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         updateRaidBossBar(breach, System.currentTimeMillis());
     }
 
+    private void refreshRaidBossBarsForPlayerNextTick(Player player) {
+        if (player == null || activeBreaches.isEmpty()) return;
+        getServer().getScheduler().runTask(this, () -> {
+            if (!player.isOnline() || activeBreaches.isEmpty()) return;
+            long now = System.currentTimeMillis();
+            for (ActiveBreach breach : activeBreaches.values()) {
+                if (now < breach.expiresAtMs) {
+                    updateRaidBossBar(breach, now);
+                }
+            }
+        });
+    }
+
     private void updateRaidBossBar(ActiveBreach breach, long now) {
         if (breach == null) return;
         long leftSeconds = Math.max(0L, (breach.expiresAtMs - now + 999L) / 1000L);
@@ -9333,15 +9439,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Set<UUID> eligible = new HashSet<>();
         if (pb != null) {
             for (Player p : getServer().getOnlinePlayers()) {
-                boolean nearZone = p.getWorld().getName().equals(pb.world)
-                    && PrivateRules.isInside(p.getLocation().getBlockX(), p.getLocation().getBlockZ(), pb.x, pb.z, pb.radius + 24);
+                boolean nearZone = false;
+                if (p.getWorld().getName().equals(pb.world)) {
+                    int px = p.getLocation().getBlockX();
+                    int pz = p.getLocation().getBlockZ();
+                    if (PrivateRules.isInside(px, pz, pb.x, pb.z, pb.effectiveRadius() + 24)) {
+                        nearZone = true;
+                    } else if (pb.clusterCoreCount > 1 && pb.clusterPrimary != null) {
+                        for (PlacedPrivateBlock core : placedPrivateBlocks.values()) {
+                            if (core.clusterPrimary == pb.clusterPrimary && core.world.equals(pb.world)
+                                && PrivateRules.isInside(px, pz, core.x, core.z, core.radius + 24)) {
+                                nearZone = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (canAccessZone(p.getUniqueId(), pb) || nearZone) {
                     UUID pid = p.getUniqueId();
                     eligible.add(pid);
                     boolean wantsEn = isEnglish(p);
+                    boolean wasShowing = breach.bossBarViewers.contains(pid);
                     Boolean prevEn = breach.bossBarViewerEn.get(pid);
-                    if (prevEn == null || prevEn != wantsEn) {
-                        if (prevEn != null) {
+                    if (!wasShowing || prevEn == null || prevEn != wantsEn) {
+                        if (wasShowing && prevEn != null) {
                             p.hideBossBar(prevEn ? breach.raidBossBarEn : breach.raidBossBar);
                         }
                         p.showBossBar(wantsEn ? breach.raidBossBarEn : breach.raidBossBar);
@@ -9445,14 +9566,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         }
 
-        // Pass 0b: remove all temporary blocks placed by raiders during the raid
+        // Pass 0b: remove all temporary blocks/liquids placed or formed during the raid
         for (Location rLoc : breach.raiderPlacedBlocks.values()) {
             if (rLoc == null || rLoc.getWorld() == null) continue;
             if (world == null) world = rLoc.getWorld();
             if (center == null) center = rLoc;
             Block rb = rLoc.getBlock();
-            if (isProtectedContainerOrCoreMaterial(rb.getType()) || getPlacedCoreAt(rLoc) != null) {
+            if (PrivateRules.isIndestructibleCoreMaterial(rb.getType().name()) || getPlacedCoreAt(rLoc) != null) {
                 continue;
+            }
+            if (rb.getState() instanceof org.bukkit.block.Chest cState) {
+                cState.getBlockInventory().clear();
+                cState.update(true, false);
+            } else if (rb.getState() instanceof InventoryHolder holder) {
+                holder.getInventory().clear();
+                rb.getState().update(true, false);
             }
             rb.setType(Material.AIR, false);
         }
@@ -9488,7 +9616,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (center == null) center = bb.location;
 
                 Block current = bb.location.getBlock();
-                if (isProtectedContainerOrCoreMaterial(current.getType()) || getPlacedCoreAt(bb.location) != null) {
+                if (PrivateRules.isIndestructibleCoreMaterial(current.getType().name()) || getPlacedCoreAt(bb.location) != null) {
                     continue;
                 }
 
@@ -9497,6 +9625,66 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     world.spawnParticle(Particle.BLOCK, bb.location.clone().add(0.5, 0.5, 0.5), 3, bb.blockData);
                 }
             }
+        }
+
+        // Pass 2b: return any uncollected container drops back into their restored containers
+        if (!breach.trackedDrops.isEmpty()) {
+            for (TrackedRaidDrop td : breach.trackedDrops) {
+                if (td == null || td.entityUuid == null || td.containerKey == null) continue;
+                if (!shutdown && td.dropLocation != null && td.dropLocation.getWorld() != null) {
+                    Chunk ch = td.dropLocation.getChunk();
+                    if (!ch.isLoaded()) {
+                        ch.load();
+                    }
+                }
+                Entity ent = getServer().getEntity(td.entityUuid);
+                if (!(ent instanceof org.bukkit.entity.Item dropItem) || !dropItem.isValid() || dropItem.isDead()) {
+                    continue;
+                }
+                ItemStack remaining = dropItem.getItemStack();
+                if (remaining == null || remaining.getType().isAir() || remaining.getAmount() <= 0) {
+                    dropItem.remove();
+                    continue;
+                }
+                String[] parts = td.containerKey.split(":");
+                if (parts.length != 4) continue;
+                World cw = getServer().getWorld(parts[0]);
+                if (cw == null) continue;
+                try {
+                    int cx = Integer.parseInt(parts[1]);
+                    int cy = Integer.parseInt(parts[2]);
+                    int cz = Integer.parseInt(parts[3]);
+                    Block cb = cw.getBlockAt(cx, cy, cz);
+                    if (world == null) world = cw;
+                    if (center == null) center = cb.getLocation();
+                    org.bukkit.block.BlockState st = cb.getState();
+                    if (st instanceof org.bukkit.block.Chest chestState) {
+                        var leftover = chestState.getBlockInventory().addItem(remaining.clone());
+                        chestState.update(true, false);
+                        if (leftover.isEmpty()) {
+                            dropItem.remove();
+                        } else {
+                            dropItem.setItemStack(leftover.values().iterator().next());
+                        }
+                    } else if (st instanceof InventoryHolder holder) {
+                        var leftover = holder.getInventory().addItem(remaining.clone());
+                        st.update(true, false);
+                        if (leftover.isEmpty()) {
+                            dropItem.remove();
+                        } else {
+                            dropItem.setItemStack(leftover.values().iterator().next());
+                        }
+                    } else if (st instanceof org.bukkit.block.Jukebox jukebox) {
+                        ItemStack existingRec = jukebox.getRecord();
+                        if (existingRec == null || existingRec.getType().isAir()) {
+                            jukebox.setRecord(remaining.clone());
+                            jukebox.update(true, false);
+                            dropItem.remove();
+                        }
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            breach.trackedDrops.clear();
         }
 
         // Pass 3: evacuate raiders outside perimeter and lift any suffocating zone members
@@ -10698,9 +10886,29 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = activeBreaches.get(pb.id);
             String key = blockKey(block.getLocation());
-            if (breach != null && player.getUniqueId().equals(breach.raiderPlacedBy.get(key))) {
+            if (breach != null && breach.raiderPlacedBlocks.containsKey(key)) {
                 breach.raiderPlacedBlocks.remove(key);
                 breach.raiderPlacedBy.remove(key);
+                org.bukkit.block.data.BlockData bData = block.getBlockData();
+                if (bData instanceof Door door) {
+                    BlockFace pFace = door.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP;
+                    Block partner = block.getRelative(pFace);
+                    if (partner.getType() == block.getType()) {
+                        String pKey = blockKey(partner.getLocation());
+                        breach.raiderPlacedBlocks.remove(pKey);
+                        breach.raiderPlacedBy.remove(pKey);
+                    }
+                } else if (bData instanceof Bed bed) {
+                    BlockFace pFace = bed.getPart() == Bed.Part.HEAD
+                        ? bed.getFacing().getOppositeFace()
+                        : bed.getFacing();
+                    Block partner = block.getRelative(pFace);
+                    if (partner.getType() == block.getType()) {
+                        String pKey = blockKey(partner.getLocation());
+                        breach.raiderPlacedBlocks.remove(pKey);
+                        breach.raiderPlacedBy.remove(pKey);
+                    }
+                }
                 return;
             }
             event.setCancelled(true);
@@ -10921,12 +11129,33 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     if (replacedState != null) {
                         Material replacedType = replacedState.getType();
                         if (!replacedType.isAir() && replacedType != Material.CAVE_AIR && replacedType != Material.VOID_AIR
-                                && !isProtectedContainerOrCoreMaterial(replacedType)) {
+                                && getPlacedCoreAt(block.getLocation()) == null
+                                && !PrivateRules.isIndestructibleCoreMaterial(replacedType.name())
+                                && !PrivateRules.isRaidLootContainer(replacedType.name())) {
                             breach.recordIfAbsent(key, new BreachedBlock(block.getLocation().clone(), replacedState.getBlockData().clone()));
                         }
                     }
                     breach.raiderPlacedBlocks.put(key, block.getLocation().clone());
                     breach.raiderPlacedBy.put(key, player.getUniqueId());
+                    org.bukkit.block.data.BlockData placedData = block.getBlockData();
+                    if (placedData instanceof Door || BreachRestoreRules.isTwoBlockTall(block.getType().name())) {
+                        Block partner = block.getRelative(BlockFace.UP);
+                        if (partner.getType() == block.getType()) {
+                            String pKey = blockKey(partner.getLocation());
+                            breach.raiderPlacedBlocks.put(pKey, partner.getLocation().clone());
+                            breach.raiderPlacedBy.put(pKey, player.getUniqueId());
+                        }
+                    } else if (placedData instanceof Bed bed) {
+                        BlockFace pFace = bed.getPart() == Bed.Part.HEAD
+                            ? bed.getFacing().getOppositeFace()
+                            : bed.getFacing();
+                        Block partner = block.getRelative(pFace);
+                        if (partner.getType() == block.getType()) {
+                            String pKey = blockKey(partner.getLocation());
+                            breach.raiderPlacedBlocks.put(pKey, partner.getLocation().clone());
+                            breach.raiderPlacedBy.put(pKey, player.getUniqueId());
+                        }
+                    }
                     return;
                 }
                 event.setCancelled(true);
@@ -11342,15 +11571,38 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 "§c[Mine] You cannot place liquids in the Mining Dimension!")));
             return;
         }
-        PlacedPrivateBlock pb = getProtectingBlock(event.getBlock().getLocation());
+        Block targetBlock = event.getBlock();
+        PlacedPrivateBlock pb = getProtectingBlock(targetBlock.getLocation());
         if (pb == null) {
             pb = getProtectingBlock(event.getBlockClicked().getLocation());
         }
         if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
-            event.setCancelled(true);
-            player.sendActionBar(Component.text(tr(player,
-                "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+            ActiveBreach breach = activeBreaches.get(pb.id);
+            if (breach == null) {
+                event.setCancelled(true);
+                player.sendActionBar(Component.text(tr(player,
+                    "§c[Приват] Территория игрока " + pb.ownerName + "!",
+                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+                return;
+            }
+            if (getPlacedCoreAt(targetBlock.getLocation()) != null
+                    || PrivateRules.isIndestructibleCoreMaterial(targetBlock.getType().name())) {
+                event.setCancelled(true);
+                return;
+            }
+            String targetKey = blockKey(targetBlock.getLocation());
+            if (PrivateRules.isRaidLootContainer(targetBlock.getType().name())
+                    && !breach.raiderPlacedBlocks.containsKey(targetKey)) {
+                event.setCancelled(true);
+                return;
+            }
+            Material curType = targetBlock.getType();
+            if (!curType.isAir() && curType != Material.CAVE_AIR && curType != Material.VOID_AIR
+                    && !breach.raiderPlacedBlocks.containsKey(targetKey)) {
+                breach.recordIfAbsent(targetKey, new BreachedBlock(targetBlock.getLocation().clone(), targetBlock.getBlockData().clone()));
+            }
+            breach.raiderPlacedBlocks.put(targetKey, targetBlock.getLocation().clone());
+            breach.raiderPlacedBy.put(targetKey, player.getUniqueId());
         }
     }
 
@@ -11361,12 +11613,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             event.setCancelled(true);
             return;
         }
-        PlacedPrivateBlock pb = getProtectingBlock(event.getBlock().getLocation());
+        Block targetBlock = event.getBlock();
+        PlacedPrivateBlock pb = getProtectingBlock(targetBlock.getLocation());
         if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
-            event.setCancelled(true);
-            player.sendActionBar(Component.text(tr(player,
-                "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+            ActiveBreach breach = activeBreaches.get(pb.id);
+            if (breach == null) {
+                event.setCancelled(true);
+                player.sendActionBar(Component.text(tr(player,
+                    "§c[Приват] Территория игрока " + pb.ownerName + "!",
+                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+                return;
+            }
+            if (getPlacedCoreAt(targetBlock.getLocation()) != null) {
+                event.setCancelled(true);
+                return;
+            }
+            String targetKey = blockKey(targetBlock.getLocation());
+            if (breach.raiderPlacedBlocks.containsKey(targetKey)) {
+                if (targetBlock.isLiquid() || targetBlock.getType() == Material.POWDER_SNOW) {
+                    breach.raiderPlacedBlocks.remove(targetKey);
+                    breach.raiderPlacedBy.remove(targetKey);
+                }
+            } else if (!targetBlock.getType().isAir()) {
+                breach.recordIfAbsent(targetKey, new BreachedBlock(targetBlock.getLocation().clone(), targetBlock.getBlockData().clone()));
+            }
         }
     }
 
@@ -11377,17 +11647,55 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateLiquidFlow(BlockFromToEvent event) {
-        Location toLoc = event.getToBlock().getLocation();
+        Block src = event.getBlock();
+        Block dst = event.getToBlock();
+        Location toLoc = dst.getLocation();
         if (getPlacedCoreAt(toLoc) != null) {
             event.setCancelled(true);
             return;
         }
         PlacedPrivateBlock dstPb = getProtectingBlock(toLoc);
         if (dstPb == null) return;
-        PlacedPrivateBlock srcPb = getProtectingBlock(event.getBlock().getLocation());
+        ActiveBreach breach = activeBreaches.get(dstPb.id);
+        if (breach != null && src.isLiquid()) {
+            Material dstType = dst.getType();
+            if (PrivateRules.isIndestructibleCoreMaterial(dstType.name())
+                    || PrivateRules.isRaidLootContainer(dstType.name())) {
+                event.setCancelled(true);
+                return;
+            }
+            String dstKey = blockKey(toLoc);
+            if (!dstType.isAir() && dstType != Material.CAVE_AIR && dstType != Material.VOID_AIR
+                    && !breach.raiderPlacedBlocks.containsKey(dstKey)) {
+                breach.recordIfAbsent(dstKey, new BreachedBlock(toLoc.clone(), dst.getBlockData().clone()));
+            }
+            breach.raiderPlacedBlocks.put(dstKey, toLoc.clone());
+            return;
+        }
+        PlacedPrivateBlock srcPb = getProtectingBlock(src.getLocation());
         if (srcPb == null || !sameOwnerOrClan(srcPb, dstPb)) {
             event.setCancelled(true);
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPrivateBlockForm(org.bukkit.event.block.BlockFormEvent event) {
+        Block b = event.getBlock();
+        PlacedPrivateBlock pb = getProtectingBlock(b.getLocation());
+        if (pb == null) return;
+        ActiveBreach breach = activeBreaches.get(pb.id);
+        if (breach == null) return;
+        if (getPlacedCoreAt(b.getLocation()) != null
+                || PrivateRules.isIndestructibleCoreMaterial(b.getType().name())) {
+            return;
+        }
+        String key = blockKey(b.getLocation());
+        Material curType = b.getType();
+        if (!curType.isAir() && curType != Material.CAVE_AIR && curType != Material.VOID_AIR
+                && !breach.raiderPlacedBlocks.containsKey(key)) {
+            breach.recordIfAbsent(key, new BreachedBlock(b.getLocation().clone(), b.getBlockData().clone()));
+        }
+        breach.raiderPlacedBlocks.put(key, b.getLocation().clone());
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -11561,60 +11869,94 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
 
-        // Trigger chain reaction on adjacent placed Raid TNT blocks
-        for (Block b : event.blockList()) {
-            String key = blockKey(b.getLocation());
-            if (activeRaidTntBlocks.containsKey(key)) {
-                String chainZone = activeRaidTntBlocks.remove(key);
-                Location chainLoc = b.getLocation().clone().add(0.5, 0.0, 0.5);
-                b.setType(Material.AIR);
-                TNTPrimed chainTnt = (TNTPrimed) b.getWorld().spawn(chainLoc, TNTPrimed.class);
-                chainTnt.setFuseTicks(15);
-                chainTnt.getPersistentDataContainer().set(raidTntKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-                if (chainZone != null) {
-                    chainTnt.getPersistentDataContainer().set(breachZoneKey, org.bukkit.persistence.PersistentDataType.STRING, chainZone);
-                }
-            }
-        }
-
         if (event.getEntity() instanceof TNTPrimed tnt) {
             boolean isRaidTnt = tnt.getPersistentDataContainer().has(raidTntKey, org.bukkit.persistence.PersistentDataType.BYTE);
-            UUID sourcePlayerUuid = (tnt.getSource() instanceof Player p) ? p.getUniqueId() : null;
-            boolean[] damagedProtectedZone = { false };
+            if (!isRaidTnt) {
+                // Plain TNT never damages private zones and never chain-ignites Raid TNT
+                event.blockList().removeIf(b -> getProtectingBlock(b.getLocation()) != null
+                    || activeRaidTntBlocks.containsKey(blockKey(b.getLocation())));
+                return;
+            }
 
-            event.blockList().removeIf(b -> {
-                PlacedPrivateBlock pb = getProtectingBlock(b.getLocation());
-                if (pb == null) return false;
-
-                boolean isMember = sourcePlayerUuid != null && canAccessZone(sourcePlayerUuid, pb);
-                ActiveBreach targetBreach = activeBreaches.get(pb.id);
-                boolean isZoneUnderRaid = targetBreach != null;
-                boolean canDamage = PrivateRules.canTntDamageBlock(b.getType().name(), isMember, isRaidTnt, isZoneUnderRaid);
-
-                if (canDamage) {
-                    if (!isMember && targetBreach != null) {
-                        recordBreachedBlockWithPartners(targetBreach, b, false);
-                        damagedProtectedZone[0] = true;
+            Set<Block> targets = new java.util.LinkedHashSet<>(event.blockList());
+            Block centerBlock = event.getLocation().getBlock();
+            boolean inLiquid = tnt.isInWater() || centerBlock.isLiquid();
+            if (!inLiquid) {
+                for (BlockFace face : new BlockFace[] { BlockFace.UP, BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST }) {
+                    if (centerBlock.getRelative(face).isLiquid()) {
+                        inLiquid = true;
+                        break;
                     }
-                    return false;
                 }
-                return true;
-            });
-            if (damagedProtectedZone[0]) {
+            }
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dy = -3; dy <= 3; dy++) {
+                    for (int dz = -3; dz <= 3; dz++) {
+                        int distSq = dx * dx + dy * dy + dz * dz;
+                        if (distSq > 9) continue;
+                        Block cand = centerBlock.getRelative(dx, dy, dz);
+                        if (cand.getType().isAir() || cand.isLiquid()) continue;
+                        String candKey = blockKey(cand.getLocation());
+                        if (activeRaidTntBlocks.containsKey(candKey)) {
+                            targets.add(cand);
+                            continue;
+                        }
+                        PlacedPrivateBlock candPb = getProtectingBlock(cand.getLocation());
+                        if (candPb == null || !activeBreaches.containsKey(candPb.id)) continue;
+                        String candMat = cand.getType().name();
+                        if (inLiquid || ((PrivateRules.isHighBlastRaidBreakable(candMat) || PrivateRules.isRaidLootContainer(candMat)) && distSq <= 5)) {
+                            targets.add(cand);
+                        }
+                    }
+                }
+            }
+
+            // Trigger chain reaction on adjacent placed Raid TNT blocks
+            for (Block b : new ArrayList<>(targets)) {
+                String key = blockKey(b.getLocation());
+                if (activeRaidTntBlocks.containsKey(key)) {
+                    String chainZone = activeRaidTntBlocks.remove(key);
+                    targets.remove(b);
+                    event.blockList().remove(b);
+                    Location chainLoc = b.getLocation().clone().add(0.5, 0.0, 0.5);
+                    b.setType(Material.AIR, false);
+                    TNTPrimed chainTnt = (TNTPrimed) b.getWorld().spawn(chainLoc, TNTPrimed.class);
+                    chainTnt.setFuseTicks(15);
+                    chainTnt.getPersistentDataContainer().set(raidTntKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+                    if (chainZone != null) {
+                        chainTnt.getPersistentDataContainer().set(breachZoneKey, org.bukkit.persistence.PersistentDataType.STRING, chainZone);
+                    }
+                }
+            }
+
+            boolean damagedProtectedZone = false;
+            for (Block b : targets) {
+                PlacedPrivateBlock pb = getProtectingBlock(b.getLocation());
+                if (pb == null) continue;
+
+                event.blockList().remove(b);
+                if (b.isLiquid() || getPlacedCoreAt(b.getLocation()) != null) continue;
+
+                ActiveBreach targetBreach = activeBreaches.get(pb.id);
+                if (targetBreach == null) continue;
+
+                String matName = b.getType().name();
+                if (PrivateRules.isRaidLootContainer(matName)) {
+                    explodeRaidContainer(targetBreach, b);
+                    damagedProtectedZone = true;
+                } else if (PrivateRules.canTntDamageBlock(matName, false, true, true)) {
+                    recordBreachedBlockWithPartners(targetBreach, b, true, false);
+                    damagedProtectedZone = true;
+                }
+            }
+            if (damagedProtectedZone) {
                 event.setYield(0.0f);
             }
             return;
         }
 
-        UUID sourcePlayerUuid = null;
-        final UUID finalSourceUuid = sourcePlayerUuid;
-        event.blockList().removeIf(b -> {
-            PlacedPrivateBlock pb = getProtectingBlock(b.getLocation());
-            if (pb == null) return false;
-
-            boolean canDamage = finalSourceUuid != null && canAccessZone(finalSourceUuid, pb);
-            return !canDamage;
-        });
+        event.blockList().removeIf(b -> getProtectingBlock(b.getLocation()) != null
+            || activeRaidTntBlocks.containsKey(blockKey(b.getLocation())));
     }
 
     @EventHandler(priority = EventPriority.NORMAL)
@@ -11746,7 +12088,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             endMineExpedition(player, null);
         }
         for (ActiveBreach breach : activeBreaches.values()) {
-            if (breach.bossBarViewers.remove(player.getUniqueId())) {
+            boolean removedViewer = breach.bossBarViewers.remove(player.getUniqueId());
+            Boolean wasEn = breach.bossBarViewerEn.remove(player.getUniqueId());
+            if (removedViewer || wasEn != null) {
                 player.hideBossBar(breach.raidBossBar);
                 player.hideBossBar(breach.raidBossBarEn);
             }
