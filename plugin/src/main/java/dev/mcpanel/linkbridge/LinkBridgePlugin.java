@@ -8394,7 +8394,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void syncNametagPrefixes(
             org.bukkit.scoreboard.Scoreboard board,
-            Collection<? extends Player> onlinePlayers,
+            java.util.Collection<? extends Player> onlinePlayers,
             net.kyori.adventure.text.minimessage.MiniMessage mm) {
         if (board == null) return;
         for (Player target : onlinePlayers) {
