@@ -10862,7 +10862,7 @@ async fn internal_admin_console_audit(
     }
     let truncated: String = trimmed.chars().take(500).collect();
     if let Err(err) = audit(&pool, "ssh_console_command", None, Some(&truncated), Some("ssh-console")).await {
-        tracing::warn!(%err, "failed to log ssh console command");
+        eprintln!("failed to log ssh console command: {err}");
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
     Ok(StatusCode::OK)
