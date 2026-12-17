@@ -34,6 +34,7 @@ import {
 import ItemBubble from '../components/ItemBubble'
 import AdminSecurityTab from '../components/AdminSecurityTab'
 import AdminMarketMailTab from '../components/AdminMarketMailTab'
+import AdminRolesTab from '../components/AdminRolesTab'
 import AdminServerControlTab from '../components/AdminServerControlTab'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
@@ -76,7 +77,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'market' | 'server' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'market' | 'server' | 'roles' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -987,6 +988,7 @@ export default function AdminPage({ visible }: Props) {
                 { id: 'security', label: t('admin.tab.security'), icon: firewallOnIcon },
                 { id: 'market', label: t('admin.tab.market'), icon: marketplaceIcon },
                 { id: 'server', label: t('admin.tab.server'), icon: netcenterIcon },
+                { id: 'roles', label: locale === 'en' ? 'Roles & Prefixes' : 'Роли и префиксы', icon: bookIcon },
                 { id: 'economy', label: isFullAdmin ? t('admin.tab.economyFull') : t('admin.tab.economyReadonly'), icon: coinIcon },
               ] as const)
         ).map((tab) => {
@@ -2393,6 +2395,14 @@ export default function AdminPage({ visible }: Props) {
       {activeTab === 'server' && (
         <AdminServerControlTab
           visible={visible && activeTab === 'server'}
+          onError={setError}
+          onSuccess={setSuccessMessage}
+        />
+      )}
+
+      {activeTab === 'roles' && isAdmin && (
+        <AdminRolesTab
+          visible={visible && activeTab === 'roles'}
           onError={setError}
           onSuccess={setSuccessMessage}
         />

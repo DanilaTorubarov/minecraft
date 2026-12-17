@@ -7833,6 +7833,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private long tabTick = 0;
+    private record PlayerPrefixInfo(String prefix, String color, int priority) {}
+    private final Map<String, PlayerPrefixInfo> playerPrefixes = new ConcurrentHashMap<>();
+
     private long scoreboardTick = 0;
     private NamespacedKey scoreboardOffKey;
     private NamespacedKey playerLangKey;
@@ -7968,9 +7971,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
             p.sendPlayerListHeaderAndFooter(mm.deserialize(headerText), mm.deserialize(footerText));
 
-            // Animated asynchronous twinkling star next to each player's nickname
+            // Animated asynchronous twinkling star next to each player's nickname + custom visual prefix
             String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
-            String nameFormat = "<color:#38bdf8>" + playerStar + "</color> <color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
+            PlayerPrefixInfo pfx = playerPrefixes.get(p.getName().toLowerCase(Locale.ROOT));
+            String prefixTag = "";
+            if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
+                String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
+                String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
+                prefixTag = "<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> ";
+            }
+            String nameFormat = "<color:#38bdf8>" + playerStar + "</color> " + prefixTag + "<color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
             p.playerListName(mm.deserialize(nameFormat));
         }
     }
@@ -8354,26 +8364,60 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         List<String> onlineAuth = new ArrayList<>();
         net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
+        var mgr = getServer().getScoreboardManager();
+        if (mgr != null) {
+            syncNametagPrefixes(mgr.getMainScoreboard(), players, mm);
+        }
         for (Player p : players) {
             UUID uuid = p.getUniqueId();
             if (!isAuthenticated(p)) {
-                if (playerScoreboards.remove(uuid) != null) {
-                    var mgr = getServer().getScoreboardManager();
-                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                if (playerScoreboards.remove(uuid) != null && mgr != null) {
+                    p.setScoreboard(mgr.getMainScoreboard());
                 }
                 continue;
             }
             onlineAuth.add(uuid.toString());
             if (scoreboardDisabled.contains(uuid)) {
-                if (playerScoreboards.remove(uuid) != null) {
-                    var mgr = getServer().getScoreboardManager();
-                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                if (playerScoreboards.remove(uuid) != null && mgr != null) {
+                    p.setScoreboard(mgr.getMainScoreboard());
                 }
                 continue;
             }
             updatePlayerAeroScoreboard(p, mm);
+            org.bukkit.scoreboard.Scoreboard pBoard = playerScoreboards.get(uuid);
+            if (pBoard != null) {
+                syncNametagPrefixes(pBoard, players, mm);
+            }
         }
         cachedOnlineAuthUuids = List.copyOf(onlineAuth);
+    }
+
+    private void syncNametagPrefixes(
+            org.bukkit.scoreboard.Scoreboard board,
+            Collection<? extends Player> onlinePlayers,
+            net.kyori.adventure.text.minimessage.MiniMessage mm) {
+        if (board == null) return;
+        for (Player target : onlinePlayers) {
+            String teamName = "pfx_" + Integer.toHexString(target.getUniqueId().hashCode());
+            PlayerPrefixInfo pfx = playerPrefixes.get(target.getName().toLowerCase(Locale.ROOT));
+            org.bukkit.scoreboard.Team team = board.getTeam(teamName);
+            if (pfx == null || pfx.prefix() == null || pfx.prefix().isBlank()) {
+                if (team != null) {
+                    team.removeEntry(target.getName());
+                    team.prefix(Component.empty());
+                }
+                continue;
+            }
+            if (team == null) {
+                team = board.registerNewTeam(teamName);
+            }
+            String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
+            String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
+            team.prefix(mm.deserialize("<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> "));
+            if (!team.hasEntry(target.getName())) {
+                team.addEntry(target.getName());
+            }
+        }
     }
 
     private static final String[] SCOREBOARD_ENTRIES = {
@@ -13010,6 +13054,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     }
                     syncedBanNames.retainAll(nextBans);
                     syncedBanNames.addAll(nextBans);
+                }
+                if (resObj.has("player_prefixes") && resObj.get("player_prefixes").isJsonArray()) {
+                    Map<String, PlayerPrefixInfo> nextPrefixes = new HashMap<>();
+                    for (com.google.gson.JsonElement el : resObj.getAsJsonArray("player_prefixes")) {
+                        if (!el.isJsonObject()) continue;
+                        com.google.gson.JsonObject obj = el.getAsJsonObject();
+                        String u = obj.has("username") ? obj.get("username").getAsString().toLowerCase(Locale.ROOT) : "";
+                        String pfx = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
+                        String clr = obj.has("color") ? obj.get("color").getAsString() : "#38bdf8";
+                        int prio = obj.has("priority") ? obj.get("priority").getAsInt() : 100;
+                        if (!u.isEmpty() && !pfx.isEmpty()) {
+                            nextPrefixes.put(u, new PlayerPrefixInfo(pfx, clr, prio));
+                        }
+                    }
+                    playerPrefixes.keySet().retainAll(nextPrefixes.keySet());
+                    playerPrefixes.putAll(nextPrefixes);
                 }
                 if (resObj.has("pending_commands") || resObj.has("pending_moderations")) {
                     com.google.gson.JsonArray commandsArr = resObj.has("pending_commands") ? resObj.getAsJsonArray("pending_commands") : new com.google.gson.JsonArray();

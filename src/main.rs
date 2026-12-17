@@ -151,6 +151,10 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/chat/logs", get(admin_get_chat_logs))
         .route("/internal/admin/sync", post(internal_admin_sync))
         .route("/internal/admin/console/audit", post(internal_admin_console_audit))
+        .route("/api/admin/roles", get(admin_list_custom_roles).post(admin_create_custom_role))
+        .route("/api/admin/roles/{id}", axum::routing::delete(admin_delete_custom_role))
+        .route("/api/admin/roles/assign", post(admin_assign_custom_role))
+        .route("/api/admin/roles/assign/{username}", axum::routing::delete(admin_unassign_custom_role))
         .route("/api/presence", get(get_presence))
         .route("/api/presence/lookup", post(lookup_presence))
         .route("/api/presence/heartbeat", post(get_presence))
@@ -10838,11 +10842,262 @@ struct InternalAdminSyncRequest {
 }
 
 #[derive(serde::Serialize)]
+struct InternalPlayerPrefix {
+    username: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+}
+
+#[derive(serde::Serialize)]
 struct InternalAdminSyncResponse {
     pending_commands: Vec<PendingConsoleCommand>,
     pending_moderations: Vec<PendingModerationAction>,
     active_mutes: Vec<String>,
     active_bans: Vec<String>,
+    player_prefixes: Vec<InternalPlayerPrefix>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminCustomRoleView {
+    id: i64,
+    slug: String,
+    name: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+}
+
+#[derive(serde::Serialize)]
+struct AdminRoleAssignmentView {
+    username: String,
+    role_id: i64,
+    role_name: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+    assigned_by: String,
+    assigned_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminRolesOverviewView {
+    roles: Vec<AdminCustomRoleView>,
+    assignments: Vec<AdminRoleAssignmentView>,
+}
+
+#[derive(serde::Deserialize)]
+struct CreateCustomRoleInput {
+    name: String,
+    prefix: String,
+    color: Option<String>,
+    priority: Option<i32>,
+}
+
+#[derive(serde::Deserialize)]
+struct AssignCustomRoleInput {
+    username: String,
+    role_id: i64,
+}
+
+fn sanitize_hex_color(raw: Option<&str>) -> String {
+    let trimmed = raw.unwrap_or("").trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+    {
+        return trimmed.to_ascii_lowercase();
+    }
+    "#38bdf8".to_string()
+}
+
+fn make_role_slug(name: &str) -> String {
+    let base: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        % 100000;
+    if base.is_empty() {
+        format!("role-{suffix}")
+    } else {
+        format!("{base}-{suffix}")
+    }
+}
+
+async fn admin_list_custom_roles(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<AdminRolesOverviewView>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let role_rows = sqlx::query(
+        "SELECT id, slug, name, prefix, color, priority FROM custom_roles ORDER BY priority DESC, id ASC"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut roles = Vec::with_capacity(role_rows.len());
+    for row in role_rows {
+        roles.push(AdminCustomRoleView {
+            id: row.get("id"),
+            slug: row.get("slug"),
+            name: row.get("name"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+        });
+    }
+
+    let assign_rows = sqlx::query(
+        "SELECT p.username, p.role_id, r.name AS role_name, r.prefix, r.color, r.priority, p.assigned_by, to_char(p.assigned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS assigned_at
+         FROM player_custom_roles p
+         JOIN custom_roles r ON r.id = p.role_id
+         ORDER BY r.priority DESC, p.username ASC"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut assignments = Vec::with_capacity(assign_rows.len());
+    for row in assign_rows {
+        assignments.push(AdminRoleAssignmentView {
+            username: row.get("username"),
+            role_id: row.get("role_id"),
+            role_name: row.get("role_name"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+            assigned_by: row.get("assigned_by"),
+            assigned_at: row.get("assigned_at"),
+        });
+    }
+
+    Ok(Json(AdminRolesOverviewView { roles, assignments }))
+}
+
+async fn admin_create_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<CreateCustomRoleInput>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let name = input.name.trim();
+    let prefix = input.prefix.trim();
+    if name.is_empty() || name.chars().count() > 32 || prefix.is_empty() || prefix.chars().count() > 24 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let color = sanitize_hex_color(input.color.as_deref());
+    let priority = input.priority.unwrap_or(100).clamp(0, 1000);
+    let slug = make_role_slug(name);
+
+    sqlx::query(
+        "INSERT INTO custom_roles (slug, name, prefix, color, priority) VALUES ($1, $2, $3, $4, $5)"
+    )
+    .bind(&slug)
+    .bind(name)
+    .bind(prefix)
+    .bind(&color)
+    .bind(priority)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let detail = format!("{name} ({prefix}, {color})");
+    let _ = audit(&pool, "custom_role_created", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::CREATED)
+}
+
+async fn admin_delete_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let res = sqlx::query("DELETE FROM custom_roles WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if res.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let detail = format!("role_id={id}");
+    let _ = audit(&pool, "custom_role_deleted", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn admin_assign_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<AssignCustomRoleInput>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let username = input.username.trim();
+    if username.is_empty() || username.chars().count() > 32 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM custom_roles WHERE id = $1")
+        .bind(input.role_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if exists.is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let actor = resolve_staff_display_name(&pool, user_id, "Admin").await;
+    sqlx::query(
+        "INSERT INTO player_custom_roles (username_lower, username, role_id, assigned_by, assigned_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (username_lower) DO UPDATE SET username = EXCLUDED.username, role_id = EXCLUDED.role_id, assigned_by = EXCLUDED.assigned_by, assigned_at = now()"
+    )
+    .bind(username.to_lowercase())
+    .bind(username)
+    .bind(input.role_id)
+    .bind(&actor)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let detail = format!("{username} -> role_id={}", input.role_id);
+    let _ = audit(&pool, "custom_role_assigned", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::OK)
+}
+
+async fn admin_unassign_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(username): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let clean = username.trim().to_lowercase();
+    if clean.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query("DELETE FROM player_custom_roles WHERE username_lower = $1")
+        .bind(&clean)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "custom_role_unassigned", Some(user_id), Some(&clean), None).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(serde::Deserialize)]
@@ -10958,11 +11213,31 @@ async fn internal_admin_sync(
     let pending_commands = std::mem::take(&mut state.pending_console_commands);
     let pending_moderations = std::mem::take(&mut state.pending_moderation_actions);
 
+    let prefix_rows = sqlx::query(
+        "SELECT p.username, r.prefix, r.color, r.priority
+         FROM player_custom_roles p
+         JOIN custom_roles r ON r.id = p.role_id"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
+
+    let mut player_prefixes = Vec::with_capacity(prefix_rows.len());
+    for row in prefix_rows {
+        player_prefixes.push(InternalPlayerPrefix {
+            username: row.get("username"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+        });
+    }
+
     Ok(Json(InternalAdminSyncResponse {
         pending_commands,
         pending_moderations,
         active_mutes,
         active_bans,
+        player_prefixes,
     }))
 }
 
