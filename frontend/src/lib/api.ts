@@ -1084,7 +1084,7 @@ export type Parcel = {
   recipient_uuid: string
   recipient_username: string
   coins: number
-  item: InventorySlot | null
+  item: (InventorySlot & { items?: AdminMailItemSpec[] }) | null
   quantity: number
   message: string
   status: 'pending' | 'claimed' | 'cancelled'
@@ -1505,6 +1505,13 @@ export type AdminMailItemOption = {
   icon: string
 }
 
+export type AdminMailItemSpec = {
+  key: string
+  amount: number
+  display_name?: string | null
+  enchantments?: Record<string, number>
+}
+
 export type AdminMailParcel = {
   id: string
   sender_uuid: string
@@ -1512,12 +1519,7 @@ export type AdminMailParcel = {
   recipient_uuid: string
   recipient_username: string
   coins: number
-  item: {
-    key: string
-    amount?: number
-    display_name?: string | null
-    enchantments?: Record<string, number>
-  } | null
+  item: (AdminMailItemSpec & { items?: AdminMailItemSpec[] }) | null
   icon: string | null
   quantity: number
   message: string
@@ -1532,12 +1534,8 @@ export type AdminMailSendInput = {
   broadcast_all: boolean
   coins: number
   message: string
-  item?: {
-    key: string
-    amount: number
-    display_name?: string
-    enchantments?: Record<string, number>
-  }
+  item?: AdminMailItemSpec
+  items?: AdminMailItemSpec[]
 }
 
 export async function getAdminMarketListings(query?: {

@@ -9,6 +9,7 @@ import {
   sendAdminMailParcel,
   type AdminInventorySummary,
   type AdminMailItemOption,
+  type AdminMailItemSpec,
   type AdminMailParcel,
   type AdminMarketListing,
 } from '../lib/api'
@@ -30,6 +31,7 @@ type Props = {
 
 type MarketSubTab = 'listings' | 'compose' | 'log'
 type EnchantRow = { id: number; key: string; level: number }
+type DraftParcelItem = AdminMailItemSpec & { id: number; icon: string | null }
 
 export default function AdminMarketMailTab({ visible, onError, onSuccess }: Props) {
   const { locale, t } = useI18n()
@@ -63,6 +65,8 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
   const [itemDisplayName, setItemDisplayName] = useState('')
   const [enchants, setEnchants] = useState<EnchantRow[]>([])
   const [nextEnchantRowId, setNextEnchantRowId] = useState(1)
+  const [parcelItems, setParcelItems] = useState<DraftParcelItem[]>([])
+  const [nextParcelItemId, setNextParcelItemId] = useState(1)
   const [sendingParcel, setSendingParcel] = useState(false)
 
   // Mail parcels log state
@@ -190,6 +194,42 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
     }
   }
 
+  const buildDraftItemSpec = (): DraftParcelItem | null => {
+    const rawKey = itemKey.trim().toLowerCase()
+    if (!rawKey) return null
+    const enchantMap: Record<string, number> = {}
+    for (const row of enchants) {
+      const k = row.key.trim().toLowerCase()
+      if (k) {
+        enchantMap[k] = Math.max(1, Math.min(10, Math.floor(row.level || 1)))
+      }
+    }
+    return {
+      id: nextParcelItemId,
+      key: rawKey.includes(':') ? rawKey : `minecraft:${rawKey}`,
+      icon: selectedIcon,
+      amount: Math.max(1, Math.min(100_000, Math.floor(itemAmount || 1))),
+      display_name: itemDisplayName.trim() || undefined,
+      enchantments: Object.keys(enchantMap).length > 0 ? enchantMap : undefined,
+    }
+  }
+
+  const handleAddItemToParcel = () => {
+    if (parcelItems.length >= 27) return
+    const spec = buildDraftItemSpec()
+    if (!spec) {
+      onError(t('admin.mkt.compose.needPayload'))
+      return
+    }
+    playSound('click')
+    onError('')
+    setParcelItems((prev) => [...prev, spec])
+    setNextParcelItemId((n) => n + 1)
+    setItemAmount(1)
+    setItemDisplayName('')
+    setEnchants([])
+  }
+
   const handleSendParcel = async (e: React.FormEvent) => {
     e.preventDefault()
     if (sendingParcel) return
@@ -201,24 +241,28 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
       onError(t('admin.mkt.err.action'))
       return
     }
-    const cleanKey = itemKey.trim().toLowerCase()
-    if (coins === 0 && !attachItem) {
+
+    const toSpec = (entry: DraftParcelItem): AdminMailItemSpec => ({
+      key: entry.key,
+      amount: entry.amount,
+      display_name: entry.display_name,
+      enchantments: entry.enchantments,
+    })
+    const specs: AdminMailItemSpec[] = parcelItems.map(toSpec)
+    if (specs.length === 0 && attachItem) {
+      const current = buildDraftItemSpec()
+      if (current) {
+        specs.push(toSpec(current))
+      }
+    }
+
+    if (coins === 0 && specs.length === 0) {
       onError(t('admin.mkt.compose.needPayload'))
       return
     }
     if (!broadcastAll && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recipientUuid.trim())) {
       onError(t('admin.mkt.compose.needRecipient'))
       return
-    }
-
-    const enchantMap: Record<string, number> = {}
-    if (attachItem) {
-      for (const row of enchants) {
-        const k = row.key.trim().toLowerCase()
-        if (k) {
-          enchantMap[k] = Math.max(1, Math.min(10, Math.floor(row.level || 1)))
-        }
-      }
     }
 
     playSound('click')
@@ -229,21 +273,16 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
         recipient_uuid: broadcastAll ? undefined : recipientUuid.trim().toLowerCase(),
         coins,
         message: messageInput.trim(),
-        item: attachItem
-          ? {
-              key: cleanKey.includes(':') ? cleanKey : `minecraft:${cleanKey}`,
-              amount: Math.max(1, Math.min(64, Math.floor(itemAmount || 1))),
-              display_name: itemDisplayName.trim() || undefined,
-              enchantments: Object.keys(enchantMap).length > 0 ? enchantMap : undefined,
-            }
-          : undefined,
+        items: specs.length > 0 ? specs : undefined,
       })
       playSound('done')
       onSuccess(t('admin.mkt.compose.okSent', { count: sentCount }))
       setCoinsInput('')
       setMessageInput('')
+      setItemAmount(1)
       setItemDisplayName('')
       setEnchants([])
+      setParcelItems([])
       triggerRefresh()
     } catch {
       onError(t('admin.mkt.err.action'))
@@ -751,7 +790,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                       )}
                       <input
                         type="text"
-                        required
+                        required={parcelItems.length === 0}
                         value={itemKey}
                         onChange={(e) => setItemKey(e.target.value)}
                         style={{
@@ -774,9 +813,9 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                     <input
                       type="number"
                       min={1}
-                      max={64}
+                      max={100000}
                       value={itemAmount}
-                      onChange={(e) => setItemAmount(Math.max(1, Math.min(64, Number(e.target.value) || 1)))}
+                      onChange={(e) => setItemAmount(Math.max(1, Math.min(100_000, Number(e.target.value) || 1)))}
                       style={{
                         padding: '7px 10px',
                         borderRadius: 6,
@@ -886,6 +925,75 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                     </div>
                   ))}
                 </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {t('admin.mkt.compose.parcelQueueHint', { count: parcelItems.length, max: 27 })}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={parcelItems.length >= 27 || !itemKey.trim()}
+                    onClick={handleAddItemToParcel}
+                  >
+                    {t('admin.mkt.compose.addToParcel')}
+                  </button>
+                </div>
+
+                {parcelItems.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      padding: 8,
+                      borderRadius: 6,
+                      background: 'var(--surface)',
+                      border: '1px solid var(--line)',
+                    }}
+                  >
+                    <strong style={{ fontSize: 12 }}>{t('admin.mkt.compose.parcelItemsTitle', { count: parcelItems.length })}</strong>
+                    {parcelItems.map((entry) => (
+                      <div
+                        key={entry.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '5px 8px',
+                          borderRadius: 5,
+                          background: 'var(--surface-soft)',
+                          border: '1px solid var(--line)',
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                          {entry.icon && (
+                            <img src={entry.icon} alt="" style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }} />
+                          )}
+                          <strong>{localizedItemName(entry.key, entry.display_name)}</strong>
+                          <span>×{formatNumber(locale, entry.amount)}</span>
+                          {entry.enchantments && Object.keys(entry.enchantments).length > 0 && (
+                            <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                              [{Object.entries(entry.enchantments).map(([k, lvl]) => `${k.replace('minecraft:', '')} ${lvl}`).join(', ')}]
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            playSound('click')
+                            setParcelItems((prev) => prev.filter((x) => x.id !== entry.id))
+                          }}
+                        >
+                          {t('admin.mkt.compose.removeFromParcel')}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -986,77 +1094,88 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
               {t('admin.mkt.log.empty')}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {parcels.map((p) => (
-                <div
-                  key={p.id}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    border: '1px solid var(--line)',
-                    background: 'var(--surface-soft)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    {p.icon && (
-                      <img src={p.icon} alt="" style={{ width: 30, height: 30, objectFit: 'contain', flexShrink: 0 }} />
-                    )}
-                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: 13 }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
+                    <th style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>{t('admin.mkt.log.colTime')}</th>
+                    <th style={{ padding: '7px 8px' }}>{t('admin.mkt.log.colRoute')}</th>
+                    <th style={{ padding: '7px 8px' }}>{t('admin.mkt.log.colContents')}</th>
+                    <th style={{ padding: '7px 8px' }}>{t('admin.mkt.log.colMessage')}</th>
+                    <th style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>{t('admin.mkt.log.colStatus')}</th>
+                    <th style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>{t('admin.mkt.log.colAction')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parcels.map((p) => {
+                    const itemList = p.item?.items && p.item.items.length > 0
+                      ? p.item.items
+                      : p.item && p.quantity > 0
+                        ? [{ ...p.item, amount: p.item.amount ?? p.quantity }]
+                        : []
+                    return (
+                      <tr key={p.id} style={{ borderBottom: '1px solid var(--line)', verticalAlign: 'top' }}>
+                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap', color: 'var(--muted)' }}>
+                          <div>{formatDateTime(locale, p.created_at)}</div>
+                          {p.claimed_at && (
+                            <div style={{ fontSize: 11 }}>{formatDateTime(locale, p.claimed_at)}</div>
+                          )}
+                        </td>
+                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
                           {t('admin.mkt.log.route', {
                             sender: displayPlayerName(p.sender_username),
                             recipient: displayPlayerName(p.recipient_username),
                           })}
-                        </strong>
-                        <span
-                          className="aero-badge"
-                          data-tone={p.status === 'pending' ? 'warn' : p.status === 'claimed' ? 'ok' : undefined}
-                          style={{ fontSize: 10 }}
-                        >
-                          {p.status}
-                        </span>
-                        {p.coins > 0 && (
-                          <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
-                            {t('admin.mkt.log.coins', { amount: formatNumber(locale, p.coins) })}
+                        </td>
+                        <td style={{ padding: '7px 8px' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {p.coins > 0 && (
+                              <span>{t('admin.mkt.log.coins', { amount: formatNumber(locale, p.coins) })}</span>
+                            )}
+                            {itemList.map((entry, idx) => (
+                              <span key={`${p.id}-item-${idx}`}>
+                                {localizedItemName(entry.key, entry.display_name)} ×{formatNumber(locale, entry.amount)}
+                                {entry.enchantments && Object.keys(entry.enchantments).length > 0 && (
+                                  <span style={{ color: 'var(--muted)', marginLeft: 4 }}>
+                                    [{Object.entries(entry.enchantments).map(([k, lvl]) => `${k.replace('minecraft:', '')} ${lvl}`).join(', ')}]
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                            {p.coins === 0 && itemList.length === 0 && <span style={{ color: 'var(--muted)' }}>—</span>}
+                          </div>
+                        </td>
+                        <td style={{ padding: '7px 8px', color: 'var(--muted)', maxWidth: 240, overflowWrap: 'anywhere' }}>
+                          {p.message || '—'}
+                        </td>
+                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                          <span
+                            className="aero-badge"
+                            data-tone={p.status === 'pending' ? 'warn' : p.status === 'claimed' ? 'ok' : undefined}
+                            style={{ fontSize: 10 }}
+                          >
+                            {p.status}
                           </span>
-                        )}
-                      </div>
-                      {p.item && p.quantity > 0 && (
-                        <div style={{ fontSize: 12 }}>
-                          {localizedItemName(p.item.key, p.item.display_name)} ×{p.quantity}
-                          {p.item.enchantments && Object.keys(p.item.enchantments).length > 0 && (
-                            <span style={{ color: 'var(--muted)', marginLeft: 6 }}>
-                              [{Object.entries(p.item.enchantments).map(([k, lvl]) => `${k.replace('minecraft:', '')} ${lvl}`).join(', ')}]
-                            </span>
+                        </td>
+                        <td style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          {p.status === 'pending' ? (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              disabled={cancellingId === p.id}
+                              onClick={() => void handleCancelParcel(p)}
+                            >
+                              {t('admin.mkt.log.cancelBtn')}
+                            </button>
+                          ) : (
+                            <span style={{ color: 'var(--muted)' }}>—</span>
                           )}
-                        </div>
-                      )}
-                      {p.message && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{p.message}</div>}
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        {formatDateTime(locale, p.created_at)}
-                        {p.claimed_at ? ` · ${formatDateTime(locale, p.claimed_at)}` : ''}
-                      </div>
-                    </div>
-                  </div>
-
-                  {p.status === 'pending' && (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      disabled={cancellingId === p.id}
-                      onClick={() => void handleCancelParcel(p)}
-                    >
-                      {t('admin.mkt.log.cancelBtn')}
-                    </button>
-                  )}
-                </div>
-              ))}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
