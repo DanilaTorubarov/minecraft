@@ -31327,8 +31327,6 @@ mod economy_simulation {
             );
         }
     }
-
-    }
 }
 
 #[cfg(test)]
