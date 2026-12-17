@@ -11,7 +11,29 @@ public final class RaidRestoreTest {
     }
 
     public static void runChecks() {
-        List<String> protectedContainers = List.of(
+        List<String> protectedCores = List.of(
+            "LODESTONE",
+            "BEDROCK",
+            "BARRIER",
+            "COMMAND_BLOCK",
+            "END_PORTAL_FRAME"
+        );
+        for (String mat : protectedCores) {
+            check(
+                PrivateRules.isIndestructibleCoreMaterial(mat),
+                mat + " must be classified as indestructible core/admin material"
+            );
+            check(
+                !PrivateRules.canTntDamageBlock(mat, false, true, true),
+                "Raid TNT must NOT damage indestructible block " + mat
+            );
+            check(
+                !PrivateRules.canStrangerPlaceRaidBlock(mat),
+                "Stranger must NOT place indestructible block " + mat
+            );
+        }
+
+        List<String> raidLootContainers = List.of(
             "FURNACE",
             "BLAST_FURNACE",
             "SMOKER",
@@ -26,18 +48,40 @@ public final class RaidRestoreTest {
             "DECORATED_POT",
             "CHEST",
             "BARREL",
-            "SHULKER_BOX",
-            "LODESTONE",
-            "BEDROCK"
+            "SHULKER_BOX"
         );
-        for (String mat : protectedContainers) {
+        for (String mat : raidLootContainers) {
             check(
-                PrivateRules.isProtectedContainerOrCore(mat),
-                mat + " must be classified as protected container/core"
+                PrivateRules.isRaidLootContainer(mat),
+                mat + " must be classified as a lootable raid container"
             );
             check(
-                !PrivateRules.canTntDamageBlock(mat, false, true, true),
-                "Raid TNT must NOT damage protected block " + mat
+                PrivateRules.canTntDamageBlock(mat, false, true, true),
+                "Raid TNT MUST explode lootable container " + mat + " during an active raid"
+            );
+            check(
+                !PrivateRules.canTntDamageBlock(mat, false, false, true),
+                "Plain TNT must NOT damage container " + mat + " even during a raid"
+            );
+        }
+
+        check(
+            !PrivateRules.isRaidLootContainer("ENDER_CHEST"),
+            "ENDER_CHEST has no per-block loot inventory and must not be treated as a loot container"
+        );
+
+        for (String highBlast : List.of("OBSIDIAN", "CRYING_OBSIDIAN", "ANCIENT_DEBRIS", "RESPAWN_ANCHOR", "ENCHANTING_TABLE", "ENDER_CHEST", "ANVIL")) {
+            check(
+                PrivateRules.isHighBlastRaidBreakable(highBlast),
+                highBlast + " must be recognized as high-blast raid breakable"
+            );
+            check(
+                PrivateRules.canTntDamageBlock(highBlast, false, true, true),
+                "Raid TNT MUST destroy " + highBlast + " during an active raid"
+            );
+            check(
+                !PrivateRules.canTntDamageBlock(highBlast, true, false, false),
+                "Plain TNT must NOT destroy " + highBlast + " inside a private zone"
             );
         }
 
@@ -45,6 +89,10 @@ public final class RaidRestoreTest {
             check(
                 PrivateRules.canTntDamageBlock(normal, false, true, true),
                 "Raid TNT must damage regular block " + normal
+            );
+            check(
+                !PrivateRules.canTntDamageBlock(normal, true, false, true),
+                "Plain TNT must NEVER damage private zone block " + normal
             );
         }
 

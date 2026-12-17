@@ -381,24 +381,26 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PrivateRules.isDoorOrSwitch("STONE_BUTTON"), "Button is switch");
         check(!LinkBridgePlugin.PrivateRules.isDoorOrSwitch("CHEST"), "Chest is not a door/switch");
 
-        // TNT base breaching vs container protection
-        // 1. Stranger without raid or non-raid TNT cannot damage enemy base
+        // TNT base breaching vs container looting & plain TNT isolation
+        // 1. Plain TNT never damages private zones (even during raids or for members)
         check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_DOOR", false, false, false), "Plain TNT cannot damage base");
         check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_DOOR", false, false, true), "Plain TNT cannot damage base even in raid");
+        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("CHEST", true, false, false), "Plain TNT cannot damage private zone even for members");
         check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_DOOR", false, true, false), "Raid TNT cannot damage base without active raid");
 
-        // 2. Stranger with Raid TNT during active raid breaks walls/doors further, but chests are protected
+        // 2. Raid TNT during active raid breaks walls, doors, containers & high-blast blocks, but protects bedrock/cores
         check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_DOOR", false, true, true), "Raid TNT destroys doors in active raid");
         check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_TRAPDOOR", false, true, true), "Raid TNT destroys trapdoors in active raid");
         check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("OAK_PLANKS", false, true, true), "Raid TNT destroys walls/planks in active raid");
         check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("COBBLESTONE", false, true, true), "Raid TNT destroys stone in active raid");
         check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("GLASS", false, true, true), "Raid TNT destroys windows in active raid");
-        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("CHEST", false, true, true), "Raid TNT does NOT destroy chests (must be raided to open)");
-        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("BARREL", false, true, true), "Raid TNT does NOT destroy barrels");
-        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("SHULKER_BOX", false, true, true), "Raid TNT does NOT destroy shulkers");
-
-        // 3. Member TNT can destroy own blocks anytime
-        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("CHEST", true, false, false), "Member TNT can destroy own chests");
+        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("CHEST", false, true, true), "Raid TNT explodes chests in active raid");
+        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("BARREL", false, true, true), "Raid TNT explodes barrels in active raid");
+        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("SHULKER_BOX", false, true, true), "Raid TNT explodes shulkers in active raid");
+        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("OBSIDIAN", false, true, true), "Raid TNT explodes obsidian in active raid");
+        check(LinkBridgePlugin.PrivateRules.canTntDamageBlock("CRYING_OBSIDIAN", false, true, true), "Raid TNT explodes crying obsidian in active raid");
+        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("LODESTONE", false, true, true), "Raid TNT must NOT destroy private core lodestone");
+        check(!LinkBridgePlugin.PrivateRules.canTntDamageBlock("BEDROCK", false, true, true), "Raid TNT must NOT destroy bedrock");
 
         // Private zone creeper and explosion defense rules
         var ownerUuid = UUID.randomUUID();
@@ -514,7 +516,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PrivateRules.canPlaceRaidTnt(true, false, true),
             "Raid TNT allowed inside enemy private zone during active raid");
 
-        // Temporary raider block placement rules
+        // Temporary raider block placement rules (any non-core, non-plain-TNT block allowed)
         check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("DIRT"),
             "Raider can place dirt during raid");
         check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("COBBLESTONE"),
@@ -523,18 +525,22 @@ public final class InventoryNbtTest {
             "Raider can place ladders during raid");
         check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("SCAFFOLDING"),
             "Raider can place scaffolding during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("OBSIDIAN"),
+            "Raider can place obsidian during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("CHEST"),
+            "Raider can place chests during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("FURNACE"),
+            "Raider can place furnaces during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("PISTON"),
+            "Raider can place pistons during raid");
+        check(LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("RED_BED"),
+            "Raider can place beds during raid");
         check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("TNT"),
             "Raider cannot place plain TNT during raid");
         check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("BEDROCK"),
             "Raider cannot place bedrock during raid");
-        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("OBSIDIAN"),
-            "Raider cannot place obsidian during raid");
-        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("CHEST"),
-            "Raider cannot place chests during raid");
-        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("PISTON"),
-            "Raider cannot place pistons during raid");
-        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("RED_BED"),
-            "Raider cannot place beds during raid");
+        check(!LinkBridgePlugin.PrivateRules.canStrangerPlaceRaidBlock("LODESTONE"),
+            "Raider cannot place lodestone core during raid");
 
         // Anti-stuck evacuation perimeter calculation (zone center (100, 200), radius 16 => [85..116] x [185..216])
         int[] outWest = LinkBridgePlugin.PrivateRules.nearestOutsidePoint(88, 200, 100, 200, 16, 2);
