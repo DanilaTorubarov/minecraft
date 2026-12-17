@@ -11060,7 +11060,7 @@ async fn admin_assign_custom_role(
     if exists.is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
-    let actor = resolve_staff_display_name(&pool, user_id, "Admin").await;
+    let actor = resolve_staff_display_name(&pool, user_id, "Admin").await?;
     sqlx::query(
         "INSERT INTO player_custom_roles (username_lower, username, role_id, assigned_by, assigned_at)
          VALUES ($1, $2, $3, $4, now())
