@@ -1855,12 +1855,76 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static final long TNT_PRICE = 5000L;
     }
 
+    public static final class SignSnapshot {
+        public final List<Component> frontLines;
+        public final List<Component> backLines;
+        public final org.bukkit.DyeColor frontColor;
+        public final org.bukkit.DyeColor backColor;
+        public final boolean frontGlowing;
+        public final boolean backGlowing;
+        public final boolean waxed;
+
+        public SignSnapshot(
+                List<Component> frontLines,
+                List<Component> backLines,
+                org.bukkit.DyeColor frontColor,
+                org.bukkit.DyeColor backColor,
+                boolean frontGlowing,
+                boolean backGlowing,
+                boolean waxed) {
+            this.frontLines = frontLines;
+            this.backLines = backLines;
+            this.frontColor = frontColor;
+            this.backColor = backColor;
+            this.frontGlowing = frontGlowing;
+            this.backGlowing = backGlowing;
+            this.waxed = waxed;
+        }
+
+        public static SignSnapshot from(org.bukkit.block.Sign sign) {
+            var front = sign.getSide(org.bukkit.block.sign.Side.FRONT);
+            var back = sign.getSide(org.bukkit.block.sign.Side.BACK);
+            return new SignSnapshot(
+                new ArrayList<>(front.lines()),
+                new ArrayList<>(back.lines()),
+                front.getColor(),
+                back.getColor(),
+                front.isGlowingText(),
+                back.isGlowingText(),
+                sign.isWaxed()
+            );
+        }
+
+        public void applyTo(org.bukkit.block.Sign sign) {
+            var front = sign.getSide(org.bukkit.block.sign.Side.FRONT);
+            for (int i = 0; i < Math.min(4, frontLines.size()); i++) {
+                front.line(i, frontLines.get(i));
+            }
+            if (frontColor != null) front.setColor(frontColor);
+            front.setGlowingText(frontGlowing);
+
+            var back = sign.getSide(org.bukkit.block.sign.Side.BACK);
+            for (int i = 0; i < Math.min(4, backLines.size()); i++) {
+                back.line(i, backLines.get(i));
+            }
+            if (backColor != null) back.setColor(backColor);
+            back.setGlowingText(backGlowing);
+
+            sign.setWaxed(waxed);
+        }
+    }
+
     public static final class BreachedBlock {
         public final Location location;
         public final org.bukkit.block.data.BlockData blockData;
+        public final SignSnapshot signSnapshot;
         public BreachedBlock(Location location, org.bukkit.block.data.BlockData blockData) {
+            this(location, blockData, null);
+        }
+        public BreachedBlock(Location location, org.bukkit.block.data.BlockData blockData, SignSnapshot signSnapshot) {
             this.location = location;
             this.blockData = blockData;
+            this.signSnapshot = signSnapshot;
         }
     }
 
@@ -3423,6 +3487,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (hunt) count.kills++;
             else count.starterProgress++;
         }
+        checkAndNotifyQuestReady(killer);
     }
     private boolean questAccepts(Player player,String kind) {
         if(!isAuthenticated(player)||player.getGameMode()!=org.bukkit.GameMode.SURVIVAL)return false;
@@ -3450,6 +3515,195 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 default -> throw new IllegalArgumentException("Unknown objective");
             }
         }
+        checkAndNotifyQuestReady(player);
+    }
+
+    private final Set<String> questReadyNotified = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> lastAutoQuestAttemptMs = new ConcurrentHashMap<>();
+
+    private long getPendingQuestDelta(UUID uuid, String contractId, String kind, boolean secondary) {
+        if (uuid == null || contractId == null || contractId.isEmpty() || kind == null) return 0L;
+        long total = 0L;
+        synchronized (economyLock) {
+            for (var entry : economyCounts.entrySet()) {
+                EconomyKey key = entry.getKey();
+                if (!uuid.equals(key.uuid()) || !contractId.equals(key.contract())) continue;
+                EconomyCount c = entry.getValue();
+                if (secondary) {
+                    if ("starter_iron".equals(kind)) total += c.smelted;
+                } else {
+                    total += switch (kind) {
+                        case "hunting" -> c.kills;
+                        case "fishing" -> c.fish;
+                        case "farming" -> c.crops;
+                        case "mining" -> c.mined;
+                        case "lumberjack" -> c.wood;
+                        case "smelting" -> c.smeltedAny;
+                        case "ranching" -> c.ranching;
+                        case "starter_iron" -> c.mined;
+                        case "starter_wood" -> c.wood;
+                        case "starter_bed" -> c.beds;
+                        case "starter_private" -> c.privates;
+                        default -> c.starterProgress;
+                    };
+                }
+            }
+        }
+        return total;
+    }
+
+    private String formatQuestDisplayName(String kind, boolean en) {
+        if (kind == null) return en ? "Quest" : "Квест";
+        var starterMatch = QuestRules.starterByKind(kind);
+        if (starterMatch != null) {
+            return starterMatch.title(en);
+        }
+        return switch (kind) {
+            case "hunting" -> en ? "Hunting" : "Охота";
+            case "fishing" -> en ? "Fishing" : "Рыбалка";
+            case "farming" -> en ? "Farming" : "Фермерство";
+            case "mining" -> en ? "Mining" : "Шахтёрство";
+            case "lumberjack" -> en ? "Lumberjack" : "Лесоруб";
+            case "smelting" -> en ? "Smelting" : "Плавка";
+            case "ranching" -> en ? "Ranching" : "Животноводство";
+            default -> kind;
+        };
+    }
+
+    private String formatActiveQuestHud(Player player, boolean en, int maxTitleLen) {
+        if (player == null) return null;
+        UUID uuid = player.getUniqueId();
+        var contract = contracts.get(uuid);
+        if (contract == null || !contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
+            return null;
+        }
+        if (contract.has("expires") && System.currentTimeMillis() / 1000L >= contract.get("expires").getAsLong()) {
+            return null;
+        }
+        String kind = contract.has("kind") ? contract.get("kind").getAsString() : "hunting";
+        String id = contract.has("id") ? contract.get("id").getAsString() : "";
+        long target = contract.has("target") ? contract.get("target").getAsLong() : 1L;
+        long baseProg = contract.has("progress") ? contract.get("progress").getAsLong() : 0L;
+        long prog = Math.min(target, baseProg + getPendingQuestDelta(uuid, id, kind, false));
+        boolean ready = prog >= target;
+        if ("starter_iron".equals(kind)) {
+            long baseSec = contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L;
+            long sec = Math.min(target, baseSec + getPendingQuestDelta(uuid, id, kind, true));
+            ready = prog >= target && sec >= target;
+        }
+        String title = formatQuestDisplayName(kind, en).replace("<", "").replace(">", "");
+        if (title.length() > maxTitleLen) {
+            title = title.substring(0, Math.max(1, maxTitleLen - 1)) + "…";
+        }
+        if (ready) {
+            return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
+        }
+        return "<color:#bae6fd>" + title + "</color> <color:#475569>·</color> <color:#fde047><bold>" + prog + "/" + target + "</bold></color>";
+    }
+
+    private void checkAndNotifyQuestReady(Player player) {
+        if (player == null || !player.isOnline()) return;
+        UUID uuid = player.getUniqueId();
+        var contract = contracts.get(uuid);
+        if (contract == null || !contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
+            return;
+        }
+        if (contract.has("expires") && System.currentTimeMillis() / 1000L >= contract.get("expires").getAsLong()) {
+            return;
+        }
+        String kind = contract.has("kind") ? contract.get("kind").getAsString() : "hunting";
+        String id = contract.has("id") ? contract.get("id").getAsString() : "";
+        long target = contract.has("target") ? contract.get("target").getAsLong() : 1L;
+        long prog = (contract.has("progress") ? contract.get("progress").getAsLong() : 0L)
+            + getPendingQuestDelta(uuid, id, kind, false);
+        boolean ready = prog >= target;
+        if ("starter_iron".equals(kind)) {
+            long sec = (contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L)
+                + getPendingQuestDelta(uuid, id, kind, true);
+            ready = ready && sec >= target;
+        }
+        if (!ready) return;
+
+        if (questReadyNotified.add(uuid + ":" + id)) {
+            boolean en = isEnglish(player);
+            String title = formatQuestDisplayName(kind, en);
+            player.sendMessage(en
+                ? "§a§l[Quests] §fQuest ready to complete: §e" + title + "§f! Syncing reward..."
+                : "§a§l[Квесты] §fКвест готов к завершению: §e" + title + "§f! Начисляем награду...");
+            player.sendActionBar(Component.text(en
+                ? "§a✔ Quest Ready: §e" + title + " §7(/quests)"
+                : "§a✔ Квест готов: §e" + title + " §7(/quests)"));
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
+            getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                flushEconomy(requestTimeout);
+                queryContract(player, false, false);
+            });
+        }
+    }
+
+    private void autoAcceptAvailableQuestAsync(Player player) {
+        if (player == null || !player.isOnline() || !isAuthenticated(player)) return;
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        Long prevAttempt = lastAutoQuestAttemptMs.get(uuid);
+        if (prevAttempt != null && now - prevAttempt < 30_000L) return;
+        lastAutoQuestAttemptMs.put(uuid, now);
+
+        String username = player.getName();
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            flushEconomy(requestTimeout);
+            var ovBody = new com.google.gson.JsonObject();
+            ovBody.addProperty("uuid", uuid.toString());
+            ovBody.addProperty("username", username);
+            var ovResp = post(internalBase + "/economy/quests/overview", ovBody.toString(), requestTimeout);
+            if (ovResp == null || ovResp.statusCode() != 200) return;
+            try {
+                var overview = com.google.gson.JsonParser.parseString(ovResp.body()).getAsJsonObject();
+                if (overview.has("active_contract") && !overview.get("active_contract").isJsonNull()) {
+                    var active = overview.getAsJsonObject("active_contract");
+                    if (active.has("status") && "active".equals(active.get("status").getAsString())) {
+                        contracts.put(uuid, active);
+                        return;
+                    }
+                }
+                boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
+                int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? QuestRules.STARTER_QUESTS.size() + 1 : 1);
+                String nextKind = null;
+                if (!starterCompleted && starterStep >= 1 && starterStep <= QuestRules.STARTER_QUESTS.size()) {
+                    nextKind = QuestRules.STARTER_QUESTS.get(starterStep - 1).kind();
+                } else {
+                    int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
+                    int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
+                    long reward = overview.has("reward") ? overview.get("reward").getAsLong() : 0L;
+                    if (completedToday < dailyLimit && reward > 0L) {
+                        nextKind = "mining";
+                    }
+                }
+                if (nextKind == null) return;
+
+                var startBody = new com.google.gson.JsonObject();
+                startBody.addProperty("uuid", uuid.toString());
+                startBody.addProperty("username", username);
+                startBody.addProperty("start", true);
+                startBody.addProperty("kind", nextKind);
+                var startResp = post(economyBase + "/contract", startBody.toString(), requestTimeout);
+                if (startResp == null || startResp.statusCode() != 200) return;
+                var contractJson = com.google.gson.JsonParser.parseString(startResp.body()).getAsJsonObject();
+                contracts.put(uuid, contractJson);
+                String acceptedKind = contractJson.has("kind") ? contractJson.get("kind").getAsString() : nextKind;
+                int target = contractJson.has("target") ? contractJson.get("target").getAsInt() : 1;
+                long reward = contractJson.has("reward") ? contractJson.get("reward").getAsLong() : 0L;
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!player.isOnline() || !isAuthenticated(player)) return;
+                    boolean en = isEnglish(player);
+                    String title = formatQuestDisplayName(acceptedKind, en);
+                    player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
+                    player.sendMessage(en
+                        ? "§8[§6Quests§8] §aAuto-accepted quest: §f" + title + " §7(Target: §e" + target + "§7, Reward: §6" + reward + " coins§7)"
+                        : "§8[§6Квесты§8] §aАвтоматически принят квест: §f" + title + " §7(Цель: §e" + target + "§7, Награда: §6" + reward + " монет§7)");
+                });
+            } catch (Exception ignored) {}
+        });
     }
     private boolean ironOre(org.bukkit.block.Block block) {
         return block.getType()==org.bukkit.Material.IRON_ORE||block.getType()==org.bukkit.Material.DEEPSLATE_IRON_ORE;
@@ -3717,11 +3971,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         var json=com.google.gson.JsonParser.parseString(response.body());
                         if(json.isJsonNull()) {
                             contracts.remove(uuid);
+                            autoAcceptAvailableQuestAsync(player);
                             message = en
                                 ? "[Quests] Use /quests to open the Quests Board and begin your Starter Journey."
                                 : "§b[Квесты] §7Откройте доску квестов через §f/quests§7, чтобы начать путь новичка!";
                         } else {
                             var contract=json.getAsJsonObject(); contracts.put(uuid,contract);
+                            if (!contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
+                                autoAcceptAvailableQuestAsync(player);
+                            } else {
+                                getServer().getScheduler().runTask(this, () -> checkAndNotifyQuestReady(player));
+                            }
                             String objective=contract.has("kind")?contract.get("kind").getAsString():"hunting";
                             int progress=contract.get("progress").getAsInt(),target=contract.get("target").getAsInt();
                             var starterMatch = QuestRules.starterByKind(objective);
@@ -7573,6 +7833,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private long tabTick = 0;
+    private record PlayerPrefixInfo(String prefix, String color, int priority) {}
+    private final Map<String, PlayerPrefixInfo> playerPrefixes = new ConcurrentHashMap<>();
+
     private long scoreboardTick = 0;
     private NamespacedKey scoreboardOffKey;
     private NamespacedKey playerLangKey;
@@ -7661,12 +7924,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // 5. Pulsing live online status indicator
         String pulseDot = (tabTick % 6 < 3) ? "<color:#4ade80>●</color>" : "<color:#22c55e>○</color>";
 
-        // 6. Blinking colon clock
+        // 6. Blinking colon clock in Moscow Time (MSK, UTC+3)
         boolean colonBlink = (tabTick % 4 < 2);
         String timeFormat = colonBlink ? "HH:mm:ss" : "HH mm ss";
-        String timeStr = java.time.format.DateTimeFormatter.ofPattern(timeFormat)
-                .withZone(java.time.ZoneId.of("UTC"))
-                .format(java.time.Instant.now()) + " UTC";
+        String mskTime = java.time.format.DateTimeFormatter.ofPattern(timeFormat)
+                .withZone(java.time.ZoneId.of("Europe/Moscow"))
+                .format(java.time.Instant.now());
 
         String site = (panelUrl == null || panelUrl.isBlank() || panelUrl.contains("${"))
                 ? "https://localhost"
@@ -7691,19 +7954,33 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
             String pingDot = ping < 60 ? "<color:#4ade80>●</color>" : "<color:#facc15>▲</color>";
 
+            String timeStr = mskTime + (en ? " MSK" : " МСК");
+            String questHud = formatActiveQuestHud(p, en, 24);
+            String questLine = questHud != null
+                    ? "<color:#94a3b8>" + (en ? "Active Quest:" : "Активный квест:") + "</color> " + questHud + "<newline>"
+                    : "";
+
             String footerText = "<newline>"
                     + divider + "<newline>"
                     + "<color:#94a3b8>" + (en ? "Your Ping:" : "Ваш пинг:") + "</color> " + pingDot + " <color:" + pingColor + "><bold>" + ping + (en ? "ms" : "мс") + "</bold></color>   "
                     + "<color:#475569>•</color>   "
                     + "<color:#94a3b8>" + (en ? "Server Time:" : "Время сервера:") + "</color> <color:#38bdf8>" + timeStr + "</color><newline>"
+                    + questLine
                     + "<color:#94a3b8>" + (en ? "Website & 3D Map:" : "Сайт и 3D-карта:") + "</color> <gradient:" + siteColor + ":#38bdf8><u>" + site + "</u></gradient><newline>"
                     + "<gradient:#bae6fd:#38bdf8>" + (en ? "✦ Trade · Chat · Protect · Explore ✦" : "✦ Маркет · Чат · Приваты · Шахта ✦") + "</gradient><newline>";
 
             p.sendPlayerListHeaderAndFooter(mm.deserialize(headerText), mm.deserialize(footerText));
 
-            // Animated asynchronous twinkling star next to each player's nickname
+            // Animated asynchronous twinkling star next to each player's nickname + custom visual prefix
             String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
-            String nameFormat = "<color:#38bdf8>" + playerStar + "</color> <color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
+            PlayerPrefixInfo pfx = playerPrefixes.get(p.getName().toLowerCase(Locale.ROOT));
+            String prefixTag = "";
+            if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
+                String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
+                String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
+                prefixTag = "<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> ";
+            }
+            String nameFormat = "<color:#38bdf8>" + playerStar + "</color> " + prefixTag + "<color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
             p.playerListName(mm.deserialize(nameFormat));
         }
     }
@@ -8087,30 +8364,64 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         List<String> onlineAuth = new ArrayList<>();
         net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
+        var mgr = getServer().getScoreboardManager();
+        if (mgr != null) {
+            syncNametagPrefixes(mgr.getMainScoreboard(), players, mm);
+        }
         for (Player p : players) {
             UUID uuid = p.getUniqueId();
             if (!isAuthenticated(p)) {
-                if (playerScoreboards.remove(uuid) != null) {
-                    var mgr = getServer().getScoreboardManager();
-                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                if (playerScoreboards.remove(uuid) != null && mgr != null) {
+                    p.setScoreboard(mgr.getMainScoreboard());
                 }
                 continue;
             }
             onlineAuth.add(uuid.toString());
             if (scoreboardDisabled.contains(uuid)) {
-                if (playerScoreboards.remove(uuid) != null) {
-                    var mgr = getServer().getScoreboardManager();
-                    if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());
+                if (playerScoreboards.remove(uuid) != null && mgr != null) {
+                    p.setScoreboard(mgr.getMainScoreboard());
                 }
                 continue;
             }
             updatePlayerAeroScoreboard(p, mm);
+            org.bukkit.scoreboard.Scoreboard pBoard = playerScoreboards.get(uuid);
+            if (pBoard != null) {
+                syncNametagPrefixes(pBoard, players, mm);
+            }
         }
         cachedOnlineAuthUuids = List.copyOf(onlineAuth);
     }
 
+    private void syncNametagPrefixes(
+            org.bukkit.scoreboard.Scoreboard board,
+            Collection<? extends Player> onlinePlayers,
+            net.kyori.adventure.text.minimessage.MiniMessage mm) {
+        if (board == null) return;
+        for (Player target : onlinePlayers) {
+            String teamName = "pfx_" + Integer.toHexString(target.getUniqueId().hashCode());
+            PlayerPrefixInfo pfx = playerPrefixes.get(target.getName().toLowerCase(Locale.ROOT));
+            org.bukkit.scoreboard.Team team = board.getTeam(teamName);
+            if (pfx == null || pfx.prefix() == null || pfx.prefix().isBlank()) {
+                if (team != null) {
+                    team.removeEntry(target.getName());
+                    team.prefix(Component.empty());
+                }
+                continue;
+            }
+            if (team == null) {
+                team = board.registerNewTeam(teamName);
+            }
+            String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
+            String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
+            team.prefix(mm.deserialize("<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> "));
+            if (!team.hasEntry(target.getName())) {
+                team.addEntry(target.getName());
+            }
+        }
+    }
+
     private static final String[] SCOREBOARD_ENTRIES = {
-        "§0§r", "§1§r", "§2§r", "§3§r", "§4§r", "§5§r", "§6§r", "§7§r", "§8§r", "§9§r"
+        "§0§r", "§1§r", "§2§r", "§3§r", "§4§r", "§5§r", "§6§r", "§7§r", "§8§r", "§9§r", "§a§r", "§b§r"
     };
 
     private void updatePlayerAeroScoreboard(Player player, net.kyori.adventure.text.minimessage.MiniMessage mm) {
@@ -8154,6 +8465,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         lines.add(bal != null
             ? "<color:#38bdf8>●</color> <color:#fde047><bold>" + ScoreboardRules.formatCoins(bal) + " ⛁</bold></color>"
             : "<color:#38bdf8>●</color> <color:#94a3b8>...</color>");
+
+        String questHud = formatActiveQuestHud(player, isEnglish(player), 14);
+        if (questHud != null) {
+            lines.add("<color:#fbbf24>★</color> " + questHud);
+        }
 
         long nowMs = System.currentTimeMillis();
         PvpCombatTag tag = pvpCombatTags.get(uuid);
@@ -9240,7 +9556,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             return;
         }
-        if (!breach.recordIfAbsent(key, new BreachedBlock(b.getLocation().clone(), data))) {
+        SignSnapshot signSnap = (b.getState(false) instanceof org.bukkit.block.Sign sign) ? SignSnapshot.from(sign) : null;
+        if (!breach.recordIfAbsent(key, new BreachedBlock(b.getLocation().clone(), data, signSnap))) {
             return;
         }
 
@@ -9685,6 +10002,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
 
                 current.setBlockData(bb.blockData, false);
+                if (bb.signSnapshot != null && current.getState() instanceof org.bukkit.block.Sign restoredSign) {
+                    bb.signSnapshot.applyTo(restoredSign);
+                    restoredSign.update(true, false);
+                }
                 if (!shutdown) {
                     world.spawnParticle(Particle.BLOCK, bb.location.clone().add(0.5, 0.5, 0.5), 3, bb.blockData);
                 }
@@ -10952,6 +11273,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String brokenKey = blockKey(block.getLocation());
         if (block.getType() == Material.TNT && activeRaidTntBlocks.containsKey(brokenKey)) {
             activeRaidTntBlocks.remove(brokenKey);
+            event.setDropItems(false);
+            if (player.getGameMode() != GameMode.CREATIVE) {
+                block.getWorld().dropItemNaturally(
+                    block.getLocation().clone().add(0.5, 0.5, 0.5),
+                    createRaidTntItem(1, getPlayerLang(player))
+                );
+            }
+            return;
         }
 
         PlacedPrivateBlock pb = getProtectingBlock(block.getLocation());
@@ -12725,6 +13054,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     }
                     syncedBanNames.retainAll(nextBans);
                     syncedBanNames.addAll(nextBans);
+                }
+                if (resObj.has("player_prefixes") && resObj.get("player_prefixes").isJsonArray()) {
+                    Map<String, PlayerPrefixInfo> nextPrefixes = new HashMap<>();
+                    for (com.google.gson.JsonElement el : resObj.getAsJsonArray("player_prefixes")) {
+                        if (!el.isJsonObject()) continue;
+                        com.google.gson.JsonObject obj = el.getAsJsonObject();
+                        String u = obj.has("username") ? obj.get("username").getAsString().toLowerCase(Locale.ROOT) : "";
+                        String pfx = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
+                        String clr = obj.has("color") ? obj.get("color").getAsString() : "#38bdf8";
+                        int prio = obj.has("priority") ? obj.get("priority").getAsInt() : 100;
+                        if (!u.isEmpty() && !pfx.isEmpty()) {
+                            nextPrefixes.put(u, new PlayerPrefixInfo(pfx, clr, prio));
+                        }
+                    }
+                    playerPrefixes.keySet().retainAll(nextPrefixes.keySet());
+                    playerPrefixes.putAll(nextPrefixes);
                 }
                 if (resObj.has("pending_commands") || resObj.has("pending_moderations")) {
                     com.google.gson.JsonArray commandsArr = resObj.has("pending_commands") ? resObj.getAsJsonArray("pending_commands") : new com.google.gson.JsonArray();
