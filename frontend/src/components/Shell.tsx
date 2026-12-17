@@ -34,6 +34,11 @@ import movieIcon from '../assets/icons/vista-movie.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 import minigamesIcon from '../assets/icons/minigames-gamepad.png'
+import oxygenSettingsIcon from '../assets/icons/oxygen-settings.png'
+import oxygenProfileIcon from '../assets/icons/oxygen-profile.png'
+import oxygenProfilesManageIcon from '../assets/icons/oxygen-profiles-manage.png'
+import oxygenNotificationsIcon from '../assets/icons/oxygen-notifications.png'
+import oxygenCloseAllIcon from '../assets/icons/oxygen-close-all.png'
 import MinigamesPage from '../pages/MinigamesPage'
 import AdminPage from '../pages/AdminPage'
 import ChatPage from '../pages/ChatPage'
@@ -794,10 +799,7 @@ function Shell() {
                 setNotifOpen((open) => !open)
               }}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
+              <img src={oxygenNotificationsIcon} alt="" style={{ width: 16, height: 16, objectFit: 'contain' }} />
               {unreadNotifBadge && (
                 <span className="notification-bell-badge" aria-hidden="true">
                   {unreadNotifBadge}
@@ -894,9 +896,10 @@ function Shell() {
             data-ui-sound="close"
             onClick={handleCloseAllWindows}
             title={t('nav.closeAll')}
-            style={{ whiteSpace: 'nowrap' }}
+            style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            {t('nav.closeAll')}
+            <img src={oxygenCloseAllIcon} alt="" style={{ width: 14, height: 14, objectFit: 'contain' }} />
+            <span>{t('nav.closeAll')}</span>
           </button>
         )}
         {user !== null && (
@@ -912,6 +915,7 @@ function Shell() {
               }}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
+              <img src={oxygenProfileIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
               <span>{locale === 'en' ? 'Profiles' : 'Профили'}</span>
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 4.5l3 3 3-3" />
@@ -962,13 +966,7 @@ function Shell() {
                     width: '100%',
                   }}
                 >
-                  {selectedPlayer ? (
-                    <span style={{ width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} />
-                    </span>
-                  ) : (
-                    <img src={pcIcon} alt="" style={{ width: 18, height: 18, flexShrink: 0 }} />
-                  )}
+                  <img src={oxygenProfilesManageIcon} alt="" style={{ width: 18, height: 18, objectFit: 'contain', flexShrink: 0 }} />
                   <span>{locale === 'en' ? 'Manage Profiles' : 'Управление профилями'}</span>
                 </button>
                 <button
@@ -995,10 +993,7 @@ function Shell() {
                     width: '100%',
                   }}
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3.2" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
+                  <img src={oxygenSettingsIcon} alt="" style={{ width: 18, height: 18, objectFit: 'contain', flexShrink: 0 }} />
                   <span>{t('app.settings')}</span>
                 </button>
                 <div style={{ height: 1, background: 'var(--frame)', margin: '2px 4px' }} />
@@ -1392,20 +1387,7 @@ function Shell() {
         <span className="dock-divider" />
         <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
         <button ref={musicDock} className="dock-app" data-ui-sound={musicOpen ? active === 'music' ? 'close' : 'click' : 'open'} onClick={musicOpen && active === 'music' ? hideMusic : openMusic} aria-controls="music-window" aria-expanded={musicOpen} data-open={musicOpen}><img src={movieIcon} alt="" /><span>{t('nav.music')}</span></button>
-        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}>
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="url(#aero-gear-grad)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <defs>
-              <linearGradient id="aero-gear-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#e2e8f0" />
-                <stop offset="50%" stopColor="#94a3b8" />
-                <stop offset="100%" stopColor="#38bdf8" />
-              </linearGradient>
-            </defs>
-            <circle cx="12" cy="12" r="3.4" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-          <span>{t('app.settings')}</span>
-        </button>
+        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={oxygenSettingsIcon} alt="" /><span>{t('app.settings')}</span></button>
       </nav>
 
       <div className="mobile-bottom-bar">
