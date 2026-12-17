@@ -4960,20 +4960,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (trustedConsoleDispatch) {
             return;
         }
-        if (ConsoleGuardRules.isConsoleUnlockCommand(event.getCommand())) {
+        String raw = event.getCommand() != null ? event.getCommand().trim() : "";
+        if (ConsoleGuardRules.isConsoleUnlockCommand(raw)) {
             event.setCancelled(true);
             consoleUnlockedUntilMs = System.currentTimeMillis() + 15 * 60_000L;
             event.getSender().sendMessage("Console unlocked for 15 minutes.");
             return;
         }
-        if (System.currentTimeMillis() >= consoleUnlockedUntilMs) {
-            event.setCancelled(true);
-            event.getSender().sendMessage("Console is locked.");
-            return;
-        }
-        if (ConsoleGuardRules.isOpGrantCommand(event.getCommand())) {
+        if (ConsoleGuardRules.isOpGrantCommand(raw)) {
             event.setCancelled(true);
             event.getSender().sendMessage("Operator commands are disabled on this server.");
+            return;
+        }
+        if (!raw.isEmpty()) {
+            String sanitized = raw.length() > 500 ? raw.substring(0, 500) : raw;
+            getLogger().info("[Console][SSH] " + sanitized);
+            getServer().getScheduler().runTaskAsynchronously(this, () ->
+                post(internalBase + "/admin/console/audit", "{\"command\":\"" + jsonEscape(sanitized) + "\"}", requestTimeout));
         }
     }
 

@@ -150,6 +150,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/moderation/list", get(admin_get_moderation_list))
         .route("/api/admin/chat/logs", get(admin_get_chat_logs))
         .route("/internal/admin/sync", post(internal_admin_sync))
+        .route("/internal/admin/console/audit", post(internal_admin_console_audit))
         .route("/api/presence", get(get_presence))
         .route("/api/presence/lookup", post(lookup_presence))
         .route("/api/presence/heartbeat", post(get_presence))
@@ -10842,6 +10843,29 @@ struct InternalAdminSyncResponse {
     pending_moderations: Vec<PendingModerationAction>,
     active_mutes: Vec<String>,
     active_bans: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalConsoleAudit {
+    command: String,
+}
+
+async fn internal_admin_console_audit(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(payload): Json<InternalConsoleAudit>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let trimmed = payload.command.trim();
+    if trimmed.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let truncated: String = trimmed.chars().take(500).collect();
+    if let Err(err) = audit(&pool, "ssh_console_command", None, Some(&truncated), Some("ssh-console")).await {
+        tracing::warn!(%err, "failed to log ssh console command");
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    Ok(StatusCode::OK)
 }
 
 async fn internal_admin_sync(
