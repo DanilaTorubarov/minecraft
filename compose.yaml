@@ -123,6 +123,7 @@ services:
       ONLINE_MODE: "FALSE"
       ENFORCE_SECURE_PROFILE: "false"
       ENABLE_RCON: "false"
+      CREATE_CONSOLE_IN_PIPE: "true"
       # Spawn protection is off until the planned spawn rework. The image maps
       # this to vanilla's spawn-protection on every boot (0 = no protection).
       SPAWN_PROTECTION: "0"

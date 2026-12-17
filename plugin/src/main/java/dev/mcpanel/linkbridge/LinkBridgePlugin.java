@@ -4960,20 +4960,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (trustedConsoleDispatch) {
             return;
         }
-        if (ConsoleGuardRules.isConsoleUnlockCommand(event.getCommand())) {
+        String raw = event.getCommand() != null ? event.getCommand().trim() : "";
+        if (ConsoleGuardRules.isConsoleUnlockCommand(raw)) {
             event.setCancelled(true);
             consoleUnlockedUntilMs = System.currentTimeMillis() + 15 * 60_000L;
             event.getSender().sendMessage("Console unlocked for 15 minutes.");
             return;
         }
-        if (System.currentTimeMillis() >= consoleUnlockedUntilMs) {
-            event.setCancelled(true);
-            event.getSender().sendMessage("Console is locked.");
-            return;
-        }
-        if (ConsoleGuardRules.isOpGrantCommand(event.getCommand())) {
+        if (ConsoleGuardRules.isOpGrantCommand(raw)) {
             event.setCancelled(true);
             event.getSender().sendMessage("Operator commands are disabled on this server.");
+            return;
+        }
+        if (!raw.isEmpty()) {
+            String sanitized = raw.length() > 500 ? raw.substring(0, 500) : raw;
+            getLogger().info("[Console][SSH] " + sanitized);
+            getServer().getScheduler().runTaskAsynchronously(this, () ->
+                post(internalBase + "/admin/console/audit", "{\"command\":\"" + jsonEscape(sanitized) + "\"}", requestTimeout));
         }
     }
 
@@ -9337,8 +9340,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         for (ItemStack stack : drops) {
             org.bukkit.entity.Item dropped = w.dropItemNaturally(dropLoc, stack);
             if (!isRaiderOwned && dropped != null) {
+                dropped.setUnlimitedLifetime(true);
                 breach.trackedDrops.add(new TrackedRaidDrop(key, dropped.getUniqueId(), dropLoc.clone()));
             }
+        }
+    }
+
+    private boolean isTrackedRaidDrop(UUID entityUuid) {
+        if (entityUuid == null || activeBreaches.isEmpty()) return false;
+        for (ActiveBreach breach : activeBreaches.values()) {
+            for (TrackedRaidDrop td : breach.trackedDrops) {
+                if (td != null && entityUuid.equals(td.entityUuid)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onTrackedRaidDropMerge(org.bukkit.event.entity.ItemMergeEvent event) {
+        if (isTrackedRaidDrop(event.getEntity().getUniqueId()) || isTrackedRaidDrop(event.getTarget().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onTrackedRaidDropDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof org.bukkit.entity.Item item && isTrackedRaidDrop(item.getUniqueId())) {
+            event.setCancelled(true);
         }
     }
 
@@ -9371,7 +9401,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
                     Block b = world.getBlockAt(cx + dx, cy + dy, cz + dz);
-                    recordBreachedBlockWithPartners(breach, b, true);
+                    if (PrivateRules.isRaidLootContainer(b.getType().name())) {
+                        explodeRaidContainer(breach, b);
+                    } else {
+                        recordBreachedBlockWithPartners(breach, b, true);
+                    }
                 }
             }
         }
@@ -9657,10 +9691,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     Block cb = cw.getBlockAt(cx, cy, cz);
                     if (world == null) world = cw;
                     if (center == null) center = cb.getLocation();
-                    org.bukkit.block.BlockState st = cb.getState();
+                    org.bukkit.block.BlockState st = cb.getState(false);
                     if (st instanceof org.bukkit.block.Chest chestState) {
                         var leftover = chestState.getBlockInventory().addItem(remaining.clone());
-                        chestState.update(true, false);
                         if (leftover.isEmpty()) {
                             dropItem.remove();
                         } else {
@@ -9668,7 +9701,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         }
                     } else if (st instanceof InventoryHolder holder) {
                         var leftover = holder.getInventory().addItem(remaining.clone());
-                        st.update(true, false);
                         if (leftover.isEmpty()) {
                             dropItem.remove();
                         } else {
@@ -9741,10 +9773,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private void openRaidShopGui(Player player) {
+        openRaidShopGui(player, false);
+    }
+
+    private void openRaidShopGui(Player player, boolean silent) {
         UUID uuid = player.getUniqueId();
         String lang = getPlayerLang(player);
         boolean en = isEnglish(lang);
-        player.sendMessage(en ? "§e[Raid] Opening Siege & Armory Depot..." : "§e[Рейд] Открытие оружейной...");
+        if (!silent) {
+            player.sendMessage(en ? "§e[Raid] Opening Siege & Armory Depot..." : "§e[Рейд] Открытие оружейной...");
+        }
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
             long coins = 0L;
             var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
@@ -9872,7 +9910,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     RaidRules.CHARGE_PRICE + 1000L));
                 return;
             }
-            player.closeInventory();
             raidCommand(player, new String[]{"buy"});
             return;
         }
@@ -9887,7 +9924,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     price + 1000L));
                 return;
             }
-            player.closeInventory();
             raidCommand(player, new String[]{"tnt", "1"});
             return;
         }
@@ -9902,7 +9938,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     price + 1000L));
                 return;
             }
-            player.closeInventory();
             raidCommand(player, new String[]{"tnt", "5"});
             return;
         }
@@ -9975,6 +10010,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             enNow ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
                                   : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!",
                             finalAmount, expectedPrice));
+                        if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
+                            openRaidShopGui(player, true);
+                        }
                     } else if (response.statusCode() == 402) {
                         player.sendMessage(String.format(Locale.ROOT,
                             enNow ? "§c[Raid] Insufficient coins! You need %,d coins and must keep at least 1,000 coins in reserve."
@@ -10014,6 +10052,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             enNow ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
                                   : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.",
                             RaidRules.CHARGE_PRICE));
+                        if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
+                            openRaidShopGui(player, true);
+                        }
                     } else if (response.statusCode() == 402) {
                         player.sendMessage(String.format(Locale.ROOT,
                             enNow ? "§c[Raid] Insufficient coins! You need %,d coins and must keep at least 1,000 coins in reserve."
