@@ -4,6 +4,7 @@ export type ParcelItem = {
   key: string
   amount: number
   display_name?: string | null
+  items?: ParcelItem[]
 }
 
 export type ParcelSummaryData = {
@@ -41,7 +42,14 @@ export function parcelSummary(parcel: ParcelSummaryData, locale: Locale = 'en'):
     })
     parts.push(`${formatNumber(locale, parcel.coins)} ${unit}`)
   }
-  if (parcel.quantity > 0 && parcel.item) {
+  if (parcel.item?.items && parcel.item.items.length > 0) {
+    const formatted = parcel.item.items.map((entry) => {
+      const name = entry.display_name || entry.key.replace(/^minecraft:/, '').replace(/_/g, ' ')
+      const count = entry.amount || 1
+      return locale === 'en' ? `${count}x ${name}` : `${count}× ${name}`
+    })
+    parts.push(formatted.join(', '))
+  } else if (parcel.quantity > 0 && parcel.item) {
     const name = parcel.item.display_name || parcel.item.key.replace(/^minecraft:/, '').replace(/_/g, ' ')
     parts.push(locale === 'en' ? `${parcel.quantity}x ${name}` : `${parcel.quantity}× ${name}`)
   } else if (parcel.quantity > 0) {

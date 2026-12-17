@@ -13086,6 +13086,74 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    private void deliverAdminItemSpec(Player player, com.google.gson.JsonObject it, int qty, String sender, boolean enNow) {
+        if (it == null || qty <= 0) return;
+        String key = it.has("key") ? it.get("key").getAsString() : "minecraft:chest";
+        Material mat = Material.matchMaterial(key);
+        if (mat == null) mat = Material.CHEST;
+        ItemStack stack = new ItemStack(mat, 1);
+        var meta = stack.getItemMeta();
+        if (meta != null) {
+            if (it.has("display_name") && !it.get("display_name").isJsonNull()) {
+                meta.displayName(Component.text(it.get("display_name").getAsString()));
+            }
+            if (it.has("enchantments") && it.get("enchantments").isJsonObject()) {
+                var enchRegistry = io.papermc.paper.registry.RegistryAccess
+                    .registryAccess()
+                    .getRegistry(io.papermc.paper.registry.RegistryKey.ENCHANTMENT);
+                var enchObj = it.getAsJsonObject("enchantments");
+                for (var enchEntry : enchObj.entrySet()) {
+                    String rawKey = enchEntry.getKey().trim().toLowerCase(Locale.ROOT);
+                    if (rawKey.startsWith("minecraft:")) {
+                        rawKey = rawKey.substring("minecraft:".length());
+                    }
+                    NamespacedKey enchKey = NamespacedKey.minecraft(rawKey);
+                    Enchantment ench = enchRegistry.get(enchKey);
+                    int level = Math.max(1, Math.min(10, enchEntry.getValue().getAsInt()));
+                    if (ench != null) {
+                        if (meta instanceof EnchantmentStorageMeta storageMeta) {
+                            storageMeta.addStoredEnchant(ench, level, true);
+                        } else {
+                            meta.addEnchant(ench, level, true);
+                        }
+                    }
+                }
+            }
+            stack.setItemMeta(meta);
+        }
+        if (!stack.getType().isAir()) {
+            giveAdminStackChunks(player, stack, qty, sender, enNow);
+        }
+    }
+
+    private void giveAdminStackChunks(Player player, ItemStack stack, int qty, String sender, boolean enNow) {
+        String itemName = stack.getItemMeta() != null && stack.getItemMeta().hasDisplayName()
+            ? net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(stack.getItemMeta().displayName())
+            : stack.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
+
+        int maxStack = Math.max(1, stack.getMaxStackSize());
+        int remaining = qty;
+        boolean droppedAny = false;
+        while (remaining > 0) {
+            ItemStack chunk = stack.clone();
+            int take = Math.min(maxStack, remaining);
+            chunk.setAmount(take);
+            remaining -= take;
+            var leftovers = player.getInventory().addItem(chunk);
+            if (!leftovers.isEmpty()) {
+                droppedAny = true;
+                for (ItemStack drop : leftovers.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                }
+            }
+        }
+        if (droppedAny) {
+            player.sendMessage(enNow ? "§e[Mail] Inventory full! Leftover items dropped safely at your feet." : "§e[Почта] Инвентарь заполнен — лишние предметы упали к вашим ногам.");
+        }
+        player.sendMessage(String.format(Locale.ROOT,
+            enNow ? "§a§l[Mail] §eClaimed §b%dx %s§e from §b%s§e!" : "§a§l[Почта] §eПолучено §b%d× %s§e от §b%s§e!", qty, itemName, sender));
+    }
+
     private void handleMailCommand(Player player, String[] args) {
         if (args.length == 0 || (args.length == 1 && (args[0].equalsIgnoreCase("gui") || args[0].equalsIgnoreCase("menu")))) {
             openMailboxGui(player);
@@ -13167,80 +13235,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             }
 
                             if (qty > 0) {
-                                ItemStack stack = null;
+                                ItemStack serializedStack = null;
                                 if (itemObj.has("item_bytes") && !itemObj.get("item_bytes").isJsonNull()) {
                                     String b64 = itemObj.get("item_bytes").getAsString();
                                     if (b64 != null && !b64.isEmpty()) {
                                         try {
                                             byte[] raw = java.util.Base64.getDecoder().decode(b64);
-                                            stack = ItemStack.deserializeBytes(raw);
-                                            stack.setAmount(qty);
+                                            serializedStack = ItemStack.deserializeBytes(raw);
                                         } catch (Exception ignored) {}
                                     }
                                 }
-                                if (stack == null && itemObj.has("item") && !itemObj.get("item").isJsonNull()) {
+                                if (serializedStack != null && !serializedStack.getType().isAir()) {
+                                    giveAdminStackChunks(player, serializedStack, qty, sender, enNow);
+                                } else if (itemObj.has("item") && itemObj.get("item").isJsonObject()) {
                                     var it = itemObj.getAsJsonObject("item");
-                                    String key = it.has("key") ? it.get("key").getAsString() : "minecraft:chest";
-                                    Material mat = Material.matchMaterial(key);
-                                    if (mat == null) mat = Material.CHEST;
-                                    stack = new ItemStack(mat, qty);
-                                    var meta = stack.getItemMeta();
-                                    if (meta != null) {
-                                        if (it.has("display_name") && !it.get("display_name").isJsonNull()) {
-                                            meta.displayName(Component.text(it.get("display_name").getAsString()));
+                                    if (it.has("items") && it.get("items").isJsonArray() && it.getAsJsonArray("items").size() > 0) {
+                                        for (var subEl : it.getAsJsonArray("items")) {
+                                            if (!subEl.isJsonObject()) continue;
+                                            var subObj = subEl.getAsJsonObject();
+                                            int subQty = subObj.has("amount") && subObj.get("amount").isJsonPrimitive()
+                                                ? Math.max(1, subObj.get("amount").getAsInt())
+                                                : 1;
+                                            deliverAdminItemSpec(player, subObj, subQty, sender, enNow);
                                         }
-                                        if (it.has("enchantments") && it.get("enchantments").isJsonObject()) {
-                                            var enchRegistry = io.papermc.paper.registry.RegistryAccess
-                                                .registryAccess()
-                                                .getRegistry(io.papermc.paper.registry.RegistryKey.ENCHANTMENT);
-                                            var enchObj = it.getAsJsonObject("enchantments");
-                                            for (var enchEntry : enchObj.entrySet()) {
-                                                String rawKey = enchEntry.getKey().trim().toLowerCase(Locale.ROOT);
-                                                if (rawKey.startsWith("minecraft:")) {
-                                                    rawKey = rawKey.substring("minecraft:".length());
-                                                }
-                                                NamespacedKey enchKey = NamespacedKey.minecraft(rawKey);
-                                                Enchantment ench = enchRegistry.get(enchKey);
-                                                int level = Math.max(1, Math.min(10, enchEntry.getValue().getAsInt()));
-                                                if (ench != null) {
-                                                    if (meta instanceof EnchantmentStorageMeta storageMeta) {
-                                                        storageMeta.addStoredEnchant(ench, level, true);
-                                                    } else {
-                                                        meta.addEnchant(ench, level, true);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        stack.setItemMeta(meta);
+                                    } else {
+                                        int singleQty = it.has("amount") && it.get("amount").isJsonPrimitive()
+                                            ? Math.max(1, it.get("amount").getAsInt())
+                                            : qty;
+                                        deliverAdminItemSpec(player, it, singleQty, sender, enNow);
                                     }
-                                }
-
-                                if (stack != null && !stack.getType().isAir()) {
-                                    String itemName = stack.getItemMeta() != null && stack.getItemMeta().hasDisplayName()
-                                        ? net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(stack.getItemMeta().displayName())
-                                        : stack.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
-
-                                    int maxStack = Math.max(1, stack.getMaxStackSize());
-                                    int remaining = qty;
-                                    boolean droppedAny = false;
-                                    while (remaining > 0) {
-                                        ItemStack chunk = stack.clone();
-                                        int take = Math.min(maxStack, remaining);
-                                        chunk.setAmount(take);
-                                        remaining -= take;
-                                        var leftovers = player.getInventory().addItem(chunk);
-                                        if (!leftovers.isEmpty()) {
-                                            droppedAny = true;
-                                            for (ItemStack drop : leftovers.values()) {
-                                                player.getWorld().dropItemNaturally(player.getLocation(), drop);
-                                            }
-                                        }
-                                    }
-                                    if (droppedAny) {
-                                        player.sendMessage(enNow ? "§e[Mail] Inventory full! Leftover items dropped safely at your feet." : "§e[Почта] Инвентарь заполнен — лишние предметы упали к вашим ногам.");
-                                    }
-                                    player.sendMessage(String.format(Locale.ROOT,
-                                        enNow ? "§a§l[Mail] §eClaimed §b%dx %s§e from §b%s§e!" : "§a§l[Почта] §eПолучено §b%d× %s§e от §b%s§e!", qty, itemName, sender));
                                 }
                             }
 

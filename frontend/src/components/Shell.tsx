@@ -663,27 +663,7 @@ function Shell() {
       }}>{t('shell.skipToContent')}</a>
       <header className="desktop-menubar">
         <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
-        <nav className="desktop-menu" aria-label={t('nav.applications')}>
-          <button onClick={openAccount} data-ui-sound={accountOpen ? 'click' : 'open'} aria-controls="account-window">{t('app.account')}</button>
-          <button onClick={openStats} data-ui-sound={statsOpen ? 'click' : 'open'} aria-controls="stats-window">{t('app.stats')}</button>
-          <button onClick={openLeaderboards} data-ui-sound={leaderboardsOpen ? 'click' : 'open'} aria-controls="leaderboards-window">{t('app.leaderboards')}</button>
-          <button onClick={() => openProfile()} data-ui-sound={profileOpen ? 'click' : 'open'} aria-controls="profile-window">{t('app.profile')}</button>
-          <button onClick={openCasino} data-ui-sound={casinoOpen ? 'click' : 'open'} aria-controls="casino-window">{t('app.casino')}</button>
-          <button onClick={openMarket} data-ui-sound={marketOpen ? 'click' : 'open'} aria-controls="marketplace-window">{t('app.market')}</button>
-          <button onClick={openClan} data-ui-sound={clanOpen ? 'click' : 'open'} aria-controls="clan-window">{t('app.clanWindow')}</button>
-          <button onClick={openChat} data-ui-sound={chatOpen ? 'click' : 'open'} aria-controls="chat-window">{t('app.chat')}</button>
-          <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">{t('app.reports')}</button>
-          <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">{t('app.map')}</button>
-          <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">{t('app.player')}</button>
-          <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">{t('app.guide')}</button>
-          <button onClick={openMusic} data-ui-sound={musicOpen ? 'click' : 'open'} aria-controls="music-window">{t('nav.music')}</button>
-          <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">{t('app.settings')}</button>
-          {(user?.is_admin || user?.is_moderator) && (
-            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">
-              {user?.is_admin ? t('app.admin') : t('admin.modPanel.dock')}
-            </button>
-          )}
-        </nav>
+        <div className="desktop-menubar-right">
         {activeAlerts.length > 0 && (
           <button
             type="button"
@@ -899,6 +879,7 @@ function Shell() {
           </button>
         )}
         {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? t('nav.loggingOut') : t('nav.logout')}</button>}
+        </div>
       </header>
 
       <div className="desktop-stage">

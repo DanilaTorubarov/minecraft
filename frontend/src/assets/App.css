@@ -29,8 +29,8 @@
 .desktop-brand span { font-size: 11px; font-weight: 400; margin-left: 8px; color: var(--muted); }
 .desktop-brand .brand-wordmark { white-space: nowrap; font-size: 15px; font-weight: 700; letter-spacing: -.3px; }
 .desktop-brand .brand-wordmark span { display: inline; margin: 0; font: inherit; font-weight: 600; color: var(--link); }
-.desktop-menu { display: flex; gap: 4px; }
-.desktop-menu-caption { margin-left: auto; color: var(--muted); font-size: 11px; }
+.desktop-menubar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.desktop-menu-caption { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .desktop-menubar .menu-logout { border: 1px solid var(--frame); background: linear-gradient(var(--chrome-top), var(--chrome-bottom)), var(--surface-soft); box-shadow: inset 0 1px 0 var(--glass-edge); }
 .desktop-stage { position: relative; height: calc(100dvh - 148px); min-height: 280px; }
 .desktop-window { position: absolute; display: flex; flex-direction: column; isolation: isolate; overflow: hidden; border: 1px solid var(--glass-edge); border-radius: 12px; background: transparent; box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow); container-type: inline-size; z-index: 2; }
@@ -371,7 +371,7 @@
   .desktop-menubar { position: sticky; top: 0; gap: 8px; padding: 0 10px; backdrop-filter: blur(10px) saturate(125%) !important; -webkit-backdrop-filter: blur(10px) saturate(125%) !important; }
   .desktop-brand span, .desktop-menu-caption { display: none; }
   .desktop-menubar .desktop-brand { font-size: 12px; gap: 4px; }
-  .desktop-menu { margin-left: auto; gap: 0; }
+  .desktop-menubar-right { gap: 6px; }
   .desktop-menubar button { padding: 3px 6px; font-size: 11px; }
   .desktop-stage { height: auto; min-height: calc(100dvh - 40px); padding: 16px 10px 140px; display: flex; flex-direction: column; gap: 18px; }
 
@@ -1039,8 +1039,6 @@ button.inv-bubble:active { transform: translateY(0); }
   .inv-equipment-sep { display: none; }
   .inv-inspector-col { position: static; }
 }
-.desktop-menu { min-width: 0; overflow-x: auto; }
-.desktop-menu > button { flex: none; }
 .desktop-dock { width: max-content; max-width: calc(100vw - 24px); overflow: visible; }
 .dock-app { flex: 0 1 auto; }
 .dock-app span { max-width: clamp(54px, 5.8vw, 96px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1048,7 +1046,6 @@ button.inv-bubble:active { transform: translateY(0); }
 .window-title { max-width: calc(100% - 260px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 760px) {
   .window-title { max-width: calc(100% - 190px); }
-  .desktop-menu { flex: 1; }
   .desktop-menubar .desktop-brand { flex: none; }
 }
 

@@ -18877,7 +18877,7 @@ async fn admin_list_mail_parcels(
                 OR strpos(lower(p.recipient_uuid), $4) > 0
                 OR strpos(lower(p.sender_username), $4) > 0
                 OR strpos(lower(p.message), $4) > 0
-                OR strpos(lower(COALESCE(p.item->>'key', '')), $4) > 0)
+                OR strpos(lower(COALESCE(p.item::text, '')), $4) > 0)
          ORDER BY (p.status = 'pending') DESC, p.created_at DESC
          LIMIT $5",
     )
@@ -18938,6 +18938,8 @@ struct AdminMailSendInput {
     message: String,
     #[serde(default)]
     item: Option<AdminMailItemSpec>,
+    #[serde(default)]
+    items: Vec<AdminMailItemSpec>,
 }
 
 #[derive(serde::Serialize)]
@@ -18951,6 +18953,100 @@ fn valid_enchant_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b':' | b'-'))
+}
+
+const ADMIN_MAIL_MAX_ITEMS_PER_PARCEL: usize = 27;
+const ADMIN_MAIL_MAX_ITEM_AMOUNT: i32 = 100_000;
+const ADMIN_MAIL_MAX_TOTAL_QUANTITY: i32 = 1_000_000;
+
+fn build_admin_mail_item_json(
+    spec: AdminMailItemSpec,
+) -> Result<(i32, serde_json::Map<String, serde_json::Value>), StatusCode> {
+    let key = spec.key.trim().to_lowercase();
+    if !is_item_key(&key) || !(1..=ADMIN_MAIL_MAX_ITEM_AMOUNT).contains(&spec.amount) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let display_name = spec
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref dn) = display_name {
+        if dn.chars().count() > 100 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    if spec.enchantments.len() > 16 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut ench_map = serde_json::Map::new();
+    for (raw_k, lvl) in spec.enchantments {
+        let clean_k = raw_k.trim().to_lowercase();
+        let norm_k = if clean_k.contains(':') {
+            clean_k
+        } else {
+            format!("minecraft:{clean_k}")
+        };
+        if !valid_enchant_key(&norm_k) || !(1..=10).contains(&lvl) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        ench_map.insert(norm_k, serde_json::json!(lvl));
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("key".to_string(), serde_json::json!(key));
+    obj.insert("amount".to_string(), serde_json::json!(spec.amount));
+    if let Some(dn) = display_name {
+        obj.insert("display_name".to_string(), serde_json::json!(dn));
+    }
+    if !ench_map.is_empty() {
+        obj.insert("enchantments".to_string(), serde_json::Value::Object(ench_map));
+    }
+    Ok((spec.amount, obj))
+}
+
+fn build_admin_mail_parcel_payload(
+    item: Option<AdminMailItemSpec>,
+    items: Vec<AdminMailItemSpec>,
+) -> Result<(i32, Option<serde_json::Value>, usize), StatusCode> {
+    let specs = if !items.is_empty() {
+        items
+    } else if let Some(single) = item {
+        vec![single]
+    } else {
+        Vec::new()
+    };
+
+    if specs.is_empty() {
+        return Ok((0, None, 0));
+    }
+    if specs.len() > ADMIN_MAIL_MAX_ITEMS_PER_PARCEL {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut total_qty: i32 = 0;
+    let mut built_objs = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let (amount, obj) = build_admin_mail_item_json(spec)?;
+        total_qty = total_qty
+            .checked_add(amount)
+            .filter(|&sum| sum <= ADMIN_MAIL_MAX_TOTAL_QUANTITY)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        built_objs.push(obj);
+    }
+
+    let count = built_objs.len();
+    if count == 1 {
+        let only = built_objs.into_iter().next().unwrap_or_default();
+        return Ok((total_qty, Some(serde_json::Value::Object(only)), 1));
+    }
+
+    let mut root = built_objs[0].clone();
+    root.insert(
+        "items".to_string(),
+        serde_json::Value::Array(built_objs.into_iter().map(serde_json::Value::Object).collect()),
+    );
+    Ok((total_qty, Some(serde_json::Value::Object(root)), count))
 }
 
 async fn admin_send_mail_parcel(
@@ -18970,51 +19066,8 @@ async fn admin_send_mail_parcel(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let (quantity, item_json): (i32, Option<serde_json::Value>) = if let Some(spec) = input.item {
-        let key = spec.key.trim().to_lowercase();
-        if !is_item_key(&key) || !(1..=64).contains(&spec.amount) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        let display_name = spec
-            .display_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        if let Some(ref dn) = display_name {
-            if dn.chars().count() > 100 {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-        }
-        if spec.enchantments.len() > 16 {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        let mut ench_map = serde_json::Map::new();
-        for (raw_k, lvl) in spec.enchantments {
-            let clean_k = raw_k.trim().to_lowercase();
-            let norm_k = if clean_k.contains(':') {
-                clean_k
-            } else {
-                format!("minecraft:{clean_k}")
-            };
-            if !valid_enchant_key(&norm_k) || !(1..=10).contains(&lvl) {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            ench_map.insert(norm_k, serde_json::json!(lvl));
-        }
-        let mut obj = serde_json::Map::new();
-        obj.insert("key".to_string(), serde_json::json!(key));
-        obj.insert("amount".to_string(), serde_json::json!(spec.amount));
-        if let Some(dn) = display_name {
-            obj.insert("display_name".to_string(), serde_json::json!(dn));
-        }
-        if !ench_map.is_empty() {
-            obj.insert("enchantments".to_string(), serde_json::Value::Object(ench_map));
-        }
-        (spec.amount, Some(serde_json::Value::Object(obj)))
-    } else {
-        (0, None)
-    };
+    let (quantity, item_json, items_count) =
+        build_admin_mail_parcel_payload(input.item, input.items)?;
 
     // Database CHECK requires coins > 0 OR quantity > 0 on every mail parcel.
     if input.coins == 0 && quantity == 0 {
@@ -19120,11 +19173,12 @@ async fn admin_send_mail_parcel(
         .and_then(|v| v.as_str())
         .unwrap_or("none");
     let detail = format!(
-        "sent_count={} broadcast={} coins={} item={} qty={}",
+        "sent_count={} broadcast={} coins={} item={} items_count={} qty={}",
         recipients.len(),
         input.broadcast_all,
         input.coins,
         item_key,
+        items_count,
         quantity
     );
     let _ = audit(
@@ -31274,4 +31328,59 @@ mod economy_simulation {
         }
     }
 
+    }
+}
+
+#[cfg(test)]
+mod admin_mail_tests {
+    use super::*;
+
+    #[test]
+    fn admin_mail_payload_supports_unbounded_quantities_and_multi_item_parcels() {
+        let single = AdminMailItemSpec {
+            key: "minecraft:diamond".to_string(),
+            amount: 256,
+            display_name: None,
+            enchantments: std::collections::HashMap::new(),
+        };
+        let (qty, json, count) = build_admin_mail_parcel_payload(Some(single), Vec::new()).unwrap();
+        assert_eq!(qty, 256);
+        assert_eq!(count, 1);
+        assert_eq!(json.as_ref().unwrap().get("amount").and_then(|v| v.as_i64()), Some(256));
+        assert!(json.as_ref().unwrap().get("items").is_none());
+
+        let multi = vec![
+            AdminMailItemSpec {
+                key: "minecraft:diamond".to_string(),
+                amount: 128,
+                display_name: Some("Bonus".to_string()),
+                enchantments: std::collections::HashMap::new(),
+            },
+            AdminMailItemSpec {
+                key: "minecraft:ender_pearl".to_string(),
+                amount: 32,
+                display_name: None,
+                enchantments: std::collections::HashMap::new(),
+            },
+        ];
+        let (mqty, mjson, mcount) = build_admin_mail_parcel_payload(None, multi).unwrap();
+        assert_eq!(mqty, 160);
+        assert_eq!(mcount, 2);
+        let root = mjson.unwrap();
+        assert_eq!(root.get("key").and_then(|v| v.as_str()), Some("minecraft:diamond"));
+        assert_eq!(root.get("items").and_then(|v| v.as_array()).map(|a| a.len()), Some(2));
+
+        let too_many: Vec<AdminMailItemSpec> = (0..28)
+            .map(|_| AdminMailItemSpec {
+                key: "minecraft:stone".to_string(),
+                amount: 1,
+                display_name: None,
+                enchantments: std::collections::HashMap::new(),
+            })
+            .collect();
+        assert_eq!(
+            build_admin_mail_parcel_payload(None, too_many).unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }
