@@ -1882,6 +1882,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public final Map<String, Location> raiderPlacedBlocks = new ConcurrentHashMap<>();
         public final Map<String, UUID> raiderPlacedBy = new ConcurrentHashMap<>();
         public final List<TrackedRaidDrop> trackedDrops = new java.util.concurrent.CopyOnWriteArrayList<>();
+        public final Map<String, Location> explodedContainerLocations = new ConcurrentHashMap<>();
         public final net.kyori.adventure.bossbar.BossBar raidBossBar;
         public final net.kyori.adventure.bossbar.BossBar raidBossBarEn;
         public final Set<UUID> bossBarViewers = ConcurrentHashMap.newKeySet();
@@ -9229,12 +9230,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             breach.raiderPlacedBlocks.remove(key);
             breach.raiderPlacedBy.remove(key);
             if (clearBlock) {
-                if (b.getState() instanceof org.bukkit.block.Chest cState) {
+                org.bukkit.block.BlockState cs = b.getState(false);
+                if (cs instanceof org.bukkit.block.Chest cState) {
                     cState.getBlockInventory().clear();
-                    cState.update(true, false);
-                } else if (b.getState() instanceof InventoryHolder holder) {
+                } else if (cs instanceof InventoryHolder holder) {
                     holder.getInventory().clear();
-                    b.getState().update(true, false);
                 }
                 b.setType(Material.AIR, false);
             }
@@ -9299,7 +9299,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         boolean isRaiderOwned = breach.raiderPlacedBlocks.containsKey(key) && !breach.restoredBlocksByKey.containsKey(key);
 
         List<ItemStack> drops = new ArrayList<>();
-        org.bukkit.block.BlockState state = b.getState();
+        org.bukkit.block.BlockState state = b.getState(false);
         if (state instanceof org.bukkit.block.Chest chestState) {
             Inventory inv = chestState.getBlockInventory();
             for (ItemStack item : inv.getContents()) {
@@ -9308,7 +9308,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
             inv.clear();
-            chestState.update(true, false);
         } else if (state instanceof InventoryHolder holder) {
             Inventory inv = holder.getInventory();
             for (ItemStack item : inv.getContents()) {
@@ -9317,7 +9316,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
             inv.clear();
-            state.update(true, false);
         } else if (state instanceof org.bukkit.block.Jukebox jukebox) {
             ItemStack rec = jukebox.getRecord();
             if (rec != null && !rec.getType().isAir() && rec.getAmount() > 0) {
@@ -9332,6 +9330,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             breach.raiderPlacedBy.remove(key);
             b.setType(Material.AIR, false);
         } else {
+            breach.explodedContainerLocations.put(key, b.getLocation().clone());
             recordBreachedBlockWithPartners(breach, b, true, true);
         }
 
@@ -9370,6 +9369,38 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (event.getEntity() instanceof org.bukkit.entity.Item item && isTrackedRaidDrop(item.getUniqueId())) {
             event.setCancelled(true);
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onRaidPlayerDropItem(PlayerDropItemEvent event) {
+        org.bukkit.entity.Item drop = event.getItemDrop();
+        Location loc = drop.getLocation();
+        PlacedPrivateBlock pb = getProtectingBlock(loc);
+        if (pb == null) return;
+        ActiveBreach breach = activeBreaches.get(pb.id);
+        if (breach == null || breach.explodedContainerLocations.isEmpty()) return;
+
+        String bestKey = null;
+        double bestDistSq = Double.MAX_VALUE;
+        String fallbackKey = null;
+        double fallbackDistSq = Double.MAX_VALUE;
+        for (var entry : breach.explodedContainerLocations.entrySet()) {
+            Location cLoc = entry.getValue();
+            if (cLoc == null || cLoc.getWorld() == null || !cLoc.getWorld().equals(loc.getWorld())) continue;
+            double dSq = cLoc.distanceSquared(loc);
+            if (dSq < fallbackDistSq) {
+                fallbackDistSq = dSq;
+                fallbackKey = entry.getKey();
+            }
+            if (dSq <= 256.0 && dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestKey = entry.getKey();
+            }
+        }
+        String targetKey = bestKey != null ? bestKey : fallbackKey;
+        if (targetKey == null) return;
+        drop.setUnlimitedLifetime(true);
+        breach.trackedDrops.add(new TrackedRaidDrop(targetKey, drop.getUniqueId(), loc.clone()));
     }
 
     private void detonateBreachCharge(PrimedCharge pc) {
@@ -9609,12 +9640,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (PrivateRules.isIndestructibleCoreMaterial(rb.getType().name()) || getPlacedCoreAt(rLoc) != null) {
                 continue;
             }
-            if (rb.getState() instanceof org.bukkit.block.Chest cState) {
+            org.bukkit.block.BlockState rs = rb.getState(false);
+            if (rs instanceof org.bukkit.block.Chest cState) {
                 cState.getBlockInventory().clear();
-                cState.update(true, false);
-            } else if (rb.getState() instanceof InventoryHolder holder) {
+            } else if (rs instanceof InventoryHolder holder) {
                 holder.getInventory().clear();
-                rb.getState().update(true, false);
             }
             rb.setType(Material.AIR, false);
         }
@@ -9718,6 +9748,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             breach.trackedDrops.clear();
         }
+        breach.explodedContainerLocations.clear();
 
         // Pass 3: evacuate raiders outside perimeter and lift any suffocating zone members
         PlacedPrivateBlock pb = getPlacedBlockById(breach.coreKey);
