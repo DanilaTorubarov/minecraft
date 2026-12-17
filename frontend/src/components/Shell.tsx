@@ -161,6 +161,7 @@ function Shell() {
   const statsAccounts = stats?.accounts ?? []
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notifOpen, setNotifOpen] = useState(false)
+  const [profilesMenuOpen, setProfilesMenuOpen] = useState(false)
   const [markingAllRead, setMarkingAllRead] = useState(false)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [pendingParcelCount, setPendingParcelCount] = useState(0)
@@ -168,6 +169,7 @@ function Shell() {
   const prevPendingParcelsRef = useRef<number | null>(null)
   const prevNotifUnreadRef = useRef<number | null>(null)
   const notifWrapRef = useRef<HTMLDivElement>(null)
+  const profilesWrapRef = useRef<HTMLDivElement>(null)
   const [alertDismissed, setAlertDismissed] = useState<DismissedAlerts>(() => readDismissedAlerts())
   const [notifNow, setNotifNow] = useState<number>(() => Date.now())
   const alertDismissedRef = useRef<DismissedAlerts>(alertDismissed)
@@ -431,6 +433,24 @@ function Shell() {
   }, [mobileAppsOpen])
 
   useEffect(() => {
+    if (!profilesMenuOpen) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setProfilesMenuOpen(false)
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (profilesWrapRef.current && !profilesWrapRef.current.contains(e.target as Node)) {
+        setProfilesMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [profilesMenuOpen])
+
+  useEffect(() => {
     if (!notifOpen) return
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') setNotifOpen(false)
@@ -662,7 +682,65 @@ function Shell() {
         requestAnimationFrame(() => document.getElementById('main-content')?.focus())
       }}>{t('shell.skipToContent')}</a>
       <header className="desktop-menubar">
-        <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+          <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
+          {presence && user !== null && (
+            <button
+              type="button"
+              className="desktop-menu-presence-pill"
+              onClick={() => {
+                if (presence.in_game_account) {
+                  openPlayer(presence.in_game_account.uuid)
+                } else {
+                  openAccount()
+                }
+              }}
+              title={
+                presence.in_game_account
+                  ? t('shell.playerPresenceClick', {
+                      name: displayPlayerName(presence.in_game_account.username),
+                      label: t(`status.${presence.in_game_account.status}`),
+                    })
+                  : t('shell.presenceClick', { label: t(`status.${presence.user_status}`) })
+              }
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '2px 9px',
+                borderRadius: '12px',
+                background: 'var(--surface-soft)',
+                border: '1px solid var(--frame)',
+                fontSize: '11px',
+                fontWeight: 600,
+                color: 'var(--text)',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor:
+                    presence.user_status === 'in_game'
+                      ? '#22c55e'
+                      : presence.user_status === 'sleeping'
+                        ? '#a855f7'
+                        : '#0284c7',
+                  boxShadow:
+                    presence.user_status === 'in_game' ? '0 0 6px #22c55e' : undefined,
+                }}
+              />
+              <span>
+                {presence.in_game_account
+                  ? `${displayPlayerName(presence.in_game_account.username)}: ${t(`status.${presence.in_game_account.status}`)}`
+                  : t(`status.${presence.user_status}`)}
+              </span>
+            </button>
+          )}
+        </div>
         <div className="desktop-menubar-right">
         {activeAlerts.length > 0 && (
           <button
@@ -690,63 +768,6 @@ function Shell() {
           >
             <img src={firewallWarningIcon} alt="" style={{ width: '16px', height: '16px' }} />
             <span>{activeAlerts.length === 1 ? t('alerts.badgeSingle') : t('alerts.badge', { count: activeAlerts.length })}</span>
-          </button>
-        )}
-        {presence && user !== null && (
-          <button
-            type="button"
-            className="desktop-menu-presence-pill"
-            onClick={() => {
-              if (presence.in_game_account) {
-                openPlayer(presence.in_game_account.uuid)
-              } else {
-                openAccount()
-              }
-            }}
-            title={
-              presence.in_game_account
-                ? t('shell.playerPresenceClick', {
-                    name: displayPlayerName(presence.in_game_account.username),
-                    label: t(`status.${presence.in_game_account.status}`),
-                  })
-                : t('shell.presenceClick', { label: t(`status.${presence.user_status}`) })
-            }
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '2px 9px',
-              borderRadius: '12px',
-              background: 'var(--surface-soft)',
-              border: '1px solid var(--frame)',
-              fontSize: '11px',
-              fontWeight: 600,
-              color: 'var(--text)',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              marginRight: '6px',
-            }}
-          >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                backgroundColor:
-                  presence.user_status === 'in_game'
-                    ? '#22c55e'
-                    : presence.user_status === 'sleeping'
-                      ? '#a855f7'
-                      : '#0284c7',
-                boxShadow:
-                  presence.user_status === 'in_game' ? '0 0 6px #22c55e' : undefined,
-              }}
-            />
-            <span>
-              {presence.in_game_account
-                ? `${displayPlayerName(presence.in_game_account.username)}: ${t(`status.${presence.in_game_account.status}`)}`
-                : t(`status.${presence.user_status}`)}
-            </span>
           </button>
         )}
         <span className="desktop-menu-caption" onClick={handleCaptionSecretClick}>{t('brand.caption')}</span>
@@ -878,7 +899,139 @@ function Shell() {
             {t('nav.closeAll')}
           </button>
         )}
-        {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? t('nav.loggingOut') : t('nav.logout')}</button>}
+        {user !== null && (
+          <div ref={profilesWrapRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="menu-logout"
+              aria-haspopup="menu"
+              aria-expanded={profilesMenuOpen}
+              onClick={() => {
+                playSound('click')
+                setProfilesMenuOpen((open) => !open)
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <span>{locale === 'en' ? 'Profiles' : 'Профили'}</span>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 4.5l3 3 3-3" />
+              </svg>
+            </button>
+            {profilesMenuOpen && (
+              <div
+                role="menu"
+                aria-label={locale === 'en' ? 'Profiles' : 'Профили'}
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  minWidth: 210,
+                  padding: '6px',
+                  borderRadius: 10,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--frame)',
+                  boxShadow: '0 14px 30px rgba(2, 6, 23, 0.35)',
+                  backdropFilter: 'blur(20px) saturate(145%)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  zIndex: 10020,
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    playSound('open')
+                    setProfilesMenuOpen(false)
+                    openPlayer()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  {selectedPlayer ? (
+                    <span style={{ width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} />
+                    </span>
+                  ) : (
+                    <img src={pcIcon} alt="" style={{ width: 18, height: 18, flexShrink: 0 }} />
+                  )}
+                  <span>{locale === 'en' ? 'Manage Profiles' : 'Управление профилями'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    playSound('open')
+                    setProfilesMenuOpen(false)
+                    openSettings()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                  <span>{t('app.settings')}</span>
+                </button>
+                <div style={{ height: 1, background: 'var(--frame)', margin: '2px 4px' }} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={leaving}
+                  onClick={() => {
+                    setProfilesMenuOpen(false)
+                    void handleSignOut()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#ef4444',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: leaving ? 'default' : 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <span>{leaving ? t('nav.loggingOut') : t('nav.logout')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         </div>
       </header>
 
@@ -1233,14 +1386,26 @@ function Shell() {
         <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>{t('app.reports')}</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>{t('app.map')}</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>{t('app.clan')}</span></button>
-        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount}` : t('app.player')}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>{t('app.player')}</span></button>
         {(user?.is_admin || user?.is_moderator) && (
           <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{user?.is_admin ? t('app.admin') : t('admin.modPanel.dock')}</span></button>
         )}
         <span className="dock-divider" />
         <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
         <button ref={musicDock} className="dock-app" data-ui-sound={musicOpen ? active === 'music' ? 'close' : 'click' : 'open'} onClick={musicOpen && active === 'music' ? hideMusic : openMusic} aria-controls="music-window" aria-expanded={musicOpen} data-open={musicOpen}><img src={movieIcon} alt="" /><span>{t('nav.music')}</span></button>
-        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>{t('app.settings')}</span></button>
+        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}>
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="url(#aero-gear-grad)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <defs>
+              <linearGradient id="aero-gear-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#e2e8f0" />
+                <stop offset="50%" stopColor="#94a3b8" />
+                <stop offset="100%" stopColor="#38bdf8" />
+              </linearGradient>
+            </defs>
+            <circle cx="12" cy="12" r="3.4" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>{t('app.settings')}</span>
+        </button>
       </nav>
 
       <div className="mobile-bottom-bar">
