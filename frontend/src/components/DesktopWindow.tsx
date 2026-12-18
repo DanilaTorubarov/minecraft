@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { fitWindow, initialWindow, resizeWindow, type ResizeDirection, type WindowKind, type WindowRect } from '../lib/windowGeometry'
+import { clearWindowLayout, readWindowLayout, writeWindowLayout } from '../lib/desktopState'
 import { useI18n } from '../lib/useI18n'
 
 type Props = {
@@ -55,9 +56,11 @@ function wobbleTransform(x: number, y: number, scale = 1.001): string {
 export default function DesktopWindow({ id, title, icon, open, activation, active, zIndex, kind = 'account', onFocus, onClose, onMinimize, titlebarExtra, titleContent, children }: Props) {
   const { t } = useI18n()
   const [area, setArea] = useState(desktopSize)
-  const [rect, setRect] = useState(() => initialWindow(desktopSize(), kind))
-  const [maximized, setMaximized] = useState(false)
+  const [rect, setRect] = useState(() => readWindowLayout(kind)?.rect ?? initialWindow(desktopSize(), kind))
+  const [maximized, setMaximized] = useState(() => readWindowLayout(kind)?.maximized ?? false)
   const [dragging, setDragging] = useState(false)
+  const isFirstRender = useRef(true)
+  const skipNextPersist = useRef(false)
   const windowRef = useRef<HTMLElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
   const gesture = useRef<Gesture | null>(null)
@@ -79,6 +82,19 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
     }
   }, [open, activation])
   useEffect(() => () => settleAnimation.current?.cancel(), [])
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false
+      return
+    }
+    if (skipNextPersist.current) {
+      skipNextPersist.current = false
+      return
+    }
+    if (!dragging) {
+      writeWindowLayout(kind, { rect, maximized })
+    }
+  }, [kind, rect, maximized, dragging])
 
   useLayoutEffect(() => {
     const node = windowRef.current
@@ -127,6 +143,8 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
   }
 
   function resetWindow() {
+    skipNextPersist.current = true
+    clearWindowLayout(kind)
     setRect(initialWindow(area, kind))
     setMaximized(false)
     playWobble(-3.6, 1.7, 880)
