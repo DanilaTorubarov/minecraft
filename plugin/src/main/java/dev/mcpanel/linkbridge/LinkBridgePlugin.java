@@ -382,6 +382,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return List.of("ru", "en").stream().filter(code -> code.startsWith(prefix)).toList();
             });
         }
+        if (getCommand("mail") != null) {
+            getCommand("mail").setExecutor(this);
+        }
+        getServer().getScheduler().runTaskTimerAsynchronously(this, this::pollMailNotifications, 100L, 200L);
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
@@ -543,6 +547,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("lang")) {
             langCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("mail")) {
+            mailCommand(player);
             return true;
         }
 
@@ -2995,6 +3003,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<String, String> activeRaidTntBlocks = new ConcurrentHashMap<>();
     private final Map<UUID, org.bukkit.scheduler.BukkitTask> activeTeleportWarmups = new ConcurrentHashMap<>();
     private final Map<UUID, Long> teleportCooldowns = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> lastKnownPendingMailCount = new ConcurrentHashMap<>();
+    private static final String MAIL_GUI_TITLE = "§bПочта — Посылки";
     private final Map<UUID, Long> lastCombatMillis = new ConcurrentHashMap<>();
 
     private volatile boolean pluginShuttingDown = false;
@@ -7731,6 +7741,155 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }.runTaskTimer(this, 5L, 5L);
 
         activeTeleportWarmups.put(player.getUniqueId(), warmupTask);
+    }
+
+    private void sendMailNotification(Player player, int count) {
+        Component msg = Component.text(tr(player,
+            "§b[Почта] §fУ вас есть непрочитанные посылки (" + count + "). ",
+            "§b[Mail] §fYou have " + count + " pending parcel(s). "))
+            .append(Component.text(tr(player, "[Открыть почту]", "[Open Mail]"), NamedTextColor.GREEN, TextDecoration.BOLD)
+                .clickEvent(ClickEvent.runCommand("/mail"))
+                .hoverEvent(HoverEvent.showText(Component.text(tr(player, "Нажмите, чтобы открыть /mail", "Click to open /mail")))));
+        player.sendMessage(msg);
+        player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.2f);
+    }
+
+    private void pollMailNotifications() {
+        if (!isEnabled()) return;
+        for (Player p : getServer().getOnlinePlayers()) {
+            if (!isAuthenticated(p)) continue;
+            UUID uuid = p.getUniqueId();
+            var resp = post(internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
+            if (resp != null && resp.statusCode() == 200) {
+                try {
+                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
+                    int count = arr.size();
+                    Integer prev = lastKnownPendingMailCount.put(uuid, count);
+                    if (count > 0 && (prev == null || count > prev)) {
+                        getServer().getScheduler().runTask(this, () -> {
+                            if (p.isOnline()) sendMailNotification(p, count);
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void mailCommand(Player player) {
+        UUID uuid = player.getUniqueId();
+        player.sendMessage(tr(player, "§7[Почта] Загрузка посылок...", "§7[Mail] Loading parcels..."));
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var resp = post(internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline()) return;
+                if (resp == null || resp.statusCode() != 200) {
+                    player.sendMessage(tr(player, "§c[Почта] Не удалось загрузить посылки.", "§c[Mail] Failed to load parcels."));
+                    return;
+                }
+                try {
+                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
+                    lastKnownPendingMailCount.put(uuid, arr.size());
+                    if (arr.isEmpty()) {
+                        player.sendMessage(tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending parcels."));
+                        return;
+                    }
+                    var inv = getServer().createInventory(null, 54, Component.text(MAIL_GUI_TITLE));
+                    NamespacedKey parcelKey = new NamespacedKey(this, "mail_parcel_id");
+                    int slot = 0;
+                    for (var elem : arr) {
+                        if (slot >= 45) break;
+                        var obj = elem.getAsJsonObject();
+                        String id = obj.get("id").getAsString();
+                        String sender = obj.has("sender_username") && !obj.get("sender_username").isJsonNull()
+                            ? obj.get("sender_username").getAsString() : "Server";
+                        String message = obj.has("message") && !obj.get("message").isJsonNull()
+                            ? obj.get("message").getAsString() : "";
+                        int qty = obj.has("quantity") && !obj.get("quantity").isJsonNull() ? obj.get("quantity").getAsInt() : 1;
+
+                        ItemStack icon = new ItemStack(Material.CHEST);
+                        var meta = icon.getItemMeta();
+                        meta.displayName(Component.text("§eПосылка от " + sender));
+                        List<Component> lore = new ArrayList<>();
+                        lore.add(Component.text("§7Количество: §f" + qty));
+                        if (!message.isBlank()) {
+                            lore.add(Component.text("§7Сообщение: §f" + message));
+                        }
+                        lore.add(Component.text("§aНажмите, чтобы забрать"));
+                        meta.lore(lore);
+                        meta.getPersistentDataContainer().set(parcelKey, org.bukkit.persistence.PersistentDataType.STRING, id);
+                        icon.setItemMeta(meta);
+                        inv.setItem(slot++, icon);
+                    }
+                    ItemStack claimAll = new ItemStack(Material.EMERALD_BLOCK);
+                    var allMeta = claimAll.getItemMeta();
+                    allMeta.displayName(Component.text("§a§lЗабрать все посылки"));
+                    allMeta.getPersistentDataContainer().set(parcelKey, org.bukkit.persistence.PersistentDataType.STRING, "__ALL__");
+                    claimAll.setItemMeta(allMeta);
+                    inv.setItem(49, claimAll);
+                    player.openInventory(inv);
+                } catch (Exception e) {
+                    player.sendMessage(tr(player, "§c[Почта] Ошибка при открытии почты.", "§c[Mail] Error opening mailbox."));
+                }
+            });
+        });
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onMailGuiClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (!event.getView().title().equals(Component.text(MAIL_GUI_TITLE))) return;
+        event.setCancelled(true);
+        ItemStack clicked = event.getCurrentItem();
+        if (clicked == null || clicked.getType().isAir() || !clicked.hasItemMeta()) return;
+        NamespacedKey parcelKey = new NamespacedKey(this, "mail_parcel_id");
+        String parcelId = clicked.getItemMeta().getPersistentDataContainer().get(parcelKey, org.bukkit.persistence.PersistentDataType.STRING);
+        if (parcelId == null || parcelId.isBlank()) return;
+
+        player.closeInventory();
+        UUID uuid = player.getUniqueId();
+        String payload = "__ALL__".equals(parcelId)
+            ? "{\"uuid\":\"" + uuid + "\"}"
+            : "{\"uuid\":\"" + uuid + "\",\"parcel_id\":\"" + parcelId + "\"}";
+
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var resp = post(internalBase + "/mail/claim", payload, requestTimeout);
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline()) return;
+                if (resp == null || resp.statusCode() != 200) {
+                    player.sendMessage(tr(player, "§c[Почта] Не удалось забрать посылку.", "§c[Mail] Failed to claim parcel."));
+                    return;
+                }
+                try {
+                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
+                    if (arr.isEmpty()) {
+                        player.sendMessage(tr(player, "§e[Почта] Посылка уже забрана.", "§e[Mail] Parcel already claimed."));
+                        return;
+                    }
+                    int delivered = 0;
+                    for (var elem : arr) {
+                        var obj = elem.getAsJsonObject();
+                        if (obj.has("item_bytes") && !obj.get("item_bytes").isJsonNull()) {
+                            String b64 = obj.get("item_bytes").getAsString();
+                            ItemStack item = deserializeItemBytes(b64);
+                            if (item != null) {
+                                var leftovers = player.getInventory().addItem(item);
+                                for (ItemStack left : leftovers.values()) {
+                                    player.getWorld().dropItemNaturally(player.getLocation(), left);
+                                }
+                                delivered++;
+                            }
+                        }
+                    }
+                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                    player.sendMessage(tr(player,
+                        "§a[Почта] Получено посылок: " + Math.max(1, delivered) + ".",
+                        "§a[Mail] Claimed " + Math.max(1, delivered) + " parcel(s)."));
+                    lastKnownPendingMailCount.remove(uuid);
+                } catch (Exception e) {
+                    player.sendMessage(tr(player, "§c[Почта] Ошибка при выдаче предметов.", "§c[Mail] Error delivering items."));
+                }
+            });
+        });
     }
 
     private void cancelTeleportWarmup(Player player, String reason) {
