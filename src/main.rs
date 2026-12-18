@@ -27992,7 +27992,7 @@ mod test {
         let parcel_json = body_json(send_res).await?;
         assert_eq!(parcel_json["sender_username"], "SteveSender");
         assert_eq!(parcel_json["recipient_username"], "AlexRecip");
-        assert_eq!(parcel_json["coins"], 0);
+        assert_eq!(parcel_json["coins"], 250);
         assert_eq!(parcel_json["quantity"], 1);
 
         // Sender coins decremented to 750
