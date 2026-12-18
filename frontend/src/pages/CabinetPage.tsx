@@ -1,6 +1,7 @@
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallOffIcon from '../assets/icons/vista-firewall-off.png'
 import { useEffect, useRef, useState } from 'react'
+import { useOutletContext } from 'react-router'
 import {
   ApiError,
   formatCountdown,
@@ -27,6 +28,7 @@ const ACCOUNT_LIMIT = 4
 
 function CabinetPage() {
   const { user } = useAuth()
+  const outlet = useOutletContext<{ openPlayer?: (uuid?: string) => void } | null>()
   const { locale, t } = useI18n()
   const { presence } = usePresence(true)
   const { stats } = useStatistics(user?.id)
@@ -214,7 +216,20 @@ function CabinetPage() {
             <img className="status-icon" src={linked ? firewallOnIcon : firewallOffIcon} alt="" aria-hidden="true" />
             <div>
               <h2 className="entry-name">
-                {linked ? names.join(' · ') : t('cabinet.noMcLinked')}
+                {linked ? (
+                  accounts.map((account, index) => (
+                    <span key={account.uuid}>
+                      {index > 0 && <span aria-hidden="true"> · </span>}
+                      <button
+                        type="button"
+                        className="account-name-link"
+                        onClick={() => outlet?.openPlayer?.(account.uuid)}
+                      >
+                        {displayPlayerName(account.username)}
+                      </button>
+                    </span>
+                  ))
+                ) : t('cabinet.noMcLinked')}
               </h2>
               <p className="entry-motd">
                 {linked
@@ -319,7 +334,13 @@ function CabinetPage() {
                       <li className="row" key={account.uuid}>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span className="row-name">{displayPlayerName(account.username)}</span>
+                            <button
+                              type="button"
+                              className="row-name account-name-link"
+                              onClick={() => outlet?.openPlayer?.(account.uuid)}
+                            >
+                              {displayPlayerName(account.username)}
+                            </button>
                             <StatusBadge
                               status={accPresence?.status ?? 'offline'}
                               label={accPresence?.status_label}

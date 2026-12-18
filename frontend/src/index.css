@@ -351,6 +351,26 @@ code, kbd { font-family: 'Consolas', 'Liberation Mono', monospace; font-variant-
   .live-wallpaper { display: none; }
 }
 
+.account-name-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.account-name-link:hover {
+  color: var(--accent, #0b66c3);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.account-name-link:focus-visible {
+  outline: 2px solid var(--accent, #0b66c3);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 /* Green (Aero) cursors by Abbas, linked by the Frutiger Aero Archive resources.
    Native CUR files retain their embedded hotspots; fallback cursors remain semantic.
    Touch devices and forced-color accessibility modes keep their native pointers. */
