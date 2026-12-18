@@ -687,7 +687,7 @@ function Shell() {
         requestAnimationFrame(() => document.getElementById('main-content')?.focus())
       }}>{t('shell.skipToContent')}</a>
       <header className="desktop-menubar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+        <div className="desktop-menubar-left" style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
           {presence && user !== null && (
             <button
@@ -874,7 +874,7 @@ function Shell() {
         )}
         <button
           type="button"
-          className="menu-logout"
+          className="menu-logout menu-lang-btn"
           onClick={() => {
             const next = locale === 'ru' ? 'en' : 'ru'
             playSound('click')
@@ -892,7 +892,7 @@ function Shell() {
         {openWindows.length > 0 && (
           <button
             type="button"
-            className="menu-logout"
+            className="menu-logout menu-close-all"
             data-ui-sound="close"
             onClick={handleCloseAllWindows}
             title={t('nav.closeAll')}
@@ -903,10 +903,10 @@ function Shell() {
           </button>
         )}
         {user !== null && (
-          <div ref={profilesWrapRef} style={{ position: 'relative' }}>
+          <div ref={profilesWrapRef} className="menu-profiles-wrap" style={{ position: 'relative' }}>
             <button
               type="button"
-              className="menu-logout"
+              className="menu-logout menu-profiles-btn"
               aria-haspopup="menu"
               aria-expanded={profilesMenuOpen}
               onClick={() => {
@@ -916,13 +916,14 @@ function Shell() {
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
               <img src={oxygenProfileIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
-              <span>{locale === 'en' ? 'Profiles' : 'Профили'}</span>
+              <span className="menu-profiles-label">{locale === 'en' ? 'Profiles' : 'Профили'}</span>
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 4.5l3 3 3-3" />
               </svg>
             </button>
             {profilesMenuOpen && (
               <div
+                className="menu-profiles-dropdown"
                 role="menu"
                 aria-label={locale === 'en' ? 'Profiles' : 'Профили'}
                 style={{
@@ -1069,7 +1070,7 @@ function Shell() {
               top: '52px',
               right: '20px',
               zIndex: 9999,
-              width: '340px',
+              width: 'min(340px, calc(100vw - 24px))',
               background: 'var(--content-glass)',
               backdropFilter: 'blur(24px) saturate(145%)',
               border: '1px solid rgba(239, 68, 68, 0.5)',
@@ -1154,6 +1155,37 @@ function Shell() {
               </button>
             </div>
           </aside>
+        )}
+        {openWindows.length === 0 && (
+          <section className="mobile-empty-stage" aria-label={t('nav.applications')}>
+            <div className="mobile-apps-header">
+              <div className="mobile-apps-header-title">
+                <span>{t('nav.applications')}</span>
+              </div>
+            </div>
+            <div className="mobile-apps-grid">
+              {mobileApps.map((app) => (
+                <button
+                  key={app.id}
+                  type="button"
+                  className="mobile-app-item"
+                  data-active={app.isOpen}
+                  onClick={() => {
+                    app.action()
+                    requestAnimationFrame(() => {
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    })
+                  }}
+                >
+                  <div className="mobile-app-icon-wrap">
+                    {app.icon}
+                    {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
+                  </div>
+                  <span className="mobile-app-title">{app.title}</span>
+                </button>
+              ))}
+            </div>
+          </section>
         )}
         <DesktopWindow id="account-window" title={t('app.account')} icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} zIndex={10 + Math.max(0, openWindows.indexOf('account'))} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
@@ -1408,7 +1440,37 @@ function Shell() {
             <span />
           </span>
           <span className="mobile-apps-label">{t('nav.apps')}</span>
+          {(unreadChatCount > 0 || pendingParcelCount > 0) && <span className="mobile-apps-alert-dot" aria-hidden="true" />}
         </button>
+
+        {openWindows.length > 0 && (
+          <nav className="mobile-open-strip" aria-label={t('shell.dockNav')}>
+            {openWindows.map((winId) => {
+              const app = mobileApps.find((entry) => entry.id === winId)
+              if (!app) return null
+              return (
+                <button
+                  key={winId}
+                  type="button"
+                  className="mobile-open-pill"
+                  data-active={active === winId}
+                  aria-label={app.title}
+                  title={app.title}
+                  onClick={() => {
+                    app.action()
+                    setMobileAppsOpen(false)
+                    requestAnimationFrame(() => {
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                    })
+                  }}
+                >
+                  {app.icon}
+                  {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
+                </button>
+              )
+            })}
+          </nav>
+        )}
 
         <button
           type="button"

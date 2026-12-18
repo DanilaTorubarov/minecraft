@@ -2001,7 +2001,7 @@ export default function AdminPage({ visible }: Props) {
             )}
           </form>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(210px, 260px) minmax(0, 1fr)', gap: 14, alignItems: 'start' }}>
+          <div className="admin-inspect-layout">
             {/* Player Directory */}
             <aside
               style={{
