@@ -3,6 +3,13 @@ config-version: 13
 settings:
   timeout-time: 60
   restart-on-crash: true
+messages:
+  whitelist: Вас нет в белом списке этого сервера!
+  unknown-command: Неизвестная команда. Введите "/help" для справки.
+  server-full: Сервер переполнен!
+  outdated-client: Устаревший клиент! Пожалуйста, используйте {0}
+  outdated-server: Устаревший сервер! Используется версия {0}
+  restart: Сервер перезагружается.
 world-settings:
   default:
     arrow-despawn-rate: 600

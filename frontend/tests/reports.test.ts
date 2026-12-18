@@ -5,6 +5,8 @@ import {
   MAX_REPORT_SUBJECT,
   reportKindLabel,
   reportStatusLabel,
+  sanitizeReportBody,
+  sanitizeReportSubject,
   validateReportDraft,
 } from '../src/lib/reports.ts'
 
@@ -43,4 +45,17 @@ test('labels cover the server vocabulary and fall back to raw values', () => {
   assert.equal(reportStatusLabel('resolved'), 'Resolved')
   assert.equal(reportKindLabel('mystery'), 'mystery')
   assert.equal(reportStatusLabel('archived'), 'archived')
+})
+
+test('whitespace sanitization strips leading, trailing, and redundant spaces', () => {
+  assert.equal(sanitizeReportSubject('   Chests   \t  reset \n  now   '), 'Chests reset now')
+  assert.equal(sanitizeReportBody('  \r\n  First   line   here \t \r\n\r\n\r\n   Second   line \n  \n '), 'First line here\n\nSecond line')
+  assert.equal(
+    validateReportDraft({
+      kind: 'bug',
+      subject: `  ${'x'.repeat(MAX_REPORT_SUBJECT)}   `,
+      body: `  ${'y'.repeat(MAX_REPORT_BODY)}   `,
+    }),
+    null,
+  )
 })

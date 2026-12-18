@@ -1,4 +1,7 @@
-import type { InventorySlot } from './api'
+import type { InventoryItem, InventorySlot } from './api.ts'
+import { localizedCustomItemName } from './customIcons.ts'
+import { translate, type Locale } from './i18n.ts'
+import { MINECRAFT_ENCHANTMENT_NAMES, MINECRAFT_ITEM_NAMES } from './locales/minecraftNames.ts'
 
 /**
  * Strips Minecraft color codes (§0-§f, §k-§r) and clean up raw string brackets.
@@ -7,18 +10,27 @@ export function cleanItemName(name: string): string {
   return name.replace(/§[0-9a-fk-or]/gi, '').replace(/^\[|\]$/g, '').trim()
 }
 
-/** The plain name a bubble talks about: the rename, or the item key with `minecraft:` and underscores tidied. */
-export function itemName(slot: NonNullable<InventorySlot>): string {
+/** The plain name a bubble talks about: custom server item localization, anvil rename, or official Mojang item name. */
+export function itemName(slot: NonNullable<InventorySlot>, locale: Locale = 'en'): string {
   if (slot.display_name) {
+    const custom = localizedCustomItemName(slot, locale)
+    if (custom !== null) {
+      return custom
+    }
     return cleanItemName(slot.display_name)
   }
-  const bare = slot.key.replace(/^minecraft:/, '').replace(/_/g, ' ')
+  const bareId = slot.key.replace(/^minecraft:/, '').toLowerCase()
+  const official = MINECRAFT_ITEM_NAMES[locale]?.[bareId] ?? MINECRAFT_ITEM_NAMES.en?.[bareId]
+  if (official) {
+    return official
+  }
+  const bare = bareId.replace(/_/g, ' ')
   return bare.charAt(0).toUpperCase() + bare.slice(1)
 }
 
-function enchantmentNames(slot: NonNullable<InventorySlot>): string {
-  return Object.entries(slot.enchantments)
-    .map(([key, level]) => `${key.replace(/^minecraft:/, '').replace(/_/g, ' ')} ${level}`)
+function enchantmentNames(slot: NonNullable<InventorySlot>, locale: Locale = 'en'): string {
+  return enchantmentList(slot, locale)
+    .map((entry) => `${entry.name} ${entry.level}`)
     .join(', ')
 }
 
@@ -43,16 +55,16 @@ export function durabilityText(slot: NonNullable<InventorySlot>): string | null 
   return parts === null ? null : `${parts.remaining}/${parts.max}`
 }
 
-export function slotDescription(slot: NonNullable<InventorySlot>): string {
-  const parts = [itemName(slot)]
+export function slotDescription(slot: NonNullable<InventorySlot>, locale: Locale = 'en'): string {
+  const parts = [itemName(slot, locale)]
   if (slot.amount > 1) {
     parts.push(`× ${slot.amount}`)
   }
   const durability = durabilityText(slot)
   if (durability !== null) {
-    parts.push(`${durability} durability`)
+    parts.push(translate(locale, 'inv.slotDurability', { text: durability }))
   }
-  const enchantments = enchantmentNames(slot)
+  const enchantments = enchantmentNames(slot, locale)
   if (enchantments !== '') {
     parts.push(enchantments)
   }
@@ -80,10 +92,14 @@ export function isGearSlot(slot: NonNullable<InventorySlot>): boolean {
   return GEAR_KEY_PATTERN.test(slot.key)
 }
 
-export function enchantmentList(slot: NonNullable<InventorySlot>): { name: string; level: number }[] {
+export function enchantmentList(slot: NonNullable<InventorySlot>, locale: Locale = 'en'): { name: string; level: number }[] {
   return Object.entries(slot.enchantments).map(([key, level]) => {
-    const clean = key
-      .replace(/^minecraft:/, '')
+    const bareId = key.replace(/^minecraft:/, '').toLowerCase()
+    const official = MINECRAFT_ENCHANTMENT_NAMES[locale]?.[bareId] ?? MINECRAFT_ENCHANTMENT_NAMES.en?.[bareId]
+    if (official) {
+      return { name: official, level }
+    }
+    const clean = bareId
       .split('_')
       .filter(Boolean)
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -138,6 +154,7 @@ export function matchesInventoryFilter(
   slot: InventorySlot,
   filter: InventoryFilter,
   query: string,
+  locale: Locale = 'en',
 ): boolean {
   if (!slot) return false
 
@@ -151,9 +168,61 @@ export function matchesInventoryFilter(
   if (!trimmed) return true
 
   return (
-    itemName(slot).toLowerCase().includes(trimmed) ||
+    itemName(slot, locale).toLowerCase().includes(trimmed) ||
     slot.key.toLowerCase().includes(trimmed) ||
-    slotDescription(slot).toLowerCase().includes(trimmed)
+    slotDescription(slot, locale).toLowerCase().includes(trimmed) ||
+    (locale !== 'en' &&
+      (itemName(slot, 'en').toLowerCase().includes(trimmed) ||
+        slotDescription(slot, 'en').toLowerCase().includes(trimmed)))
   )
+}
+
+export function isShulkerBoxKey(key: string): boolean {
+  const bare = key.replace(/^minecraft:/, '').toLowerCase()
+  return bare === 'shulker_box' || bare.endsWith('_shulker_box')
+}
+
+export function isBundleKey(key: string): boolean {
+  const bare = key.replace(/^minecraft:/, '').toLowerCase()
+  return bare === 'bundle' || bare.endsWith('_bundle')
+}
+
+export function isContainerSlot(slot: NonNullable<InventorySlot>): boolean {
+  return isShulkerBoxKey(slot.key) || isBundleKey(slot.key) || (Array.isArray(slot.contents) && slot.contents.length > 0)
+}
+
+export function buildShulkerGrid(contents: readonly InventoryItem[] | undefined): InventorySlot[] {
+  const grid: InventorySlot[] = new Array<InventorySlot>(27).fill(null)
+  if (!contents || contents.length === 0) {
+    return grid
+  }
+  const unplaced: InventoryItem[] = []
+  for (const item of contents) {
+    const idx = item.slot
+    if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < 27 && grid[idx] === null) {
+      grid[idx] = item
+    } else {
+      unplaced.push(item)
+    }
+  }
+  for (const item of unplaced) {
+    const freeIdx = grid.findIndex((entry) => entry === null)
+    if (freeIdx === -1) break
+    grid[freeIdx] = item
+  }
+  return grid
+}
+
+export function summarizeContainerContents(
+  contents: readonly InventoryItem[] | undefined,
+): { stacks: number; totalItems: number } {
+  if (!contents || contents.length === 0) {
+    return { stacks: 0, totalItems: 0 }
+  }
+  let totalItems = 0
+  for (const item of contents) {
+    totalItems += Math.max(1, item.amount)
+  }
+  return { stacks: contents.length, totalItems }
 }
 

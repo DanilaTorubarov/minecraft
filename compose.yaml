@@ -63,7 +63,7 @@ services:
   # Development-only email catcher. No SMTP port is published, and its inbox is
   # reachable only from this machine. Use a real SMTP provider in production.
   mailpit:
-    image: axllent/mailpit:v1.29
+    image: ghcr.io/axllent/mailpit:v1.29
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
@@ -123,6 +123,7 @@ services:
       ONLINE_MODE: "FALSE"
       ENFORCE_SECURE_PROFILE: "false"
       ENABLE_RCON: "false"
+      CREATE_CONSOLE_IN_PIPE: "true"
       # Spawn protection is off until the planned spawn rework. The image maps
       # this to vanilla's spawn-protection on every boot (0 = no protection).
       SPAWN_PROTECTION: "0"

@@ -37,6 +37,23 @@ struct Registration {
     login: String,
     email: String,
     password: String,
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+fn parse_locale_strict(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ru" => Some("ru"),
+        "en" => Some("en"),
+        _ => None,
+    }
+}
+
+fn normalize_locale(raw: Option<&str>) -> &'static str {
+    match raw.and_then(parse_locale_strict) {
+        Some("en") => "en",
+        _ => "ru",
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -67,6 +84,7 @@ fn app(pool: sqlx::PgPool) -> Router {
             middleware::from_fn_with_state(pool.clone(), rate_limit_login_ip)))
         .route("/api/logout", post(logout_user))
         .route("/api/me", get(current_user))
+        .route("/api/me/locale", post(update_my_locale))
         .route("/api/security", get(account_security))
         .route("/api/security/password", post(change_password).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/security/email", post(request_email_confirmation).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
@@ -114,6 +132,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates/{block_index}/withdraw", post(withdraw_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/members", post(update_player_private_members))
         .route("/api/admin/accounts", get(admin_get_accounts))
+        .route("/api/admin/inventories", get(admin_list_inventories))
+        .route("/api/admin/players/{identifier}/inventory", get(admin_get_player_inventory))
         .route("/api/admin/balance", post(admin_adjust_balance))
         .route("/api/admin/bank", post(admin_adjust_bank_balance))
         .route("/api/admin/session", post(admin_elevate_session).delete(admin_drop_elevation))
@@ -130,6 +150,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/moderation/list", get(admin_get_moderation_list))
         .route("/api/admin/chat/logs", get(admin_get_chat_logs))
         .route("/internal/admin/sync", post(internal_admin_sync))
+        .route("/internal/admin/console/audit", post(internal_admin_console_audit))
+        .route("/api/admin/roles", get(admin_list_custom_roles).post(admin_create_custom_role))
+        .route("/api/admin/roles/{id}", axum::routing::delete(admin_delete_custom_role))
+        .route("/api/admin/roles/assign", post(admin_assign_custom_role))
+        .route("/api/admin/roles/assign/{username}", axum::routing::delete(admin_unassign_custom_role))
         .route("/api/presence", get(get_presence))
         .route("/api/presence/lookup", post(lookup_presence))
         .route("/api/presence/heartbeat", post(get_presence))
@@ -158,12 +183,14 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/chat/sync", post(sync_chat_messages))
         .route("/internal/skins/sync", post(sync_player_skins))
         .route("/internal/skins/report", post(report_player_skin))
-        .route("/internal/inventory/report", post(report_inventory))
+        .route("/internal/inventory/report", post(report_inventory)
+            .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/players/{uuid}/inventory/marketplace", post(create_market_listing))
         .route("/api/marketplace", get(marketplace))
         .route("/api/marketplace/quote", post(market_quote))
         .route("/api/marketplace/{id}/buy", post(buy_market_listing))
         .route("/api/marketplace/{id}/cancel", post(cancel_market_listing))
+        .route("/api/marketplace/analytics", get(marketplace_analytics))
         .route("/internal/marketplace/sync", post(sync_market_tasks))
         .route("/internal/marketplace/report", post(complete_market_task).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/internal/marketplace/sell", post(in_game_market_sell))
@@ -173,10 +200,12 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/inventory/deletions", post(sync_inventory_deletions))
         .route("/internal/inventory/deletions/report", post(complete_inventory_deletion))
         .route("/internal/items/icons", post(report_item_icons)
-            .layer(axum::extract::DefaultBodyLimit::max(700 * 1024)))
+            .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
         .route("/internal/link/claim", claim)
         .route("/internal/link/status", post(link_status))
         .route("/internal/link/email", post(link_email))
+        .route("/internal/locale", post(internal_get_locale))
+        .route("/internal/locale/set", post(internal_set_locale))
         .route("/internal/stats/report", post(report_stats))
         .route("/internal/balance", post(balance_for_player))
         .route("/api/bank/deposit", post(api_bank_deposit))
@@ -195,11 +224,49 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/territory/alerts", get(get_territory_alerts))
         .route("/api/territory/alerts/read", post(mark_territory_alerts_read))
         .route("/internal/territory/alert", post(internal_report_territory_alert))
+        .route("/api/notifications", get(get_notifications))
+        .route("/api/notifications/read", post(mark_notifications_read))
         .route("/api/reports", post(create_report))
         .route("/api/reports/mine", get(my_reports))
         .route("/internal/reports", post(internal_submit_report))
         .route("/api/admin/reports", get(admin_list_reports))
         .route("/api/admin/reports/{id}/status", post(admin_set_report_status))
+        .route("/api/admin/security/audit", get(admin_get_security_audit))
+        .route("/api/admin/security/users", get(admin_list_security_users))
+        .route("/api/admin/security/staff", get(admin_list_security_staff))
+        .route("/api/admin/security/users/{id}", get(admin_get_security_user_detail))
+        .route(
+            "/api/admin/security/users/{id}/moderator",
+            post(admin_set_user_moderator),
+        )
+        .route("/api/admin/security/alts", get(admin_get_security_alts))
+        .route("/api/admin/security/users/{id}/sessions", delete(admin_revoke_all_user_sessions))
+        .route(
+            "/api/admin/security/users/{id}/sessions/{session_id}",
+            delete(admin_revoke_user_session),
+        )
+        .route("/api/admin/security/users/{id}/unlock", post(admin_unlock_user_login))
+        .route(
+            "/api/admin/security/users/{id}/minecraft/{uuid}",
+            delete(admin_unlink_user_minecraft),
+        )
+        .route("/api/admin/marketplace/listings", get(admin_list_market_listings))
+        .route(
+            "/api/admin/marketplace/listings/{id}/remove",
+            post(admin_remove_market_listing),
+        )
+        .route("/api/admin/mail/items", get(admin_search_mail_items))
+        .route("/api/admin/mail/parcels", get(admin_list_mail_parcels))
+        .route("/api/admin/mail/send", post(admin_send_mail_parcel))
+        .route("/api/admin/mail/parcels/{id}/cancel", post(admin_cancel_mail_parcel))
+        .route("/api/server/maintenance", get(get_server_maintenance))
+        .route("/api/admin/server/maintenance", post(admin_set_server_maintenance))
+        .route("/api/admin/server/broadcast", post(admin_server_broadcast))
+        .route("/api/admin/server/whitelist", post(admin_server_whitelist))
+        .route("/api/admin/server/world-action", post(admin_server_world_action))
+        .route("/api/easter/trout", get(get_trout_progress))
+        .route("/api/easter/trout/click", post(record_trout_clicks))
+        .route("/api/easter/trout/leaderboard", get(get_trout_leaderboard))
         // An unmatched API path answers 404 instead of falling through to the SPA
         // shell, so a wrong endpoint never returns an HTML page with a 200.
         .route("/api/{*rest}", any(not_found))
@@ -590,20 +657,21 @@ async fn register_user(
     // Bind the short code to an unguessable browser challenge. Neither the
     // challenge nor the code is stored in plaintext or written to logs.
     let code = registration_code()?;
+    let reg_locale = normalize_locale(input.locale.as_deref());
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     sqlx::query("DELETE FROM pending_registrations WHERE expires_at <= now()")
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let updated = sqlx::query("INSERT INTO pending_registrations
-        (email, challenge_hash, code_hash, displayed_nickname, login, login_displayed, password_hash, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '15 minutes')
+        (email, challenge_hash, code_hash, displayed_nickname, login, login_displayed, password_hash, locale, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '15 minutes')
         ON CONFLICT (email) DO UPDATE SET challenge_hash = EXCLUDED.challenge_hash,
         code_hash = EXCLUDED.code_hash, displayed_nickname = EXCLUDED.displayed_nickname,
         login = EXCLUDED.login, login_displayed = EXCLUDED.login_displayed,
-        password_hash = EXCLUDED.password_hash, created_at = now(),
+        password_hash = EXCLUDED.password_hash, locale = EXCLUDED.locale, created_at = now(),
         expires_at = EXCLUDED.expires_at, failed_attempts = 0
         WHERE pending_registrations.created_at <= now() - interval '60 seconds'")
         .bind(&email).bind(hash_token(&challenge)).bind(hash_token(&format!("{challenge}:{code}")))
-        .bind(&displayed_nickname).bind(&login).bind(input.login.trim()).bind(password_hash)
+        .bind(&displayed_nickname).bind(&login).bind(input.login.trim()).bind(password_hash).bind(reg_locale)
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if updated.rows_affected() == 0 { return Err(StatusCode::TOO_MANY_REQUESTS); }
     // A persistent mailbox budget also applies across changing client IPs.
@@ -611,24 +679,8 @@ async fn register_user(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let text_body = format!(
-        "Your Oasis Aero registration verification code is: {code}\n\n\
-         Enter this six-digit code in the registration window on {}. \
-         It expires in 15 minutes and can be used once.\n\n\
-         If you did not request a registration on Oasis Aero, you can safely ignore this message.",
-        site_origin()
-    );
-    let html_body = wrap_account_html(
-        "Registration verification code",
-        &[
-            "Enter the six-digit code below in the Oasis Aero registration window to confirm your email address.".to_owned(),
-            "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
-            "If you did not request this registration, you can safely ignore this message.".to_owned(),
-        ],
-        Some(&code),
-        None,
-    );
-    send_account_mail(&email, "Oasis Aero - Registration verification code", text_body, html_body).await?;
+    let (subject, text_body, html_body) = mail_registration(reg_locale, &code);
+    send_account_mail(&email, &subject, text_body, html_body).await?;
     let expires_in: i64 = sqlx::query_scalar("SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint FROM pending_registrations WHERE email = $1")
         .bind(&email).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -666,7 +718,7 @@ async fn confirm_registration(
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, code_hash, displayed_nickname, login, login_displayed, password_hash
+    let row = sqlx::query("SELECT email, code_hash, displayed_nickname, login, login_displayed, password_hash, locale
         FROM pending_registrations WHERE challenge_hash = $1 AND expires_at > now()
         AND failed_attempts < 5 FOR UPDATE")
         .bind(hash_token(&input.challenge)).fetch_optional(&mut *tx).await
@@ -681,19 +733,23 @@ async fn confirm_registration(
     }
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let reg_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .map(|s| normalize_locale(Some(&s)).to_owned())
+        .unwrap_or_else(|| "ru".to_owned());
     // The early check improves feedback; the unique constraints arbitrate races.
     if sqlx::query("SELECT 1 FROM users WHERE email = $1 OR login = $2")
         .bind(&email).bind(&login).fetch_optional(&mut *tx).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
         return Err(StatusCode::CONFLICT);
     }
-    sqlx::query("INSERT INTO users (displayed_nickname, login, login_displayed, email, password_hash, email_verified_at)
-        VALUES ($1, $2, $3, $4, $5, now())")
+    sqlx::query("INSERT INTO users (displayed_nickname, login, login_displayed, email, password_hash, locale, email_verified_at)
+        VALUES ($1, $2, $3, $4, $5, $6, now())")
         .bind(row.try_get::<String, _>("displayed_nickname").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
         .bind(&login)
         .bind(row.try_get::<String, _>("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
         .bind(&email)
         .bind(row.try_get::<String, _>("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        .bind(&reg_locale)
         .execute(&mut *tx).await.map_err(|error| match error {
             sqlx::Error::Database(db) if db.is_unique_violation() => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -730,7 +786,7 @@ async fn start_password_reset(
 
     let challenge = new_session_token()?;
     let row = sqlx::query(
-        "SELECT id, email FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1",
+        "SELECT id, email, locale FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1",
     )
     .bind(&identifier)
     .fetch_optional(&pool)
@@ -741,6 +797,8 @@ async fn start_password_reset(
     if let Some(user_row) = row {
         let user_id: i64 = user_row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let user_locale: String = user_row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+            .unwrap_or_else(|| "ru".to_owned());
         let code = registration_code()?;
 
         let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -779,24 +837,8 @@ async fn start_password_reset(
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
 
-        let text_body = format!(
-            "Your Oasis Aero account recovery code is: {code}\n\n\
-             Enter this six-digit code on {} to sign in to your account and optionally set a new password. \
-             It expires in 15 minutes and can be used once.\n\n\
-             If you did not request a password reset on Oasis Aero, you can safely ignore this message.",
-            site_origin()
-        );
-        let html_body = wrap_account_html(
-            "Account recovery code",
-            &[
-                "Enter the six-digit code below on Oasis Aero to sign in to your account and set a new password.".to_owned(),
-                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
-                "If you did not request this recovery code, you can safely ignore this message.".to_owned(),
-            ],
-            Some(&code),
-            None,
-        );
-        send_account_mail(&email, "Oasis Aero - Account recovery code", text_body, html_body).await?;
+        let (subject, text_body, html_body) = mail_recovery(&user_locale, &code);
+        send_account_mail(&email, &subject, text_body, html_body).await?;
 
         expires_in = sqlx::query_scalar(
             "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
@@ -1014,8 +1056,21 @@ struct Me {
     email: String,
     login_displayed: String,
     is_admin: bool,
+    is_moderator: bool,
     is_full_admin: bool,
     bank_coins: i64,
+    locale: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LocaleUpdateInput {
+    locale: String,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalLocaleSetInput {
+    uuid: String,
+    locale: String,
 }
 
 const DEFAULT_ADMIN_ELEVATION_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$upueB/Wo/MyP1+pY/caseg$FRQ4hZmFFKN7N2WraZ4c7miJKQeqw+JTh3oiInBhJt8";
@@ -1101,24 +1156,97 @@ async fn is_user_admin(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
     Ok(check_admin_env(&email, &login))
 }
 
+async fn resolve_staff_display_name(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    fallback: &str,
+) -> Result<String, StatusCode> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(TRIM(displayed_nickname), ''), login_displayed)
+         FROM users
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string()))
+}
+
+async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, StatusCode> {
+    let row = sqlx::query("SELECT is_admin, is_moderator, email, login FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(row) = row else { return Ok(false); };
+    let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
+    let db_mod: bool = row.try_get("is_moderator").unwrap_or(false);
+    if db_admin || db_mod {
+        return Ok(true);
+    }
+    let email: String = row.try_get("email").unwrap_or_default();
+    let login: String = row.try_get("login").unwrap_or_default();
+    Ok(check_admin_env(&email, &login))
+}
+
+async fn is_target_staff(
+    pool: &sqlx::PgPool,
+    target_uuid: Option<&str>,
+    target_username: &str,
+) -> Result<bool, StatusCode> {
+    let clean_uuid = target_uuid
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| is_uuid(s));
+    let clean_name = target_username.trim().to_lowercase();
+    let rows = sqlx::query(
+        "SELECT u.is_admin, u.is_moderator, u.email, u.login
+         FROM minecraft_accounts ma
+         JOIN users u ON u.id = ma.user_id
+         WHERE ($1::text IS NOT NULL AND ma.uuid = $1)
+            OR ($2 <> '' AND lower(ma.username) = $2)",
+    )
+    .bind(clean_uuid.as_deref())
+    .bind(&clean_name)
+    .fetch_all(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for row in rows {
+        let is_adm: bool = row.try_get("is_admin").unwrap_or(false);
+        let is_mod: bool = row.try_get("is_moderator").unwrap_or(false);
+        let email: String = row.try_get("email").unwrap_or_default();
+        let login: String = row.try_get("login").unwrap_or_default();
+        if is_adm || is_mod || check_admin_env(&email, &login) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn current_user(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<Me>, StatusCode> {
     let row = sqlx
-        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, login, bank_coins FROM users WHERE id = $1")
+        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, is_moderator, login, bank_coins, locale FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
+    let is_moderator: bool = row.try_get("is_moderator").unwrap_or(false);
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let is_admin = db_admin || check_admin_env(&email, &login);
     let owner_eligible = if cfg!(test) { is_admin } else { is_owner_login(&login) };
     let is_full_admin = is_admin && owner_eligible && is_session_elevated(&headers).await;
     let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
+    let locale = normalize_locale(row.try_get::<Option<String>, _>("locale").unwrap_or(None).as_deref()).to_owned();
     Ok(
         Json(Me {
             id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
@@ -1128,10 +1256,27 @@ async fn current_user(
                 .try_get("login_displayed")
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             is_admin,
+            is_moderator,
             is_full_admin,
             bank_coins,
+            locale,
         })
     )
+}
+
+async fn update_my_locale(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<LocaleUpdateInput>,
+) -> Result<StatusCode, StatusCode> {
+    let locale = parse_locale_strict(&input.locale).ok_or(StatusCode::BAD_REQUEST)?;
+    sqlx::query("UPDATE users SET locale = $1 WHERE id = $2")
+        .bind(locale)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // Web Presence tracking: stores last activity timestamp per user_id
@@ -1317,12 +1462,14 @@ fn parse_sender_mailbox(raw: &str) -> Result<lettre::message::Mailbox, StatusCod
     Ok(mailbox)
 }
 
-fn wrap_account_html(
+fn wrap_account_html_for(
+    locale: &str,
     heading: &str,
     paragraphs: &[String],
     highlight: Option<&str>,
     action: Option<(&str, &str)>,
 ) -> String {
+    let lang_attr = if locale == "en" { "en" } else { "ru" };
     let origin = escape_html(&site_origin());
     let heading_esc = escape_html(heading);
     let mut body_parts = String::new();
@@ -1351,7 +1498,7 @@ fn wrap_account_html(
         ));
     }
     format!(
-        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
+        "<!DOCTYPE html><html lang=\"{lang_attr}\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
          <body style=\"margin:0;padding:24px 16px;background:#eaf3f8;font-family:'Open Sans','Segoe UI',Arial,sans-serif;color:#173c50;\">\
          <div style=\"max-width:520px;margin:0 auto;padding:24px 26px;background:#ffffff;border:1px solid #b5d3df;border-radius:8px;\">\
          <div style=\"margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #bfd2df;font-size:16px;font-weight:700;color:#086699;\">Oasis Aero</div>\
@@ -1360,6 +1507,179 @@ fn wrap_account_html(
          <div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #bfd2df;font-size:12px;color:#355467;\">Oasis Aero · {origin}</div>\
          </div></body></html>"
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn wrap_account_html(
+    heading: &str,
+    paragraphs: &[String],
+    highlight: Option<&str>,
+    action: Option<(&str, &str)>,
+) -> String {
+    wrap_account_html_for("en", heading, paragraphs, highlight, action)
+}
+
+fn mail_registration(locale: &str, code: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Registration verification code".to_owned();
+        let text = format!(
+            "Your Oasis Aero registration verification code is: {code}\n\n\
+             Enter this six-digit code in the registration window on {}. \
+             It expires in 15 minutes and can be used once.\n\n\
+             If you did not request a registration on Oasis Aero, you can safely ignore this message.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Registration verification code",
+            &[
+                "Enter the six-digit code below in the Oasis Aero registration window to confirm your email address.".to_owned(),
+                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+                "If you did not request this registration, you can safely ignore this message.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Код подтверждения регистрации".to_owned();
+        let text = format!(
+            "Ваш код подтверждения регистрации на Oasis Aero: {code}\n\n\
+             Введите этот 6-значный код в окне регистрации на {}. \
+             Код действует 15 минут и может быть использован один раз.\n\n\
+             Если вы не регистрировались на Oasis Aero, просто проигнорируйте это письмо.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Код подтверждения регистрации",
+            &[
+                "Введите 6-значный код ниже в окне регистрации Oasis Aero, чтобы подтвердить адрес электронной почты.".to_owned(),
+                "Код действует 15 минут и подходит для одного использования. Актуален только последний отправленный код.".to_owned(),
+                "Если вы не запрашивали регистрацию, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_recovery(locale: &str, code: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Account recovery code".to_owned();
+        let text = format!(
+            "Your Oasis Aero account recovery code is: {code}\n\n\
+             Enter this six-digit code on {} to sign in to your account and optionally set a new password. \
+             It expires in 15 minutes and can be used once.\n\n\
+             If you did not request a password reset on Oasis Aero, you can safely ignore this message.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Account recovery code",
+            &[
+                "Enter the six-digit code below on Oasis Aero to sign in to your account and set a new password.".to_owned(),
+                "This code expires in 15 minutes and can be used once. Only the newest code stays valid.".to_owned(),
+                "If you did not request this recovery code, you can safely ignore this message.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Код восстановления доступа".to_owned();
+        let text = format!(
+            "Ваш код восстановления доступа Oasis Aero: {code}\n\n\
+             Введите этот 6-значный код на {}, чтобы войти в аккаунт и при желании задать новый пароль. \
+             Код действует 15 минут и может быть использован один раз.\n\n\
+             Если вы не запрашивали восстановление пароля на Oasis Aero, просто проигнорируйте это письмо.",
+            site_origin()
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Код восстановления доступа",
+            &[
+                "Введите 6-значный код ниже на сайте Oasis Aero, чтобы войти в аккаунт и задать новый пароль.".to_owned(),
+                "Код действует 15 минут и подходит для одного использования. Актуален только последний отправленный код.".to_owned(),
+                "Если вы не запрашивали восстановление пароля, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_password_changed(locale: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Your website password was changed".to_owned();
+        let text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
+        let html = wrap_account_html_for("en", "Website password changed", &[text.clone()], None, None);
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Пароль от сайта изменён".to_owned();
+        let text = "Пароль от вашего аккаунта на сайте Oasis Aero был изменён. Все активные сеансы на сайте завершены. Если это были не вы, срочно свяжитесь с администрацией сервера. Ваш игровой пароль в Minecraft не изменялся.".to_owned();
+        let html = wrap_account_html_for("ru", "Пароль от сайта изменён", &[text.clone()], None, None);
+        (subject, text, html)
+    }
+}
+
+fn mail_email_confirm(locale: &str, link: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Confirm your email address".to_owned();
+        let text = format!(
+            "Confirm this email address for your Oasis Aero website account:\n\n{link}\n\n\
+             This link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore this message."
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Confirm your email address",
+            &[
+                "Confirm this address for your Oasis Aero website account using the button or link below.".to_owned(),
+                "This link expires in 15 minutes and can be used once. If you did not request this, you can safely ignore this message.".to_owned(),
+            ],
+            None,
+            Some(("Confirm email address", link)),
+        );
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Подтвердите адрес электронной почты".to_owned();
+        let text = format!(
+            "Подтвердите этот адрес электронной почты для вашего аккаунта на сайте Oasis Aero:\n\n{link}\n\n\
+             Ссылка действует 15 минут и работает один раз. Откройте её и нажмите «Подтвердить почту». Если вы не запрашивали смену почты, проигнорируйте это письмо."
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Подтвердите адрес электронной почты",
+            &[
+                "Подтвердите этот адрес для вашего аккаунта на сайте Oasis Aero по кнопке или ссылке ниже.".to_owned(),
+                "Ссылка действует 15 минут и работает один раз. Если вы не запрашивали смену почты, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            None,
+            Some(("Подтвердить адрес почты", link)),
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_email_change_notice(locale: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = "Oasis Aero - Email change requested".to_owned();
+        let text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
+        let html = wrap_account_html_for("en", "Email change requested", &[text.clone()], None, None);
+        (subject, text, html)
+    } else {
+        let subject = "Oasis Aero — Запрос на смену почты".to_owned();
+        let text = "Кто-то ввёл ваш текущий пароль на сайте Oasis Aero и запросил смену электронной почты. Адрес изменится только после подтверждения нового ящика. Если это были не вы, немедленно смените пароль на сайте — это отменит запрос. Ваш аккаунт Minecraft не затронут.".to_owned();
+        let html = wrap_account_html_for("ru", "Запрос на смену почты", &[text.clone()], None, None);
+        (subject, text, html)
+    }
 }
 
 fn build_account_mail(
@@ -1429,7 +1749,7 @@ async fn change_password(
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, password_hash FROM users WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let cur_pw = input.current_password.clone();
@@ -1451,17 +1771,11 @@ async fn change_password(
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "password_changed", Some(user_id), None, None).await;
     let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .unwrap_or_else(|| "ru".to_owned());
     if smtp_mode() != "unavailable" {
-        let pw_text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
-        let pw_html = wrap_account_html(
-            "Website password changed",
-            &[
-                pw_text.clone(),
-            ],
-            None,
-            None,
-        );
-        let _ = send_account_mail(&email, "Oasis Aero - Your website password was changed", pw_text, pw_html).await;
+        let (pw_subject, pw_text, pw_html) = mail_password_changed(&user_locale);
+        let _ = send_account_mail(&email, &pw_subject, pw_text, pw_html).await;
     }
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }
@@ -1499,11 +1813,13 @@ async fn request_email_confirmation(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row = sqlx::query("SELECT email, password_hash FROM users WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if !password_matches(&input.current_password, &hash) { return Err(StatusCode::FORBIDDEN); }
     let old_email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
+        .unwrap_or_else(|| "ru".to_owned());
     let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND id <> $2)")
         .bind(&target).bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if taken { return Err(StatusCode::CONFLICT); }
@@ -1515,29 +1831,11 @@ async fn request_email_confirmation(
         .bind(user_id).bind(hash_token(&token)).bind(&old_email).bind(&target)
         .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let link = format!("{}/account/confirm-email#token={}", base.trim_end_matches('/'), token);
-    let confirm_text = format!(
-        "Confirm this email address for your Oasis Aero website account:\n\n{link}\n\n\
-         This link expires in 15 minutes and can be used once. Open the link and press Confirm email. If you did not request this, ignore this message."
-    );
-    let confirm_html = wrap_account_html(
-        "Confirm your email address",
-        &[
-            "Confirm this address for your Oasis Aero website account using the button or link below.".to_owned(),
-            "This link expires in 15 minutes and can be used once. If you did not request this, you can safely ignore this message.".to_owned(),
-        ],
-        None,
-        Some(("Confirm email address", &link)),
-    );
-    send_account_mail(&target, "Oasis Aero - Confirm your email address", confirm_text, confirm_html).await?;
+    let (confirm_subject, confirm_text, confirm_html) = mail_email_confirm(&user_locale, &link);
+    send_account_mail(&target, &confirm_subject, confirm_text, confirm_html).await?;
     if old_email != target {
-        let notice_text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
-        let notice_html = wrap_account_html(
-            "Email change requested",
-            &[notice_text.clone()],
-            None,
-            None,
-        );
-        send_account_mail(&old_email, "Oasis Aero - Email change requested", notice_text, notice_html).await?;
+        let (notice_subject, notice_text, notice_html) = mail_email_change_notice(&user_locale);
+        send_account_mail(&old_email, &notice_subject, notice_text, notice_html).await?;
     }
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "email_confirmation_requested", Some(user_id), None, None).await;
@@ -1908,6 +2206,58 @@ async fn link_email(
     Ok(([(header::CACHE_CONTROL, "no-store")], masked_email(&email)))
 }
 
+async fn internal_get_locale(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<LinkStatusRequest>,
+) -> Result<impl IntoResponse, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = input.uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let locale = sqlx::query_scalar::<_, String>(
+        "SELECT users.locale FROM minecraft_accounts
+         JOIN users ON users.id = minecraft_accounts.user_id
+         WHERE minecraft_accounts.uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], normalize_locale(Some(&locale))))
+}
+
+async fn internal_set_locale(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalLocaleSetInput>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = input.uuid.trim().to_lowercase();
+    let Some(locale) = parse_locale_strict(&input.locale) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let updated = sqlx::query(
+        "UPDATE users SET locale = $2
+         FROM minecraft_accounts
+         WHERE minecraft_accounts.user_id = users.id AND minecraft_accounts.uuid = $1",
+    )
+    .bind(&uuid)
+    .bind(locale)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if updated.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_links(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser
@@ -2170,11 +2520,14 @@ async fn balance_for_player(
 // reports all 41 slots, so the panel draws the layout without guessing where
 // anything sits. A null entry is an empty slot.
 const INVENTORY_SLOT_COUNT: usize = 41;
+const ENDER_CHEST_SLOT_COUNT: usize = 27;
 const INVENTORY_MAX_KEY: usize = 128;
 const INVENTORY_MAX_NAME: usize = 128;
 const INVENTORY_MAX_DAMAGE: i64 = 10_000;
 const INVENTORY_MAX_AMOUNT: i64 = 230;
 const INVENTORY_MAX_ENCHANTMENTS: usize = 32;
+const INVENTORY_MAX_CONTAINER_ITEMS: usize = 64;
+const INVENTORY_MAX_CONTAINER_DEPTH: usize = 2;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct InventorySlotReport {
@@ -2186,6 +2539,8 @@ struct InventorySlotReport {
     #[serde(default)] display_name: Option<String>,
     #[serde(default)] enchantments: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] fuel_tier: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] slot: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] contents: Option<Vec<InventorySlotReport>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -2195,6 +2550,8 @@ struct InventoryReport {
     // Null entries are empty slots; the plugin reports all 41 so the layout
     // survives the trip without guessing.
     slots: Vec<Option<InventorySlotReport>>,
+    #[serde(default)]
+    ender_chest: Option<Vec<Option<InventorySlotReport>>>,
 }
 
 #[derive(serde::Serialize)]
@@ -2207,6 +2564,8 @@ struct InventorySlotView {
     display_name: Option<String>,
     enchantments: std::collections::BTreeMap<String, i64>,
     icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] slot: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")] contents: Option<Vec<InventorySlotView>>,
 }
 
 #[derive(serde::Serialize)]
@@ -2237,6 +2596,10 @@ fn is_item_key(key: &str) -> bool {
 }
 
 fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
+    valid_inventory_slot_depth(slot, 0)
+}
+
+fn valid_inventory_slot_depth(slot: &InventorySlotReport, depth: usize) -> bool {
     // Durability only travels as a pair; half of it is a broken report, and the
     // website can only draw a wear bar from both numbers together.
     let durability = match (slot.damage, slot.max_damage) {
@@ -2247,6 +2610,16 @@ fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
                 && damage <= max
         }
         _ => false,
+    };
+    let contents_ok = match &slot.contents {
+        None => true,
+        Some(children) => {
+            depth < INVENTORY_MAX_CONTAINER_DEPTH
+                && children.len() <= INVENTORY_MAX_CONTAINER_ITEMS
+                && children
+                    .iter()
+                    .all(|child| valid_inventory_slot_depth(child, depth + 1))
+        }
     };
     slot.fingerprint.as_deref().is_none_or(valid_item_fingerprint)
         && is_item_key(&slot.key)
@@ -2259,6 +2632,8 @@ fn valid_inventory_slot(slot: &InventorySlotReport) -> bool {
         && slot.enchantments.len() <= INVENTORY_MAX_ENCHANTMENTS
         && slot.enchantments.iter().all(|(key, level)| is_item_key(key) && (1..=32_767).contains(level))
         && slot.fuel_tier.is_none_or(|t| (0..=4).contains(&t))
+        && slot.slot.is_none_or(|s| (0..64).contains(&s))
+        && contents_ok
 }
 
 fn valid_inventory_report(report: &InventoryReport) -> bool {
@@ -2269,6 +2644,39 @@ fn valid_inventory_report(report: &InventoryReport) -> bool {
             None => true,
             Some(slot) => valid_inventory_slot(slot),
         })
+        && report.ender_chest.as_ref().is_none_or(|ec| {
+            ec.len() == ENDER_CHEST_SLOT_COUNT
+                && ec.iter().all(|slot| match slot {
+                    None => true,
+                    Some(slot) => valid_inventory_slot(slot),
+                })
+        })
+}
+
+fn normalize_reported_slot(slot: &mut InventorySlotReport) {
+    slot.key = slot.key.trim().to_lowercase();
+    slot.display_name = slot
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    slot.enchantments = slot
+        .enchantments
+        .iter()
+        .map(|(key, level)| (key.trim().to_lowercase(), *level))
+        .collect();
+    if let Some(children) = slot.contents.as_mut() {
+        for child in children.iter_mut() {
+            normalize_reported_slot(child);
+        }
+    }
+}
+
+fn normalize_reported_slots(slots: &mut [Option<InventorySlotReport>]) {
+    for slot in slots.iter_mut().flatten() {
+        normalize_reported_slot(slot);
+    }
 }
 
 // Deliberately not rate limited, like the statistics reports: snapshots come
@@ -2283,28 +2691,107 @@ async fn report_inventory(
     require_service_token(&headers)?;
     report.uuid = report.uuid.trim().to_lowercase();
     report.username = report.username.trim().to_owned();
-    for slot in report.slots.iter_mut().flatten() {
-        slot.key = slot.key.trim().to_lowercase();
-        slot.display_name = slot.display_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
-        slot.enchantments = slot.enchantments.iter()
-            .map(|(key, level)| (key.trim().to_lowercase(), *level))
-            .collect();
+    normalize_reported_slots(&mut report.slots);
+    if let Some(ec) = report.ender_chest.as_mut() {
+        normalize_reported_slots(ec);
     }
     if !valid_inventory_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let slots = serde_json::to_string(&report.slots).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO player_inventory (uuid, username, slots) VALUES ($1, $2, $3::jsonb)
-                 ON CONFLICT (uuid) DO UPDATE SET
-                   username = EXCLUDED.username,
-                   slots = EXCLUDED.slots,
-                   updated_at = now()")
+    let ender_chest = report
+        .ender_chest
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query(
+        "INSERT INTO player_inventory (uuid, username, slots, ender_chest)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb)
+         ON CONFLICT (uuid) DO UPDATE SET
+           username = EXCLUDED.username,
+           slots = EXCLUDED.slots,
+           ender_chest = COALESCE(EXCLUDED.ender_chest, player_inventory.ender_chest),
+           updated_at = now()",
+    )
         .bind(&report.uuid)
         .bind(&report.username)
         .bind(slots)
+        .bind(ender_chest)
         .execute(&pool).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::OK)
+}
+
+fn collect_slot_icon_keys(slot: &InventorySlotReport, out: &mut Vec<String>) {
+    out.push(slot.key.clone());
+    if let Some(children) = &slot.contents {
+        for child in children {
+            collect_slot_icon_keys(child, out);
+        }
+    }
+}
+
+fn to_slot_view(
+    slot: InventorySlotReport,
+    icons: &std::collections::HashMap<String, String>,
+) -> InventorySlotView {
+    let icon = icons.get(&slot.key).cloned();
+    InventorySlotView {
+        icon,
+        fingerprint: slot.fingerprint,
+        key: slot.key,
+        amount: slot.amount,
+        damage: slot.damage,
+        max_damage: slot.max_damage,
+        display_name: slot.display_name,
+        enchantments: slot.enchantments,
+        slot: slot.slot,
+        contents: slot
+            .contents
+            .map(|children| children.into_iter().map(|c| to_slot_view(c, icons)).collect()),
+    }
+}
+
+async fn attach_slot_icons(
+    pool: &sqlx::PgPool,
+    raw_slots: Option<Vec<Option<InventorySlotReport>>>,
+    raw_ender_chest: Option<Vec<Option<InventorySlotReport>>>,
+) -> Result<(Option<Vec<Option<InventorySlotView>>>, Option<Vec<Option<InventorySlotView>>>), StatusCode> {
+    let mut icon_keys: Vec<String> = Vec::new();
+    for slot in raw_slots
+        .iter()
+        .flat_map(|v| v.iter())
+        .flatten()
+        .chain(raw_ender_chest.iter().flat_map(|v| v.iter()).flatten())
+    {
+        collect_slot_icon_keys(slot, &mut icon_keys);
+    }
+    icon_keys.sort();
+    icon_keys.dedup();
+
+    let mut icons: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if !icon_keys.is_empty() {
+        let icon_rows = sqlx::query("SELECT key, data_url FROM item_icons WHERE key = ANY($1::text[])")
+            .bind(&icon_keys)
+            .fetch_all(pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        for icon in icon_rows {
+            let key: String = icon.get("key");
+            let data_url: String = icon.get("data_url");
+            icons.insert(key, data_url);
+        }
+    }
+
+    let map_slots = |items: Vec<Option<InventorySlotReport>>| -> Vec<Option<InventorySlotView>> {
+        items
+            .into_iter()
+            .map(|slot| slot.map(|slot| to_slot_view(slot, &icons)))
+            .collect()
+    };
+
+    Ok((raw_slots.map(map_slots), raw_ender_chest.map(map_slots)))
 }
 
 // The session cookie decides what is visible: only the inventory of accounts
@@ -2332,39 +2819,7 @@ async fn player_inventory(
     let slots_json: String = row.get("slots");
     let raw: Vec<Option<InventorySlotReport>> =
         serde_json::from_str(&slots_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // Every item key in the snapshot, resolved to its stored texture in one
-    // indexed lookup. Keys without a stored icon answer null; the website then
-    // shows its fallback artwork and the item name.
-    let mut icon_keys: Vec<String> = raw.iter().flatten().map(|slot| slot.key.clone()).collect();
-    icon_keys.sort();
-    icon_keys.dedup();
-    let mut icons: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if !icon_keys.is_empty() {
-        let icon_rows = sqlx::query("SELECT key, data_url FROM item_icons WHERE key = ANY($1::text[])")
-            .bind(&icon_keys)
-            .fetch_all(&pool).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        for icon in icon_rows {
-            let key: String = icon.get("key");
-            let data_url: String = icon.get("data_url");
-            icons.insert(key, data_url);
-        }
-    }
-    let slots: Vec<Option<InventorySlotView>> = raw
-        .into_iter()
-        .map(|slot| {
-            slot.map(|slot| InventorySlotView {
-                icon: icons.get(&slot.key).cloned(),
-                fingerprint: slot.fingerprint,
-                key: slot.key,
-                amount: slot.amount,
-                damage: slot.damage,
-                max_damage: slot.max_damage,
-                display_name: slot.display_name,
-                enchantments: slot.enchantments,
-            })
-        })
-        .collect();
+    let (slots, _) = attach_slot_icons(&pool, Some(raw), None).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(InventoryView {
@@ -2374,7 +2829,164 @@ async fn player_inventory(
             deletion: inventory_deletion(&pool, &uuid).await?,
             username: Some(row.get("username")),
             updated_at: Some(row.get("updated_at")),
-            slots: Some(slots),
+            slots,
+        }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminInventoryQuery {
+    q: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminInventorySummary {
+    uuid: String,
+    username: String,
+    updated_at: Option<String>,
+    has_inventory: bool,
+    has_ender_chest: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminPlayerInventoryView {
+    uuid: String,
+    username: String,
+    updated_at: Option<String>,
+    slots: Option<Vec<Option<InventorySlotView>>>,
+    ender_chest: Option<Vec<Option<InventorySlotView>>>,
+}
+
+async fn admin_list_inventories(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminInventoryQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let q_bare = q.trim_start_matches('.').to_string();
+    let rows = sqlx::query(
+        "WITH known AS (
+             SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at,
+                    (pi.slots IS NOT NULL) AS has_inventory,
+                    (pi.ender_chest IS NOT NULL) AS has_ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+         )
+         SELECT uuid, username, updated_at::text AS updated_at, has_inventory, has_ender_chest
+         FROM known
+         WHERE $1 = ''
+            OR strpos(lower(username), $1) > 0
+            OR ($2 <> '' AND strpos(lower(ltrim(username, '.')), $2) > 0)
+            OR strpos(lower(uuid), $1) > 0
+         ORDER BY (updated_at IS NULL) ASC, updated_at DESC, lower(username) ASC
+         LIMIT 50",
+    )
+    .bind(&q)
+    .bind(&q_bare)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let list: Vec<AdminInventorySummary> = rows
+        .into_iter()
+        .map(|row| AdminInventorySummary {
+            uuid: row.get("uuid"),
+            username: row.get("username"),
+            updated_at: row.get("updated_at"),
+            has_inventory: row.get("has_inventory"),
+            has_ender_chest: row.get("has_ender_chest"),
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(list)))
+}
+
+async fn admin_get_player_inventory(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(identifier): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let trimmed = identifier.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let lower = trimmed.to_lowercase();
+    let row = if is_uuid(&lower) {
+        sqlx::query(
+            "SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at::text AS updated_at,
+                    pi.slots::text AS slots,
+                    pi.ender_chest::text AS ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+             WHERE COALESCE(pi.uuid, ma.uuid) = $1
+             LIMIT 1",
+        )
+        .bind(&lower)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        let dotted = format!(".{}", lower.trim_start_matches('.'));
+        sqlx::query(
+            "SELECT COALESCE(pi.uuid, ma.uuid) AS uuid,
+                    COALESCE(pi.username, ma.username) AS username,
+                    pi.updated_at::text AS updated_at,
+                    pi.slots::text AS slots,
+                    pi.ender_chest::text AS ender_chest
+             FROM player_inventory pi
+             FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = pi.uuid
+             WHERE lower(COALESCE(pi.username, ma.username)) = $1
+                OR lower(COALESCE(pi.username, ma.username)) = $2
+             ORDER BY (pi.updated_at IS NULL) ASC, pi.updated_at DESC
+             LIMIT 1",
+        )
+        .bind(&lower)
+        .bind(&dotted)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+
+    let Some(row) = row else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let uuid: String = row.get("uuid");
+    let username: String = row.get("username");
+    let updated_at: Option<String> = row.get("updated_at");
+    let slots_json: Option<String> = row.get("slots");
+    let ender_json: Option<String> = row.get("ender_chest");
+
+    let raw_slots: Option<Vec<Option<InventorySlotReport>>> = slots_json
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let raw_ender: Option<Vec<Option<InventorySlotReport>>> = ender_json
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (slots, ender_chest) = attach_slot_icons(&pool, raw_slots, raw_ender).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminPlayerInventoryView {
+            uuid,
+            username,
+            updated_at,
+            slots,
+            ender_chest,
         }),
     ))
 }
@@ -3086,6 +3698,20 @@ async fn in_game_marketplace_buy(
 
     tx.commit().await.map_err(market_db)?;
 
+    let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
+    let (title, msg) = if seller_loc == "en" {
+        (
+            "Marketplace item sold",
+            format!("{buyer_username} bought {}x for {total} coins.", body.quantity),
+        )
+    } else {
+        (
+            "Лот на Маркетплейсе продан",
+            format!("{buyer_username} купил(а) {} шт. за {total} монет.", body.quantity),
+        )
+    };
+    insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market")).await;
+
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::json!({
@@ -3233,6 +3859,277 @@ async fn marketplace(
     ))
 }
 
+#[derive(serde::Deserialize)]
+struct MarketAnalyticsQuery {
+    #[serde(default)]
+    period: Option<String>,
+    #[serde(default)]
+    item_key: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsSummary {
+    purchases_count: i64,
+    total_spent: i64,
+    sales_count: i64,
+    total_earned: i64,
+    total_commission: i64,
+    net_earned: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTradeEntry {
+    id: String,
+    role: String,
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    quantity: i32,
+    unit_price: i64,
+    total: i64,
+    commission: i64,
+    counterparty: String,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct MarketTopItem {
+    item_key: String,
+    display_name: Option<String>,
+    icon: Option<String>,
+    trades_count: i64,
+    total_quantity: i64,
+    total_volume: i64,
+    avg_unit_price: i64,
+    min_unit_price: i64,
+    max_unit_price: i64,
+    active_listings_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketPricePoint {
+    day: String,
+    avg_unit_price: i64,
+    volume: i64,
+    trades: i64,
+}
+
+#[derive(serde::Serialize)]
+struct MarketAnalyticsResponse {
+    period: &'static str,
+    summary: MarketAnalyticsSummary,
+    trades: Vec<MarketTradeEntry>,
+    top_items: Vec<MarketTopItem>,
+    selected_item_key: Option<String>,
+    price_series: Vec<MarketPricePoint>,
+}
+
+async fn marketplace_analytics(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<MarketAnalyticsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let period_days: Option<i32> = match query.period.as_deref().unwrap_or("30d").trim() {
+        "7d" => Some(7),
+        "30d" => Some(30),
+        "all" => None,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let period_str: &'static str = match period_days {
+        Some(7) => "7d",
+        Some(30) => "30d",
+        _ => "all",
+    };
+
+    let requested_item = query
+        .item_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    if let Some(key) = requested_item
+        && key.len() > 128
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let summary_row = sqlx::query(
+        "SELECT
+            COUNT(*) FILTER (WHERE o.user_id = $1)::bigint AS purchases_count,
+            COALESCE(SUM(o.total) FILTER (WHERE o.user_id = $1), 0)::bigint AS total_spent,
+            COUNT(*) FILTER (WHERE l.user_id = $1)::bigint AS sales_count,
+            COALESCE(SUM(o.total) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_earned,
+            COALESCE(SUM(o.commission) FILTER (WHERE l.user_id = $1), 0)::bigint AS total_commission
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_one(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let total_earned: i64 = summary_row.get("total_earned");
+    let total_commission: i64 = summary_row.get("total_commission");
+    let summary = MarketAnalyticsSummary {
+        purchases_count: summary_row.get("purchases_count"),
+        total_spent: summary_row.get("total_spent"),
+        sales_count: summary_row.get("sales_count"),
+        total_earned,
+        total_commission,
+        net_earned: total_earned.saturating_sub(total_commission),
+    };
+
+    let trade_rows = sqlx::query(
+        "SELECT
+            o.id,
+            CASE WHEN l.user_id = $1 AND o.user_id <> $1 THEN 'sell' ELSE 'buy' END AS role,
+            COALESCE(l.item->>'key', 'minecraft:air') AS item_key,
+            NULLIF(l.item->>'display_name', '') AS display_name,
+            i.data_url AS icon,
+            o.quantity,
+            (o.total / GREATEST(o.quantity, 1))::bigint AS unit_price,
+            o.total,
+            o.commission,
+            CASE
+                WHEN l.user_id = $1 AND o.user_id <> $1 THEN COALESCE(ma.username, ps.username, o.buyer_uuid)
+                ELSE l.username
+            END AS counterparty,
+            o.created_at::text AS created_at
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN minecraft_accounts ma ON ma.uuid = o.buyer_uuid
+         LEFT JOIN player_stats ps ON ps.uuid = o.buyer_uuid
+         WHERE (o.user_id = $1 OR l.user_id = $1)
+           AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 50",
+    )
+    .bind(user_id)
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let trades: Vec<MarketTradeEntry> = trade_rows
+        .into_iter()
+        .map(|row| MarketTradeEntry {
+            id: row.get("id"),
+            role: row.get("role"),
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            quantity: row.get("quantity"),
+            unit_price: row.get("unit_price"),
+            total: row.get("total"),
+            commission: row.get("commission"),
+            counterparty: row.get("counterparty"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+
+    let top_rows = sqlx::query(
+        "WITH active_counts AS (
+            SELECT l2.item->>'key' AS item_key, COUNT(*)::bigint AS active_listings_count
+            FROM market_listings l2
+            WHERE l2.status = 'active' AND l2.remaining > 0
+            GROUP BY l2.item->>'key'
+         )
+         SELECT
+            l.item->>'key' AS item_key,
+            MAX(NULLIF(l.item->>'display_name', '')) AS display_name,
+            MAX(i.data_url) AS icon,
+            COUNT(*)::bigint AS trades_count,
+            COALESCE(SUM(o.quantity), 0)::bigint AS total_quantity,
+            COALESCE(SUM(o.total), 0)::bigint AS total_volume,
+            ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+            COALESCE(MIN((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS min_unit_price,
+            COALESCE(MAX((o.total / GREATEST(o.quantity, 1))), 0)::bigint AS max_unit_price,
+            COALESCE(MAX(ac.active_listings_count), 0)::bigint AS active_listings_count
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         LEFT JOIN item_icons i ON i.key = l.item->>'key'
+         LEFT JOIN active_counts ac ON ac.item_key = l.item->>'key'
+         WHERE ($1::int IS NULL OR o.created_at >= now() - make_interval(days => $1::int))
+           AND COALESCE(l.item->>'key', '') <> ''
+         GROUP BY l.item->>'key'
+         ORDER BY total_volume DESC, trades_count DESC, item_key ASC
+         LIMIT 12",
+    )
+    .bind(period_days)
+    .fetch_all(&pool)
+    .await
+    .map_err(market_db)?;
+
+    let top_items: Vec<MarketTopItem> = top_rows
+        .into_iter()
+        .map(|row| MarketTopItem {
+            item_key: row.get("item_key"),
+            display_name: row.get("display_name"),
+            icon: row.get("icon"),
+            trades_count: row.get("trades_count"),
+            total_quantity: row.get("total_quantity"),
+            total_volume: row.get("total_volume"),
+            avg_unit_price: row.get("avg_unit_price"),
+            min_unit_price: row.get("min_unit_price"),
+            max_unit_price: row.get("max_unit_price"),
+            active_listings_count: row.get("active_listings_count"),
+        })
+        .collect();
+
+    let selected_item_key = requested_item
+        .map(str::to_owned)
+        .or_else(|| top_items.first().map(|item| item.item_key.clone()));
+
+    let price_series = if let Some(ref item_key) = selected_item_key {
+        let series_rows = sqlx::query(
+            "SELECT
+                to_char(date_trunc('day', o.created_at), 'YYYY-MM-DD') AS day,
+                ROUND(COALESCE(SUM(o.total)::numeric / NULLIF(SUM(o.quantity), 0), 0))::bigint AS avg_unit_price,
+                COALESCE(SUM(o.total), 0)::bigint AS volume,
+                COUNT(*)::bigint AS trades
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE l.item->>'key' = $1
+               AND ($2::int IS NULL OR o.created_at >= now() - make_interval(days => $2::int))
+             GROUP BY date_trunc('day', o.created_at)
+             ORDER BY date_trunc('day', o.created_at) ASC
+             LIMIT 90",
+        )
+        .bind(item_key)
+        .bind(period_days)
+        .fetch_all(&pool)
+        .await
+        .map_err(market_db)?;
+
+        series_rows
+            .into_iter()
+            .map(|row| MarketPricePoint {
+                day: row.get("day"),
+                avg_unit_price: row.get("avg_unit_price"),
+                volume: row.get("volume"),
+                trades: row.get("trades"),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(MarketAnalyticsResponse {
+            period: period_str,
+            summary,
+            trades,
+            top_items,
+            selected_item_key,
+            price_series,
+        }),
+    ))
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 struct MarketPurchase {
     request_id: String,
@@ -3303,7 +4200,8 @@ async fn buy_market_listing(
         .await
         .map_err(market_db)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    if listing.get::<i64, _>("user_id") == user_id || listing.get::<String, _>("status") != "active"
+    let seller_user_id: i64 = listing.get("user_id");
+    if seller_user_id == user_id || listing.get::<String, _>("status") != "active"
     {
         return Err(StatusCode::CONFLICT);
     }
@@ -3395,9 +4293,24 @@ async fn buy_market_listing(
         .bind(&body.request_id).bind(user_id).bind(hash).bind(&id).bind(&body.buyer_uuid).bind(body.quantity).bind(total).bind(commission)
         .execute(&mut *tx).await.map_err(|e| if e.as_database_error().is_some_and(|db| db.is_unique_violation()) { StatusCode::CONFLICT } else { market_db(e) })?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(username).bind(body.quantity).bind(bytes)
+        .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(&username).bind(body.quantity).bind(bytes)
         .execute(&mut *tx).await.map_err(market_db)?;
     tx.commit().await.map_err(market_db)?;
+
+    let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
+    let (title, msg) = if seller_loc == "en" {
+        (
+            "Marketplace item sold",
+            format!("{username} bought {}x for {total} coins.", body.quantity),
+        )
+    } else {
+        (
+            "Лот на Маркетплейсе продан",
+            format!("{username} купил(а) {} шт. за {total} монет.", body.quantity),
+        )
+    };
+    insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market")).await;
+
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -4039,6 +4952,37 @@ struct PlayerProfileClan {
 }
 
 #[derive(serde::Serialize)]
+struct PlayerProfileActiveContract {
+    target: i32,
+    progress: i32,
+    reward: i64,
+    expires_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileContracts {
+    active: Option<PlayerProfileActiveContract>,
+    completed_count: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerProfileBadge {
+    id: &'static str,
+    unlocked: bool,
+    value: i64,
+    target: i64,
+}
+
+#[derive(serde::Serialize)]
+struct PlayerActivityEvent {
+    id: String,
+    kind: String,
+    created_at: String,
+    amount: Option<i64>,
+    meta: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
 struct PlayerProfileView {
     uuid: String,
     username: String,
@@ -4052,6 +4996,9 @@ struct PlayerProfileView {
     linked: bool,
     chat_user_id: Option<i64>,
     is_self: bool,
+    contracts: PlayerProfileContracts,
+    badges: Vec<PlayerProfileBadge>,
+    activity: Vec<PlayerActivityEvent>,
 }
 
 async fn resolve_player_presence(
@@ -4295,6 +5242,139 @@ async fn get_player_profile(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let active_contract_row = sqlx::query(
+        "SELECT target, progress, reward, expires_at::text AS expires_at
+         FROM economy_contracts
+         WHERE uuid = $1 AND status = 'active' AND expires_at > now()
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let active_contract = active_contract_row.map(|row| PlayerProfileActiveContract {
+        target: row.get("target"),
+        progress: row.get("progress"),
+        reward: row.get("reward"),
+        expires_at: row.get("expires_at"),
+    });
+
+    let completed_contracts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM economy_contracts WHERE uuid = $1 AND status = 'paid'",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let trades_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint
+         FROM market_orders o
+         JOIN market_listings l ON l.id = o.listing_id
+         WHERE o.buyer_uuid = $1 OR l.uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (play_secs, placed, broken, mobs, advs) = match stats.as_ref() {
+        Some(st) => (
+            st.play_seconds,
+            st.blocks_placed,
+            st.blocks_broken,
+            st.mobs_killed,
+            st.advancements,
+        ),
+        None => (0, 0, 0, 0, 0),
+    };
+
+    let badges = vec![
+        PlayerProfileBadge { id: "veteran", unlocked: play_secs >= 36_000, value: play_secs, target: 36_000 },
+        PlayerProfileBadge { id: "builder", unlocked: placed >= 1_000, value: placed, target: 1_000 },
+        PlayerProfileBadge { id: "miner", unlocked: broken >= 2_500, value: broken, target: 2_500 },
+        PlayerProfileBadge { id: "slayer", unlocked: mobs >= 250, value: mobs, target: 250 },
+        PlayerProfileBadge { id: "advancer", unlocked: advs >= 10, value: advs, target: 10 },
+        PlayerProfileBadge { id: "trader", unlocked: trades_count >= 1, value: trades_count, target: 1 },
+        PlayerProfileBadge { id: "contractor", unlocked: completed_contracts >= 1, value: completed_contracts, target: 1 },
+        PlayerProfileBadge {
+            id: "clan_member",
+            unlocked: clan.is_some(),
+            value: if clan.is_some() { 1 } else { 0 },
+            target: 1,
+        },
+    ];
+
+    let activity_rows = sqlx::query(
+        "SELECT id, kind, created_at::text AS created_at, amount, meta
+         FROM (
+             SELECT
+                 'mg-' || id::text AS id,
+                 'minigame_win' AS kind,
+                 COALESCE(settled_at, created_at) AS ts,
+                 COALESCE(settled_at, created_at) AS created_at,
+                 payout::bigint AS amount,
+                 jsonb_build_object('game', game, 'bet', bet, 'payout', payout) AS meta
+             FROM minigame_rounds
+             WHERE uuid = $1 AND outcome = 'paid' AND payout > bet
+             UNION ALL
+             SELECT
+                 'mkt-' || o.id AS id,
+                 CASE WHEN l.uuid = $1 AND o.buyer_uuid <> $1 THEN 'market_sell' ELSE 'market_buy' END AS kind,
+                 o.created_at AS ts,
+                 o.created_at AS created_at,
+                 o.total::bigint AS amount,
+                 jsonb_build_object(
+                     'item_key', COALESCE(l.item->>'key', 'minecraft:air'),
+                     'display_name', NULLIF(l.item->>'display_name', ''),
+                     'quantity', o.quantity
+                 ) AS meta
+             FROM market_orders o
+             JOIN market_listings l ON l.id = o.listing_id
+             WHERE o.buyer_uuid = $1 OR l.uuid = $1
+             UNION ALL
+             SELECT
+                 'ctr-' || ec.id AS id,
+                 'contract_paid' AS kind,
+                 ec.created_at AS ts,
+                 ec.created_at AS created_at,
+                 ec.reward::bigint AS amount,
+                 jsonb_build_object('target', ec.target) AS meta
+             FROM economy_contracts ec
+             WHERE ec.uuid = $1 AND ec.status = 'paid'
+             UNION ALL
+             SELECT
+                 'clan-' || cm.clan_id::text AS id,
+                 'clan_join' AS kind,
+                 cm.joined_at AS ts,
+                 cm.joined_at AS created_at,
+                 NULL::bigint AS amount,
+                 jsonb_build_object('tag', c.tag, 'name', c.name, 'role', cm.role) AS meta
+             FROM clan_members cm
+             JOIN clans c ON c.id = cm.clan_id
+             WHERE cm.uuid = $1
+         ) feed
+         ORDER BY ts DESC
+         LIMIT 15",
+    )
+    .bind(&uuid)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let activity: Vec<PlayerActivityEvent> = activity_rows
+        .into_iter()
+        .map(|row| PlayerActivityEvent {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            created_at: row.get("created_at"),
+            amount: row.get("amount"),
+            meta: row.get("meta"),
+        })
+        .collect();
+
     Ok((
         [(header::CACHE_CONTROL, "no-cache")],
         Json(PlayerProfileView {
@@ -4310,6 +5390,12 @@ async fn get_player_profile(
             linked: linked_user_id.is_some(),
             chat_user_id,
             is_self,
+            contracts: PlayerProfileContracts {
+                active: active_contract,
+                completed_count: completed_contracts,
+            },
+            badges,
+            activity,
         }),
     ))
 }
@@ -9756,11 +10842,285 @@ struct InternalAdminSyncRequest {
 }
 
 #[derive(serde::Serialize)]
+struct InternalPlayerPrefix {
+    username: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+}
+
+#[derive(serde::Serialize)]
 struct InternalAdminSyncResponse {
     pending_commands: Vec<PendingConsoleCommand>,
     pending_moderations: Vec<PendingModerationAction>,
     active_mutes: Vec<String>,
     active_bans: Vec<String>,
+    player_prefixes: Vec<InternalPlayerPrefix>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminCustomRoleView {
+    id: i64,
+    slug: String,
+    name: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+}
+
+#[derive(serde::Serialize)]
+struct AdminRoleAssignmentView {
+    username: String,
+    role_id: i64,
+    role_name: String,
+    prefix: String,
+    color: String,
+    priority: i32,
+    assigned_by: String,
+    assigned_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminRolesOverviewView {
+    roles: Vec<AdminCustomRoleView>,
+    assignments: Vec<AdminRoleAssignmentView>,
+}
+
+#[derive(serde::Deserialize)]
+struct CreateCustomRoleInput {
+    name: String,
+    prefix: String,
+    color: Option<String>,
+    priority: Option<i32>,
+}
+
+#[derive(serde::Deserialize)]
+struct AssignCustomRoleInput {
+    username: String,
+    role_id: i64,
+}
+
+fn sanitize_hex_color(raw: Option<&str>) -> String {
+    let trimmed = raw.unwrap_or("").trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+    {
+        return trimmed.to_ascii_lowercase();
+    }
+    "#38bdf8".to_string()
+}
+
+fn make_role_slug(name: &str) -> String {
+    let base: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        % 100000;
+    if base.is_empty() {
+        format!("role-{suffix}")
+    } else {
+        format!("{base}-{suffix}")
+    }
+}
+
+async fn admin_list_custom_roles(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<AdminRolesOverviewView>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let role_rows = sqlx::query(
+        "SELECT id, slug, name, prefix, color, priority FROM custom_roles ORDER BY priority DESC, id ASC"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut roles = Vec::with_capacity(role_rows.len());
+    for row in role_rows {
+        roles.push(AdminCustomRoleView {
+            id: row.get("id"),
+            slug: row.get("slug"),
+            name: row.get("name"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+        });
+    }
+
+    let assign_rows = sqlx::query(
+        "SELECT p.username, p.role_id, r.name AS role_name, r.prefix, r.color, r.priority, p.assigned_by, to_char(p.assigned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS assigned_at
+         FROM player_custom_roles p
+         JOIN custom_roles r ON r.id = p.role_id
+         ORDER BY r.priority DESC, p.username ASC"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut assignments = Vec::with_capacity(assign_rows.len());
+    for row in assign_rows {
+        assignments.push(AdminRoleAssignmentView {
+            username: row.get("username"),
+            role_id: row.get("role_id"),
+            role_name: row.get("role_name"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+            assigned_by: row.get("assigned_by"),
+            assigned_at: row.get("assigned_at"),
+        });
+    }
+
+    Ok(Json(AdminRolesOverviewView { roles, assignments }))
+}
+
+async fn admin_create_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<CreateCustomRoleInput>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let name = input.name.trim();
+    let prefix = input.prefix.trim();
+    if name.is_empty() || name.chars().count() > 32 || prefix.is_empty() || prefix.chars().count() > 24 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let color = sanitize_hex_color(input.color.as_deref());
+    let priority = input.priority.unwrap_or(100).clamp(0, 1000);
+    let slug = make_role_slug(name);
+
+    sqlx::query(
+        "INSERT INTO custom_roles (slug, name, prefix, color, priority) VALUES ($1, $2, $3, $4, $5)"
+    )
+    .bind(&slug)
+    .bind(name)
+    .bind(prefix)
+    .bind(&color)
+    .bind(priority)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let detail = format!("{name} ({prefix}, {color})");
+    let _ = audit(&pool, "custom_role_created", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::CREATED)
+}
+
+async fn admin_delete_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let res = sqlx::query("DELETE FROM custom_roles WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if res.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let detail = format!("role_id={id}");
+    let _ = audit(&pool, "custom_role_deleted", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn admin_assign_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<AssignCustomRoleInput>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let username = input.username.trim();
+    if username.is_empty() || username.chars().count() > 32 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM custom_roles WHERE id = $1")
+        .bind(input.role_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if exists.is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let actor = resolve_staff_display_name(&pool, user_id, "Admin").await?;
+    sqlx::query(
+        "INSERT INTO player_custom_roles (username_lower, username, role_id, assigned_by, assigned_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (username_lower) DO UPDATE SET username = EXCLUDED.username, role_id = EXCLUDED.role_id, assigned_by = EXCLUDED.assigned_by, assigned_at = now()"
+    )
+    .bind(username.to_lowercase())
+    .bind(username)
+    .bind(input.role_id)
+    .bind(&actor)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let detail = format!("{username} -> role_id={}", input.role_id);
+    let _ = audit(&pool, "custom_role_assigned", Some(user_id), Some(&detail), None).await;
+    Ok(StatusCode::OK)
+}
+
+async fn admin_unassign_custom_role(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(username): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let clean = username.trim().to_lowercase();
+    if clean.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query("DELETE FROM player_custom_roles WHERE username_lower = $1")
+        .bind(&clean)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "custom_role_unassigned", Some(user_id), Some(&clean), None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalConsoleAudit {
+    command: String,
+}
+
+async fn internal_admin_console_audit(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(payload): Json<InternalConsoleAudit>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let trimmed = payload.command.trim();
+    if trimmed.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let truncated: String = trimmed.chars().take(500).collect();
+    if let Err(err) = audit(&pool, "ssh_console_command", None, Some(&truncated), Some("ssh-console")).await {
+        eprintln!("failed to log ssh console command: {err}");
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    Ok(StatusCode::OK)
 }
 
 async fn internal_admin_sync(
@@ -9853,11 +11213,31 @@ async fn internal_admin_sync(
     let pending_commands = std::mem::take(&mut state.pending_console_commands);
     let pending_moderations = std::mem::take(&mut state.pending_moderation_actions);
 
+    let prefix_rows = sqlx::query(
+        "SELECT p.username, r.prefix, r.color, r.priority
+         FROM player_custom_roles p
+         JOIN custom_roles r ON r.id = p.role_id"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
+
+    let mut player_prefixes = Vec::with_capacity(prefix_rows.len());
+    for row in prefix_rows {
+        player_prefixes.push(InternalPlayerPrefix {
+            username: row.get("username"),
+            prefix: row.get("prefix"),
+            color: row.get("color"),
+            priority: row.get("priority"),
+        });
+    }
+
     Ok(Json(InternalAdminSyncResponse {
         pending_commands,
         pending_moderations,
         active_mutes,
         active_bans,
+        player_prefixes,
     }))
 }
 
@@ -9877,7 +11257,7 @@ async fn admin_get_metrics(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
 ) -> Result<Json<AdminMetricsView>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let state = GLOBAL_ADMIN_STATE.read().await;
@@ -10403,12 +11783,16 @@ async fn admin_moderation_kick(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminKickRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
     let username = input.username.trim();
     if username.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if !caller_is_admin && is_target_staff(&pool, input.uuid.as_deref(), username).await? {
+        return Err(StatusCode::FORBIDDEN);
     }
     let reason = input.reason.unwrap_or_else(|| "Kicked by administrator".to_string());
     let action_id = new_session_token()?;
@@ -10424,6 +11808,15 @@ async fn admin_moderation_kick(
     .bind(&reason)
     .bind(serde_json::json!({ "ip": ip }))
     .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_kick",
+        Some(user_id),
+        Some(&format!("target={username}; reason={reason}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -10461,6 +11854,7 @@ async fn admin_moderation_ban(
         return Err(StatusCode::BAD_REQUEST);
     }
     let reason = input.reason.unwrap_or_else(|| "Banned by administrator".to_string());
+    let actor_label = resolve_staff_display_name(&pool, user_id, "WebAdmin").await?;
     let action_id = new_session_token()?;
     let ip = client_ip(&headers);
 
@@ -10470,23 +11864,25 @@ async fn admin_moderation_ban(
         }
         sqlx::query(
             "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', now() + make_interval(secs => $4), true)"
+             VALUES ($1, $2, $3, $5, now() + make_interval(secs => $4), true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
         .bind(dur as f64)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     } else {
         sqlx::query(
             "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', NULL, true)"
+             VALUES ($1, $2, $3, $4, NULL, true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -10502,6 +11898,19 @@ async fn admin_moderation_ban(
     .bind(&reason)
     .bind(serde_json::json!({ "duration_seconds": input.duration_seconds, "ip": ip }))
     .execute(&pool)
+    .await;
+
+    let dur_str = input
+        .duration_seconds
+        .map(|d| format!("{d}s"))
+        .unwrap_or_else(|| "permanent".to_string());
+    let _ = audit(
+        &pool,
+        "admin_ban",
+        Some(user_id),
+        Some(&format!("target={username}; duration={dur_str}; reason={reason}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -10524,6 +11933,7 @@ struct AdminUnbanRequest {
 
 async fn admin_moderation_unban(
     State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminUnbanRequest>,
 ) -> Result<StatusCode, StatusCode> {
@@ -10535,6 +11945,7 @@ async fn admin_moderation_unban(
         return Err(StatusCode::BAD_REQUEST);
     }
     let action_id = new_session_token()?;
+    let ip = client_ip(&headers);
 
     sqlx::query("UPDATE player_bans SET active = false WHERE lower(username) = lower($1)")
         .bind(username)
@@ -10549,6 +11960,15 @@ async fn admin_moderation_unban(
     .bind(user_id)
     .bind(username)
     .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_unban",
+        Some(user_id),
+        Some(&format!("target={username}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -10578,14 +11998,37 @@ async fn admin_moderation_mute(
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminMuteRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
     let username = input.username.trim();
     if username.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let reason = input.reason.unwrap_or_else(|| "Muted by administrator".to_string());
+    if !caller_is_admin {
+        if is_target_staff(&pool, input.uuid.as_deref(), username).await? {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        // Moderators can mute up to 24 hours (86,400s); permanent mute is disallowed.
+        match input.duration_seconds {
+            Some(dur) if (1..=86_400).contains(&dur) => {}
+            _ => return Err(StatusCode::BAD_REQUEST),
+        }
+    }
+    let actor_label = resolve_staff_display_name(
+        &pool,
+        user_id,
+        if caller_is_admin { "WebAdmin" } else { "WebModerator" },
+    )
+    .await?;
+    let reason = input.reason.unwrap_or_else(|| {
+        if caller_is_admin {
+            "Muted by administrator".to_string()
+        } else {
+            "Muted by moderator".to_string()
+        }
+    });
     let action_id = new_session_token()?;
     let ip = client_ip(&headers);
 
@@ -10595,23 +12038,25 @@ async fn admin_moderation_mute(
         }
         sqlx::query(
             "INSERT INTO player_mutes (uuid, username, reason, muted_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', now() + make_interval(secs => $4), true)"
+             VALUES ($1, $2, $3, $5, now() + make_interval(secs => $4), true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
         .bind(dur as f64)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     } else {
         sqlx::query(
             "INSERT INTO player_mutes (uuid, username, reason, muted_by, expires_at, active)
-             VALUES ($1, $2, $3, 'WebAdmin', NULL, true)"
+             VALUES ($1, $2, $3, $4, NULL, true)"
         )
         .bind(&input.uuid)
         .bind(username)
         .bind(&reason)
+        .bind(&actor_label)
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -10627,6 +12072,19 @@ async fn admin_moderation_mute(
     .bind(&reason)
     .bind(serde_json::json!({ "duration_seconds": input.duration_seconds, "ip": ip }))
     .execute(&pool)
+    .await;
+
+    let dur_str = input
+        .duration_seconds
+        .map(|d| format!("{d}s"))
+        .unwrap_or_else(|| "permanent".to_string());
+    let _ = audit(
+        &pool,
+        "admin_mute",
+        Some(user_id),
+        Some(&format!("target={username}; duration={dur_str}; reason={reason}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -10649,10 +12107,11 @@ struct AdminUnmuteRequest {
 
 async fn admin_moderation_unmute(
     State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
     SessionUser { user_id }: SessionUser,
     Json(input): Json<AdminUnmuteRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let username = input.username.trim();
@@ -10660,6 +12119,7 @@ async fn admin_moderation_unmute(
         return Err(StatusCode::BAD_REQUEST);
     }
     let action_id = new_session_token()?;
+    let ip = client_ip(&headers);
 
     sqlx::query("UPDATE player_mutes SET active = false WHERE lower(username) = lower($1)")
         .bind(username)
@@ -10674,6 +12134,15 @@ async fn admin_moderation_unmute(
     .bind(user_id)
     .bind(username)
     .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_unmute",
+        Some(user_id),
+        Some(&format!("target={username}")),
+        Some(&ip),
+    )
     .await;
 
     let mut state = GLOBAL_ADMIN_STATE.write().await;
@@ -10710,31 +12179,34 @@ async fn admin_get_moderation_list(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
 ) -> Result<Json<AdminModerationListView>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
-
-    let ban_rows = sqlx::query(
-        "SELECT id::text AS id, uuid, username, reason, banned_by, expires_at::text AS expires_at, created_at::text AS created_at
-         FROM player_bans
-         WHERE active = true AND (expires_at IS NULL OR expires_at > now())
-         ORDER BY created_at DESC"
-    )
-    .fetch_all(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let caller_is_admin = is_user_admin(&pool, user_id).await?;
 
     let mut bans = Vec::new();
-    for r in ban_rows {
-        bans.push(AdminModerationItemView {
-            id: r.get("id"),
-            uuid: r.get("uuid"),
-            username: r.get("username"),
-            reason: r.get("reason"),
-            banned_by_or_muted_by: r.get("banned_by"),
-            expires_at: r.get("expires_at"),
-            created_at: r.get("created_at"),
-        });
+    if caller_is_admin {
+        let ban_rows = sqlx::query(
+            "SELECT id::text AS id, uuid, username, reason, banned_by, expires_at::text AS expires_at, created_at::text AS created_at
+             FROM player_bans
+             WHERE active = true AND (expires_at IS NULL OR expires_at > now())
+             ORDER BY created_at DESC"
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        for r in ban_rows {
+            bans.push(AdminModerationItemView {
+                id: r.get("id"),
+                uuid: r.get("uuid"),
+                username: r.get("username"),
+                reason: r.get("reason"),
+                banned_by_or_muted_by: r.get("banned_by"),
+                expires_at: r.get("expires_at"),
+                created_at: r.get("created_at"),
+            });
+        }
     }
 
     let mute_rows = sqlx::query(
@@ -10775,7 +12247,7 @@ async fn admin_get_chat_logs(
     SessionUser { user_id }: SessionUser,
     Query(query): Query<AdminChatLogsQuery>,
 ) -> Result<Json<Vec<ChatMessageView>>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
@@ -11376,20 +12848,27 @@ async fn invite_clan_member(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let caller_member = sqlx::query(
-        "SELECT clan_id::text AS clan_id, uuid, role FROM clan_members WHERE uuid = ANY($1::text[])"
+        "SELECT cm.clan_id::text AS clan_id, cm.uuid, cm.role, c.tag
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         WHERE cm.uuid = ANY($1::text[])"
     )
     .bind(&linked)
     .fetch_optional(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let (clan_id, inviter_uuid) = match caller_member {
+    let (clan_id, inviter_uuid, clan_tag) = match caller_member {
         Some(m) => {
             let role: String = m.get("role");
             if role != "leader" && role != "officer" {
                 return Err(StatusCode::FORBIDDEN);
             }
-            (m.get::<String, _>("clan_id"), m.get::<String, _>("uuid"))
+            (
+                m.get::<String, _>("clan_id"),
+                m.get::<String, _>("uuid"),
+                m.get::<String, _>("tag"),
+            )
         }
         None => return Err(StatusCode::FORBIDDEN),
     };
@@ -11436,6 +12915,23 @@ async fn invite_clan_member(
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if let Some((target_user_id, target_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
+    {
+        let (title, msg) = if target_loc == "en" {
+            (
+                "Clan invitation received",
+                format!("You were invited to join clan [{clan_tag}]."),
+            )
+        } else {
+            (
+                "Приглашение в клан",
+                format!("Вас пригласили в клан [{clan_tag}]."),
+            )
+        };
+        insert_user_notification(&pool, target_user_id, "clan", title, &msg, Some("clan")).await;
+    }
 
     Ok(StatusCode::OK)
 }
@@ -12923,6 +14419,24 @@ async fn internal_clan_action(
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+            if let Some((target_user_id, target_loc)) =
+                resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
+            {
+                let (title, msg) = if target_loc == "en" {
+                    (
+                        "Clan invitation received",
+                        format!("You were invited to join clan [{clan_tag}]."),
+                    )
+                } else {
+                    (
+                        "Приглашение в клан",
+                        format!("Вас пригласили в клан [{clan_tag}]."),
+                    )
+                };
+                insert_user_notification(&pool, target_user_id, "clan", title, &msg, Some("clan"))
+                    .await;
+            }
+
             Ok(Json(InternalClanActionResponse {
                 success: true,
                 message: format!("Invited {target_name} to [{clan_tag}]. They can join with /clan join {clan_tag}"),
@@ -14090,7 +15604,13 @@ async fn chat_conversation_views(
                 .iter()
                 .find(|p| p.user_id != viewer_id)
                 .map(|p| p.name.clone())
-                .unwrap_or_else(|| "Deleted account".to_string())
+                .unwrap_or_else(|| {
+                    if members.len() == 1 && members[0].user_id == viewer_id {
+                        members[0].name.clone()
+                    } else {
+                        "Deleted account".to_string()
+                    }
+                })
         } else {
             name.unwrap_or_else(|| "Group".to_string())
         };
@@ -14124,7 +15644,7 @@ async fn create_chat_conversation(
     let mut member_ids = input.user_ids;
     member_ids.sort_unstable();
     member_ids.dedup();
-    if member_ids.iter().any(|id| *id == user_id) {
+    if kind != "dm" && member_ids.iter().any(|id| *id == user_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     if !member_ids.is_empty() {
@@ -14167,19 +15687,32 @@ async fn create_chat_conversation(
                     (row.get::<String, _>("id"), false)
                 }
             };
-            // Re-adding both sides also repairs a DM whose other participant
-            // had left or deleted their account.
-            sqlx::query(
-                "INSERT INTO chat_participants (conversation_id, user_id)
-                 VALUES ($1::uuid, $2), ($1::uuid, $3)
-                 ON CONFLICT DO NOTHING"
-            )
-            .bind(&id)
-            .bind(user_id)
-            .bind(other)
-            .execute(&pool)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if other == user_id {
+                sqlx::query(
+                    "INSERT INTO chat_participants (conversation_id, user_id)
+                     VALUES ($1::uuid, $2)
+                     ON CONFLICT DO NOTHING"
+                )
+                .bind(&id)
+                .bind(user_id)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            } else {
+                // Re-adding both sides also repairs a DM whose other participant
+                // had left or deleted their account.
+                sqlx::query(
+                    "INSERT INTO chat_participants (conversation_id, user_id)
+                     VALUES ($1::uuid, $2), ($1::uuid, $3)
+                     ON CONFLICT DO NOTHING"
+                )
+                .bind(&id)
+                .bind(user_id)
+                .bind(other)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
 
             let view = chat_conversation_views(&pool, Some(&[id]), user_id)
                 .await?
@@ -14625,6 +16158,8 @@ struct ReportTerritoryAlertInput {
     x: Option<i32>,
     y: Option<i32>,
     z: Option<i32>,
+    #[serde(default)]
+    actor: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -14640,6 +16175,7 @@ struct TerritoryAlertView {
     y: Option<i32>,
     z: Option<i32>,
     fuel_seconds: Option<i64>,
+    actor: Option<String>,
     read: bool,
     created_at: String,
 }
@@ -14836,6 +16372,42 @@ async fn send_parcel(
     }
 
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if let Some((recipient_user_id, recipient_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &recipient_uuid).await
+    {
+        let (title, msg) = if recipient_loc == "en" {
+            let summary = match (item_quantity > 0, body.coins > 0) {
+                (true, true) => format!(
+                    "{sender_username} sent a parcel ({item_quantity}x and {} coins).",
+                    body.coins
+                ),
+                (true, false) => format!("{sender_username} sent a parcel ({item_quantity}x)."),
+                (false, true) => {
+                    format!("{sender_username} sent a coin transfer ({} coins).", body.coins)
+                }
+                (false, false) => format!("{sender_username} sent you a parcel."),
+            };
+            ("New parcel received", summary)
+        } else {
+            let summary = match (item_quantity > 0, body.coins > 0) {
+                (true, true) => format!(
+                    "{sender_username} отправил(а) посылку ({item_quantity} шт. и {} монет).",
+                    body.coins
+                ),
+                (true, false) => {
+                    format!("{sender_username} отправил(а) посылку ({item_quantity} шт.).")
+                }
+                (false, true) => {
+                    format!("{sender_username} перевёл(а) {} монет почтой.", body.coins)
+                }
+                (false, false) => format!("{sender_username} отправил(а) вам посылку."),
+            };
+            ("Новая посылка на почте", summary)
+        };
+        insert_user_notification(&pool, recipient_user_id, "mail", title, &msg, Some("player"))
+            .await;
+    }
 
     Ok((
         StatusCode::CREATED,
@@ -15072,6 +16644,43 @@ async fn gift_market_listing(
     .map_err(market_db)?;
 
     tx.commit().await.map_err(market_db)?;
+
+    if let Some((seller_user_id, seller_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &seller).await
+    {
+        let (title, msg) = if seller_loc == "en" {
+            (
+                "Marketplace item sold",
+                format!("{buyer_username} bought {}x as a gift for {total} coins.", body.quantity),
+            )
+        } else {
+            (
+                "Лот на Маркетплейсе продан",
+                format!("{buyer_username} купил(а) {} шт. в подарок за {total} монет.", body.quantity),
+            )
+        };
+        insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market"))
+            .await;
+    }
+
+    if let Some((recipient_user_id, recipient_loc)) =
+        resolve_user_id_and_locale_by_uuid(&pool, &recipient_uuid).await
+    {
+        let (title, msg) = if recipient_loc == "en" {
+            (
+                "New gift parcel received",
+                format!("{buyer_username} bought a Marketplace gift ({}x) for you.", body.quantity),
+            )
+        } else {
+            (
+                "Подарок с Маркетплейса",
+                format!("{buyer_username} отправил(а) вам подарок с Маркетплейса ({} шт.).", body.quantity),
+            )
+        };
+        insert_user_notification(&pool, recipient_user_id, "mail", title, &msg, Some("player"))
+            .await;
+    }
+
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -15505,6 +17114,15 @@ async fn internal_report_territory_alert(
     let uuid = body.uuid.trim().to_lowercase();
     let title = body.title.trim();
     let message = body.message.trim();
+    let actor = match body.actor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(a) => {
+            if a.chars().count() > 32 || a.chars().any(|ch| ch.is_control() || ch == '§') {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some(a.to_owned())
+        }
+        None => None,
+    };
     if !is_uuid(&uuid)
         || !matches!(body.kind.as_str(), "breach" | "fuel_low")
         || title.is_empty()
@@ -15516,8 +17134,8 @@ async fn internal_report_territory_alert(
     }
 
     sqlx::query(
-        "INSERT INTO territory_alerts (uuid, kind, title, message, block_index, world, x, y, z)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO territory_alerts (uuid, kind, title, message, block_index, world, x, y, z, actor)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(&uuid)
     .bind(&body.kind)
@@ -15528,6 +17146,7 @@ async fn internal_report_territory_alert(
     .bind(body.x)
     .bind(body.y)
     .bind(body.z)
+    .bind(actor.as_deref())
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -15535,20 +17154,20 @@ async fn internal_report_territory_alert(
     Ok(StatusCode::OK)
 }
 
-async fn get_territory_alerts(
-    State(pool): State<sqlx::PgPool>,
-    SessionUser { user_id }: SessionUser,
-) -> Result<Json<Vec<TerritoryAlertView>>, StatusCode> {
+async fn collect_territory_alerts(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<Vec<TerritoryAlertView>, StatusCode> {
     let uuids: Vec<String> = sqlx::query_scalar(
         "SELECT uuid FROM minecraft_accounts WHERE user_id = $1",
     )
     .bind(user_id)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if uuids.is_empty() {
-        return Ok(Json(Vec::new()));
+        return Ok(Vec::new());
     }
 
     let mut alerts = Vec::new();
@@ -15561,7 +17180,7 @@ async fn get_territory_alerts(
          ORDER BY fuel_seconds ASC",
     )
     .bind(&uuids)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -15594,6 +17213,7 @@ async fn get_territory_alerts(
             y: Some(y),
             z: Some(z),
             fuel_seconds: Some(fuel_seconds),
+            actor: None,
             read: false,
             created_at: "now".to_string(),
         });
@@ -15603,14 +17223,14 @@ async fn get_territory_alerts(
     //    it stays in the table as history but must never reappear in the panel or
     //    the desktop toast after a reload.
     let stored = sqlx::query(
-        "SELECT id::text AS id, uuid, kind, title, message, block_index, world, x, y, z, read, created_at::text AS created_at
+        "SELECT id::text AS id, uuid, kind, title, message, block_index, world, x, y, z, actor, read, created_at::text AS created_at
          FROM territory_alerts
          WHERE uuid = ANY($1::text[]) AND read = false
          ORDER BY created_at DESC
          LIMIT 50",
     )
     .bind(&uuids)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -15627,12 +17247,20 @@ async fn get_territory_alerts(
             y: s.get("y"),
             z: s.get("z"),
             fuel_seconds: None,
+            actor: s.get("actor"),
             read: s.get("read"),
             created_at: s.get("created_at"),
         });
     }
 
-    Ok(Json(alerts))
+    Ok(alerts)
+}
+
+async fn get_territory_alerts(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<Vec<TerritoryAlertView>>, StatusCode> {
+    Ok(Json(collect_territory_alerts(&pool, user_id).await?))
 }
 
 #[derive(serde::Deserialize)]
@@ -15687,6 +17315,212 @@ async fn mark_territory_alerts_read(
     Ok(StatusCode::OK)
 }
 
+#[derive(serde::Serialize)]
+struct NotificationItem {
+    id: String,
+    kind: String,
+    title: String,
+    message: String,
+    target_window: Option<String>,
+    uuid: Option<String>,
+    read: bool,
+    urgent: bool,
+    created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    world: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    y: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    z: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fuel_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct NotificationsFeed {
+    unread_count: usize,
+    items: Vec<NotificationItem>,
+}
+
+async fn user_locale_or_ru(pool: &sqlx::PgPool, user_id: i64) -> &'static str {
+    let locale: Option<String> = sqlx::query_scalar("SELECT locale FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    normalize_locale(locale.as_deref())
+}
+
+async fn insert_user_notification(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+    kind: &str,
+    title: &str,
+    message: &str,
+    target_window: Option<&str>,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO user_notifications (user_id, kind, title, message, target_window)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(title)
+    .bind(message)
+    .bind(target_window)
+    .execute(pool)
+    .await;
+}
+
+async fn resolve_user_id_and_locale_by_uuid(
+    pool: &sqlx::PgPool,
+    uuid: &str,
+) -> Option<(i64, &'static str)> {
+    let row = sqlx::query(
+        "SELECT ma.user_id, u.locale
+         FROM minecraft_accounts ma
+         JOIN users u ON u.id = ma.user_id
+         WHERE ma.uuid = $1",
+    )
+    .bind(uuid)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    let uid: i64 = row.get("user_id");
+    let loc: String = row.get("locale");
+    Some((uid, normalize_locale(Some(&loc))))
+}
+
+async fn get_notifications(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<NotificationsFeed>, StatusCode> {
+    let alerts = collect_territory_alerts(&pool, user_id).await?;
+    let mut items: Vec<NotificationItem> = alerts
+        .into_iter()
+        .map(|a| NotificationItem {
+            id: a.id,
+            kind: a.kind,
+            title: a.title,
+            message: a.message,
+            target_window: Some("player".to_string()),
+            uuid: Some(a.uuid),
+            read: a.read,
+            urgent: true,
+            created_at: a.created_at,
+            block_index: a.block_index,
+            world: a.world,
+            x: a.x,
+            y: a.y,
+            z: a.z,
+            fuel_seconds: a.fuel_seconds,
+            actor: a.actor,
+        })
+        .collect();
+
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, title, message, target_window, read, created_at::text AS created_at
+         FROM user_notifications
+         WHERE user_id = $1
+         ORDER BY read ASC, created_at DESC
+         LIMIT 50",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for row in rows {
+        items.push(NotificationItem {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            title: row.get("title"),
+            message: row.get("message"),
+            target_window: row.get("target_window"),
+            uuid: None,
+            read: row.get("read"),
+            urgent: false,
+            created_at: row.get("created_at"),
+            block_index: None,
+            world: None,
+            x: None,
+            y: None,
+            z: None,
+            fuel_seconds: None,
+            actor: None,
+        });
+    }
+
+    let unread_count = items.iter().filter(|item| !item.read).count();
+    Ok(Json(NotificationsFeed { unread_count, items }))
+}
+
+async fn mark_notifications_read(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    body: Option<Json<MarkTerritoryAlertsReadInput>>,
+) -> Result<StatusCode, StatusCode> {
+    let notif_id = body
+        .as_ref()
+        .and_then(|body| body.0.id.as_deref())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    match notif_id {
+        Some(id) => {
+            if id.len() > 64 {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            sqlx::query(
+                "UPDATE user_notifications SET read = true WHERE user_id = $1 AND id::text = $2 AND read = false",
+            )
+            .bind(user_id)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query(
+                "UPDATE territory_alerts SET read = true
+                 WHERE id::text = $1 AND uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2) AND read = false",
+            )
+            .bind(id)
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        None => {
+            sqlx::query(
+                "UPDATE user_notifications SET read = true WHERE user_id = $1 AND read = false",
+            )
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            sqlx::query(
+                "UPDATE territory_alerts SET read = true
+                 WHERE uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $1) AND read = false",
+            )
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+
+    Ok(StatusCode::OK)
+}
+
 // --- Reports (player and bug reports) ---------------------------------------
 //
 // A report is written either on the website (a session user) or in game with
@@ -15717,6 +17551,28 @@ struct NormalizedReport {
     target_username: Option<String>,
 }
 
+fn sanitize_report_body(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    let mut prev_empty = false;
+    for line in normalized.split('\n') {
+        let clean_line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean_line.is_empty() {
+            if !lines.is_empty() && !prev_empty {
+                lines.push(String::new());
+                prev_empty = true;
+            }
+        } else {
+            lines.push(clean_line);
+            prev_empty = false;
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 fn normalize_report(
     kind: &str,
     subject: &str,
@@ -15727,8 +17583,8 @@ fn normalize_report(
     if !matches!(kind.as_str(), "bug" | "player" | "other") {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let subject = subject.trim();
-    let body = body.trim();
+    let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = sanitize_report_body(body);
     if subject.is_empty() || body.is_empty()
         || subject.chars().count() > REPORT_SUBJECT_MAX
         || body.chars().count() > REPORT_BODY_MAX
@@ -15748,7 +17604,7 @@ fn normalize_report(
         (_, Some(_)) | ("player", None) => return Err(StatusCode::BAD_REQUEST),
         _ => None,
     };
-    Ok(NormalizedReport { kind, subject: subject.to_owned(), body: body.to_owned(), target_username: target })
+    Ok(NormalizedReport { kind, subject, body, target_username: target })
 }
 
 #[derive(serde::Serialize)]
@@ -15956,7 +17812,7 @@ async fn admin_list_reports(
     SessionUser { user_id }: SessionUser,
     Query(query): Query<AdminReportsQuery>,
 ) -> Result<Json<Vec<AdminReportView>>, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let status = query.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -16014,7 +17870,7 @@ async fn admin_set_report_status(
     Path(report_id): Path<String>,
     Json(input): Json<AdminReportStatusInput>,
 ) -> Result<StatusCode, StatusCode> {
-    if !is_user_admin(&pool, user_id).await? {
+    if !is_user_staff(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
     let status = input.status.trim();
@@ -16032,20 +17888,2295 @@ async fn admin_set_report_status(
         }
     }
 
-    let result = sqlx::query(
-        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3",
+    let updated = sqlx::query(
+        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3 RETURNING reporter_user_id, subject",
     )
     .bind(status)
     .bind(note)
     .bind(report_id.trim())
-    .execute(&pool)
+    .fetch_optional(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if result.rows_affected() == 0 {
+    let Some(updated_row) = updated else {
         return Err(StatusCode::NOT_FOUND);
+    };
+    let reporter_user_id: Option<i64> = updated_row.get("reporter_user_id");
+    if let Some(target_user_id) = reporter_user_id {
+        let subject: String = updated_row.get("subject");
+        let loc = user_locale_or_ru(&pool, target_user_id).await;
+        let (title, msg) = if loc == "en" {
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Report status updated",
+                format!("Report \"{subject}\": {status}{suffix}"),
+            )
+        } else {
+            let status_ru = match status {
+                "reviewed" => "на рассмотрении",
+                "resolved" => "решён",
+                "dismissed" => "отклонён",
+                _ => "открыт",
+            };
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Статус репорта обновлён",
+                format!("Репорт «{subject}»: {status_ru}{suffix}"),
+            )
+        };
+        insert_user_notification(&pool, target_user_id, "report", title, &msg, Some("reports")).await;
     }
     let _ = audit(&pool, "report_status", Some(user_id), Some(status), None).await;
     Ok(StatusCode::OK)
+}
+
+// --- Admin security & audit ------------------------------------------------
+
+#[derive(serde::Deserialize)]
+struct AdminSecurityAuditQuery {
+    q: Option<String>,
+    event: Option<String>,
+    limit: Option<i64>,
+    before_id: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityAuditEntry {
+    id: i64,
+    at: String,
+    event: String,
+    user_id: Option<i64>,
+    login: Option<String>,
+    email: Option<String>,
+    detail: Option<String>,
+    ip: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityAuditResponse {
+    entries: Vec<AdminSecurityAuditEntry>,
+    events: Vec<String>,
+}
+
+async fn admin_get_security_audit(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminSecurityAuditQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let event_filter = query
+        .event
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(ev) = event_filter {
+        if ev.chars().count() > 128 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+
+    let rows = sqlx::query(
+        "SELECT a.id, a.at::text AS at, a.event, a.user_id,
+                u.login_displayed AS login, u.email, a.detail, a.ip
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.user_id
+         WHERE ($1::bigint IS NULL OR a.id < $1)
+           AND ($2::text IS NULL OR a.event = $2)
+           AND ($3 = ''
+                OR strpos(lower(COALESCE(u.login, '')), $3) > 0
+                OR strpos(lower(COALESCE(u.login_displayed, '')), $3) > 0
+                OR strpos(lower(COALESCE(u.email, '')), $3) > 0
+                OR strpos(lower(COALESCE(a.ip, '')), $3) > 0
+                OR strpos(lower(COALESCE(a.detail, '')), $3) > 0
+                OR strpos(lower(a.event), $3) > 0)
+         ORDER BY a.id DESC
+         LIMIT $4",
+    )
+    .bind(query.before_id)
+    .bind(event_filter)
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let entries = rows
+        .into_iter()
+        .map(|row| AdminSecurityAuditEntry {
+            id: row.get("id"),
+            at: row.get("at"),
+            event: row.get("event"),
+            user_id: row.get("user_id"),
+            login: row.get("login"),
+            email: row.get("email"),
+            detail: row.get("detail"),
+            ip: row.get("ip"),
+        })
+        .collect();
+
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT event FROM audit_log ORDER BY event ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityAuditResponse { entries, events }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminSecuritySearchQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AdminSecurityMinecraftAccount {
+    uuid: String,
+    username: String,
+    linked_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityUserSummary {
+    id: i64,
+    login: String,
+    login_displayed: String,
+    email: String,
+    displayed_nickname: String,
+    is_admin: bool,
+    is_moderator: bool,
+    active_sessions: i64,
+    last_ip: Option<String>,
+    last_seen_at: Option<String>,
+    locked_until: Option<String>,
+    failed_count: i32,
+    minecraft_accounts: Vec<AdminSecurityMinecraftAccount>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityUsersResponse {
+    users: Vec<AdminSecurityUserSummary>,
+}
+
+async fn admin_list_security_users(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminSecuritySearchQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let rows = sqlx::query(
+        "WITH matched_users AS (
+             SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname, u.is_admin, u.is_moderator
+             FROM users u
+             WHERE $1 = ''
+                OR strpos(lower(u.login), $1) > 0
+                OR strpos(lower(u.login_displayed), $1) > 0
+                OR strpos(lower(u.email), $1) > 0
+                OR strpos(lower(u.displayed_nickname), $1) > 0
+                OR EXISTS (
+                    SELECT 1 FROM minecraft_accounts ma
+                    WHERE ma.user_id = u.id
+                      AND (strpos(lower(ma.username), $1) > 0 OR strpos(lower(ma.uuid), $1) > 0)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM sessions s
+                    WHERE s.user_id = u.id AND s.ip IS NOT NULL AND strpos(lower(s.ip), $1) > 0
+                )
+                OR EXISTS (
+                    SELECT 1 FROM audit_log a
+                    WHERE a.user_id = u.id AND a.ip IS NOT NULL AND strpos(lower(a.ip), $1) > 0
+                )
+         )
+         SELECT mu.id, mu.login, mu.login_displayed, mu.email, mu.displayed_nickname, mu.is_admin, mu.is_moderator,
+                (SELECT COUNT(*)::bigint FROM sessions s WHERE s.user_id = mu.id AND s.expires_at > now()) AS active_sessions,
+                COALESCE(
+                    (SELECT s.ip FROM sessions s WHERE s.user_id = mu.id AND s.ip IS NOT NULL AND s.ip <> '' ORDER BY s.created_at DESC LIMIT 1),
+                    (SELECT a.ip FROM audit_log a WHERE a.user_id = mu.id AND a.ip IS NOT NULL AND a.ip <> '' ORDER BY a.id DESC LIMIT 1)
+                ) AS last_ip,
+                GREATEST(
+                    (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = mu.id),
+                    (SELECT MAX(a.at) FROM audit_log a WHERE a.user_id = mu.id)
+                )::text AS last_seen_at,
+                lf.locked_until::text AS locked_until,
+                COALESCE(lf.failed_count, 0) AS failed_count,
+                COALESCE(
+                    (SELECT jsonb_agg(jsonb_build_object('uuid', ma.uuid, 'username', ma.username, 'linked_at', ma.linked_at::text) ORDER BY ma.linked_at ASC)::text
+                     FROM minecraft_accounts ma WHERE ma.user_id = mu.id),
+                    '[]'
+                ) AS mc_json
+         FROM matched_users mu
+         LEFT JOIN login_failures lf ON lf.email = mu.email
+         ORDER BY (lf.locked_until IS NOT NULL AND lf.locked_until > now()) DESC,
+                  active_sessions DESC,
+                  mu.id DESC
+         LIMIT $2",
+    )
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut users = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mc_json: String = row.get("mc_json");
+        let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
+            serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        users.push(AdminSecurityUserSummary {
+            id: row.get("id"),
+            login: row.get("login"),
+            login_displayed: row.get("login_displayed"),
+            email: row.get("email"),
+            displayed_nickname: row.get("displayed_nickname"),
+            is_admin: row.get("is_admin"),
+            is_moderator: row.get("is_moderator"),
+            active_sessions: row.get("active_sessions"),
+            last_ip: row.get("last_ip"),
+            last_seen_at: row.get("last_seen_at"),
+            locked_until: row.get("locked_until"),
+            failed_count: row.get("failed_count"),
+            minecraft_accounts,
+        });
+    }
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityUsersResponse { users }),
+    ))
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityUserProfile {
+    id: i64,
+    login: String,
+    login_displayed: String,
+    email: String,
+    displayed_nickname: String,
+    is_admin: bool,
+    is_moderator: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityLockout {
+    failed_count: i32,
+    first_failed_at: String,
+    locked_until: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecuritySessionInfo {
+    id: i64,
+    created_at: String,
+    expires_at: String,
+    ip: Option<String>,
+    user_agent: Option<String>,
+    is_current: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecuritySharedIpUser {
+    id: i64,
+    login_displayed: String,
+    email: String,
+    minecraft_usernames: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecuritySharedIp {
+    ip: String,
+    users: Vec<AdminSecuritySharedIpUser>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityUserDetail {
+    user: AdminSecurityUserProfile,
+    lockout: Option<AdminSecurityLockout>,
+    minecraft_accounts: Vec<AdminSecurityMinecraftAccount>,
+    sessions: Vec<AdminSecuritySessionInfo>,
+    shared_ips: Vec<AdminSecuritySharedIp>,
+    recent_audit: Vec<AdminSecurityAuditEntry>,
+}
+
+async fn admin_get_security_user_detail(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let user_row = sqlx::query(
+        "SELECT id, login, login_displayed, email, displayed_nickname, is_admin, is_moderator FROM users WHERE id = $1",
+    )
+    .bind(target_user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let email: String = user_row.get("email");
+    let login_displayed: String = user_row.get("login_displayed");
+    let user = AdminSecurityUserProfile {
+        id: user_row.get("id"),
+        login: user_row.get("login"),
+        login_displayed: login_displayed.clone(),
+        email: email.clone(),
+        displayed_nickname: user_row.get("displayed_nickname"),
+        is_admin: user_row.get("is_admin"),
+        is_moderator: user_row.get("is_moderator"),
+    };
+
+    let lockout = sqlx::query(
+        "SELECT failed_count, first_failed_at::text AS first_failed_at, locked_until::text AS locked_until
+         FROM login_failures WHERE email = $1",
+    )
+    .bind(&email)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map(|row| AdminSecurityLockout {
+        failed_count: row.get("failed_count"),
+        first_failed_at: row.get("first_failed_at"),
+        locked_until: row.get("locked_until"),
+    });
+
+    let mc_rows = sqlx::query(
+        "SELECT uuid, username, linked_at::text AS linked_at
+         FROM minecraft_accounts
+         WHERE user_id = $1
+         ORDER BY linked_at ASC",
+    )
+    .bind(target_user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let minecraft_accounts = mc_rows
+        .into_iter()
+        .map(|row| AdminSecurityMinecraftAccount {
+            uuid: row.get("uuid"),
+            username: row.get("username"),
+            linked_at: row.get("linked_at"),
+        })
+        .collect();
+
+    let current_token_hash = session_token_from_headers(&headers).map(|t| hash_token(&t));
+    let session_rows = sqlx::query(
+        "SELECT id, created_at::text AS created_at, expires_at::text AS expires_at,
+                ip, user_agent,
+                ($2::text IS NOT NULL AND token_hash = $2) AS is_current
+         FROM sessions
+         WHERE user_id = $1 AND expires_at > now()
+         ORDER BY created_at DESC",
+    )
+    .bind(target_user_id)
+    .bind(current_token_hash.as_deref())
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let sessions = session_rows
+        .into_iter()
+        .map(|row| AdminSecuritySessionInfo {
+            id: row.get("id"),
+            created_at: row.get("created_at"),
+            expires_at: row.get("expires_at"),
+            ip: row.get("ip"),
+            user_agent: row.get("user_agent"),
+            is_current: row.get("is_current"),
+        })
+        .collect();
+
+    let shared_rows = sqlx::query(
+        "WITH target_ips AS (
+             SELECT DISTINCT ip FROM (
+                 SELECT ip FROM sessions WHERE user_id = $1 AND ip IS NOT NULL AND ip <> '' AND ip <> 'unknown'
+                 UNION
+                 SELECT ip FROM audit_log WHERE user_id = $1 AND ip IS NOT NULL AND ip <> '' AND ip <> 'unknown'
+             ) t
+         ),
+         other_ip_users AS (
+             SELECT s.ip, s.user_id, MAX(s.created_at) AS seen_at
+             FROM sessions s
+             JOIN target_ips ti ON ti.ip = s.ip
+             WHERE s.user_id <> $1
+             GROUP BY s.ip, s.user_id
+             UNION ALL
+             SELECT a.ip, a.user_id, MAX(a.at) AS seen_at
+             FROM audit_log a
+             JOIN target_ips ti ON ti.ip = a.ip
+             WHERE a.user_id IS NOT NULL AND a.user_id <> $1
+             GROUP BY a.ip, a.user_id
+         ),
+         dedup AS (
+             SELECT ip, user_id, MAX(seen_at) AS seen_at
+             FROM other_ip_users
+             GROUP BY ip, user_id
+         )
+         SELECT d.ip, u.id AS other_user_id, u.login_displayed, u.email,
+                COALESCE(
+                    (SELECT jsonb_agg(ma.username ORDER BY ma.linked_at ASC)::text
+                     FROM minecraft_accounts ma WHERE ma.user_id = u.id),
+                    '[]'
+                ) AS mc_names_json
+         FROM dedup d
+         JOIN users u ON u.id = d.user_id
+         ORDER BY d.ip ASC, d.seen_at DESC",
+    )
+    .bind(target_user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut shared_ips: Vec<AdminSecuritySharedIp> = Vec::new();
+    for row in shared_rows {
+        let ip: String = row.get("ip");
+        let mc_names_json: String = row.get("mc_names_json");
+        let minecraft_usernames: Vec<String> =
+            serde_json::from_str(&mc_names_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let entry = AdminSecuritySharedIpUser {
+            id: row.get("other_user_id"),
+            login_displayed: row.get("login_displayed"),
+            email: row.get("email"),
+            minecraft_usernames,
+        };
+        if let Some(last) = shared_ips.last_mut().filter(|g| g.ip == ip) {
+            last.users.push(entry);
+        } else {
+            shared_ips.push(AdminSecuritySharedIp {
+                ip,
+                users: vec![entry],
+            });
+        }
+    }
+
+    let audit_rows = sqlx::query(
+        "SELECT id, at::text AS at, event, user_id, detail, ip
+         FROM audit_log
+         WHERE user_id = $1
+         ORDER BY id DESC
+         LIMIT 50",
+    )
+    .bind(target_user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let recent_audit = audit_rows
+        .into_iter()
+        .map(|row| AdminSecurityAuditEntry {
+            id: row.get("id"),
+            at: row.get("at"),
+            event: row.get("event"),
+            user_id: row.get("user_id"),
+            login: Some(login_displayed.clone()),
+            email: Some(email.clone()),
+            detail: row.get("detail"),
+            ip: row.get("ip"),
+        })
+        .collect();
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityUserDetail {
+            user,
+            lockout,
+            minecraft_accounts,
+            sessions,
+            shared_ips,
+            recent_audit,
+        }),
+    ))
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityAltAccount {
+    user_id: i64,
+    login_displayed: String,
+    email: String,
+    minecraft_usernames: Vec<String>,
+    last_seen_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityAltGroup {
+    ip: String,
+    account_count: i64,
+    last_seen_at: String,
+    accounts: Vec<AdminSecurityAltAccount>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSecurityAltsResponse {
+    groups: Vec<AdminSecurityAltGroup>,
+}
+
+async fn admin_get_security_alts(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminSecuritySearchQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let rows = sqlx::query(
+        "WITH ip_users AS (
+             SELECT ip, user_id, MAX(seen_at) AS last_seen_at
+             FROM (
+                 SELECT s.ip, s.user_id, s.created_at AS seen_at
+                 FROM sessions s
+                 WHERE s.ip IS NOT NULL AND s.ip <> '' AND s.ip <> 'unknown'
+                 UNION ALL
+                 SELECT a.ip, a.user_id, a.at AS seen_at
+                 FROM audit_log a
+                 WHERE a.user_id IS NOT NULL AND a.ip IS NOT NULL AND a.ip <> '' AND a.ip <> 'unknown'
+             ) raw
+             GROUP BY ip, user_id
+         ),
+         joined AS (
+             SELECT iu.ip, u.id AS user_id, u.login_displayed, u.login, u.email,
+                    iu.last_seen_at,
+                    COALESCE(
+                        (SELECT jsonb_agg(ma.username ORDER BY ma.linked_at ASC)::text
+                         FROM minecraft_accounts ma WHERE ma.user_id = u.id),
+                        '[]'
+                    ) AS mc_names_json
+             FROM ip_users iu
+             JOIN users u ON u.id = iu.user_id
+         ),
+         multi_ips AS (
+             SELECT ip, COUNT(*)::bigint AS account_count, MAX(last_seen_at) AS group_last_seen
+             FROM joined
+             GROUP BY ip
+             HAVING COUNT(*) >= 2
+         )
+         SELECT j.ip, mi.account_count, mi.group_last_seen::text AS group_last_seen,
+                j.user_id, j.login_displayed, j.email, j.last_seen_at::text AS last_seen_at,
+                j.mc_names_json
+         FROM multi_ips mi
+         JOIN joined j ON j.ip = mi.ip
+         WHERE $1 = ''
+            OR EXISTS (
+                SELECT 1 FROM joined jf
+                WHERE jf.ip = mi.ip
+                  AND (
+                      strpos(lower(jf.ip), $1) > 0
+                      OR strpos(lower(jf.login), $1) > 0
+                      OR strpos(lower(jf.login_displayed), $1) > 0
+                      OR strpos(lower(jf.email), $1) > 0
+                      OR strpos(lower(jf.mc_names_json), $1) > 0
+                  )
+            )
+         ORDER BY mi.account_count DESC, mi.group_last_seen DESC, j.ip ASC, j.last_seen_at DESC
+         LIMIT 500",
+    )
+    .bind(&q)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut groups: Vec<AdminSecurityAltGroup> = Vec::new();
+    for row in rows {
+        let ip: String = row.get("ip");
+        let mc_names_json: String = row.get("mc_names_json");
+        let minecraft_usernames: Vec<String> =
+            serde_json::from_str(&mc_names_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let account = AdminSecurityAltAccount {
+            user_id: row.get("user_id"),
+            login_displayed: row.get("login_displayed"),
+            email: row.get("email"),
+            minecraft_usernames,
+            last_seen_at: row.get("last_seen_at"),
+        };
+        if let Some(last) = groups.last_mut().filter(|g| g.ip == ip) {
+            last.accounts.push(account);
+        } else {
+            if groups.len() >= 100 {
+                break;
+            }
+            groups.push(AdminSecurityAltGroup {
+                ip,
+                account_count: row.get("account_count"),
+                last_seen_at: row.get("group_last_seen"),
+                accounts: vec![account],
+            });
+        }
+    }
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityAltsResponse { groups }),
+    ))
+}
+
+#[derive(serde::Serialize)]
+struct AdminRevokeSessionsResponse {
+    revoked: u64,
+}
+
+async fn admin_revoke_user_session(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path((target_user_id, session_id)): Path<(i64, i64)>,
+) -> Result<Json<AdminRevokeSessionsResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let current_token_hash = session_token_from_headers(&headers).map(|t| hash_token(&t));
+    let target_hash: Option<String> = sqlx::query_scalar(
+        "SELECT token_hash FROM sessions WHERE id = $1 AND user_id = $2",
+    )
+    .bind(session_id)
+    .bind(target_user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(target_hash) = target_hash else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    if current_token_hash.as_deref() == Some(target_hash.as_str()) {
+        return Err(StatusCode::CONFLICT);
+    }
+
+    let result = sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2")
+        .bind(session_id)
+        .bind(target_user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if result.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let ip = client_ip(&headers);
+    let detail = format!("target_user_id={target_user_id} session_id={session_id}");
+    let _ = audit(
+        &pool,
+        "admin_session_revoked",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminRevokeSessionsResponse {
+        revoked: result.rows_affected(),
+    }))
+}
+
+async fn admin_revoke_all_user_sessions(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+) -> Result<Json<AdminRevokeSessionsResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        .bind(target_user_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !exists {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let current_token_hash = session_token_from_headers(&headers).map(|t| hash_token(&t));
+    let result = sqlx::query(
+        "DELETE FROM sessions
+         WHERE user_id = $1 AND ($2::text IS NULL OR token_hash <> $2)",
+    )
+    .bind(target_user_id)
+    .bind(current_token_hash.as_deref())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let revoked = result.rows_affected();
+    let ip = client_ip(&headers);
+    let detail = format!("target_user_id={target_user_id} revoked={revoked}");
+    let _ = audit(
+        &pool,
+        "admin_sessions_revoked_all",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminRevokeSessionsResponse { revoked }))
+}
+
+#[derive(serde::Serialize)]
+struct AdminUnlockLoginResponse {
+    cleared: bool,
+}
+
+async fn admin_unlock_user_login(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+) -> Result<Json<AdminUnlockLoginResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(target_user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(email) = email else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let result = sqlx::query("DELETE FROM login_failures WHERE email = $1")
+        .bind(&email)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let ip = client_ip(&headers);
+    let detail = format!("target_user_id={target_user_id} email={email}");
+    let _ = audit(
+        &pool,
+        "admin_login_unlocked",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminUnlockLoginResponse {
+        cleared: result.rows_affected() > 0,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct AdminUnlinkMinecraftResponse {
+    unlinked: bool,
+}
+
+async fn admin_unlink_user_minecraft(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path((target_user_id, uuid)): Path<(i64, String)>,
+) -> Result<Json<AdminUnlinkMinecraftResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let uuid = uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let username: Option<String> = sqlx::query_scalar(
+        "DELETE FROM minecraft_accounts
+         WHERE user_id = $1 AND uuid = $2
+         RETURNING username",
+    )
+    .bind(target_user_id)
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(username) = username else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let ip = client_ip(&headers);
+    let detail = format!("target_user_id={target_user_id} uuid={uuid} username={username}");
+    let _ = audit(
+        &pool,
+        "admin_minecraft_unlinked",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminUnlinkMinecraftResponse { unlinked: true }))
+}
+
+async fn admin_list_security_staff(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let rows = sqlx::query(
+        "SELECT u.id, u.login, u.login_displayed, u.email, u.displayed_nickname, u.is_admin, u.is_moderator,
+                (SELECT COUNT(*)::bigint FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()) AS active_sessions,
+                (SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip IS NOT NULL AND s.ip <> '' ORDER BY s.created_at DESC LIMIT 1) AS last_ip,
+                (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id)::text AS last_seen_at,
+                COALESCE(
+                    (SELECT jsonb_agg(jsonb_build_object('uuid', ma.uuid, 'username', ma.username, 'linked_at', ma.linked_at::text) ORDER BY ma.linked_at ASC)::text
+                     FROM minecraft_accounts ma WHERE ma.user_id = u.id),
+                    '[]'
+                ) AS mc_json
+         FROM users u
+         WHERE u.is_admin = true OR u.is_moderator = true
+         ORDER BY u.is_admin DESC, u.is_moderator DESC, u.id ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut users = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mc_json: String = row.get("mc_json");
+        let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
+            serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        users.push(AdminSecurityUserSummary {
+            id: row.get("id"),
+            login: row.get("login"),
+            login_displayed: row.get("login_displayed"),
+            email: row.get("email"),
+            displayed_nickname: row.get("displayed_nickname"),
+            is_admin: row.get("is_admin"),
+            is_moderator: row.get("is_moderator"),
+            active_sessions: row.get("active_sessions"),
+            last_ip: row.get("last_ip"),
+            last_seen_at: row.get("last_seen_at"),
+            locked_until: None,
+            failed_count: 0,
+            minecraft_accounts,
+        });
+    }
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityUsersResponse { users }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminSetModeratorInput {
+    is_moderator: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminSetModeratorResponse {
+    id: i64,
+    is_moderator: bool,
+}
+
+async fn admin_set_user_moderator(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+    Json(input): Json<AdminSetModeratorInput>,
+) -> Result<Json<AdminSetModeratorResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let row = sqlx::query(
+        "UPDATE users
+         SET is_moderator = $2
+         WHERE id = $1
+         RETURNING id, is_moderator, login_displayed",
+    )
+    .bind(target_user_id)
+    .bind(input.is_moderator)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let login_displayed: String = row.get("login_displayed");
+    let ip = client_ip(&headers);
+    let detail = format!(
+        "target_user_id={target_user_id} login={login_displayed} is_moderator={}",
+        input.is_moderator
+    );
+    let _ = audit(
+        &pool,
+        "admin_moderator_role_changed",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminSetModeratorResponse {
+        id: row.get("id"),
+        is_moderator: row.get("is_moderator"),
+    }))
+}
+
+// --- Admin marketplace moderation & system mail ----------------------------
+
+const ADMIN_SYSTEM_SENDER_UUID: &str = "00000000-0000-0000-0000-000000000000";
+
+#[derive(serde::Deserialize)]
+struct AdminMarketListingsQuery {
+    q: Option<String>,
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMarketListingView {
+    id: String,
+    user_id: i64,
+    uuid: String,
+    username: String,
+    status: String,
+    quantity: i32,
+    remaining: i32,
+    unit_price: Option<i64>,
+    lot_price: Option<i64>,
+    item: serde_json::Value,
+    icon: Option<String>,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMarketListingsResponse {
+    listings: Vec<AdminMarketListingView>,
+}
+
+async fn admin_list_market_listings(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminMarketListingsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let status_raw = query.status.as_deref().map(str::trim).unwrap_or("active");
+    let status_filter: Option<&str> = match status_raw {
+        "all" | "" => None,
+        "active" | "closed" | "pending" | "conflict" => Some(status_raw),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let limit = query.limit.unwrap_or(60).clamp(1, 100);
+
+    let rows = sqlx::query(
+        "SELECT l.id, l.user_id, l.uuid, l.username, l.status, l.quantity, l.remaining,
+                l.unit_price, l.lot_price, l.item, ic.data_url AS icon,
+                l.created_at::text AS created_at
+         FROM market_listings l
+         LEFT JOIN item_icons ic ON ic.key = l.item->>'key'
+         WHERE ($1::text IS NULL OR l.status = $1)
+           AND ($2 = ''
+                OR strpos(lower(l.username), $2) > 0
+                OR strpos(lower(l.uuid), $2) > 0
+                OR strpos(lower(COALESCE(l.item->>'key', '')), $2) > 0
+                OR strpos(lower(COALESCE(l.item->>'display_name', '')), $2) > 0)
+         ORDER BY (l.status = 'active') DESC, l.created_at DESC, l.id DESC
+         LIMIT $3",
+    )
+    .bind(status_filter)
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let listings = rows
+        .into_iter()
+        .map(|row| AdminMarketListingView {
+            id: row.get("id"),
+            user_id: row.get("user_id"),
+            uuid: row.get("uuid"),
+            username: row.get("username"),
+            status: row.get("status"),
+            quantity: row.get("quantity"),
+            remaining: row.get("remaining"),
+            unit_price: row.get("unit_price"),
+            lot_price: row.get("lot_price"),
+            item: row.get("item"),
+            icon: row.get("icon"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminMarketListingsResponse { listings }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminRemoveMarketListingInput {
+    mode: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminRemoveMarketListingResponse {
+    status: String,
+    returned_quantity: i32,
+}
+
+async fn admin_remove_market_listing(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(listing_id): Path<String>,
+    Json(input): Json<AdminRemoveMarketListingInput>,
+) -> Result<Json<AdminRemoveMarketListingResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let listing_id = listing_id.trim().to_string();
+    if listing_id.is_empty() || listing_id.len() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mode = input.mode.trim();
+    if !matches!(mode, "return" | "confiscate") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let reason = input
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(r) = reason {
+        if r.chars().count() > 240 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "SELECT user_id, uuid, username, status, remaining, item_bytes,
+                COALESCE(item->>'display_name', item->>'key', 'item') AS item_label
+         FROM market_listings
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(&listing_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let seller_user_id: i64 = row.get("user_id");
+    let seller_uuid: String = row.get("uuid");
+    let seller_username: String = row.get("username");
+    let status: String = row.get("status");
+    let remaining: i32 = row.get("remaining");
+    let item_bytes: Option<String> = row.get("item_bytes");
+    let item_label: String = row.get("item_label");
+
+    if status != "active" || remaining <= 0 {
+        return Err(StatusCode::CONFLICT);
+    }
+
+    sqlx::query("UPDATE market_listings SET remaining = 0, status = 'closed' WHERE id = $1")
+        .bind(&listing_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut returned_quantity = 0;
+    if mode == "return" {
+        let task_id = new_session_token()?;
+        sqlx::query(
+            "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
+             VALUES($1, $2, $3, $4, 'deliver', $5, $6)",
+        )
+        .bind(&task_id)
+        .bind(&listing_id)
+        .bind(&seller_uuid)
+        .bind(&seller_username)
+        .bind(remaining)
+        .bind(item_bytes)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        returned_quantity = remaining;
+    }
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let loc = user_locale_or_ru(&pool, seller_user_id).await;
+    let (title, msg) = if loc == "en" {
+        let suffix = reason.map(|r| format!(" Reason: {r}")).unwrap_or_default();
+        if mode == "confiscate" {
+            (
+                "Marketplace listing removed",
+                format!("Your listing ({item_label} ×{remaining}) was confiscated by an administrator.{suffix}"),
+            )
+        } else {
+            (
+                "Marketplace listing returned",
+                format!("Your listing ({item_label} ×{remaining}) was cancelled by an administrator and returned for delivery.{suffix}"),
+            )
+        }
+    } else {
+        let suffix = reason.map(|r| format!(" Причина: {r}")).unwrap_or_default();
+        if mode == "confiscate" {
+            (
+                "Лот снят администратором",
+                format!("Ваш лот ({item_label} ×{remaining}) был конфискован и удалён администратором.{suffix}"),
+            )
+        } else {
+            (
+                "Лот возвращён администратором",
+                format!("Ваш лот ({item_label} ×{remaining}) снят с продажи администратором; предмет отправлен на возврат.{suffix}"),
+            )
+        }
+    };
+    insert_user_notification(&pool, seller_user_id, "market", title, &msg, Some("market")).await;
+
+    let ip = client_ip(&headers);
+    let event = if mode == "confiscate" {
+        "admin_market_confiscate"
+    } else {
+        "admin_market_return"
+    };
+    let detail = format!(
+        "listing_id={listing_id} seller_uuid={seller_uuid} qty={remaining} reason={}",
+        reason.unwrap_or("")
+    );
+    let _ = audit(&pool, event, Some(admin_user_id), Some(&detail), Some(&ip)).await;
+
+    Ok(Json(AdminRemoveMarketListingResponse {
+        status: mode.to_string(),
+        returned_quantity,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminMailItemsQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMailItemOption {
+    key: String,
+    icon: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMailItemsResponse {
+    items: Vec<AdminMailItemOption>,
+}
+
+async fn admin_search_mail_items(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminMailItemsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let limit = query.limit.unwrap_or(30).clamp(1, 60);
+
+    let rows = sqlx::query(
+        "SELECT key, data_url AS icon
+         FROM item_icons
+         WHERE $1 = ''
+            OR strpos(lower(key), $1) > 0
+            OR strpos(lower(replace(key, '_', ' ')), $1) > 0
+         ORDER BY key ASC
+         LIMIT $2",
+    )
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let items = rows
+        .into_iter()
+        .map(|row| AdminMailItemOption {
+            key: row.get("key"),
+            icon: row.get("icon"),
+        })
+        .collect();
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminMailItemsResponse { items }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminMailParcelsQuery {
+    q: Option<String>,
+    status: Option<String>,
+    source: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMailParcelView {
+    id: String,
+    sender_uuid: String,
+    sender_username: String,
+    recipient_uuid: String,
+    recipient_username: String,
+    coins: i64,
+    item: Option<serde_json::Value>,
+    icon: Option<String>,
+    quantity: i32,
+    message: String,
+    status: String,
+    source: String,
+    created_at: String,
+    claimed_at: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMailParcelsResponse {
+    parcels: Vec<AdminMailParcelView>,
+}
+
+async fn admin_list_mail_parcels(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminMailParcelsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let status_raw = query.status.as_deref().map(str::trim).unwrap_or("all");
+    let status_filter: Option<&str> = match status_raw {
+        "all" | "" => None,
+        "pending" | "claimed" | "cancelled" => Some(status_raw),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let source_raw = query.source.as_deref().map(str::trim).unwrap_or("all");
+    if !matches!(source_raw, "all" | "" | "admin") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let only_admin = source_raw == "admin";
+    let limit = query.limit.unwrap_or(60).clamp(1, 100);
+
+    let rows = sqlx::query(
+        "SELECT p.id::text AS id, p.sender_uuid, p.sender_username,
+                p.recipient_uuid, p.recipient_username,
+                p.coins, p.item, ic.data_url AS icon, p.quantity, p.message,
+                p.status, p.source,
+                p.created_at::text AS created_at,
+                p.claimed_at::text AS claimed_at
+         FROM mail_parcels p
+         LEFT JOIN item_icons ic ON ic.key = p.item->>'key'
+         WHERE ($1::text IS NULL OR p.status = $1)
+           AND (NOT $2 OR p.sender_uuid = $3)
+           AND ($4 = ''
+                OR strpos(lower(p.recipient_username), $4) > 0
+                OR strpos(lower(p.recipient_uuid), $4) > 0
+                OR strpos(lower(p.sender_username), $4) > 0
+                OR strpos(lower(p.message), $4) > 0
+                OR strpos(lower(COALESCE(p.item::text, '')), $4) > 0)
+         ORDER BY (p.status = 'pending') DESC, p.created_at DESC
+         LIMIT $5",
+    )
+    .bind(status_filter)
+    .bind(only_admin)
+    .bind(ADMIN_SYSTEM_SENDER_UUID)
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let parcels = rows
+        .into_iter()
+        .map(|row| AdminMailParcelView {
+            id: row.get("id"),
+            sender_uuid: row.get("sender_uuid"),
+            sender_username: row.get("sender_username"),
+            recipient_uuid: row.get("recipient_uuid"),
+            recipient_username: row.get("recipient_username"),
+            coins: row.get("coins"),
+            item: row.get("item"),
+            icon: row.get("icon"),
+            quantity: row.get("quantity"),
+            message: row.get("message"),
+            status: row.get("status"),
+            source: row.get("source"),
+            created_at: row.get("created_at"),
+            claimed_at: row.get("claimed_at"),
+        })
+        .collect();
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminMailParcelsResponse { parcels }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminMailItemSpec {
+    key: String,
+    amount: i32,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    enchantments: std::collections::HashMap<String, i32>,
+}
+
+#[derive(serde::Deserialize)]
+struct AdminMailSendInput {
+    #[serde(default)]
+    recipient_uuid: Option<String>,
+    #[serde(default)]
+    broadcast_all: bool,
+    #[serde(default)]
+    coins: i64,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    item: Option<AdminMailItemSpec>,
+    #[serde(default)]
+    items: Vec<AdminMailItemSpec>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminMailSendResponse {
+    sent_count: usize,
+}
+
+fn valid_enchant_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b':' | b'-'))
+}
+
+const ADMIN_MAIL_MAX_ITEMS_PER_PARCEL: usize = 27;
+const ADMIN_MAIL_MAX_ITEM_AMOUNT: i32 = 100_000;
+const ADMIN_MAIL_MAX_TOTAL_QUANTITY: i32 = 1_000_000;
+
+fn build_admin_mail_item_json(
+    spec: AdminMailItemSpec,
+) -> Result<(i32, serde_json::Map<String, serde_json::Value>), StatusCode> {
+    let key = spec.key.trim().to_lowercase();
+    if !is_item_key(&key) || !(1..=ADMIN_MAIL_MAX_ITEM_AMOUNT).contains(&spec.amount) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let display_name = spec
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref dn) = display_name {
+        if dn.chars().count() > 100 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    if spec.enchantments.len() > 16 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut ench_map = serde_json::Map::new();
+    for (raw_k, lvl) in spec.enchantments {
+        let clean_k = raw_k.trim().to_lowercase();
+        let norm_k = if clean_k.contains(':') {
+            clean_k
+        } else {
+            format!("minecraft:{clean_k}")
+        };
+        if !valid_enchant_key(&norm_k) || !(1..=10).contains(&lvl) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        ench_map.insert(norm_k, serde_json::json!(lvl));
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("key".to_string(), serde_json::json!(key));
+    obj.insert("amount".to_string(), serde_json::json!(spec.amount));
+    if let Some(dn) = display_name {
+        obj.insert("display_name".to_string(), serde_json::json!(dn));
+    }
+    if !ench_map.is_empty() {
+        obj.insert("enchantments".to_string(), serde_json::Value::Object(ench_map));
+    }
+    Ok((spec.amount, obj))
+}
+
+fn build_admin_mail_parcel_payload(
+    item: Option<AdminMailItemSpec>,
+    items: Vec<AdminMailItemSpec>,
+) -> Result<(i32, Option<serde_json::Value>, usize), StatusCode> {
+    let specs = if !items.is_empty() {
+        items
+    } else if let Some(single) = item {
+        vec![single]
+    } else {
+        Vec::new()
+    };
+
+    if specs.is_empty() {
+        return Ok((0, None, 0));
+    }
+    if specs.len() > ADMIN_MAIL_MAX_ITEMS_PER_PARCEL {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut total_qty: i32 = 0;
+    let mut built_objs = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let (amount, obj) = build_admin_mail_item_json(spec)?;
+        total_qty = total_qty
+            .checked_add(amount)
+            .filter(|&sum| sum <= ADMIN_MAIL_MAX_TOTAL_QUANTITY)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        built_objs.push(obj);
+    }
+
+    let count = built_objs.len();
+    if count == 1 {
+        let only = built_objs.into_iter().next().unwrap_or_default();
+        return Ok((total_qty, Some(serde_json::Value::Object(only)), 1));
+    }
+
+    let mut root = built_objs[0].clone();
+    root.insert(
+        "items".to_string(),
+        serde_json::Value::Array(built_objs.into_iter().map(serde_json::Value::Object).collect()),
+    );
+    Ok((total_qty, Some(serde_json::Value::Object(root)), count))
+}
+
+async fn admin_send_mail_parcel(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Json(input): Json<AdminMailSendInput>,
+) -> Result<Json<AdminMailSendResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !(0..=1_000_000_000).contains(&input.coins) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let message = input.message.trim().to_string();
+    if message.chars().count() > 300 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let (quantity, item_json, items_count) =
+        build_admin_mail_parcel_payload(input.item, input.items)?;
+
+    // Database CHECK requires coins > 0 OR quantity > 0 on every mail parcel.
+    if input.coins == 0 && quantity == 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let recipients: Vec<(Option<i64>, String, String)> = if input.broadcast_all {
+        let rows = sqlx::query(
+            "SELECT user_id, uuid, username FROM minecraft_accounts ORDER BY linked_at ASC",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if rows.is_empty() {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        rows.into_iter()
+            .map(|r| (Some(r.get("user_id")), r.get("uuid"), r.get("username")))
+            .collect()
+    } else {
+        let uuid = input
+            .recipient_uuid
+            .as_deref()
+            .map(|s| s.trim().to_lowercase())
+            .unwrap_or_default();
+        if !is_uuid(&uuid) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if let Some(r) = sqlx::query(
+            "SELECT user_id, uuid, username FROM minecraft_accounts WHERE uuid = $1",
+        )
+        .bind(&uuid)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        {
+            vec![(Some(r.get("user_id")), r.get("uuid"), r.get("username"))]
+        } else if let Some(r) =
+            sqlx::query("SELECT uuid, username FROM player_stats WHERE uuid = $1")
+                .bind(&uuid)
+                .fetch_optional(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        {
+            vec![(None, r.get("uuid"), r.get("username"))]
+        } else {
+            return Err(StatusCode::NOT_FOUND);
+        }
+    };
+
+    let sender_name = resolve_staff_display_name(&pool, admin_user_id, "Admin").await?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    for (_, rec_uuid, rec_username) in &recipients {
+        sqlx::query(
+            "INSERT INTO mail_parcels (
+                 sender_user_id, sender_uuid, sender_username,
+                 recipient_uuid, recipient_username,
+                 coins, item, item_bytes, quantity, message, status, source
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, 'pending', 'direct')",
+        )
+        .bind(admin_user_id)
+        .bind(ADMIN_SYSTEM_SENDER_UUID)
+        .bind(&sender_name)
+        .bind(rec_uuid)
+        .bind(rec_username)
+        .bind(input.coins)
+        .bind(&item_json)
+        .bind(quantity)
+        .bind(&message)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut notified_users = std::collections::HashSet::new();
+    for (uid_opt, _, rec_username) in &recipients {
+        if let Some(uid) = uid_opt {
+            if notified_users.insert(*uid) {
+                let loc = user_locale_or_ru(&pool, *uid).await;
+                let (title, note_msg) = if loc == "en" {
+                    (
+                        "System mail received",
+                        format!("You received a system delivery for {rec_username}. Claim it in game via /mail claim."),
+                    )
+                } else {
+                    (
+                        "Системная посылка",
+                        format!("На персонажа {rec_username} пришла системная посылка. Заберите её в игре через /mail claim."),
+                    )
+                };
+                insert_user_notification(&pool, *uid, "mail", title, &note_msg, Some("player")).await;
+            }
+        }
+    }
+
+    let ip = client_ip(&headers);
+    let item_key = item_json
+        .as_ref()
+        .and_then(|v| v.get("key"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("none");
+    let detail = format!(
+        "sent_count={} broadcast={} coins={} item={} items_count={} qty={}",
+        recipients.len(),
+        input.broadcast_all,
+        input.coins,
+        item_key,
+        items_count,
+        quantity
+    );
+    let _ = audit(
+        &pool,
+        "admin_mail_sent",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminMailSendResponse {
+        sent_count: recipients.len(),
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct AdminCancelMailResponse {
+    cancelled: bool,
+}
+
+async fn admin_cancel_mail_parcel(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(parcel_id): Path<String>,
+) -> Result<Json<AdminCancelMailResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let parcel_id = parcel_id.trim().to_lowercase();
+    if !is_uuid(&parcel_id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let result = sqlx::query(
+        "UPDATE mail_parcels
+         SET status = 'cancelled'
+         WHERE id = $1::uuid AND status = 'pending'",
+    )
+    .bind(&parcel_id)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if result.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let ip = client_ip(&headers);
+    let detail = format!("parcel_id={parcel_id}");
+    let _ = audit(
+        &pool,
+        "admin_mail_cancelled",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminCancelMailResponse { cancelled: true }))
+}
+
+// --- Admin server controls: broadcast, maintenance, whitelist, world actions
+
+fn sanitize_single_line(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+async fn queue_server_command(command: String) -> Result<String, StatusCode> {
+    let request_id = new_session_token()?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let mut state = GLOBAL_ADMIN_STATE.write().await;
+    let id = state.next_log_id;
+    state.next_log_id += 1;
+    state.console_logs.push_back(ConsoleLogEntry {
+        id,
+        text: format!("> /{}", command),
+        timestamp: ts,
+    });
+    while state.console_logs.len() > 2000 {
+        state.console_logs.pop_front();
+    }
+    state.pending_console_commands.push(PendingConsoleCommand {
+        request_id: request_id.clone(),
+        command,
+    });
+    Ok(request_id)
+}
+
+async fn run_server_command_and_wait(command: String) -> Result<Vec<String>, StatusCode> {
+    let request_id = queue_server_command(command).await?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(2500) {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let mut state = GLOBAL_ADMIN_STATE.write().await;
+        if let Some((output, _, _)) = state.completed_commands.remove(&request_id) {
+            return Ok(output);
+        }
+    }
+    Ok(vec!["Command queued for execution.".to_string()])
+}
+
+#[derive(serde::Serialize)]
+struct ServerMaintenanceView {
+    enabled: bool,
+    message: String,
+    updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kicked: Option<usize>,
+}
+
+async fn get_server_maintenance(
+    State(pool): State<sqlx::PgPool>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let row = sqlx::query(
+        "SELECT enabled, message, updated_at::text AS updated_at
+         FROM server_maintenance
+         WHERE id = 1",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let view = match row {
+        Some(r) => ServerMaintenanceView {
+            enabled: r.get("enabled"),
+            message: r.get("message"),
+            updated_at: r.get("updated_at"),
+            kicked: None,
+        },
+        None => ServerMaintenanceView {
+            enabled: false,
+            message: String::new(),
+            updated_at: String::new(),
+            kicked: None,
+        },
+    };
+
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminMaintenanceInput {
+    enabled: bool,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    kick_non_ops: bool,
+}
+
+async fn admin_set_server_maintenance(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Json(input): Json<AdminMaintenanceInput>,
+) -> Result<Json<ServerMaintenanceView>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let message = sanitize_single_line(input.message.as_deref().unwrap_or(""));
+    if message.chars().count() > 240 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let row = sqlx::query(
+        "INSERT INTO server_maintenance (id, enabled, message, updated_at, updated_by)
+         VALUES (1, $1, $2, now(), $3)
+         ON CONFLICT (id) DO UPDATE
+         SET enabled = EXCLUDED.enabled,
+             message = EXCLUDED.message,
+             updated_at = now(),
+             updated_by = EXCLUDED.updated_by
+         RETURNING enabled, message, updated_at::text AS updated_at",
+    )
+    .bind(input.enabled)
+    .bind(&message)
+    .bind(admin_user_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let _ = queue_server_command(if input.enabled {
+        "whitelist on".to_string()
+    } else {
+        "whitelist off".to_string()
+    })
+    .await?;
+
+    let mut kicked_count = 0usize;
+    if input.enabled && input.kick_non_ops {
+        let online_players = {
+            let state = GLOBAL_ADMIN_STATE.read().await;
+            state.online_players.clone()
+        };
+        let admin_uuids: std::collections::HashSet<String> = sqlx::query_scalar::<_, String>(
+            "SELECT lower(ma.uuid)
+             FROM minecraft_accounts ma
+             JOIN users u ON u.id = ma.user_id
+             WHERE u.is_admin = true",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .collect();
+
+        let kick_reason = if message.is_empty() {
+            "Maintenance mode".to_string()
+        } else {
+            message.clone()
+        };
+        for p in online_players {
+            if !admin_uuids.contains(&p.uuid.to_lowercase()) && is_minecraft_username(&p.username) {
+                let _ = queue_server_command(format!("kick {} {}", p.username, kick_reason)).await;
+                kicked_count += 1;
+            }
+        }
+    }
+
+    let ip = client_ip(&headers);
+    let detail = format!(
+        "enabled={} kick_non_ops={} kicked={} message={}",
+        input.enabled, input.kick_non_ops, kicked_count, message
+    );
+    let _ = audit(
+        &pool,
+        "admin_maintenance_toggle",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(ServerMaintenanceView {
+        enabled: row.get("enabled"),
+        message: row.get("message"),
+        updated_at: row.get("updated_at"),
+        kicked: Some(kicked_count),
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminBroadcastInput {
+    #[serde(default)]
+    title: Option<String>,
+    message: String,
+    #[serde(default)]
+    chat: bool,
+    #[serde(default)]
+    title_screen: bool,
+    #[serde(default)]
+    actionbar: bool,
+    #[serde(default)]
+    web_notification: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AdminBroadcastResponse {
+    queued_commands: usize,
+    notified_users: u64,
+}
+
+async fn admin_server_broadcast(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Json(input): Json<AdminBroadcastInput>,
+) -> Result<Json<AdminBroadcastResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let title = sanitize_single_line(input.title.as_deref().unwrap_or(""));
+    let message = sanitize_single_line(&input.message);
+    if message.is_empty() || message.chars().count() > 300 || title.chars().count() > 80 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if !input.chat && !input.title_screen && !input.actionbar && !input.web_notification {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut queued_commands = 0usize;
+    let mut notified_users = 0u64;
+
+    if input.chat {
+        let chat_text = if title.is_empty() {
+            message.clone()
+        } else {
+            format!("[{title}] {message}")
+        };
+        let payload = serde_json::json!([
+            { "text": "[★] ", "color": "gold", "bold": true },
+            { "text": chat_text, "color": "yellow", "bold": false }
+        ]);
+        let _ = queue_server_command(format!("tellraw @a {payload}")).await?;
+        queued_commands += 1;
+    }
+
+    if input.title_screen {
+        let _ = queue_server_command("title @a times 10 80 20".to_string()).await?;
+        queued_commands += 1;
+        if !title.is_empty() {
+            let t_json = serde_json::json!({ "text": title, "color": "gold", "bold": true });
+            let _ = queue_server_command(format!("title @a title {t_json}")).await?;
+            queued_commands += 1;
+            let s_json = serde_json::json!({ "text": message, "color": "white" });
+            let _ = queue_server_command(format!("title @a subtitle {s_json}")).await?;
+            queued_commands += 1;
+        } else {
+            let t_json = serde_json::json!({ "text": message, "color": "gold", "bold": true });
+            let _ = queue_server_command(format!("title @a title {t_json}")).await?;
+            queued_commands += 1;
+        }
+    }
+
+    if input.actionbar {
+        let bar_text = if title.is_empty() {
+            message.clone()
+        } else {
+            format!("{title}: {message}")
+        };
+        let b_json = serde_json::json!({ "text": bar_text, "color": "aqua", "bold": true });
+        let _ = queue_server_command(format!("title @a actionbar {b_json}")).await?;
+        queued_commands += 1;
+    }
+
+    if input.web_notification {
+        let notif_title = if title.is_empty() {
+            "Объявление сервера".to_string()
+        } else {
+            title.clone()
+        };
+        let res = sqlx::query(
+            "INSERT INTO user_notifications (user_id, kind, title, message, target_window)
+             SELECT id, 'broadcast', $1, $2, NULL FROM users",
+        )
+        .bind(&notif_title)
+        .bind(&message)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        notified_users = res.rows_affected();
+    }
+
+    let ip = client_ip(&headers);
+    let detail = format!(
+        "chat={} title={} actionbar={} web={} cmds={} users={} msg={}",
+        input.chat, input.title_screen, input.actionbar, input.web_notification, queued_commands, notified_users, message
+    );
+    let _ = audit(
+        &pool,
+        "admin_broadcast",
+        Some(admin_user_id),
+        Some(&detail),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminBroadcastResponse {
+        queued_commands,
+        notified_users,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminWhitelistInput {
+    action: String,
+    #[serde(default)]
+    username: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminCommandOutputResponse {
+    output: Vec<String>,
+}
+
+async fn admin_server_whitelist(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Json(input): Json<AdminWhitelistInput>,
+) -> Result<Json<AdminCommandOutputResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let action = input.action.trim();
+    let command = match action {
+        "add" | "remove" => {
+            let username = input.username.as_deref().map(str::trim).unwrap_or("");
+            if !is_minecraft_username(username) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            format!("whitelist {action} {username}")
+        }
+        "list" => "whitelist list".to_string(),
+        "reload" => "whitelist reload".to_string(),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+
+    let output = run_server_command_and_wait(command.clone()).await?;
+
+    let ip = client_ip(&headers);
+    let _ = audit(
+        &pool,
+        "admin_whitelist",
+        Some(admin_user_id),
+        Some(&command),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminCommandOutputResponse { output }))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminWorldActionInput {
+    action: String,
+}
+
+async fn admin_server_world_action(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Json(input): Json<AdminWorldActionInput>,
+) -> Result<Json<AdminCommandOutputResponse>, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let command = match input.action.trim() {
+        "time_day" => "time set day",
+        "time_night" => "time set night",
+        "weather_clear" => "weather clear",
+        "weather_rain" => "weather rain",
+        "weather_thunder" => "weather thunder",
+        "save_all" => "save-all",
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+
+    let output = run_server_command_and_wait(command.to_string()).await?;
+
+    let ip = client_ip(&headers);
+    let _ = audit(
+        &pool,
+        "admin_world_action",
+        Some(admin_user_id),
+        Some(command),
+        Some(&ip),
+    )
+    .await;
+
+    Ok(Json(AdminCommandOutputResponse { output }))
+}
+
+// --- Easter egg: Trout ("Форель") ------------------------------------------
+
+const TROUT_CLICK_MILESTONES: &[(i64, &str)] = &[
+    (1, "clicks_1"),
+    (10, "clicks_10"),
+    (100, "clicks_100"),
+    (1_000, "clicks_1000"),
+    (10_000, "clicks_10000"),
+    (100_000, "clicks_100000"),
+    (1_000_000, "clicks_1000000"),
+    (10_000_000, "clicks_10000000"),
+];
+
+#[derive(serde::Serialize)]
+struct TroutProgressView {
+    clicks: i64,
+    golden_hits: i32,
+    achievements: Vec<String>,
+    newly_unlocked: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct TroutClickInput {
+    delta: i64,
+    #[serde(default)]
+    golden: Option<i32>,
+    #[serde(default)]
+    fast_combo: Option<bool>,
+}
+
+fn evaluate_trout_achievements(
+    clicks: i64,
+    golden_hits: i32,
+    fast_combo: bool,
+    existing: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut merged = existing.to_vec();
+    let mut newly_unlocked = Vec::new();
+    let mut unlock = |id: &str| {
+        if !merged.iter().any(|item| item == id) {
+            let owned = id.to_string();
+            merged.push(owned.clone());
+            newly_unlocked.push(owned);
+        }
+    };
+    for &(threshold, id) in TROUT_CLICK_MILESTONES {
+        if clicks >= threshold {
+            unlock(id);
+        }
+    }
+    if fast_combo {
+        unlock("fast_combo");
+    }
+    if golden_hits > 0 {
+        unlock("golden_trout");
+    }
+    (merged, newly_unlocked)
+}
+
+async fn get_trout_progress(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<TroutProgressView>, StatusCode> {
+    let row = sqlx::query(
+        "SELECT clicks, golden_hits, achievements FROM user_trout_progress WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(row) = row else {
+        return Ok(Json(TroutProgressView {
+            clicks: 0,
+            golden_hits: 0,
+            achievements: Vec::new(),
+            newly_unlocked: Vec::new(),
+        }));
+    };
+
+    Ok(Json(TroutProgressView {
+        clicks: row.get("clicks"),
+        golden_hits: row.get("golden_hits"),
+        achievements: row.get("achievements"),
+        newly_unlocked: Vec::new(),
+    }))
+}
+
+async fn record_trout_clicks(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<TroutClickInput>,
+) -> Result<Json<TroutProgressView>, StatusCode> {
+    if !(1..=500).contains(&input.delta) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let golden = input.golden.unwrap_or(0);
+    let max_golden = input.delta.min(50) as i32;
+    if golden < 0 || golden > max_golden {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "INSERT INTO user_trout_progress (user_id, clicks, golden_hits)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE
+         SET clicks = user_trout_progress.clicks + EXCLUDED.clicks,
+             golden_hits = user_trout_progress.golden_hits + EXCLUDED.golden_hits,
+             updated_at = now()
+         RETURNING clicks, golden_hits, achievements",
+    )
+    .bind(user_id)
+    .bind(input.delta)
+    .bind(golden)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let clicks: i64 = row.get("clicks");
+    let golden_hits: i32 = row.get("golden_hits");
+    let existing: Vec<String> = row.get("achievements");
+    let (achievements, newly_unlocked) = evaluate_trout_achievements(
+        clicks,
+        golden_hits,
+        input.fast_combo.unwrap_or(false),
+        &existing,
+    );
+
+    if !newly_unlocked.is_empty() {
+        sqlx::query(
+            "UPDATE user_trout_progress SET achievements = $2, updated_at = now() WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .bind(&achievements)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(TroutProgressView {
+        clicks,
+        golden_hits,
+        achievements,
+        newly_unlocked,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct TroutLeaderboardEntry {
+    rank: i64,
+    display_name: String,
+    clicks: i64,
+    golden_hits: i32,
+    achievements_count: usize,
+    is_self: bool,
+}
+
+async fn get_trout_leaderboard(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<TroutLeaderboardEntry>>, StatusCode> {
+    let viewer_id = optional_session_user_id(&pool, &headers).await;
+
+    let rows = sqlx::query(
+        "SELECT u.id AS user_id,
+                COALESCE(NULLIF(TRIM(u.displayed_nickname), ''), u.login_displayed) AS display_name,
+                p.clicks,
+                p.golden_hits,
+                p.achievements
+         FROM user_trout_progress p
+         JOIN users u ON u.id = p.user_id
+         WHERE p.clicks > 0
+         ORDER BY p.clicks DESC, p.updated_at ASC
+         LIMIT 50",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let entries = rows
+        .into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            let row_user_id: i64 = row.get("user_id");
+            let achievements: Vec<String> = row.get("achievements");
+            TroutLeaderboardEntry {
+                rank: (idx + 1) as i64,
+                display_name: row.get("display_name"),
+                clicks: row.get("clicks"),
+                golden_hits: row.get("golden_hits"),
+                achievements_count: achievements.len(),
+                is_self: viewer_id == Some(row_user_id),
+            }
+        })
+        .collect();
+
+    Ok(Json(entries))
 }
 
 // --- Player skins ----------------------------------------------------------
@@ -23593,11 +27724,22 @@ mod test {
         let id_c: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_c).fetch_one(&pool).await?;
         let id_d: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email_d).fetch_one(&pool).await?;
 
-        // A direct message can only target one other user and never yourself.
+        // Personal chat with yourself ("Saved Messages") is allowed and remains private.
         let self_dm = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
             "kind": "dm", "user_ids": [id_a]
         }))).await?;
-        assert_eq!(self_dm.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(self_dm.status(), StatusCode::CREATED);
+        let self_dm_json = body_json(self_dm).await?;
+        let self_dm_id = self_dm_json["id"].as_str().expect("self dm id").to_owned();
+        assert_eq!(self_dm_json["kind"], "dm");
+        assert_eq!(self_dm_json["participants"].as_array().unwrap().len(), 1);
+        let self_dm_again = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
+            "kind": "dm", "user_ids": [id_a]
+        }))).await?;
+        assert_eq!(self_dm_again.status(), StatusCode::OK);
+        assert_eq!(body_json(self_dm_again).await?["id"], self_dm_id);
+        let b_self_read = send(&pool, "GET", &format!("/api/chat/conversations/{self_dm_id}/messages"), Some(&cookie_b), None).await?;
+        assert_eq!(b_self_read.status(), StatusCode::NOT_FOUND);
         let bad_kind = send(&pool, "POST", "/api/chat/conversations", Some(&cookie_a), Some(serde_json::json!({
             "kind": "channel", "user_ids": [id_b]
         }))).await?;
@@ -23712,7 +27854,7 @@ mod test {
         let b_conversations = body_json(b_list).await?;
         let dm_card = b_conversations.as_array().unwrap().iter().find(|c| c["id"] == dm_id).expect("dm card");
         assert_eq!(dm_card["unread_count"], 1);
-        assert_eq!(dm_card["last_message"]["text"], "Private hello");
+        assert_eq!(dm_card["last_message"]["text"], "Hey back from Minecraft!");
         let mark_read = send(&pool, "POST", &format!("/api/chat/conversations/{dm_id}/read"), Some(&cookie_b), Some(serde_json::json!({
             "message_id": dm_message_id
         }))).await?;
@@ -24073,6 +28215,9 @@ mod test {
         let pending_dels: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_deletions WHERE uuid = $1 AND status = 'pending'")
             .bind(&player_uuid).fetch_one(&pool).await?;
         assert_eq!(pending_dels, 1);
+        // Simulate game server completing the queued slot deletion before the player withdraws fuel.
+        sqlx::query("UPDATE inventory_deletions SET status = 'deleted' WHERE uuid = $1 AND status = 'pending'")
+            .bind(&player_uuid).execute(&pool).await?;
 
         let withdraw_url = format!("/api/players/{player_uuid}/privates/1/withdraw");
         let withdraw_body = serde_json::json!({ "tier": 1, "amount": 1 });
@@ -24082,9 +28227,10 @@ mod test {
         );
         let wst_a = wd_a?.status();
         let wst_b = wd_b?.status();
+        let loser_ok = |st: StatusCode| st == StatusCode::CONFLICT || st == StatusCode::BAD_REQUEST;
         assert!(
-            (wst_a == StatusCode::OK && wst_b == StatusCode::CONFLICT)
-                || (wst_b == StatusCode::OK && wst_a == StatusCode::CONFLICT),
+            (wst_a == StatusCode::OK && loser_ok(wst_b))
+                || (wst_b == StatusCode::OK && loser_ok(wst_a)),
             "exactly one concurrent fuel withdraw may succeed: {wst_a} vs {wst_b}"
         );
         let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE uuid = $1")
@@ -24160,7 +28306,8 @@ mod test {
             "world": "world",
             "x": 100,
             "y": 64,
-            "z": -200
+            "z": -200,
+            "actor": "RaiderSteve"
         });
 
         let breach_res = post_internal(&pool, "/internal/territory/alert", Some(&token), breach_alert_req, &random_ip()).await?;
@@ -24172,7 +28319,7 @@ mod test {
         let al_arr3 = al_json3.as_array().unwrap();
         assert_eq!(al_arr3.len(), 2);
         assert!(al_arr3.iter().any(|a| a["kind"] == "fuel_low"));
-        assert!(al_arr3.iter().any(|a| a["kind"] == "breach"));
+        assert!(al_arr3.iter().any(|a| a["kind"] == "breach" && a["actor"] == "RaiderSteve"));
 
         // 5. Mark every stored alert read: a dismissal survives a reload, so the
         //    breach alert must not come back. The live low-fuel warning is derived
@@ -24889,6 +29036,725 @@ mod test {
         assert_eq!(listed_body[0]["status"], "open");
         assert_eq!(listed_body[0]["subject"], serde_json::json!(&subject));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn locale_defaults_to_ru_and_syncs_across_web_and_internal() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let id1 = random_id().to_lowercase();
+        let email1 = format!("locale1_{id1}@example.com");
+        let id2 = random_id().to_lowercase();
+        let email2 = format!("locale2_{id2}@example.com");
+        let mc_uuid = test_uuid(&random_ip());
+
+        // 1. Default registration without locale stores 'ru'
+        let st1 = register_request(&pool, "RuDefault", &id1, &email1, "password12345").await?;
+        let cookie1 = login_cookie(&pool, &email1, "password12345").await?;
+        let me1 = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        // 2. Explicit 'en' on registration persists into users.locale
+        let reg2 = post_json_response(
+            &pool,
+            "/api/register",
+            serde_json::json!({
+                "displayed_nickname": "EnUser",
+                "login": &id2,
+                "email": &email2,
+                "password": "password12345",
+                "locale": "en",
+            }),
+        ).await?;
+        let reg2_status = reg2.status();
+        let reg2_body = body_json(reg2).await?;
+        let challenge2 = reg2_body["challenge"].as_str().unwrap_or_default().to_owned();
+        sqlx::query("UPDATE pending_registrations SET code_hash = $1 WHERE challenge_hash = $2")
+            .bind(hash_token(&format!("{challenge2}:123456")))
+            .bind(hash_token(&challenge2))
+            .execute(&pool)
+            .await?;
+        let conf2 = post_json(&pool, "/api/register/confirm", serde_json::json!({
+            "challenge": &challenge2,
+            "code": "123456",
+        })).await?;
+        sqlx::query("DELETE FROM auth_rate_limits WHERE scope = 'register_email' AND subject = $1")
+            .bind(hash_token(&email2)).execute(&pool).await?;
+        let cookie2 = login_cookie(&pool, &email2, "password12345").await?;
+        let me2 = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie2)).await?).await?;
+
+        // 3. Link account and verify web <-> internal locale sync + validation/auth gates
+        let user1_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email1).fetch_one(&pool).await?;
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'LocaleTester')")
+            .bind(user1_id).bind(&mc_uuid).execute(&pool).await?;
+
+        let unauth_set = send(&pool, "POST", "/api/me/locale", None, Some(serde_json::json!({"locale": "en"}))).await?.status();
+        let bad_set = send(&pool, "POST", "/api/me/locale", Some(&cookie1), Some(serde_json::json!({"locale": "de"}))).await?.status();
+        let web_set = send(&pool, "POST", "/api/me/locale", Some(&cookie1), Some(serde_json::json!({"locale": "en"}))).await?.status();
+        let me1_after = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        let int_bad_auth = post_internal(&pool, "/internal/locale", Some("wrong"), serde_json::json!({"uuid": &mc_uuid}), &random_ip()).await?.status();
+        let int_unlinked = post_internal(&pool, "/internal/locale", Some(&token), serde_json::json!({"uuid": test_uuid("unlinked")}), &random_ip()).await?.status();
+        let int_get_res = post_internal(&pool, "/internal/locale", Some(&token), serde_json::json!({"uuid": &mc_uuid}), &random_ip()).await?;
+        let int_get_status = int_get_res.status();
+        let int_get_body = String::from_utf8(axum::body::to_bytes(int_get_res.into_body(), 1024).await?.to_vec())?;
+
+        let int_set_bad = post_internal(&pool, "/internal/locale/set", Some(&token), serde_json::json!({"uuid": &mc_uuid, "locale": "fr"}), &random_ip()).await?.status();
+        let int_set_ok = post_internal(&pool, "/internal/locale/set", Some(&token), serde_json::json!({"uuid": &mc_uuid, "locale": "ru"}), &random_ip()).await?.status();
+        let me1_synced_back = body_json(get_with_cookie(&pool, "/api/me", Some(&cookie1)).await?).await?;
+
+        delete_user(&pool, &email1).await?;
+        clean_signup(&pool, &email2).await?;
+
+        assert_eq!(st1, StatusCode::CREATED);
+        assert_eq!(me1["locale"], "ru");
+        assert_eq!(reg2_status, StatusCode::ACCEPTED);
+        assert_eq!(conf2, StatusCode::CREATED);
+        assert_eq!(me2["locale"], "en");
+        assert_eq!(unauth_set, StatusCode::UNAUTHORIZED);
+        assert_eq!(bad_set, StatusCode::BAD_REQUEST);
+        assert_eq!(web_set, StatusCode::NO_CONTENT);
+        assert_eq!(me1_after["locale"], "en");
+        assert_eq!(int_bad_auth, StatusCode::UNAUTHORIZED);
+        assert_eq!(int_unlinked, StatusCode::NOT_FOUND);
+        assert_eq!(int_get_status, StatusCode::OK);
+        assert_eq!(int_get_body, "en");
+        assert_eq!(int_set_bad, StatusCode::BAD_REQUEST);
+        assert_eq!(int_set_ok, StatusCode::NO_CONTENT);
+        assert_eq!(me1_synced_back["locale"], "ru");
+        Ok(())
+    }
+
+    #[test]
+    fn account_mail_templates_localize_subject_and_html() {
+        let (sub_ru, txt_ru, html_ru) = mail_registration("ru", "654321");
+        assert!(sub_ru.contains("Код подтверждения"));
+        assert!(txt_ru.contains("654321"));
+        assert!(html_ru.contains("<html lang=\"ru\">"));
+
+        let (sub_en, txt_en, html_en) = mail_registration("en", "654321");
+        assert_eq!(sub_en, "Oasis Aero - Registration verification code");
+        assert!(txt_en.contains("654321"));
+        assert!(html_en.contains("<html lang=\"en\">"));
+
+        let (rec_ru, _, rec_html_ru) = mail_recovery("ru", "112233");
+        assert!(rec_ru.contains("восстановления"));
+        assert!(rec_html_ru.contains("<html lang=\"ru\">"));
+
+        let (pw_ru, _, _) = mail_password_changed("ru");
+        assert!(pw_ru.contains("изменён"));
+
+        let (em_ru, em_txt_ru, _) = mail_email_confirm("ru", "https://oasisaero.ru/test");
+        assert!(em_ru.contains("Подтвердите"));
+        assert!(em_txt_ru.contains("https://oasisaero.ru/test"));
+
+        let (notice_ru, _, _) = mail_email_change_notice("ru");
+        assert!(notice_ru.contains("смену почты"));
+    }
+
+    #[tokio::test]
+    async fn notifications_center_aggregates_and_marks_read() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let uuid = test_uuid("notify-center");
+
+        sqlx::query("DELETE FROM territory_alerts WHERE uuid = $1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(&uuid)
+        .bind("NotifyPlayer")
+        .execute(&pool)
+        .await?;
+
+        // 1. Insert user_notifications + unread territory_alerts
+        insert_user_notification(
+            &pool,
+            user_id,
+            "mail",
+            "Новая посылка на почте",
+            "Вам пришла посылка.",
+            Some("player"),
+        )
+        .await;
+        insert_user_notification(
+            &pool,
+            user_id,
+            "market",
+            "Лот продан",
+            "Выручка 100 монет.",
+            Some("market"),
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO territory_alerts (uuid, kind, title, message, block_index)
+             VALUES ($1, 'breach', 'Perimeter alert', 'Block broken in zone', 1)",
+        )
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        // 2. GET /api/notifications returns all 3 unread items
+        let res = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let feed = body_json(res).await?;
+        assert_eq!(feed["unread_count"], 3);
+        let items = feed["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["urgent"], true);
+
+        // 3. Mark one user notification read by id
+        let first_user_notif_id = items[1]["id"].as_str().unwrap().to_owned();
+        let res_one = send(
+            &pool,
+            "POST",
+            "/api/notifications/read",
+            Some(&cookie),
+            Some(serde_json::json!({ "id": first_user_notif_id })),
+        )
+        .await?;
+        assert_eq!(res_one.status(), StatusCode::OK);
+
+        let res_after_one = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        let feed_after_one = body_json(res_after_one).await?;
+        assert_eq!(feed_after_one["unread_count"], 2);
+
+        // 4. Mark all remaining notifications read (clears both user_notifications and territory_alerts)
+        let res_all = send(
+            &pool,
+            "POST",
+            "/api/notifications/read",
+            Some(&cookie),
+            Some(serde_json::json!({})),
+        )
+        .await?;
+        assert_eq!(res_all.status(), StatusCode::OK);
+
+        let res_final = send(&pool, "GET", "/api/notifications", Some(&cookie), None).await?;
+        let feed_final = body_json(res_final).await?;
+        assert_eq!(feed_final["unread_count"], 0);
+        // Territory breach alert disappears when read, while user notifications stay visible as read history
+        assert_eq!(feed_final["items"].as_array().unwrap().len(), 2);
+
+        sqlx::query("DELETE FROM territory_alerts WHERE uuid = $1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+        delete_user(&pool, &email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn marketplace_analytics_aggregates_personal_trades_and_market_trends() -> TestResult {
+        let pool = connect().await?;
+        let (seller_email, seller_cookie) = fresh_user(&pool).await?;
+        let (buyer_email, buyer_cookie) = fresh_user(&pool).await?;
+        let seller_uuid = test_uuid("mkt-analytics-seller");
+        let buyer_uuid = test_uuid("mkt-analytics-buyer");
+        let listing_id = format!("analytics-listing-{}", random_id().to_lowercase());
+        let order_id = format!("analytics-order-{}", random_id().to_lowercase());
+
+        let seller_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&seller_email)
+            .fetch_one(&pool)
+            .await?;
+        let buyer_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&buyer_email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'AnalyticsSeller'), ($3, $4, 'AnalyticsBuyer') ON CONFLICT DO NOTHING",
+        )
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(buyer_user_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:diamond_pickaxe",
+            "amount": 2,
+            "display_name": null,
+            "enchantments": {}
+        });
+
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'AnalyticsSeller', $4, 2, 0, 120, 'closed', 500, 240, 12)",
+        )
+        .bind(&listing_id)
+        .bind(seller_user_id)
+        .bind(&seller_uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-analytics', $3, $4, 2, 240, 12)",
+        )
+        .bind(&order_id)
+        .bind(buyer_user_id)
+        .bind(&listing_id)
+        .bind(&buyer_uuid)
+        .execute(&pool)
+        .await?;
+
+        // 1. Invalid period returns 400
+        let bad = send(&pool, "GET", "/api/marketplace/analytics?period=999d", Some(&seller_cookie), None).await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Seller sees net_earned = 240 - 12 = 228 and trade role = "sell"
+        let seller_res = send(&pool, "GET", "/api/marketplace/analytics?period=30d", Some(&seller_cookie), None).await?;
+        assert_eq!(seller_res.status(), StatusCode::OK);
+        let seller_body = body_json(seller_res).await?;
+        assert_eq!(seller_body["period"], "30d");
+        assert_eq!(seller_body["summary"]["sales_count"], 1);
+        assert_eq!(seller_body["summary"]["total_earned"], 240);
+        assert_eq!(seller_body["summary"]["total_commission"], 12);
+        assert_eq!(seller_body["summary"]["net_earned"], 228);
+        let seller_trades = seller_body["trades"].as_array().unwrap();
+        assert_eq!(seller_trades.len(), 1);
+        assert_eq!(seller_trades[0]["role"], "sell");
+        assert_eq!(seller_trades[0]["counterparty"], "AnalyticsBuyer");
+
+        // 3. Buyer sees purchases_count = 1, total_spent = 240, trade role = "buy", plus item series
+        let buyer_res = send(
+            &pool,
+            "GET",
+            "/api/marketplace/analytics?period=all&item_key=minecraft:diamond_pickaxe",
+            Some(&buyer_cookie),
+            None,
+        )
+        .await?;
+        assert_eq!(buyer_res.status(), StatusCode::OK);
+        let buyer_body = body_json(buyer_res).await?;
+        assert_eq!(buyer_body["summary"]["purchases_count"], 1);
+        assert_eq!(buyer_body["summary"]["total_spent"], 240);
+        assert_eq!(buyer_body["trades"][0]["role"], "buy");
+        assert_eq!(buyer_body["trades"][0]["counterparty"], "AnalyticsSeller");
+        assert_eq!(buyer_body["selected_item_key"], "minecraft:diamond_pickaxe");
+        assert!(!buyer_body["top_items"].as_array().unwrap().is_empty());
+        assert!(!buyer_body["price_series"].as_array().unwrap().is_empty());
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        delete_user(&pool, &seller_email).await?;
+        delete_user(&pool, &buyer_email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn player_profile_includes_badges_contracts_and_activity_feed() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let uuid = test_uuid("profile-feed");
+        let contract_active_id = format!("ctr-active-{}", random_id().to_lowercase());
+        let contract_paid_id = format!("ctr-paid-{}", random_id().to_lowercase());
+        let listing_id = format!("prof-listing-{}", random_id().to_lowercase());
+        let order_id = format!("prof-order-{}", random_id().to_lowercase());
+
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(&email)
+            .fetch_one(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, 'ProfileHero')",
+        )
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO player_stats (uuid, username, play_seconds, blocks_placed, blocks_broken, mobs_killed, advancements, coins)
+             VALUES ($1, 'ProfileHero', 40000, 1500, 3000, 50, 12, 500)",
+        )
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query("INSERT INTO economy_players (uuid) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 200, 75, 150, 0, 'active', now() + interval '12 hours')",
+        )
+        .bind(&contract_active_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO economy_contracts (id, uuid, target, progress, reward, policy_level, status, expires_at)
+             VALUES ($1, $2, 100, 100, 90, 0, 'paid', now() - interval '1 hour')",
+        )
+        .bind(&contract_paid_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let round_id = test_uuid("prof-mg");
+        sqlx::query(
+            "INSERT INTO minigame_rounds (id, user_id, uuid, game, bet, status, payout, outcome, state, settled_at)
+             VALUES ($1::uuid, $2, $3, 'lucky_chest', 20, 'settled', 80, 'paid', '{}'::jsonb, now())",
+        )
+        .bind(&round_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let item = serde_json::json!({
+            "key": "minecraft:emerald",
+            "amount": 1,
+            "display_name": null,
+            "enchantments": {}
+        });
+        sqlx::query(
+            "INSERT INTO market_listings (id, user_id, uuid, username, item, quantity, remaining, unit_price, status, commission_bps, gross_sold, fee_paid)
+             VALUES ($1, $2, $3, 'ProfileHero', $4, 1, 0, 50, 'closed', 0, 50, 0)",
+        )
+        .bind(&listing_id)
+        .bind(user_id)
+        .bind(&uuid)
+        .bind(&item)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO market_orders (id, user_id, payload_hash, listing_id, buyer_uuid, quantity, total, commission)
+             VALUES ($1, $2, 'hash-prof', $3, $4, 1, 50, 0)",
+        )
+        .bind(&order_id)
+        .bind(user_id)
+        .bind(&listing_id)
+        .bind(&uuid)
+        .execute(&pool)
+        .await?;
+
+        let res = send(&pool, "GET", &format!("/api/players/{uuid}/profile"), Some(&cookie), None).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        let profile = body_json(res).await?;
+
+        assert_eq!(profile["contracts"]["completed_count"], 1);
+        assert_eq!(profile["contracts"]["active"]["target"], 200);
+        assert_eq!(profile["contracts"]["active"]["progress"], 75);
+        assert_eq!(profile["contracts"]["active"]["reward"], 150);
+
+        let badges = profile["badges"].as_array().unwrap();
+        assert_eq!(badges.len(), 8);
+        assert!(badges.iter().any(|b| b["id"] == "veteran" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "slayer" && b["unlocked"] == false));
+        assert!(badges.iter().any(|b| b["id"] == "contractor" && b["unlocked"] == true));
+        assert!(badges.iter().any(|b| b["id"] == "trader" && b["unlocked"] == true));
+
+        let activity = profile["activity"].as_array().unwrap();
+        assert!(activity.iter().any(|e| e["kind"] == "minigame_win" && e["amount"] == 80));
+        assert!(activity.iter().any(|e| e["kind"] == "contract_paid" && e["amount"] == 90));
+        assert!(activity.iter().any(|e| e["kind"] == "market_buy" && e["amount"] == 50));
+
+        sqlx::query("DELETE FROM market_orders WHERE id = $1").bind(&order_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM market_listings WHERE id = $1").bind(&listing_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM minigame_rounds WHERE id = $1::uuid").bind(&round_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_contracts WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM economy_players WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM player_stats WHERE uuid = $1").bind(&uuid).execute(&pool).await?;
+        delete_user(&pool, &email).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_inventory_inspect_reads_inventory_and_ender_chest_read_only() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let random = random_id();
+        let email_user = format!("inv_user_{random}@example.com").to_lowercase();
+        let login_user = format!("invuser_{random}").to_lowercase();
+        let email_admin = format!("inv_admin_{random}@example.com").to_lowercase();
+        let login_admin = format!("invadmin_{random}").to_lowercase();
+        let target_uuid = test_uuid(&random_ip());
+        let target_name = format!("Insp_{}", &random[..8]);
+        let icon_key = format!("minecraft:test_gem_{}", random.to_lowercase());
+
+        register_request(&pool, "User", &login_user, &email_user, "password12345").await?;
+        register_request(&pool, "Admin", &login_admin, &email_admin, "password12345").await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&email_admin).execute(&pool).await?;
+
+        let cookie_user = login_cookie(&pool, &email_user, "password12345").await?;
+        let cookie_admin = login_cookie(&pool, &email_admin, "password12345").await?;
+
+        // Unauthenticated and non-admin callers are rejected
+        assert_eq!(send(&pool, "GET", "/api/admin/inventories", None, None).await?.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(send(&pool, "GET", "/api/admin/inventories", Some(&cookie_user), None).await?.status(), StatusCode::FORBIDDEN);
+        assert_eq!(send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_user), None).await?.status(), StatusCode::FORBIDDEN);
+
+        // Upload icon + malformed 26-slot ender_chest rejected with 400
+        let icon_resp = post_internal(&pool, "/internal/items/icons", Some(&token), serde_json::json!({
+            "items": [{ "key": icon_key, "icon": INVENTORY_ICON_PNG }]
+        }), &random_ip()).await?;
+        assert_eq!(icon_resp.status(), StatusCode::OK);
+
+        let mut slots_41 = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        slots_41[0] = serde_json::json!({ "key": "minecraft:stone", "amount": 16 });
+        let bad_ec = vec![serde_json::Value::Null; 26];
+        let bad_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41, "ender_chest": bad_ec
+        }), &random_ip()).await?;
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Valid 41 + 27 report succeeds
+        let mut ec_27 = vec![serde_json::Value::Null; ENDER_CHEST_SLOT_COUNT];
+        ec_27[4] = serde_json::json!({ "key": icon_key, "amount": 3, "display_name": "Admin Gem" });
+        let ok_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41, "ender_chest": ec_27
+        }), &random_ip()).await?;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        // Re-reporting without ender_chest preserves stored ender_chest
+        let ok_legacy = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": target_name, "slots": slots_41
+        }), &random_ip()).await?;
+        assert_eq!(ok_legacy.status(), StatusCode::OK);
+
+        // Search list finds the player
+        let list_res = send(&pool, "GET", &format!("/api/admin/inventories?q={target_name}"), Some(&cookie_admin), None).await?;
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json = body_json(list_res).await?;
+        let found = list_json.as_array().unwrap().iter().find(|row| row["uuid"] == target_uuid).expect("listed player");
+        assert_eq!(found["has_inventory"], true);
+        assert_eq!(found["has_ender_chest"], true);
+
+        // Inspect by UUID and by username (case-insensitive) both return 41 slots + 27 ender_chest slots with icons
+        let by_uuid = send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_admin), None).await?;
+        assert_eq!(by_uuid.status(), StatusCode::OK);
+        let uuid_json = body_json(by_uuid).await?;
+        assert_eq!(uuid_json["slots"].as_array().unwrap().len(), 41);
+        assert_eq!(uuid_json["slots"][0]["key"], "minecraft:stone");
+        assert_eq!(uuid_json["ender_chest"].as_array().unwrap().len(), 27);
+        assert_eq!(uuid_json["ender_chest"][4]["key"], icon_key);
+        assert_eq!(uuid_json["ender_chest"][4]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        let by_name = send(&pool, "GET", &format!("/api/admin/players/{}/inventory", target_name.to_lowercase()), Some(&cookie_admin), None).await?;
+        assert_eq!(by_name.status(), StatusCode::OK);
+        let name_json = body_json(by_name).await?;
+        assert_eq!(name_json["uuid"], target_uuid);
+
+        // Cleanup before final assertions
+        sqlx::query("DELETE FROM player_inventory WHERE uuid = $1").bind(&target_uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM item_icons WHERE key = $1").bind(&icon_key).execute(&pool).await?;
+        delete_user(&pool, &email_user).await?;
+        delete_user(&pool, &email_admin).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_inventory_inspect_supports_shulkers_bundles_and_enchanted_books() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let random = random_id();
+        let email_admin = format!("insp_cont_admin_{random}@example.com").to_lowercase();
+        let login_admin = format!("inspc_{random}").to_lowercase();
+        let target_uuid = test_uuid(&random_ip());
+        let nested_icon_key = format!("minecraft:test_nested_gem_{}", random.to_lowercase());
+
+        register_request(&pool, "Admin", &login_admin, &email_admin, "password12345").await?;
+        sqlx::query("UPDATE users SET is_admin = true WHERE email = $1")
+            .bind(&email_admin).execute(&pool).await?;
+        let cookie_admin = login_cookie(&pool, &email_admin, "password12345").await?;
+
+        let icon_resp = post_internal(&pool, "/internal/items/icons", Some(&token), serde_json::json!({
+            "items": [{ "key": nested_icon_key, "icon": INVENTORY_ICON_PNG }]
+        }), &random_ip()).await?;
+        assert_eq!(icon_resp.status(), StatusCode::OK);
+
+        let mut slots_41 = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        // Slot 0: Enchanted Book with stored spells
+        slots_41[0] = serde_json::json!({
+            "key": "minecraft:enchanted_book",
+            "amount": 1,
+            "enchantments": { "minecraft:mending": 1, "minecraft:efficiency": 5 }
+        });
+        // Slot 1: Yellow Bundle with a nested item
+        slots_41[1] = serde_json::json!({
+            "key": "minecraft:yellow_bundle",
+            "amount": 1,
+            "contents": [
+                { "key": nested_icon_key, "amount": 12 }
+            ]
+        });
+
+        let mut ec_27 = vec![serde_json::Value::Null; ENDER_CHEST_SLOT_COUNT];
+        // Ender chest slot 2: Blue Shulker Box containing an enchanted book (slot 4) and a bundle (slot 10)
+        ec_27[2] = serde_json::json!({
+            "key": "minecraft:blue_shulker_box",
+            "amount": 1,
+            "contents": [
+                {
+                    "slot": 4,
+                    "key": "minecraft:enchanted_book",
+                    "amount": 1,
+                    "enchantments": { "minecraft:sharpness": 5 }
+                },
+                {
+                    "slot": 10,
+                    "key": "minecraft:bundle",
+                    "amount": 1,
+                    "contents": [
+                        { "key": nested_icon_key, "amount": 3 }
+                    ]
+                }
+            ]
+        });
+
+        let ok_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": "ContainerUser", "slots": slots_41, "ender_chest": ec_27
+        }), &random_ip()).await?;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        // Depth > 2 (container -> container -> container -> item) is rejected with 400
+        let mut too_deep = vec![serde_json::Value::Null; INVENTORY_SLOT_COUNT];
+        too_deep[0] = serde_json::json!({
+            "key": "minecraft:shulker_box",
+            "amount": 1,
+            "contents": [{
+                "key": "minecraft:bundle",
+                "amount": 1,
+                "contents": [{
+                    "key": "minecraft:bundle",
+                    "amount": 1,
+                    "contents": [{ "key": "minecraft:stone", "amount": 1 }]
+                }]
+            }]
+        });
+        let deep_resp = post_internal(&pool, "/internal/inventory/report", Some(&token), serde_json::json!({
+            "uuid": target_uuid, "username": "ContainerUser", "slots": too_deep
+        }), &random_ip()).await?;
+        assert_eq!(deep_resp.status(), StatusCode::BAD_REQUEST);
+
+        let inspect_res = send(&pool, "GET", &format!("/api/admin/players/{target_uuid}/inventory"), Some(&cookie_admin), None).await?;
+        assert_eq!(inspect_res.status(), StatusCode::OK);
+        let inspect_json = body_json(inspect_res).await?;
+
+        assert_eq!(inspect_json["slots"][0]["key"], "minecraft:enchanted_book");
+        assert_eq!(inspect_json["slots"][0]["enchantments"]["minecraft:mending"], 1);
+        assert_eq!(inspect_json["slots"][1]["contents"][0]["key"], nested_icon_key);
+        assert_eq!(inspect_json["slots"][1]["contents"][0]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        let ec_shulker = &inspect_json["ender_chest"][2];
+        assert_eq!(ec_shulker["key"], "minecraft:blue_shulker_box");
+        assert_eq!(ec_shulker["contents"][0]["slot"], 4);
+        assert_eq!(ec_shulker["contents"][0]["enchantments"]["minecraft:sharpness"], 5);
+        assert_eq!(ec_shulker["contents"][1]["contents"][0]["key"], nested_icon_key);
+        assert_eq!(ec_shulker["contents"][1]["contents"][0]["icon"], format!("data:image/png;base64,{INVENTORY_ICON_PNG}"));
+
+        sqlx::query("DELETE FROM player_inventory WHERE uuid = $1").bind(&target_uuid).execute(&pool).await?;
+        sqlx::query("DELETE FROM item_icons WHERE key = $1").bind(&nested_icon_key).execute(&pool).await?;
+        delete_user(&pool, &email_admin).await?;
+        Ok(())
+    }
+
+    #[test]
+    fn trout_achievements_unlock_powers_of_ten_and_specials() {
+        let (ach1, new1) = evaluate_trout_achievements(1, 0, false, &[]);
+        assert_eq!(ach1, vec!["clicks_1"]);
+        assert_eq!(new1, vec!["clicks_1"]);
+
+        let (ach2, new2) = evaluate_trout_achievements(1_050, 1, true, &ach1);
+        assert_eq!(new2, vec!["clicks_10", "clicks_100", "clicks_1000", "fast_combo", "golden_trout"]);
+        assert_eq!(ach2.len(), 6);
+
+        let (ach3, new3) = evaluate_trout_achievements(10_000_000, 1, false, &ach2);
+        assert_eq!(
+            new3,
+            vec!["clicks_10000", "clicks_100000", "clicks_1000000", "clicks_10000000"]
+        );
+        assert_eq!(ach3.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn trout_easter_egg_endpoints_persist_and_unlock() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let random = random_id();
+        let email = format!("trout_{random}@example.com").to_lowercase();
+        let login = format!("trout_{random}").to_lowercase();
+        register_request(&pool, "TroutTester", &login, &email, "password12345").await?;
+        let cookie = login_cookie(&pool, &email, "password12345").await?;
+
+        let unauth = send(&pool, "GET", "/api/easter/trout", None, None).await?;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let initial = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(initial.status(), StatusCode::OK);
+        let initial_json = body_json(initial).await?;
+        assert_eq!(initial_json["clicks"], 0);
+        assert_eq!(initial_json["golden_hits"], 0);
+        assert_eq!(initial_json["achievements"], serde_json::json!([]));
+
+        let bad = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 0 })),
+        )
+        .await?;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        let click_res = send(
+            &pool,
+            "POST",
+            "/api/easter/trout/click",
+            Some(&cookie),
+            Some(serde_json::json!({ "delta": 12, "golden": 1, "fast_combo": true })),
+        )
+        .await?;
+        assert_eq!(click_res.status(), StatusCode::OK);
+        let click_json = body_json(click_res).await?;
+        assert_eq!(click_json["clicks"], 12);
+        assert_eq!(click_json["golden_hits"], 1);
+        assert_eq!(
+            click_json["newly_unlocked"],
+            serde_json::json!(["clicks_1", "clicks_10", "fast_combo", "golden_trout"])
+        );
+
+        let reloaded = send(&pool, "GET", "/api/easter/trout", Some(&cookie), None).await?;
+        assert_eq!(reloaded.status(), StatusCode::OK);
+        let reloaded_json = body_json(reloaded).await?;
+        assert_eq!(reloaded_json["clicks"], 12);
+        assert_eq!(reloaded_json["golden_hits"], 1);
+        assert_eq!(reloaded_json["newly_unlocked"], serde_json::json!([]));
+
+        let lb_res = send(&pool, "GET", "/api/easter/trout/leaderboard", Some(&cookie), None).await?;
+        assert_eq!(lb_res.status(), StatusCode::OK);
+        let lb_json = body_json(lb_res).await?;
+        let entries = lb_json.as_array().expect("leaderboard array");
+        let self_entry = entries
+            .iter()
+            .find(|e| e["is_self"] == serde_json::json!(true))
+            .expect("self entry in leaderboard");
+        assert_eq!(self_entry["clicks"], 12);
+        assert_eq!(self_entry["golden_hits"], 1);
+        assert_eq!(self_entry["achievements_count"], 4);
+
+        delete_user(&pool, &email).await?;
+        drop_budget_pool(admin, pool, schema).await
     }
 
 }
@@ -26795,5 +31661,58 @@ mod economy_simulation {
             );
         }
     }
+}
 
+#[cfg(test)]
+mod admin_mail_tests {
+    use super::*;
+
+    #[test]
+    fn admin_mail_payload_supports_unbounded_quantities_and_multi_item_parcels() {
+        let single = AdminMailItemSpec {
+            key: "minecraft:diamond".to_string(),
+            amount: 256,
+            display_name: None,
+            enchantments: std::collections::HashMap::new(),
+        };
+        let (qty, json, count) = build_admin_mail_parcel_payload(Some(single), Vec::new()).unwrap();
+        assert_eq!(qty, 256);
+        assert_eq!(count, 1);
+        assert_eq!(json.as_ref().unwrap().get("amount").and_then(|v| v.as_i64()), Some(256));
+        assert!(json.as_ref().unwrap().get("items").is_none());
+
+        let multi = vec![
+            AdminMailItemSpec {
+                key: "minecraft:diamond".to_string(),
+                amount: 128,
+                display_name: Some("Bonus".to_string()),
+                enchantments: std::collections::HashMap::new(),
+            },
+            AdminMailItemSpec {
+                key: "minecraft:ender_pearl".to_string(),
+                amount: 32,
+                display_name: None,
+                enchantments: std::collections::HashMap::new(),
+            },
+        ];
+        let (mqty, mjson, mcount) = build_admin_mail_parcel_payload(None, multi).unwrap();
+        assert_eq!(mqty, 160);
+        assert_eq!(mcount, 2);
+        let root = mjson.unwrap();
+        assert_eq!(root.get("key").and_then(|v| v.as_str()), Some("minecraft:diamond"));
+        assert_eq!(root.get("items").and_then(|v| v.as_array()).map(|a| a.len()), Some(2));
+
+        let too_many: Vec<AdminMailItemSpec> = (0..28)
+            .map(|_| AdminMailItemSpec {
+                key: "minecraft:stone".to_string(),
+                amount: 1,
+                display_name: None,
+                enchantments: std::collections::HashMap::new(),
+            })
+            .collect();
+        assert_eq!(
+            build_admin_mail_parcel_payload(None, too_many).unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

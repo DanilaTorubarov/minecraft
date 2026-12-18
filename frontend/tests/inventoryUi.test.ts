@@ -1,9 +1,16 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildShulkerGrid,
   enchantmentList,
+  isBundleKey,
+  isContainerSlot,
   isGearSlot,
+  isShulkerBoxKey,
+  itemName,
   matchesInventoryFilter,
+  slotDescription,
+  summarizeContainerContents,
   summarizeInventorySlots,
 } from '../src/lib/inventory.ts'
 import type { InventorySlot } from '../src/lib/api.ts'
@@ -97,5 +104,65 @@ describe('inventory aero UI helpers', () => {
       { name: 'Fortune', level: 3 },
       { name: 'Silk Touch', level: 1 },
     ])
+    assert.deepEqual(enchantmentList(item, 'ru'), [
+      { name: 'Удача', level: 3 },
+      { name: 'Шёлковое касание', level: 1 },
+    ])
+  })
+
+  it('resolves official Mojang Russian item names, preserves anvil renames, and supports RU search', () => {
+    const diamondPick = makeItem({
+      key: 'minecraft:diamond_pickaxe',
+      damage: 10,
+      max_damage: 1561,
+      display_name: null,
+      enchantments: { 'minecraft:efficiency': 5 },
+    })
+    assert.equal(itemName(diamondPick, 'en'), 'Diamond Pickaxe')
+    assert.equal(itemName(diamondPick, 'ru'), 'Алмазная кирка')
+    assert.ok(slotDescription(diamondPick, 'ru').includes('Алмазная кирка'))
+    assert.ok(slotDescription(diamondPick, 'ru').includes('Эффективность 5'))
+    assert.equal(matchesInventoryFilter(diamondPick, 'all', 'алмазная', 'ru'), true)
+    assert.equal(matchesInventoryFilter(diamondPick, 'all', 'diamond', 'ru'), true)
+
+    const anvilRenamed = makeItem({
+      key: 'minecraft:diamond_sword',
+      display_name: '§bКлинок судьбы',
+      enchantments: { 'minecraft:sharpness': 5 },
+    })
+    assert.equal(itemName(anvilRenamed, 'ru'), 'Клинок судьбы')
+    assert.equal(itemName(anvilRenamed, 'en'), 'Клинок судьбы')
+  })
+
+  it('identifies shulker boxes and bundles and maps 27-slot shulker grids cleanly', () => {
+    assert.equal(isShulkerBoxKey('minecraft:blue_shulker_box'), true)
+    assert.equal(isShulkerBoxKey('minecraft:shulker_box'), true)
+    assert.equal(isShulkerBoxKey('minecraft:yellow_bundle'), false)
+    assert.equal(isBundleKey('minecraft:yellow_bundle'), true)
+    assert.equal(isBundleKey('minecraft:bundle'), true)
+    assert.equal(isContainerSlot(makeItem({ key: 'minecraft:blue_shulker_box' })), true)
+    assert.equal(isContainerSlot(makeItem({ key: 'minecraft:yellow_bundle' })), true)
+    assert.equal(isContainerSlot(makeItem({ key: 'minecraft:diamond' })), false)
+
+    const book = makeItem({
+      key: 'minecraft:enchanted_book',
+      damage: null,
+      max_damage: null,
+      enchantments: { 'minecraft:mending': 1 },
+      slot: 5,
+    })
+    const pearl = makeItem({
+      key: 'minecraft:ender_pearl',
+      amount: 16,
+      damage: null,
+      max_damage: null,
+    })
+    const grid = buildShulkerGrid([book, pearl])
+    assert.equal(grid.length, 27)
+    assert.equal(grid[5]?.key, 'minecraft:enchanted_book')
+    assert.equal(grid[0]?.key, 'minecraft:ender_pearl')
+
+    assert.deepEqual(summarizeContainerContents([book, pearl]), { stacks: 2, totalItems: 17 })
+    assert.deepEqual(summarizeContainerContents([]), { stacks: 0, totalItems: 0 })
   })
 })

@@ -28,8 +28,10 @@ import {
   type FuelCrystalInfo,
 } from '../lib/fuel'
 import { isFuelCriticallyLow } from '../lib/parcels'
+import { formatCoinsLabel } from '../lib/minigames'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
+import { localizeTerritoryAlert } from '../lib/territoryAlerts'
 import { useI18n } from '../lib/useI18n'
 import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIconSources'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
@@ -54,7 +56,7 @@ interface InventoryCrystal {
 }
 
 export default function PrivatesPage({ uuid, username, visible, onOpenMarketplace, onOpenMapAt }: Props) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [blocks, setBlocks] = useState<PrivateBlockView[] | null>(null)
   const [inventory, setInventory] = useState<InventoryView | null>(null)
   const [alerts, setAlerts] = useState<TerritoryAlert[]>([])
@@ -92,19 +94,19 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       playSound('done')
       setActionMessage(
         action === 'add'
-          ? `Added trusted player to Protection Core #${blockIndex}.`
-          : `Removed player from Protection Core #${blockIndex}.`,
+          ? t('privates.okMemberAdd', { index: blockIndex })
+          : t('privates.okMemberRemove', { index: blockIndex }),
       )
     } catch (err) {
       const status = err instanceof ApiError ? err.status : 0
       setActionError(
         status === 404
-          ? `Player '${trimmed}' was not found. Make sure they have joined the server at least once.`
+          ? t('privates.errMember404', { name: trimmed })
           : status === 422
-            ? `Protection Core #${blockIndex} has reached the maximum of 20 trusted members.`
+            ? t('privates.errMember422', { index: blockIndex })
             : status === 400
-              ? 'Enter a valid other player username.'
-              : 'Could not update trusted members. Try again.',
+              ? t('privates.errMember400')
+              : t('privates.errMemberGeneric'),
       )
     } finally {
       setMemberBusyKey(null)
@@ -136,7 +138,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       setAlerts(al.filter((a) => a.uuid === uuid))
       setLoadError('')
     } catch {
-      setLoadError('Could not load private blocks. Try again shortly.')
+      setLoadError(t('privates.errLoad'))
     }
   }
 
@@ -157,7 +159,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           setLoadError('')
         }
       } catch {
-        if (active) setLoadError('Could not load private blocks. Try again shortly.')
+        if (active) setLoadError(t('privates.errLoad'))
       }
     }
     void load()
@@ -168,7 +170,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       active = false
       window.clearInterval(timer)
     }
-  }, [uuid, visible])
+  }, [uuid, visible, t])
 
   const hasPendingSync = inventory?.deletion?.status === 'pending' || inventory?.marketplace?.status === 'pending'
   const syncBusy = hasPendingSync || submittingSlot !== null || withdrawingKey !== null
@@ -198,23 +200,29 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       invalidateServerData('stats')
       if (result.status === 'pending') {
         setActionMessage(
-          `Fuel deposit queued for ${crystalName} (+${hours}h) into Protection Core #${blockIndex}. Waiting for the game server to confirm crystal removal…`
+          t('privates.okDepositPending', { crystal: crystalName, hours, index: blockIndex }),
         )
         window.setTimeout(() => { void refreshData() }, 2500)
       } else {
         setActionMessage(
-          `Successfully deposited ${crystalName} into Protection Core #${blockIndex}! Added ${hours} hours of fuel (+${Math.round(result.added_seconds / 3600)}h). Active size: ${result.size}×${result.size}.`
+          t('privates.okDepositDone', {
+            crystal: crystalName,
+            index: blockIndex,
+            hours,
+            added: Math.round(result.added_seconds / 3600),
+            size: result.size,
+          }),
         )
       }
       await refreshData()
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError('Another inventory or fuel sync is already in progress, or this tier tank is full (72h max). Wait a few seconds and try again.')
+        setActionError(t('privates.errDeposit409'))
       } else if (err instanceof ApiError && err.status === 400) {
-        setActionError('The selected slot no longer contains a valid fuel crystal or the core is not placed.')
+        setActionError(t('privates.errDeposit400'))
       } else {
-        setActionError('Failed to deposit fuel. Please try again.')
+        setActionError(t('privates.errDepositGeneric'))
       }
       await refreshData()
     } finally {
@@ -232,18 +240,16 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       await withdrawPrivateFuel(uuid, blockIndex, tier, 1)
       playSound('done')
       invalidateServerData('stats')
-      setActionMessage(
-        `Queued delivery of 1 ${crystalName} (-${hours}h) to your inventory! Join in game to receive it automatically.`
-      )
+      setActionMessage(t('privates.okWithdraw', { crystal: crystalName, hours }))
       await refreshData()
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError('Inventory is full or another sync is still pending. Free up a slot or wait a few seconds.')
+        setActionError(t('privates.errWithdraw409'))
       } else if (err instanceof ApiError && err.status === 400) {
-        setActionError(`Not enough Tier ${tier} fuel remaining to withdraw a crystal.`)
+        setActionError(t('privates.errWithdraw400', { tier }))
       } else {
-        setActionError('Failed to withdraw fuel crystal. Please try again.')
+        setActionError(t('privates.errWithdrawGeneric'))
       }
     } finally {
       setWithdrawingKey(null)
@@ -254,13 +260,13 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     return (
       <div className="note" data-tone="error" role="alert">
         <p>{loadError}</p>
-        <button className="btn" onClick={() => void refreshData()}>Retry</button>
+        <button className="btn" onClick={() => void refreshData()}>{t('privates.retry')}</button>
       </div>
     )
   }
 
   if (blocks === null || inventory === null) {
-    return <p className="loading">Loading private blocks and fuel status…</p>
+    return <p className="loading">{t('privates.loading')}</p>
   }
 
   const ownedMap = new Map<number, PrivateBlockView>()
@@ -282,7 +288,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           </p>
         </div>
         <div style={{ padding: '6px 14px', background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '20px', fontWeight: 600, fontSize: '13px' }}>
-          Owned: {blocks.length} / 3 Cores
+          {t('privates.ownedBadge', { count: blocks.length })}
         </div>
       </header>
 
@@ -290,18 +296,20 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
         <section className="territory-alerts-panel" style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '8px', padding: '14px 16px', display: 'grid', gap: '10px' }}>
           <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <img src={firewallWarningIcon} alt="" style={{ width: '20px', height: '20px' }} />
-            Territory Defense Alerts ({alerts.length})
+            {t('privates.alertsTitle', { count: alerts.length })}
           </h3>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
-            {alerts.map((al) => (
+            {alerts.map((al) => {
+              const localAlert = localizeTerritoryAlert(al, locale)
+              return (
               <li key={al.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '13px', background: 'rgba(0, 0, 0, 0.2)', padding: '8px 12px', borderRadius: '6px' }}>
                 <div>
-                  <strong>{al.title}:</strong> {al.message}
+                  <strong>{localAlert.title}:</strong> {localAlert.message}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   {al.fuel_seconds !== undefined && isFuelCriticallyLow(al.fuel_seconds) && (
                     <span style={{ background: '#ef4444', color: '#fff', fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
-                      &lt; 2h Fuel!
+                      {t('privates.lowFuelBadge')}
                     </span>
                   )}
                   {al.x !== undefined && al.z !== undefined && (
@@ -312,7 +320,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                         onClick={() => { void handleCopyCoords(`alert-${al.id}`, al.x!, al.y ?? 70, al.z!) }}
                         style={{ fontSize: '11px', padding: '2px 8px' }}
                       >
-                        {copiedKey === `alert-${al.id}` ? 'Copied!' : 'Copy coords'}
+                        {copiedKey === `alert-${al.id}` ? t('privates.copiedCoords') : t('privates.copyCoords')}
                       </button>
                       {onOpenMapAt && (
                         <button
@@ -320,26 +328,27 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           className="btn btn-secondary"
                           onClick={() => {
                             playSound('click')
-                            onOpenMapAt({ world: al.world, x: al.x!, y: al.y ?? 70, z: al.z!, label: al.title })
+                            onOpenMapAt({ world: al.world, x: al.x!, y: al.y ?? 70, z: al.z!, label: localAlert.title })
                           }}
                           style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', padding: '2px 8px' }}
                         >
                           <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
-                          <span>Map</span>
+                          <span>{t('privates.mapShortBtn')}</span>
                         </button>
                       )}
                     </>
                   )}
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         </section>
       )}
 
       {hasPendingSync && (
         <div className="note" role="status" style={{ margin: 0 }}>
-          <p>Syncing item with the game server… Fuel will update automatically in a few seconds.</p>
+          <p>{t('privates.syncingBanner')}</p>
         </div>
       )}
 
@@ -359,15 +368,15 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       <section className="fuel-inventory-panel" style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', display: 'grid', gap: '12px' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
           <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span>⚡ Available Fuel Crystals</span>
+            <span>{t('privates.crystalsHeading')}</span>
             <span style={{ fontSize: '12px', fontWeight: 400, color: 'var(--muted)' }}>
-              ({fuelCrystals.reduce((sum, c) => sum + (c.item.amount || 1), 0)} in inventory)
+              {t('privates.crystalsInInv', { count: fuelCrystals.reduce((sum, c) => sum + (c.item.amount || 1), 0) })}
             </span>
           </h3>
           {onOpenMarketplace && (
             <button className="btn btn-quiet" onClick={onOpenMarketplace} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <img src={marketplaceIcon} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-              <span>Marketplace</span>
+              <span>{t('privates.marketplaceBtn')}</span>
             </button>
           )}
         </div>
@@ -376,14 +385,14 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           <div className="aero-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', padding: '14px' }}>
             <img src={firewallWarningIcon} alt="" style={{ width: '36px', height: '36px', flexShrink: 0, objectFit: 'contain' }} />
             <div style={{ flex: '1 1 240px' }}>
-              <p style={{ margin: '0 0 4px', fontWeight: 600, fontSize: '13px' }}>No fuel crystals in inventory</p>
+              <p style={{ margin: '0 0 4px', fontWeight: 600, fontSize: '13px' }}>{t('privates.noCrystalsTitle')}</p>
               <p style={{ margin: 0, fontSize: 12 }} className="muted">
-                Fuel crystals power your Protection Cores and expand your territory from 32×32 (2×2 chunks) up to 256×256 (16×16 chunks). Mine them in the Mining Dimension (<strong>/mine</strong>) or purchase them from players on the Marketplace.
+                {t('privates.noCrystalsBody')}
               </p>
             </div>
             {onOpenMarketplace && (
               <button className="btn btn-secondary" onClick={onOpenMarketplace} style={{ flexShrink: 0 }}>
-                Buy Fuel on Marketplace
+                {t('privates.buyFuelBtn')}
               </button>
             )}
           </div>
@@ -394,10 +403,14 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '28px', height: '28px', objectFit: 'contain', imageRendering: 'pixelated' }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {info.name} <span className="muted" style={{ fontSize: '12px' }}>×{item.amount || 1}</span>
+                    {t(`privates.crystal.${info.tier}`)} <span className="muted" style={{ fontSize: '12px' }}>×{item.amount || 1}</span>
                   </div>
                   <div className="muted" style={{ fontSize: '11px' }}>
-                    Tier {info.tier} (+{info.hours}h · {info.footprint})
+                    {t('privates.crystalTierSummary', {
+                      tier: info.tier,
+                      hours: info.hours,
+                      footprint: t(`privates.footprint.${info.tier}`),
+                    })}
                   </div>
                 </div>
               </div>
@@ -410,7 +423,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       {clusters.length > 0 && (
         <section
           className="aero-card"
-          aria-label="Multi-core clusters"
+          aria-label={t('privates.clustersAria')}
           style={{ padding: '14px 16px', display: 'grid', gap: '10px' }}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
@@ -441,18 +454,24 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 <div>
                   <strong>
                     {c.coreIndices.length > 1
-                      ? `Merged Cluster (Cores #${c.coreIndices.join(' + #')})`
-                      : `Standalone Zone (Core #${c.primaryIndex})`}
+                      ? t('privates.clusterMergedTitle', { indices: c.coreIndices.join(' + №') })
+                      : t('privates.clusterStandaloneTitle', { index: c.primaryIndex })}
                   </strong>{' '}
                   <span className="muted">
-                    · {c.world} · {radiusToChunks(c.maxRadius)}×{radiusToChunks(c.maxRadius)} chunks ({c.maxSize}×{c.maxSize} blocks)
+                    {t('privates.clusterGeoMeta', {
+                      world: c.world,
+                      chunks: radiusToChunks(c.maxRadius),
+                      size: c.maxSize,
+                    })}
                   </span>
                   <div className="muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-                    {clusterExpansionHint(c.coreIndices.length)}
+                    {clusterExpansionHint(c.coreIndices.length, locale)}
                   </div>
                 </div>
                 <span className="aero-badge" data-tone={c.totalFuelSeconds > 0 ? 'ok' : 'danger'}>
-                  Shared Fuel: {c.totalFuelSeconds > 0 ? formatFuelTime(c.totalFuelSeconds) : '00:00 (Dormant)'}
+                  {t('privates.sharedFuelBadge', {
+                    time: c.totalFuelSeconds > 0 ? formatFuelTime(c.totalFuelSeconds, locale) : t('privates.dormantTimer'),
+                  })}
                 </span>
               </div>
             ))}
@@ -491,11 +510,11 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                       alt=""
                       style={{ width: '24px', height: '24px', objectFit: 'contain', imageRendering: 'pixelated' }}
                     />
-                    <strong style={{ fontSize: '15px' }}>Protection Core #{index}</strong>
+                    <strong style={{ fontSize: '15px' }}>{t('privates.coreTitle', { index })}</strong>
                     <img
                       src={isActive ? firewallOnIcon : firewallOffIcon}
-                      alt={isActive ? 'Active shield' : 'Inactive shield'}
-                      title={isActive ? 'Active shield' : 'Inactive shield'}
+                      alt={isActive ? t('privates.shieldActiveTitle') : t('privates.shieldInactiveTitle')}
+                      title={isActive ? t('privates.shieldActiveTitle') : t('privates.shieldInactiveTitle')}
                       style={{ width: '16px', height: '16px', objectFit: 'contain', opacity: 0.9 }}
                     />
                   </div>
@@ -503,20 +522,26 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     className="aero-badge"
                     data-tone={isActive ? 'ok' : isPlaced ? 'danger' : undefined}
                   >
-                    {isActive ? (isSecondaryInCluster ? 'Active (Linked)' : 'Active') : isPlaced ? 'Dormant (No Fuel)' : 'Not Placed'}
+                    {isActive
+                      ? isSecondaryInCluster
+                        ? t('privates.statusActiveLinked')
+                        : t('privates.statusActive')
+                      : isPlaced
+                        ? t('privates.statusDormant')
+                        : t('privates.statusNotPlaced')}
                   </span>
                 </div>
 
                 <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 12px', fontSize: '13px' }}>
-                  <dt style={{ color: 'var(--muted)' }}>Footprint:</dt>
+                  <dt style={{ color: 'var(--muted)' }}>{t('privates.footprintLabel')}</dt>
                   <dd style={{ margin: 0, fontWeight: 600 }}>
-                    {radiusToChunks(effectiveRadius)}×{radiusToChunks(effectiveRadius)} chunks ({effectiveSize}×{effectiveSize} blocks){' '}
-                    <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(Full World Height)</span>
+                    {t('privates.footprintValue', { chunks: radiusToChunks(effectiveRadius), size: effectiveSize })}{' '}
+                    <span style={{ fontWeight: 400, color: 'var(--muted)' }}>{t('privates.fullWorldHeight')}</span>
                   </dd>
 
-                  <dt style={{ color: 'var(--muted)' }}>Location:</dt>
+                  <dt style={{ color: 'var(--muted)' }}>{t('privates.locationLabel')}</dt>
                   <dd style={{ margin: 0, wordBreak: 'break-all', display: 'grid', gap: '6px' }}>
-                    <span>{isPlaced ? `${block.world} (${block.x}, ${block.y}, ${block.z})` : 'In Inventory or Unplaced'}</span>
+                    <span>{isPlaced ? `${block.world} (${block.x}, ${block.y}, ${block.z})` : t('privates.inInventoryLocation')}</span>
                     {isPlaced && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                         <button
@@ -538,7 +563,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                 x: block.x,
                                 y: block.y,
                                 z: block.z,
-                                label: `Protection Core #${index}`,
+                                label: t('privates.coreTitle', { index }),
                               })
                             }}
                             style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', padding: '2px 8px' }}
@@ -571,7 +596,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                   <span>{m.username}</span>
                                   <button
                                     type="button"
-                                    aria-label={`Remove ${m.username}`}
+                                    aria-label={t('privates.removeMemberAria', { name: m.username })}
                                     disabled={memberBusyKey !== null}
                                     onClick={() => { void handleMemberAction(index, 'remove', m.uuid) }}
                                     style={{
@@ -624,18 +649,18 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
                   {isPlaced && (
                     <>
-                      <dt style={{ color: 'var(--muted)' }}>Fast Travel:</dt>
+                      <dt style={{ color: 'var(--muted)' }}>{t('privates.fastTravelLabel')}</dt>
                       <dd style={{ margin: 0 }}>
                         {isActive ? (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '12px' }}>
                             <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/ps tp {block.block_index}</code>
-                            <span className="muted">or</span>
+                            <span className="muted">{t('privates.orWord')}</span>
                             <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/home {block.block_index}</code>
-                            <span className="muted" style={{ fontSize: '11px' }}>(25 coins · 3s warmup)</span>
+                            <span className="muted" style={{ fontSize: '11px' }}>{t('privates.fastTravelCost')}</span>
                           </div>
                         ) : (
                           <span style={{ fontSize: '12px', color: 'var(--danger)' }}>
-                            Disabled (Dormant · deposit fuel crystals to activate)
+                            {t('privates.fastTravelDisabled')}
                           </span>
                         )}
                       </dd>
@@ -647,11 +672,11 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 {isPlaced && isSecondaryInCluster && cluster && (
                   <div style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '6px', padding: '10px', display: 'grid', gap: '6px', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, color: 'var(--text)' }}>
-                      <span>Shared Cluster Fuel (Primary #{cluster.primaryIndex}):</span>
-                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel)}</span>
+                      <span>{t('privates.clusterSharedPrimary', { index: cluster.primaryIndex })}</span>
+                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel, locale)}</span>
                     </div>
                     <span className="muted" style={{ fontSize: '11px' }}>
-                      Deposits below go straight into the shared cluster tank. Manage tier withdrawals on Core #{cluster.primaryIndex}.
+                      {t('privates.clusterSecondaryHint', { index: cluster.primaryIndex })}
                     </span>
                   </div>
                 )}
@@ -659,28 +684,29 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 {isPlaced && !isSecondaryInCluster && (
                   <div style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '6px', padding: '10px', display: 'grid', gap: '8px', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, color: 'var(--text)' }}>
-                      <span>Fuel Queue (Sequential):</span>
-                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel)}</span>
+                      <span>{t('privates.fuelQueueLabel')}</span>
+                      <span style={{ color: isActive ? 'var(--success)' : 'var(--danger)' }}>{formatFuelTime(effectiveFuel, locale)}</span>
                     </div>
 
                     <div style={{ display: 'grid', gap: '5px' }}>
-                      {[4, 3, 2, 1].map((t) => {
-                        const info = FUEL_CRYSTAL_TYPES[t]
-                        const sec = t === 4 ? (block.tier_4_seconds ?? 0) : t === 3 ? (block.tier_3_seconds ?? 0) : t === 2 ? (block.tier_2_seconds ?? 0) : (block.tier_1_seconds ?? 0)
-                        const isTierActive = t === 4
+                      {[4, 3, 2, 1].map((tier) => {
+                        const info = FUEL_CRYSTAL_TYPES[tier]
+                        const crystalLabel = t(`privates.crystal.${tier}`)
+                        const sec = tier === 4 ? (block.tier_4_seconds ?? 0) : tier === 3 ? (block.tier_3_seconds ?? 0) : tier === 2 ? (block.tier_2_seconds ?? 0) : (block.tier_1_seconds ?? 0)
+                        const isTierActive = tier === 4
                           ? sec > 0
-                          : t === 3
+                          : tier === 3
                           ? (block.tier_4_seconds ?? 0) === 0 && sec > 0
-                          : t === 2
+                          : tier === 2
                           ? (block.tier_4_seconds ?? 0) === 0 && (block.tier_3_seconds ?? 0) === 0 && sec > 0
                           : (block.tier_4_seconds ?? 0) === 0 && (block.tier_3_seconds ?? 0) === 0 && (block.tier_2_seconds ?? 0) === 0 && sec > 0
 
-                        const canWithdraw = crystalsAvailable(sec, t) > 0
-                        const isWithdrawingThis = withdrawingKey === `${block.block_index}-${t}`
+                        const canWithdraw = crystalsAvailable(sec, tier) > 0
+                        const isWithdrawingThis = withdrawingKey === `${block.block_index}-${tier}`
 
                         return (
                           <div
-                            key={t}
+                            key={tier}
                             style={{
                               display: 'flex',
                               alignItems: 'center',
@@ -694,19 +720,19 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <img src={getFuelTierIcon(t)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <span style={{ fontWeight: 600, color: t === 4 ? '#c084fc' : t === 3 ? '#f87171' : t === 2 ? '#38bdf8' : '#fb923c' }}>
-                                Tier {t} ({clusterTierChunks(cluster?.coreIndices.length ?? 1, t)}):
+                              <img src={getFuelTierIcon(tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
+                              <span style={{ fontWeight: 600, color: tier === 4 ? '#c084fc' : tier === 3 ? '#f87171' : tier === 2 ? '#38bdf8' : '#fb923c' }}>
+                                {t('privates.tierLabel', { tier, chunks: clusterTierChunks(cluster?.coreIndices.length ?? 1, tier) })}
                               </span>{' '}
-                              <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec)}</span>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec, locale)}</span>
                               {isTierActive && (
                                 <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--success)', fontWeight: 700, textTransform: 'uppercase' }}>
-                                  [Active]
+                                  {t('privates.tierActiveBadge')}
                                 </span>
                               )}
                               {!isTierActive && sec > 0 && (
                                 <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--muted)', fontWeight: 600 }}>
-                                  [Queued]
+                                  {t('privates.tierQueuedBadge')}
                                 </span>
                               )}
                             </div>
@@ -716,11 +742,11 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                 type="button"
                                 className="btn btn-quiet"
                                 disabled={syncBusy}
-                                onClick={() => void handleWithdraw(block.block_index, t, info.name, info.hours)}
+                                onClick={() => void handleWithdraw(block.block_index, tier, crystalLabel, info.hours)}
                                 style={{ minHeight: '24px', padding: '2px 8px', fontSize: '11px' }}
-                                title={`Withdraw 1 ${info.name} (-${info.hours}h) back to inventory`}
+                                title={t('privates.withdrawTitle', { crystal: crystalLabel, hours: info.hours })}
                               >
-                                {isWithdrawingThis ? 'Withdrawing…' : `Withdraw 1 (${info.name})`}
+                                {isWithdrawingThis ? t('privates.withdrawingBtn') : t('privates.withdrawBtn', { crystal: crystalLabel })}
                               </button>
                             )}
                           </div>
@@ -732,7 +758,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
                 {isPlaced && !isSecondaryInCluster && isFuelCriticallyLow(effectiveFuel) && (
                   <div className="note" data-tone="error" style={{ margin: 0, padding: '8px 12px', fontSize: 12 }}>
-                    Critical Fuel: Under 2 hours remaining. Deposit crystals to prevent deactivation.
+                    {t('privates.criticalFuelNote')}
                   </div>
                 )}
 
@@ -740,16 +766,18 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 {isPlaced ? (
                   <div style={{ marginTop: 'auto', paddingTop: '12px', borderTop: '1px solid var(--line)', display: 'grid', gap: '8px' }}>
                     <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
-                      Deposit Fuel Crystal:
+                      {t('privates.depositTitle')}
                     </span>
                     {fuelCrystals.length > 0 ? (
                       <div style={{ display: 'grid', gap: '6px' }}>
-                        {fuelCrystals.map(({ slot, info }) => (
+                        {fuelCrystals.map(({ slot, info }) => {
+                          const crystalLabel = t(`privates.crystal.${info.tier}`)
+                          return (
                           <button
                             key={slot}
                             className="btn btn-quiet"
                             disabled={syncBusy}
-                            onClick={() => void handleDeposit(block.block_index, slot, info.name, info.hours)}
+                            onClick={() => void handleDeposit(block.block_index, slot, crystalLabel, info.hours)}
                             style={{
                               display: 'flex',
                               justifyContent: 'space-between',
@@ -761,20 +789,21 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <strong>+ {info.hours}h</strong> {info.name}
+                              <strong>{t('privates.depositPlus', { hours: info.hours })}</strong> {crystalLabel}
                             </span>
                             <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                              {submittingSlot === slot ? 'Depositing…' : 'Deposit'}
+                              {submittingSlot === slot ? t('privates.depositingBtn') : t('privates.depositBtn')}
                             </span>
                           </button>
-                        ))}
+                          )
+                        })}
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '12px' }}>
-                        <span style={{ color: 'var(--muted)' }}>No crystals in inventory</span>
+                        <span style={{ color: 'var(--muted)' }}>{t('privates.noCrystalsShort')}</span>
                         {onOpenMarketplace && (
                           <button className="btn btn-quiet" onClick={onOpenMarketplace} style={{ fontSize: '11px' }}>
-                            Buy on Marketplace
+                            {t('privates.buyMarketShort')}
                           </button>
                         )}
                       </div>
@@ -782,7 +811,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                   </div>
                 ) : (
                   <div style={{ marginTop: 'auto', paddingTop: '10px', borderTop: '1px solid var(--line)', fontSize: '12px', color: 'var(--muted)' }}>
-                    Place this Protection Core in-game to activate territory. If lost, type <strong>/ps claim</strong> in chat to recover it for free.
+                    {t('privates.unplacedHint')}
                   </div>
                 )}
               </article>
@@ -807,17 +836,17 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <img src={PROTECTION_CORE_ICON} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain', opacity: 0.65, imageRendering: 'pixelated' }} />
-                  <strong style={{ fontSize: '15px', color: 'var(--muted)' }}>Protection Core #{index}</strong>
+                  <strong style={{ fontSize: '15px', color: 'var(--muted)' }}>{t('privates.coreTitle', { index })}</strong>
                 </div>
                 <span className="aero-badge">
-                  Unpurchased
+                  {t('privates.unpurchasedBadge')}
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-                Unlock Private Block #{index} for <strong>{price.toLocaleString()} coins</strong>.
+                {t('privates.unlockPriceLine', { index, price: formatCoinsLabel(price, locale) })}
               </p>
               <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                Type <strong>/ps buy</strong> in-game to purchase. Requires maintaining at least 1,000 coins in reserve.
+                {t('privates.unlockCmdHint')}
               </p>
             </article>
           )

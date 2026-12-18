@@ -16,3 +16,8 @@ api:
 commands:
   skinChangeCooldown: 30
   skinErrorCooldown: 5
+
+messages:
+  locale: ru
+  consoleLocale: ru
+  perIssuerLocale: true

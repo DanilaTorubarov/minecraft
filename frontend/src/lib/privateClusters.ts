@@ -1,4 +1,5 @@
-import type { PrivateBlockView } from './api'
+import type { PrivateBlockView } from './api.ts'
+import type { Locale } from './i18n.ts'
 
 export interface PrivateClusterSummary {
   primaryIndex: number
@@ -108,12 +109,18 @@ export function clusterTierChunks(coreCount: number, tier: number): string {
   }
 }
 
-export function clusterExpansionHint(coreCount: number): string {
+export function clusterExpansionHint(coreCount: number, locale: Locale = 'en'): string {
   if (coreCount <= 1) {
-    return 'Place Core #2 adjacent to expand this cluster up to 24×24 chunks with shared fuel.'
+    return locale === 'en'
+      ? 'Place Core #2 adjacent to expand this cluster up to 24×24 chunks with shared fuel.'
+      : 'Поставьте ядро №2 рядом, чтобы расширить этот кластер до 24×24 чанков с общим топливом.'
   }
   if (coreCount === 2) {
-    return 'Place Core #3 adjacent to unlock the maximum 30×30 chunks cluster footprint.'
+    return locale === 'en'
+      ? 'Place Core #3 adjacent to unlock the maximum 30×30 chunks cluster footprint.'
+      : 'Поставьте ядро №3 рядом, чтобы открыть максимальную территорию кластера 30×30 чанков.'
   }
-  return 'Maximum 3-core cluster active — fuel is shared seamlessly across up to 30×30 chunks.'
+  return locale === 'en'
+    ? 'Maximum 3-core cluster active — fuel is shared seamlessly across up to 30×30 chunks.'
+    : 'Максимальный кластер из 3 ядер активен — топливо общее на всю зону до 30×30 чанков.'
 }

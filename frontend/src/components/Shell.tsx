@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth-context'
 import ThemeControl from './ThemeControl'
+import WallpaperControl from './WallpaperControl'
 import LanguageControl from './LanguageControl'
 import PerformanceControl from './PerformanceControl'
 import SoundControl from './SoundControl'
@@ -29,9 +30,15 @@ import adminIcon from '../assets/icons/vista-firewall-1.png'
 import guideIcon from '../assets/icons/vista-accessibility.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import perfCenterIcon from '../assets/icons/vista-perf-center.png'
+import movieIcon from '../assets/icons/vista-movie.png'
 import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 import minigamesIcon from '../assets/icons/minigames-gamepad.png'
+import oxygenSettingsIcon from '../assets/icons/oxygen-settings.png'
+import oxygenProfileIcon from '../assets/icons/oxygen-profile.png'
+import oxygenProfilesManageIcon from '../assets/icons/oxygen-profiles-manage.png'
+import oxygenNotificationsIcon from '../assets/icons/oxygen-notifications.png'
+import oxygenCloseAllIcon from '../assets/icons/oxygen-close-all.png'
 import MinigamesPage from '../pages/MinigamesPage'
 import AdminPage from '../pages/AdminPage'
 import ChatPage from '../pages/ChatPage'
@@ -41,27 +48,40 @@ import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
+import TroutWindow from './TroutWindow'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import {
   getChatConversations,
+  getNotifications,
   getParcels,
-  getTerritoryAlerts,
-  markTerritoryAlertsRead,
+  getServerMaintenance,
+  markNotificationsRead,
+  setMyLocale,
+  type NotificationItem,
+  type ServerMaintenanceState,
   type TerritoryAlert,
 } from '../lib/api'
+import {
+  advanceSecretTrigger,
+} from '../lib/trout'
 import { playSound } from '../lib/sounds'
 import {
   countPendingParcels,
   countUnreadChats,
+  countUnreadNotifications,
+  dismissUrgentNotifications,
   formatBadgeCount,
+  notificationTargetWindow,
   shouldPlayNotificationSound,
+  toTerritoryAlert,
+  visibleNotifications,
 } from '../lib/notifications'
 import { usePresence } from '../lib/usePresence'
 import { displayPlayerName } from '../lib/playerName'
 import {
   dismissAlert,
-  isAlertDismissed,
+  localizeTerritoryAlert,
   readDismissedAlerts,
   writeDismissedAlerts,
   type DismissedAlerts,
@@ -91,6 +111,8 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   player: 0,
   profile: 0,
   guide: 0,
+  trout: 0,
+  music: 0,
 }
 
 function Shell() {
@@ -117,6 +139,7 @@ function Shell() {
   const [reportPlayerLaunch, setReportPlayerLaunch] = useState<{ username: string; activation: number } | null>(null)
   const [mapFocusTarget, setMapFocusTarget] = useState<MapFocusTarget | null>(null)
   const [copiedAlertCoords, setCopiedAlertCoords] = useState(false)
+  const [maintenance, setMaintenance] = useState<ServerMaintenanceState | null>(null)
   const active = activeWindowInStack(openWindows)
   const accountOpen = isWindowOpen(openWindows, 'account')
   const settingsOpen = isWindowOpen(openWindows, 'settings')
@@ -132,19 +155,32 @@ function Shell() {
   const playerOpen = isWindowOpen(openWindows, 'player')
   const profileOpen = isWindowOpen(openWindows, 'profile')
   const guideOpen = isWindowOpen(openWindows, 'guide')
+  const troutOpen = isWindowOpen(openWindows, 'trout')
+  const musicOpen = isWindowOpen(openWindows, 'music')
+  const secretCaptionClicksRef = useRef<number[]>([])
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
     () => readOnboardingState().bannerDismissed,
   )
   const [mobileAppsOpen, setMobileAppsOpen] = useState(false)
-  const [mobileMusicOpen, setMobileMusicOpen] = useState(false)
   const { stats, loadError, retry } = useStatistics(user?.id)
   const statsAccounts = stats?.accounts ?? []
-  const [territoryAlerts, setTerritoryAlerts] = useState<TerritoryAlert[]>([])
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [profilesMenuOpen, setProfilesMenuOpen] = useState(false)
+  const [markingAllRead, setMarkingAllRead] = useState(false)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [pendingParcelCount, setPendingParcelCount] = useState(0)
   const prevUnreadChatsRef = useRef<number | null>(null)
   const prevPendingParcelsRef = useRef<number | null>(null)
+  const prevNotifUnreadRef = useRef<number | null>(null)
+  const notifWrapRef = useRef<HTMLDivElement>(null)
+  const profilesWrapRef = useRef<HTMLDivElement>(null)
   const [alertDismissed, setAlertDismissed] = useState<DismissedAlerts>(() => readDismissedAlerts())
+  const [notifNow, setNotifNow] = useState<number>(() => Date.now())
+  const alertDismissedRef = useRef<DismissedAlerts>(alertDismissed)
+  useEffect(() => {
+    alertDismissedRef.current = alertDismissed
+  }, [alertDismissed])
   const [lowPerf] = useLowPerformanceSetting()
   const { presence } = usePresence(Boolean(user))
 
@@ -202,26 +238,73 @@ function Shell() {
   }, [user, lowPerf, chatOpen, playerOpen])
 
   useEffect(() => {
-    if (!user || statsAccounts.length === 0) return
     let active = true
-    const checkAlerts = async () => {
-      if (document.visibilityState !== 'visible') return
+    const pollMaintenance = async () => {
       try {
-        const al = await getTerritoryAlerts()
-        if (active) setTerritoryAlerts(al)
+        const next = await getServerMaintenance()
+        if (active) setMaintenance(next)
       } catch {
         // quiet failure
       }
     }
-    void checkAlerts()
-    const intervalMs = lowPerf ? 24000 : 6000
-    const timer = window.setInterval(() => { void checkAlerts() }, intervalMs)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [user, statsAccounts.length, lowPerf])
+    void pollMaintenance()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void pollMaintenance()
+    }, 45000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [location.pathname])
 
-  const activeAlerts = territoryAlerts.filter(
-    (alert) => !alert.read && !isAlertDismissed(alertDismissed, alert.id, Date.now()),
-  )
+  useEffect(() => {
+    if (!user) {
+      prevNotifUnreadRef.current = null
+      return
+    }
+    let active = true
+    const pollNotifications = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const feed = await getNotifications()
+        if (!active) return
+        const now = Date.now()
+        const nextUnread = countUnreadNotifications(feed.items, alertDismissedRef.current, now)
+        if (shouldPlayNotificationSound(prevNotifUnreadRef.current, nextUnread, notifOpen)) {
+          playSound('done')
+        }
+        prevNotifUnreadRef.current = nextUnread
+        setNotifNow(now)
+        setNotifications(feed.items)
+      } catch {
+        // quiet failure
+      }
+    }
+    void pollNotifications()
+    const intervalMs = lowPerf ? 18000 : 5000
+    const timer = window.setInterval(() => { void pollNotifications() }, intervalMs)
+    const onFocus = () => { void pollNotifications() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [user, lowPerf, notifOpen])
+
+  const effectiveNotifications = user ? notifications : []
+  const effectiveNotifOpen = user !== null && notifOpen
+  const visibleNotifItems = visibleNotifications(effectiveNotifications, alertDismissed, notifNow)
+  const unreadNotifCount = countUnreadNotifications(effectiveNotifications, alertDismissed, notifNow)
+  const unreadNotifBadge = user ? formatBadgeCount(unreadNotifCount) : ''
+  const activeAlerts = visibleNotifItems
+    .filter((item) => item.urgent && !item.read)
+    .map(toTerritoryAlert)
+    .filter((alert): alert is TerritoryAlert => alert !== null)
+  const topAlert = activeAlerts[0]
+  const topAlertText = topAlert ? localizeTerritoryAlert(topAlert, locale) : null
   const [playerSelection, setPlayerSelection] = useState<{ userId: number; uuid: string } | null>(null)
   const selectedPlayer = statsAccounts.find((account) => playerSelection?.userId === user?.id && account.uuid === playerSelection?.uuid) ?? statsAccounts[0]
   const accountDock = useRef<HTMLButtonElement>(null)
@@ -237,6 +320,7 @@ function Shell() {
   const reportsDock = useRef<HTMLButtonElement>(null)
   const profileDock = useRef<HTMLButtonElement>(null)
   const guideDock = useRef<HTMLButtonElement>(null)
+  const musicDock = useRef<HTMLButtonElement>(null)
 
   function openWindow(id: DesktopWindowId) {
     setOpenWindows((stack) => openWindowInStack(stack, id))
@@ -285,6 +369,8 @@ function Shell() {
   function openLeaderboards() { openWindow('leaderboards') }
   function openReports() { openWindow('reports') }
   function openGuide() { openWindow('guide') }
+  function openTrout() { openWindow('trout') }
+  function openMusic() { openWindow('music') }
   function hideAccount() { hideWindow('account', accountDock) }
   function hideSettings() { hideWindow('settings', settingsDock) }
   function hideStats() { hideWindow('stats', statsDock) }
@@ -296,6 +382,16 @@ function Shell() {
   function hideLeaderboards() { hideWindow('leaderboards', leaderboardsDock) }
   function hideReports() { hideWindow('reports', reportsDock) }
   function hideGuide() { hideWindow('guide', guideDock) }
+  function hideTrout() { hideWindow('trout') }
+  function hideMusic() { hideWindow('music', musicDock) }
+  function handleCaptionSecretClick() {
+    const { nextTimestamps, triggered } = advanceSecretTrigger(secretCaptionClicksRef.current, Date.now(), 5, 2500)
+    secretCaptionClicksRef.current = nextTimestamps
+    if (triggered) {
+      playSound('open')
+      openTrout()
+    }
+  }
   function openProfile(identifier?: string) {
     if (identifier) {
       setProfileTarget((current) => ({
@@ -327,7 +423,7 @@ function Shell() {
       openAccount()
       navigate('/login', { replace: true })
     } catch {
-      setLogoutError('Could not log out. Your session may still be active. Try again.')
+      setLogoutError(t('shell.logoutError'))
       openAccount()
     } finally { setLeaving(false) }
   }
@@ -340,6 +436,110 @@ function Shell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobileAppsOpen])
+
+  useEffect(() => {
+    if (!profilesMenuOpen) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setProfilesMenuOpen(false)
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (profilesWrapRef.current && !profilesWrapRef.current.contains(e.target as Node)) {
+        setProfilesMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [profilesMenuOpen])
+
+  useEffect(() => {
+    if (!notifOpen) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false)
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (notifWrapRef.current && !notifWrapRef.current.contains(e.target as Node)) {
+        setNotifOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [notifOpen])
+
+  function handleDismissNotification(item: NotificationItem, now: number) {
+    setNotifNow(now)
+    if (item.urgent) {
+      setAlertDismissed((previous) => {
+        const next = dismissAlert(previous, item.id, now)
+        writeDismissedAlerts(next, now)
+        return next
+      })
+    }
+    setNotifications((current) =>
+      current.map((entry) => (entry.id === item.id ? { ...entry, read: true } : entry)),
+    )
+    void markNotificationsRead(item.id).catch(() => {})
+  }
+
+  function handleOpenNotification(item: NotificationItem, now: number) {
+    if (!item.read) {
+      handleDismissNotification(item, now)
+    }
+    setNotifOpen(false)
+    if (item.uuid) {
+      openPlayer(item.uuid)
+      return
+    }
+    const win = notificationTargetWindow(item.target_window)
+    if (win) {
+      if (win === 'player') {
+        openPlayer()
+      } else {
+        openWindow(win)
+      }
+    }
+  }
+
+  function handleMarkAllNotificationsRead() {
+    if (markingAllRead || unreadNotifCount === 0) return
+    setMarkingAllRead(true)
+    const now = Date.now()
+    setNotifNow(now)
+    setAlertDismissed((previous) => {
+      const next = dismissUrgentNotifications(previous, notifications, now)
+      writeDismissedAlerts(next, now)
+      return next
+    })
+    setNotifications((current) => current.map((entry) => ({ ...entry, read: true })))
+    void markNotificationsRead()
+      .catch(() => {})
+      .finally(() => { setMarkingAllRead(false) })
+  }
+
+  function notificationDisplay(item: NotificationItem): { title: string; message: string; kindLabel: string } {
+    if (item.kind === 'fuel_low' || item.kind === 'breach') {
+      const alert = toTerritoryAlert(item)
+      const localized = alert ? localizeTerritoryAlert(alert, locale) : { title: item.title, message: item.message }
+      return {
+        title: localized.title,
+        message: localized.message,
+        kindLabel: t('notifications.kind.urgent'),
+      }
+    }
+    const knownKind = ['mail', 'market', 'clan', 'report'].includes(item.kind) ? item.kind : 'mail'
+    return {
+      title: item.title,
+      message: item.message,
+      kindLabel: t(`notifications.kind.${knownKind}`),
+    }
+  }
 
   const unreadChatBadge = user ? formatBadgeCount(unreadChatCount) : ''
   const pendingParcelBadge = user ? formatBadgeCount(pendingParcelCount) : ''
@@ -455,11 +655,19 @@ function Shell() {
       windowId: 'guide-window',
       action: openGuide,
     },
-    ...(user?.is_admin
+    {
+      id: 'music',
+      title: t('nav.music'),
+      icon: <img src={movieIcon} alt="" />,
+      isOpen: musicOpen,
+      windowId: 'music-window',
+      action: openMusic,
+    },
+    ...(user?.is_admin || user?.is_moderator
       ? [
           {
             id: 'admin',
-            title: t('app.admin'),
+            title: user?.is_admin ? t('app.admin') : t('admin.modPanel.dock'),
             icon: <img src={adminIcon} alt="" />,
             isOpen: adminOpen,
             windowId: 'admin-window',
@@ -477,27 +685,68 @@ function Shell() {
         event.preventDefault()
         openAccount()
         requestAnimationFrame(() => document.getElementById('main-content')?.focus())
-      }}>Skip to content</a>
+      }}>{t('shell.skipToContent')}</a>
       <header className="desktop-menubar">
-        <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
-        <nav className="desktop-menu" aria-label={t('nav.applications')}>
-          <button onClick={openAccount} data-ui-sound={accountOpen ? 'click' : 'open'} aria-controls="account-window">{t('app.account')}</button>
-          <button onClick={openStats} data-ui-sound={statsOpen ? 'click' : 'open'} aria-controls="stats-window">{t('app.stats')}</button>
-          <button onClick={openLeaderboards} data-ui-sound={leaderboardsOpen ? 'click' : 'open'} aria-controls="leaderboards-window">{t('app.leaderboards')}</button>
-          <button onClick={() => openProfile()} data-ui-sound={profileOpen ? 'click' : 'open'} aria-controls="profile-window">{t('app.profile')}</button>
-          <button onClick={openCasino} data-ui-sound={casinoOpen ? 'click' : 'open'} aria-controls="casino-window">{t('app.casino')}</button>
-          <button onClick={openMarket} data-ui-sound={marketOpen ? 'click' : 'open'} aria-controls="marketplace-window">{t('app.market')}</button>
-          <button onClick={openClan} data-ui-sound={clanOpen ? 'click' : 'open'} aria-controls="clan-window">{t('app.clanWindow')}</button>
-          <button onClick={openChat} data-ui-sound={chatOpen ? 'click' : 'open'} aria-controls="chat-window">{t('app.chat')}</button>
-          <button onClick={openReports} data-ui-sound={reportsOpen ? 'click' : 'open'} aria-controls="reports-window">{t('app.reports')}</button>
-          <button onClick={openMap} data-ui-sound={mapOpen ? 'click' : 'open'} aria-controls="map-window">{t('app.map')}</button>
-          <button onClick={() => openPlayer()} data-ui-sound={playerOpen ? 'click' : 'open'} aria-controls="player-controls-window">{t('app.player')}</button>
-          <button onClick={openGuide} data-ui-sound={guideOpen ? 'click' : 'open'} aria-controls="guide-window">{t('app.guide')}</button>
-          <button onClick={openSettings} data-ui-sound={settingsOpen ? 'click' : 'open'} aria-controls="settings-window">{t('app.settings')}</button>
-          {user?.is_admin && (
-            <button onClick={openAdmin} data-ui-sound={adminOpen ? 'click' : 'open'} aria-controls="admin-window">{t('app.admin')}</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+          <button className="desktop-brand" data-ui-sound={accountOpen ? 'click' : 'open'} onClick={openAccount}><img src={globeIcon} alt="" /><strong className="brand-wordmark">Oasis <span>Aero</span></strong></button>
+          {presence && user !== null && (
+            <button
+              type="button"
+              className="desktop-menu-presence-pill"
+              onClick={() => {
+                if (presence.in_game_account) {
+                  openPlayer(presence.in_game_account.uuid)
+                } else {
+                  openAccount()
+                }
+              }}
+              title={
+                presence.in_game_account
+                  ? t('shell.playerPresenceClick', {
+                      name: displayPlayerName(presence.in_game_account.username),
+                      label: t(`status.${presence.in_game_account.status}`),
+                    })
+                  : t('shell.presenceClick', { label: t(`status.${presence.user_status}`) })
+              }
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '2px 9px',
+                borderRadius: '12px',
+                background: 'var(--surface-soft)',
+                border: '1px solid var(--frame)',
+                fontSize: '11px',
+                fontWeight: 600,
+                color: 'var(--text)',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor:
+                    presence.user_status === 'in_game'
+                      ? '#22c55e'
+                      : presence.user_status === 'sleeping'
+                        ? '#a855f7'
+                        : '#0284c7',
+                  boxShadow:
+                    presence.user_status === 'in_game' ? '0 0 6px #22c55e' : undefined,
+                }}
+              />
+              <span>
+                {presence.in_game_account
+                  ? `${displayPlayerName(presence.in_game_account.username)}: ${t(`status.${presence.in_game_account.status}`)}`
+                  : t(`status.${presence.user_status}`)}
+              </span>
+            </button>
           )}
-        </nav>
+        </div>
+        <div className="desktop-menubar-right">
         {activeAlerts.length > 0 && (
           <button
             type="button"
@@ -506,7 +755,7 @@ function Shell() {
               const targetUuid = activeAlerts[0]?.uuid
               if (targetUuid) openPlayer(targetUuid)
             }}
-            title="Click to view territory defense in Player Controls"
+            title={t('shell.alertTooltip')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -526,67 +775,113 @@ function Shell() {
             <span>{activeAlerts.length === 1 ? t('alerts.badgeSingle') : t('alerts.badge', { count: activeAlerts.length })}</span>
           </button>
         )}
-        {presence && user !== null && (
-          <button
-            type="button"
-            className="desktop-menu-presence-pill"
-            onClick={() => {
-              if (presence.in_game_account) {
-                openPlayer(presence.in_game_account.uuid)
-              } else {
-                openAccount()
+        <span className="desktop-menu-caption" onClick={handleCaptionSecretClick}>{t('brand.caption')}</span>
+        {user !== null && (
+          <div className="notification-bell-wrap" ref={notifWrapRef}>
+            <button
+              type="button"
+              className="notification-bell-btn"
+              data-unread={unreadNotifCount > 0 ? 'true' : 'false'}
+              aria-haspopup="dialog"
+              aria-expanded={effectiveNotifOpen}
+              aria-label={
+                unreadNotifCount > 0
+                  ? t('notifications.tooltipUnread', { count: unreadNotifCount })
+                  : t('notifications.tooltip')
               }
-            }}
-            title={
-              presence.in_game_account
-                ? `${displayPlayerName(presence.in_game_account.username)} is ${presence.in_game_account.status_label} (click to view)`
-                : `${presence.user_status_label} (click to view)`
-            }
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '2px 9px',
-              borderRadius: '12px',
-              background: 'var(--surface-soft)',
-              border: '1px solid var(--frame)',
-              fontSize: '11px',
-              fontWeight: 600,
-              color: 'var(--text)',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              marginRight: '6px',
-            }}
-          >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                backgroundColor:
-                  presence.user_status === 'in_game'
-                    ? '#22c55e'
-                    : presence.user_status === 'sleeping'
-                      ? '#a855f7'
-                      : '#0284c7',
-                boxShadow:
-                  presence.user_status === 'in_game' ? '0 0 6px #22c55e' : undefined,
+              title={
+                unreadNotifCount > 0
+                  ? t('notifications.tooltipUnread', { count: unreadNotifCount })
+                  : t('notifications.tooltip')
+              }
+              onClick={() => {
+                playSound('click')
+                setNotifOpen((open) => !open)
               }}
-            />
-            <span>
-              {presence.in_game_account
-                ? `${displayPlayerName(presence.in_game_account.username)}: ${presence.in_game_account.status_label}`
-                : presence.user_status_label}
-            </span>
-          </button>
+            >
+              <img src={oxygenNotificationsIcon} alt="" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+              {unreadNotifBadge && (
+                <span className="notification-bell-badge" aria-hidden="true">
+                  {unreadNotifBadge}
+                </span>
+              )}
+            </button>
+            {effectiveNotifOpen && (
+              <div
+                className="notification-dropdown"
+                role="dialog"
+                aria-label={t('notifications.title')}
+              >
+                <div className="notification-dropdown-header">
+                  <h2 className="notification-dropdown-title">{t('notifications.title')}</h2>
+                  <button
+                    type="button"
+                    className="notification-mark-all"
+                    disabled={markingAllRead || unreadNotifCount === 0}
+                    onClick={handleMarkAllNotificationsRead}
+                  >
+                    {markingAllRead ? t('notifications.markingAllRead') : t('notifications.markAllRead')}
+                  </button>
+                </div>
+                <div className="notification-dropdown-list">
+                  {visibleNotifItems.length === 0 ? (
+                    <p className="notification-empty">{t('notifications.empty')}</p>
+                  ) : (
+                    visibleNotifItems.map((item) => {
+                      const display = notificationDisplay(item)
+                      return (
+                        <div
+                          key={item.id}
+                          className="notification-item"
+                          data-read={item.read ? 'true' : 'false'}
+                          data-urgent={item.urgent ? 'true' : 'false'}
+                        >
+                          <button
+                            type="button"
+                            className="notification-item-main"
+                            onClick={() => handleOpenNotification(item, Date.now())}
+                          >
+                            <span className="notification-item-head">
+                              <span className="notification-kind-pill">{display.kindLabel}</span>
+                              <span className="notification-item-title">{display.title}</span>
+                            </span>
+                            <span className="notification-item-body">{display.message}</span>
+                          </button>
+                          <div className="notification-item-actions">
+                            {!item.read && (
+                              <button
+                                type="button"
+                                className="notification-dismiss-btn"
+                                title={t('notifications.dismissItem')}
+                                aria-label={t('notifications.dismissItem')}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  handleDismissNotification(item, Date.now())
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
-        <span className="desktop-menu-caption">{t('brand.caption')}</span>
         <button
           type="button"
           className="menu-logout"
           onClick={() => {
+            const next = locale === 'ru' ? 'en' : 'ru'
             playSound('click')
-            setLocale(locale === 'ru' ? 'en' : 'ru')
+            setLocale(next)
+            if (user) {
+              void setMyLocale(next).catch(() => {})
+            }
           }}
           title={t('settings.languageLabel')}
           aria-label={t('settings.languageLabel')}
@@ -601,16 +896,171 @@ function Shell() {
             data-ui-sound="close"
             onClick={handleCloseAllWindows}
             title={t('nav.closeAll')}
-            style={{ whiteSpace: 'nowrap' }}
+            style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            {t('nav.closeAll')}
+            <img src={oxygenCloseAllIcon} alt="" style={{ width: 14, height: 14, objectFit: 'contain' }} />
+            <span>{t('nav.closeAll')}</span>
           </button>
         )}
-        {user !== null && <button className="menu-logout" onClick={handleSignOut} disabled={leaving}>{leaving ? t('nav.loggingOut') : t('nav.logout')}</button>}
+        {user !== null && (
+          <div ref={profilesWrapRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="menu-logout"
+              aria-haspopup="menu"
+              aria-expanded={profilesMenuOpen}
+              onClick={() => {
+                playSound('click')
+                setProfilesMenuOpen((open) => !open)
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <img src={oxygenProfileIcon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
+              <span>{locale === 'en' ? 'Profiles' : 'Профили'}</span>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 4.5l3 3 3-3" />
+              </svg>
+            </button>
+            {profilesMenuOpen && (
+              <div
+                role="menu"
+                aria-label={locale === 'en' ? 'Profiles' : 'Профили'}
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  minWidth: 210,
+                  padding: '6px',
+                  borderRadius: 10,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--frame)',
+                  boxShadow: '0 14px 30px rgba(2, 6, 23, 0.35)',
+                  backdropFilter: 'blur(20px) saturate(145%)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  zIndex: 10020,
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    playSound('open')
+                    setProfilesMenuOpen(false)
+                    openPlayer()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <img src={oxygenProfilesManageIcon} alt="" style={{ width: 18, height: 18, objectFit: 'contain', flexShrink: 0 }} />
+                  <span>{locale === 'en' ? 'Manage Profiles' : 'Управление профилями'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    playSound('open')
+                    setProfilesMenuOpen(false)
+                    openSettings()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <img src={oxygenSettingsIcon} alt="" style={{ width: 18, height: 18, objectFit: 'contain', flexShrink: 0 }} />
+                  <span>{t('app.settings')}</span>
+                </button>
+                <div style={{ height: 1, background: 'var(--frame)', margin: '2px 4px' }} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={leaving}
+                  onClick={() => {
+                    setProfilesMenuOpen(false)
+                    void handleSignOut()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#ef4444',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: leaving ? 'default' : 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <span>{leaving ? t('nav.loggingOut') : t('nav.logout')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        </div>
       </header>
 
       <div className="desktop-stage">
-        {activeAlerts.length > 0 && (
+        {maintenance?.enabled && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              top: '52px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9998,
+              maxWidth: 'min(92vw, 540px)',
+              background: 'var(--content-glass)',
+              backdropFilter: 'blur(24px) saturate(145%)',
+              border: '1px solid rgba(245, 158, 11, 0.55)',
+              borderRadius: '10px',
+              padding: '8px 14px',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              fontSize: '12px',
+            }}
+          >
+            <img src={warningIcon} alt="" style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+            <div>
+              <strong style={{ color: '#f59e0b', marginRight: 6 }}>{t('maintenance.bannerTitle')}:</strong>
+              <span>{maintenance.message || t('maintenance.bannerDefault')}</span>
+            </div>
+          </div>
+        )}
+        {topAlert && topAlertText && (
           <aside
             className="territory-alert-toast"
             role="alert"
@@ -633,19 +1083,24 @@ function Shell() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: '#ef4444', fontSize: '13px' }}>
                 <img src={firewallWarningIcon} alt="" style={{ width: '18px', height: '18px' }} />
-                <span>{activeAlerts[0].title}</span>
+                <span>{topAlertText.title}</span>
               </div>
               <button
                 type="button"
                 className="btn btn-quiet"
                 onClick={() => {
-                  const alert = activeAlerts[0]
+                  const alert = topAlert
+                  const now = Date.now()
+                  setNotifNow(now)
                   setAlertDismissed((previous) => {
-                    const next = dismissAlert(previous, alert.id, Date.now())
-                    writeDismissedAlerts(next)
+                    const next = dismissAlert(previous, alert.id, now)
+                    writeDismissedAlerts(next, now)
                     return next
                   })
-                  void markTerritoryAlertsRead(alert.id).catch(() => {})
+                  setNotifications((current) =>
+                    current.map((entry) => (entry.id === alert.id ? { ...entry, read: true } : entry)),
+                  )
+                  void markNotificationsRead(alert.id).catch(() => {})
                 }}
                 style={{ fontSize: '11px', padding: '2px 6px' }}
               >
@@ -653,16 +1108,16 @@ function Shell() {
               </button>
             </div>
             <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.4, color: 'var(--text)' }}>
-              {activeAlerts[0].message}
+              {topAlertText.message}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-              {activeAlerts[0].x !== undefined && activeAlerts[0].z !== undefined && (
+              {topAlert.x !== undefined && topAlert.z !== undefined && (
                 <>
                   <button
                     type="button"
                     className="btn btn-quiet"
                     onClick={() => {
-                      const a = activeAlerts[0]
+                      const a = topAlert
                       void navigator.clipboard.writeText(formatCoordinates(a.x!, a.y ?? 70, a.z!))
                         .then(() => {
                           setCopiedAlertCoords(true)
@@ -678,8 +1133,8 @@ function Shell() {
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => {
-                      const a = activeAlerts[0]
-                      openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: a.title })
+                      const a = topAlert
+                      openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: topAlertText.title })
                     }}
                     style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
@@ -691,7 +1146,7 @@ function Shell() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  openPlayer(activeAlerts[0].uuid)
+                  openPlayer(topAlert.uuid)
                 }}
                 style={{ fontSize: '12px', padding: '4px 10px' }}
               >
@@ -762,13 +1217,13 @@ function Shell() {
             <main className="main" id="stats-content">
               {user === null ? (
                 <div className="note">
-                  <p>Log in to see the statistics for your linked accounts.</p>
+                  <p>{t('shell.statsLoginPrompt')}</p>
                   <button
                     type="button"
                     className="btn"
                     onClick={() => { navigate('/login', { replace: true }); openAccount() }}
                   >
-                    Log in
+                    {t('account.login')}
                   </button>
                 </div>
               ) : (
@@ -786,7 +1241,7 @@ function Shell() {
         </DesktopWindow>
         <DesktopWindow id="marketplace-window" title={t('app.market')} icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} zIndex={10 + Math.max(0, openWindows.indexOf('market'))} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
-            {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
+            {user === null ? <div className="note"><p>{t('shell.marketLoginPrompt')}</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>{t('account.login')}</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} initialSearch={marketSearchLaunch} onOpenProfile={openProfile} />}
           </main></div>
         </DesktopWindow>
@@ -798,34 +1253,50 @@ function Shell() {
           </div>
         </DesktopWindow>
         <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title={t('app.player')} icon={pcIcon} kind="player" zIndex={10 + Math.max(0, openWindows.indexOf('player'))}
-          titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
+          titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label={t('shell.playerAccountPicker')} value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
           open={playerOpen} activation={activations.player} active={active === 'player'}
           onFocus={() => focusWindow('player')} onClose={hidePlayer} onMinimize={hidePlayer}>
-          {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>Log in to control your linked Minecraft accounts.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div></main></div>
+          {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>{t('shell.playerLoginPrompt')}</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>{t('account.login')}</button></div></main></div>
             : selectedPlayer ? statsAccounts.map((account) => <div key={`${user.id}-${account.uuid}`} className="player-account-content" hidden={account.uuid !== selectedPlayer.uuid}>
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
                 onGoToAccount={() => { navigate('/cabinet', { replace: true }); openAccount() }}
                 onOpenMarketplace={openMarket}
+                onOpenMarketplaceSeller={openMarketplaceSeller}
+                onOpenChatConversation={openChatConversation}
+                onOpenReportPlayer={openReportPlayer}
                 onOpenMapAt={openMapAt} />
             </div>)
-            : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>Retry loading players</button></div>
-              : stats === null ? <p className="loading">Loading your linked players…</p>
-              : <div className="note"><p>Link a Minecraft account to use Player Controls. You can link up to four accounts.</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>Link an account</button></div>}</main></div>}
+            : <div className="workspace stats-workspace"><main className="main">{loadError ? <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>{t('shell.retryPlayers')}</button></div>
+              : stats === null ? <p className="loading">{t('shell.loadingPlayers')}</p>
+              : <div className="note"><p>{t('shell.linkPrompt')}</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>{t('shell.linkBtn')}</button></div>}</main></div>}
         </DesktopWindow>
         <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} zIndex={10 + Math.max(0, openWindows.indexOf('settings'))} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
             <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
             <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
             <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
+            <section className="settings-appearance" aria-labelledby="wallpaper-heading"><h2 id="wallpaper-heading">{t('settings.wallpaper')}</h2><p>{t('settings.wallpaperDesc')}</p><WallpaperControl /></section>
             <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
             <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
             <p className="settings-footnote">{t('settings.footnote')}</p>
           </div>
         </DesktopWindow>
-        {user?.is_admin && (
-          <DesktopWindow id="admin-window" title={t('app.admin')} icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} zIndex={10 + Math.max(0, openWindows.indexOf('admin'))} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+        {(user?.is_admin || user?.is_moderator) && (
+          <DesktopWindow
+            id="admin-window"
+            title={user?.is_admin ? t('app.admin') : t('admin.modPanel.title')}
+            icon={adminIcon}
+            kind="admin"
+            open={adminOpen}
+            activation={activations.admin}
+            active={active === 'admin'}
+            zIndex={10 + Math.max(0, openWindows.indexOf('admin'))}
+            onFocus={() => focusWindow('admin')}
+            onClose={hideAdmin}
+            onMinimize={hideAdmin}
+          >
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
@@ -871,8 +1342,36 @@ function Shell() {
             onOpenLeaderboards={openLeaderboards}
           />
         </DesktopWindow>
+        <DesktopWindow
+          id="trout-window"
+          title={t('trout.windowTitle')}
+          icon={globeIcon}
+          kind="trout"
+          open={troutOpen}
+          activation={activations.trout}
+          active={active === 'trout'}
+          onFocus={() => focusWindow('trout')}
+          onClose={hideTrout}
+          onMinimize={hideTrout}
+        >
+          <TroutWindow visible={troutOpen} />
+        </DesktopWindow>
+        <DesktopWindow
+          id="music-window"
+          title={t('nav.music')}
+          icon={movieIcon}
+          kind="music"
+          open={musicOpen}
+          activation={activations.music}
+          active={active === 'music'}
+          onFocus={() => focusWindow('music')}
+          onClose={hideMusic}
+          onMinimize={hideMusic}
+        >
+          <MusicPlayer embedded />
+        </DesktopWindow>
       </div>
-      <nav className="desktop-dock" aria-label="Dock">
+      <nav className="desktop-dock" aria-label={t('shell.dockNav')}>
         <button ref={accountDock} className="dock-app" data-ui-sound={accountOpen ? active === 'account' ? 'close' : 'click' : 'open'} onClick={accountOpen && active === 'account' ? hideAccount : openAccount} aria-controls="account-window" aria-expanded={accountOpen} data-open={accountOpen}><img src={getStartedIcon} alt="" /><span>{t('app.account')}</span></button>
         <button ref={statsDock} className="dock-app" data-ui-sound={statsOpen ? active === 'stats' ? 'close' : 'click' : 'open'} onClick={statsOpen && active === 'stats' ? hideStats : openStats} aria-controls="stats-window" aria-expanded={statsOpen} data-open={statsOpen}><img src={perfCenterIcon} alt="" /><span>{t('app.stats')}</span></button>
         <button ref={leaderboardsDock} className="dock-app" data-ui-sound={leaderboardsOpen ? active === 'leaderboards' ? 'close' : 'click' : 'open'} onClick={leaderboardsOpen && active === 'leaderboards' ? hideLeaderboards : openLeaderboards} aria-controls="leaderboards-window" aria-expanded={leaderboardsOpen} data-open={leaderboardsOpen}><img src={bookIcon} alt="" /><span>{t('app.leaderboards')}</span></button>
@@ -883,13 +1382,13 @@ function Shell() {
         <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>{t('app.reports')}</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>{t('app.map')}</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>{t('app.clan')}</span></button>
-        <button ref={playerDock} className="dock-app" onClick={playerOpen && active === 'player' ? hidePlayer : () => openPlayer()} aria-controls="player-controls-window" aria-expanded={playerOpen} data-open={playerOpen} data-ui-sound={playerOpen ? active === 'player' ? 'close' : 'click' : 'open'} title={pendingParcelBadge ? `${pendingParcelCount}` : t('app.player')}>{selectedPlayer ? <PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /> : <img src={pcIcon} alt="" />}{pendingParcelBadge && <em className="dock-badge">{pendingParcelBadge}</em>}<span>{t('app.player')}</span></button>
-        {user?.is_admin && (
-          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{t('app.admin')}</span></button>
+        {(user?.is_admin || user?.is_moderator) && (
+          <button ref={adminDock} className="dock-app" data-ui-sound={adminOpen ? active === 'admin' ? 'close' : 'click' : 'open'} onClick={adminOpen && active === 'admin' ? hideAdmin : openAdmin} aria-controls="admin-window" aria-expanded={adminOpen} data-open={adminOpen}><img src={adminIcon} alt="" /><span>{user?.is_admin ? t('app.admin') : t('admin.modPanel.dock')}</span></button>
         )}
         <span className="dock-divider" />
         <button ref={guideDock} className="dock-app" data-ui-sound={guideOpen ? active === 'guide' ? 'close' : 'click' : 'open'} onClick={guideOpen && active === 'guide' ? hideGuide : openGuide} aria-controls="guide-window" aria-expanded={guideOpen} data-open={guideOpen}><img src={guideIcon} alt="" /><span>{t('app.guide')}</span></button>
-        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={personalizationIcon} alt="" /><span>{t('app.settings')}</span></button>
+        <button ref={musicDock} className="dock-app" data-ui-sound={musicOpen ? active === 'music' ? 'close' : 'click' : 'open'} onClick={musicOpen && active === 'music' ? hideMusic : openMusic} aria-controls="music-window" aria-expanded={musicOpen} data-open={musicOpen}><img src={movieIcon} alt="" /><span>{t('nav.music')}</span></button>
+        <button ref={settingsDock} className="dock-app" data-ui-sound={settingsOpen ? active === 'settings' ? 'close' : 'click' : 'open'} onClick={settingsOpen && active === 'settings' ? hideSettings : openSettings} aria-controls="settings-window" aria-expanded={settingsOpen} data-open={settingsOpen}><img src={oxygenSettingsIcon} alt="" /><span>{t('app.settings')}</span></button>
       </nav>
 
       <div className="mobile-bottom-bar">
@@ -899,9 +1398,8 @@ function Shell() {
           data-ui-sound={mobileAppsOpen ? 'close' : 'open'}
           onClick={() => {
             setMobileAppsOpen((prev) => !prev)
-            setMobileMusicOpen(false)
           }}
-          aria-label="Applications Menu"
+          aria-label={t('shell.mobileAppsMenu')}
           aria-expanded={mobileAppsOpen}
         >
           <span className="mobile-hamburger" aria-hidden="true">
@@ -915,16 +1413,18 @@ function Shell() {
         <button
           type="button"
           className="mobile-music-btn"
-          data-ui-sound={mobileMusicOpen ? 'close' : 'open'}
+          data-ui-sound={musicOpen ? 'close' : 'open'}
           onClick={() => {
-            setMobileMusicOpen((prev) => !prev)
+            if (musicOpen && active === 'music') hideMusic()
+            else openMusic()
             setMobileAppsOpen(false)
           }}
           aria-label={t('nav.music')}
-          aria-expanded={mobileMusicOpen}
+          aria-controls="music-window"
+          aria-expanded={musicOpen}
         >
           <span className="mobile-music-icon" aria-hidden="true">♫</span>
-          <span>{mobileMusicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
+          <span>{musicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
         </button>
       </div>
 
@@ -933,7 +1433,7 @@ function Shell() {
           className="mobile-apps-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Applications"
+          aria-label={t('nav.applications')}
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileAppsOpen(false)
           }}
@@ -967,7 +1467,7 @@ function Shell() {
                   type="button"
                   className="mobile-apps-close"
                   onClick={() => setMobileAppsOpen(false)}
-                  aria-label="Close applications menu"
+                  aria-label={t('shell.mobileCloseApps')}
                 >
                   ✕
                 </button>
@@ -984,7 +1484,6 @@ function Shell() {
                   onClick={() => {
                     app.action()
                     setMobileAppsOpen(false)
-                    setMobileMusicOpen(false)
                     requestAnimationFrame(() => {
                       window.scrollTo({ top: 0, behavior: 'smooth' })
                     })
@@ -1002,12 +1501,6 @@ function Shell() {
           </div>
         </div>
       )}
-
-      <MusicPlayer
-        mobileOpen={mobileMusicOpen}
-        onToggleMobile={() => setMobileMusicOpen((prev) => !prev)}
-        showDefaultToggle={false}
-      />
     </div>
   )
 }

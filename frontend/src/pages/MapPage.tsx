@@ -42,7 +42,7 @@ type Props = {
 }
 
 export default function MapPage({ visible, focusTarget = null }: Props) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const [iframeKey, setIframeKey] = useState(0)
   const [src, setSrc] = useState(mapUrl('3d', 'perspective'))
   const [loading, setLoading] = useState(true)
@@ -180,7 +180,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
     <div className="map-page-shell">
       {/* Top Aero HUD Toolbar */}
       <div className="map-hud-bar">
-        <div className="map-hud-group" role="group" aria-label="Map view">
+        <div className="map-hud-group" role="group" aria-label={t('map.viewAria')}>
           <span className="map-hud-label">{t('map.view')}</span>
           <div className="aero-tabs" style={{ marginBottom: 0 }}>
             <button
@@ -189,7 +189,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
               aria-selected={view === '3d'}
               aria-pressed={view === '3d'}
               onClick={() => applyView('3d')}
-              title="3D map with terrain relief and a horizon"
+              title={t('map.view3dTitle')}
             >
               3D
             </button>
@@ -199,7 +199,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
               aria-selected={view === '2d'}
               aria-pressed={view === '2d'}
               onClick={() => applyView('2d')}
-              title="2D map, a flat top-down plan of the same world"
+              title={t('map.view2dTitle')}
             >
               2D
             </button>
@@ -209,7 +209,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
         {view === '3d' && (
           <>
             <div className="map-hud-divider" />
-            <div className="map-hud-group" role="group" aria-label="3D camera">
+            <div className="map-hud-group" role="group" aria-label={t('map.cameraAria')}>
               <span className="map-hud-label">{t('map.camera')}</span>
               <div className="aero-tabs" style={{ marginBottom: 0 }}>
                 <button
@@ -218,7 +218,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
                   aria-selected={camera === 'perspective'}
                   aria-pressed={camera === 'perspective'}
                   onClick={() => applyView('3d', 'perspective')}
-                  title="3D perspective view with a horizon"
+                  title={t('map.perspectiveTitle')}
                 >
                   {t('map.perspective')}
                 </button>
@@ -228,7 +228,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
                   aria-selected={camera === 'free'}
                   aria-pressed={camera === 'free'}
                   onClick={() => applyView('3d', 'free')}
-                  title="Fly the camera freely around the world"
+                  title={t('map.freeTitle')}
                 >
                   {t('map.free')}
                 </button>
@@ -244,7 +244,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={handleCenter}
-            title="Reset camera to world spawn (0, 0)"
+            title={t('map.centerTitle')}
           >
             {t('map.centerSpawn')}
           </button>
@@ -252,7 +252,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={handleRefresh}
-            title="Reload live map tiles and player markers"
+            title={t('map.refreshTitle')}
           >
             {t('map.refresh')}
           </button>
@@ -260,7 +260,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             type="button"
             className="btn btn-quiet btn-sm"
             onClick={handlePopout}
-            title="Open the current map view in a full browser window"
+            title={t('map.fullWindowTitle')}
           >
             {t('map.fullWindow')}
           </button>
@@ -272,7 +272,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
               className="aero-badge"
               data-tone="ok"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              title="Focused map coordinates"
+              title={t('map.focusBadgeTitle')}
             >
               <span>
                 {focusTarget.label ? `${focusTarget.label}: ` : ''}
@@ -284,15 +284,15 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
                 onClick={() => { void handleCopyFocus() }}
                 style={{ padding: '1px 6px', minHeight: 0, fontSize: 11 }}
               >
-                {copiedTarget ? 'Copied!' : 'Copy'}
+                {copiedTarget ? t('map.copiedBtn') : t('map.copyBtn')}
               </button>
             </span>
           )}
-          <span className="aero-badge" data-tone="info" title="BlueMap renders the central 2000x2000 blocks">
-            {view === '2d' ? '2D' : '3D'} Area: 2000×2000
+          <span className="aero-badge" data-tone="info" title={t('map.areaBadgeTitle')}>
+            {t('map.areaBadge', { mode: view === '2d' ? '2D' : '3D' })}
           </span>
-          <span className="aero-badge" title="Server world border limit">
-            World: 5000×5000
+          <span className="aero-badge" title={t('map.worldBadgeTitle')}>
+            {t('map.worldBadge')}
           </span>
         </div>
       </div>
@@ -303,17 +303,17 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
           <div className="map-loading-overlay">
             <div className="map-spinner" />
             <div className="map-loading-text">
-              <h3>Connecting to Live {view === '2d' ? '2D' : '3D'} World…</h3>
-              <p>Streaming terrain chunks, block geometry, and territory markers.</p>
+              <h3>{t('map.connectingTitle', { mode: view === '2d' ? '2D' : '3D' })}</h3>
+              <p>{t('map.connectingSub')}</p>
             </div>
           </div>
         )}
         <iframe
           ref={iframeRef}
-          key={iframeKey}
+          key={`${iframeKey}-${locale}`}
           src={src}
           className="map-iframe"
-          title={`Minecraft Live ${view === '2d' ? '2D' : '3D'} World Map`}
+          title={t('map.iframeTitle', { mode: view === '2d' ? '2D' : '3D' })}
           allow="fullscreen; accelerometer; gyroscope; xr-spatial-tracking"
           onLoad={() => setLoading(false)}
         />
@@ -321,11 +321,9 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
 
       {/* Bottom Aero Status Footnote */}
       <div className="map-hud-footer">
-        <span>Active Private Territories are automatically outlined in cyan/blue on the map radar.</span>
+        <span>{t('map.footerLeft')}</span>
         <span>
-          {view === '2d'
-            ? 'Drag left click to pan · Scroll to zoom · Top-down orthographic plan'
-            : 'Drag left click to rotate · Right click to pan · Scroll to zoom'}
+          {view === '2d' ? t('map.footer2d') : t('map.footer3d')}
         </span>
       </div>
     </div>

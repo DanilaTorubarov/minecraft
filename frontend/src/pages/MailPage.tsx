@@ -9,8 +9,11 @@ import {
   type Parcel,
 } from '../lib/api'
 import { parcelSummary } from '../lib/parcels'
+import { formatDateTime, plural } from '../lib/i18n'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
+import { useI18n } from '../lib/useI18n'
 import ItemBubble from '../components/ItemBubble'
 import { playSound } from '../lib/sounds'
 import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
@@ -24,6 +27,7 @@ interface Props {
 }
 
 export default function MailPage({ uuid, username, visible, onOpenInventory }: Props) {
+  const { locale, t } = useI18n()
   const [parcels, setParcels] = useState<{ received: Parcel[]; sent: Parcel[] } | null>(null)
   const [loadError, setLoadError] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -40,7 +44,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       setParcels(data)
       setLoadError('')
     } catch {
-      setLoadError('Could not load mail and parcels. Try again shortly.')
+      setLoadError(t('mail.errLoad'))
     }
   }
 
@@ -55,7 +59,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
           setLoadError('')
         }
       } catch {
-        if (active) setLoadError('Could not load mail and parcels. Try again shortly.')
+        if (active) setLoadError(t('mail.errLoad'))
       }
     }
     void run()
@@ -66,13 +70,13 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       active = false
       window.clearInterval(timer)
     }
-  }, [visible])
+  }, [visible, t])
 
   const handleSendCoinParcel = async (e: FormEvent) => {
     e.preventDefault()
     const coinsNum = Number(coins)
     if (!recipient.trim() || isNaN(coinsNum) || coinsNum <= 0) {
-      setActionError('Please enter a recipient username and a valid coin amount.')
+      setActionError(t('mail.errFormInvalid'))
       return
     }
     setSubmitting(true)
@@ -88,7 +92,11 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       playSound('done')
       invalidateServerData('stats')
       setActionSuccess(
-        `Parcel sent to ${displayPlayerName(recipient.trim())} with ${coinsNum.toLocaleString()} coins! In game as ${username}, they can type /mail claim.`,
+        t('mail.okSent', {
+          recipient: displayPlayerName(recipient.trim()),
+          coins: formatCoinsLabel(coinsNum, locale),
+          username,
+        }),
       )
       setRecipient('')
       setCoins('')
@@ -97,13 +105,13 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 404) {
-        setActionError('Recipient player not found. Make sure the username has joined the server.')
+        setActionError(t('mail.errRecipient404'))
       } else if (err instanceof ApiError && err.status === 422) {
-        setActionError('Insufficient coin balance to send this parcel.')
+        setActionError(t('mail.errCoins422'))
       } else if (err instanceof ApiError && err.status === 400) {
-        setActionError('Cannot send parcel to yourself or invalid input.')
+        setActionError(t('mail.errSelf400'))
       } else {
-        setActionError('Failed to send parcel. Please check connection and try again.')
+        setActionError(t('mail.errSend'))
       }
     } finally {
       setSubmitting(false)
@@ -112,12 +120,30 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
 
   const formatClaimSummary = (res: ClaimParcelsResult) => {
     if (res.claimed_count === 0) {
-      return 'No ready parcels to claim right now (items may still be preparing from the sender).'
+      return t('mail.claimNoneReady')
     }
     const parts: string[] = []
-    if (res.coins_claimed > 0) parts.push(`${res.coins_claimed.toLocaleString()} coins credited to your balance`)
-    if (res.items_queued > 0) parts.push(`${res.items_queued} item delivery queued (will arrive automatically in-game)`)
-    return `Claimed ${res.claimed_count} parcel${res.claimed_count === 1 ? '' : 's'}: ${parts.join(', ') || 'done'}.`
+    if (res.coins_claimed > 0) parts.push(t('mail.claimCoinsPart', { coins: formatCoinsLabel(res.coins_claimed, locale) }))
+    if (res.items_queued > 0) {
+      const deliveryWord = plural(locale, res.items_queued, {
+        one: locale === 'en' ? 'item delivery' : 'доставка предмета',
+        few: 'доставки предметов',
+        many: 'доставок предметов',
+        other: locale === 'en' ? 'item deliveries' : 'доставок предметов',
+      })
+      parts.push(t('mail.claimItemsPart', { count: res.items_queued, deliveryWord }))
+    }
+    const parcelWord = plural(locale, res.claimed_count, {
+      one: locale === 'en' ? 'parcel' : 'посылка',
+      few: 'посылки',
+      many: 'посылок',
+      other: locale === 'en' ? 'parcels' : 'посылок',
+    })
+    return t('mail.claimSummary', {
+      count: res.claimed_count,
+      parcelWord,
+      parts: parts.join(', ') || t('mail.claimDoneFallback'),
+    })
   }
 
   const handleClaimParcel = async (parcelId: string) => {
@@ -133,12 +159,12 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError("Item is still being prepared from the sender's inventory — try again in a few seconds.")
+        setActionError(t('mail.errClaim409'))
       } else if (err instanceof ApiError && err.status === 404) {
-        setActionError('This parcel was already claimed.')
+        setActionError(t('mail.errClaim404'))
         await refresh()
       } else {
-        setActionError('Failed to claim parcel. Check connection and try again.')
+        setActionError(t('mail.errClaim'))
       }
     } finally {
       setClaimingId(null)
@@ -158,9 +184,9 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 409) {
-        setActionError("Some items are still being prepared from the sender's inventory — try again in a few seconds.")
+        setActionError(t('mail.errClaimAll409'))
       } else {
-        setActionError('Failed to claim parcels. Check connection and try again.')
+        setActionError(t('mail.errClaimAll'))
       }
     } finally {
       setClaimingId(null)
@@ -177,14 +203,12 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0, fontSize: 18, fontWeight: 600 }}>
             <img src={stickyNotesIcon} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-            Offline Mail & Delivery Parcels
+            {t('mail.title')}
           </h2>
-          <p className="page-sub" style={{ marginTop: 4 }}>
-            Send and receive items or coins even while offline. Claim transfers right here on the website or type <code>/mail claim</code> in game.
-          </p>
+          <p className="page-sub" style={{ marginTop: 4 }}>{t('mail.sub')}</p>
         </div>
         <span className="aero-badge" data-tone={pendingReceived.length > 0 ? 'info' : undefined}>
-          Pending Deliveries: {pendingReceived.length}
+          {t('mail.pendingBadge', { count: pendingReceived.length })}
         </span>
       </header>
 
@@ -203,13 +227,13 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       {loadError && (
         <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
           <p>{loadError}</p>
-          <button className="btn" onClick={() => void refresh()}>Retry</button>
+          <button className="btn" onClick={() => void refresh()}>{t('mail.retry')}</button>
         </div>
       )}
 
       <section className="aero-card">
         <div className="aero-card-head">
-          <h3>Incoming Deliveries ({pendingReceived.length} Pending)</h3>
+          <h3>{t('mail.incomingTitle', { count: pendingReceived.length })}</h3>
           {pendingReceived.length > 0 && (
             <button
               type="button"
@@ -217,14 +241,14 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
               disabled={claimingId !== null}
               onClick={() => void handleClaimAll()}
             >
-              {claimingId === 'all' ? 'Claiming…' : 'Claim All'}
+              {claimingId === 'all' ? t('mail.claimingBtn') : t('mail.claimAllBtn')}
             </button>
           )}
         </div>
         {pendingReceived.length > 0 ? (
           <>
             <p className="note" style={{ marginBottom: 12 }}>
-              <strong>How to claim:</strong> Click <strong>Claim</strong> here to credit coins immediately and queue items for automatic in-game delivery to <strong>{username}</strong>, or type <code>/mail claim</code> in Minecraft.
+              {t('mail.claimHowTo', { username })}
             </p>
             <ul className="aero-list">
               {pendingReceived.map((p) => (
@@ -236,11 +260,14 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
                   )}
                   <div className="aero-item-main">
                     <div className="aero-item-title">
-                      <strong>{parcelSummary(p)}</strong>
-                      <span className="aero-badge" data-tone="warn">Ready to claim</span>
+                      <strong>{parcelSummary(p, locale)}</strong>
+                      <span className="aero-badge" data-tone="warn">{t('mail.readyBadge')}</span>
                     </div>
                     <div className="aero-item-meta">
-                      From <strong>{displayPlayerName(p.sender_username)}</strong> · Sent {new Date(p.created_at).toLocaleString()}
+                      {t('mail.fromSender', {
+                        sender: displayPlayerName(p.sender_username),
+                        date: formatDateTime(locale, p.created_at),
+                      })}
                       {p.message && <span> — "{p.message}"</span>}
                     </div>
                   </div>
@@ -250,35 +277,31 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
                     disabled={claimingId !== null}
                     onClick={() => void handleClaimParcel(p.id)}
                   >
-                    {claimingId === p.id ? 'Claiming…' : 'Claim'}
+                    {claimingId === p.id ? t('mail.claimingBtn') : t('mail.claimBtn')}
                   </button>
                 </li>
               ))}
             </ul>
           </>
         ) : (
-          <p className="muted" style={{ fontSize: 13 }}>
-            No pending deliveries awaiting collection. Deliveries sent to you from the web or other players will appear here.
-          </p>
+          <p className="muted" style={{ fontSize: 13 }}>{t('mail.incomingEmpty')}</p>
         )}
       </section>
 
       <section className="aero-card">
         <div className="aero-card-head">
-          <h3>Send Currency Parcel</h3>
+          <h3>{t('mail.sendTitle')}</h3>
         </div>
-        <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>
-          Directly wire coins to any player on the server. If they are offline, they will receive a notification when they join.
-        </p>
+        <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>{t('mail.sendSub')}</p>
 
         <form onSubmit={(e) => void handleSendCoinParcel(e)} className="form">
           <div className="aero-grid-2">
             <div className="field">
-              <label htmlFor="mail-recipient">Recipient Minecraft Username</label>
+              <label htmlFor="mail-recipient">{t('mail.recipientLabel')}</label>
               <input
                 id="mail-recipient"
                 type="text"
-                placeholder="e.g. Danila"
+                placeholder={t('mail.recipientPlaceholder')}
                 required
                 maxLength={32}
                 value={recipient}
@@ -286,12 +309,12 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
               />
             </div>
             <div className="field">
-              <label htmlFor="mail-coins">Coins to Send</label>
+              <label htmlFor="mail-coins">{t('mail.coinsLabel')}</label>
               <input
                 id="mail-coins"
                 type="number"
                 min="1"
-                placeholder="Amount in coins"
+                placeholder={t('mail.coinsPlaceholder')}
                 required
                 value={coins}
                 onChange={(e) => setCoins(e.target.value)}
@@ -300,11 +323,11 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
           </div>
 
           <div className="field">
-            <label htmlFor="mail-message">Letter Message / Note (Optional)</label>
+            <label htmlFor="mail-message">{t('mail.noteLabel')}</label>
             <input
               id="mail-message"
               type="text"
-              placeholder="e.g. Thanks for the help building the fort!"
+              placeholder={t('mail.notePlaceholder')}
               maxLength={256}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
@@ -313,11 +336,11 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
 
           <div className="btn-row" style={{ justifyContent: 'space-between' }}>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Dispatching…' : 'Dispatch Coin Parcel'}
+              {submitting ? t('mail.sendingBtn') : t('mail.sendBtn')}
             </button>
             {onOpenInventory && (
               <button type="button" className="btn btn-quiet" onClick={onOpenInventory}>
-                Send Items from Inventory →
+                {t('mail.openInventoryBtn')}
               </button>
             )}
           </div>
@@ -326,7 +349,7 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
 
       <section className="aero-card">
         <div className="aero-card-head">
-          <h3>Sent Parcels ({mySent.length})</h3>
+          <h3>{t('mail.sentTitle', { count: mySent.length })}</h3>
         </div>
         {mySent.length > 0 ? (
           <ul className="aero-list">
@@ -334,11 +357,13 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
               <li key={p.id} className="aero-item-row" style={{ alignItems: 'center' }}>
                 <div className="aero-item-main">
                   <div className="aero-item-title">
-                    <strong>{parcelSummary(p)}</strong>
-                    <span className="muted" style={{ fontSize: 12 }}>to {displayPlayerName(p.recipient_username)}</span>
+                    <strong>{parcelSummary(p, locale)}</strong>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {t('mail.sentTo', { recipient: displayPlayerName(p.recipient_username) })}
+                    </span>
                   </div>
                   <div className="aero-item-meta">
-                    Sent {new Date(p.created_at).toLocaleString()}
+                    {t('mail.sentAt', { date: formatDateTime(locale, p.created_at) })}
                     {p.message && <span> · "{p.message}"</span>}
                   </div>
                 </div>
@@ -346,15 +371,17 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
                   className="aero-badge"
                   data-tone={p.status === 'claimed' ? 'ok' : p.status === 'cancelled' ? 'danger' : 'warn'}
                 >
-                  {p.status === 'claimed' ? 'Claimed' : p.status === 'cancelled' ? 'Cancelled' : 'Waiting (/mail claim)'}
+                  {p.status === 'claimed'
+                    ? t('mail.statusClaimed')
+                    : p.status === 'cancelled'
+                      ? t('mail.statusCancelled')
+                      : t('mail.statusPending')}
                 </span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="muted" style={{ fontSize: 13 }}>
-            You haven't sent any parcels from this player yet.
-          </p>
+          <p className="muted" style={{ fontSize: 13 }}>{t('mail.sentEmpty')}</p>
         )}
       </section>
     </div>

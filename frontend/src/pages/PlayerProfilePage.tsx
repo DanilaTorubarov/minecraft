@@ -8,15 +8,25 @@ import {
   inviteClanMember,
   searchPlayers,
   sendParcel,
+  type PlayerActivityEvent,
   type PlayerProfileView,
   type PlayerSearchEntry,
   type StatsAccount,
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
+import { formatDateTime, formatNumber } from '../lib/i18n'
+import { itemName } from '../lib/inventory'
+import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
+import {
+  badgeProgressPercent,
+  countUnlockedBadges,
+  formatContractProgressPercent,
+} from '../lib/profileFeed'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { STAT_GROUPS, countersOf } from '../lib/statsFormat'
+import { useI18n } from '../lib/useI18n'
 import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.png'
@@ -24,6 +34,7 @@ import collabIcon from '../assets/icons/vista-collab.png'
 
 interface Props {
   visible: boolean
+  embedded?: boolean
   target: { identifier: string; activation: number } | null
   linkedAccounts: StatsAccount[]
   onSelectTarget: (identifier: string) => void
@@ -37,6 +48,7 @@ interface Props {
 
 export default function PlayerProfilePage({
   visible,
+  embedded = false,
   target,
   linkedAccounts,
   onSelectTarget,
@@ -48,6 +60,7 @@ export default function PlayerProfilePage({
   onOpenAccount,
 }: Props) {
   const { user } = useAuth()
+  const { locale, t } = useI18n()
   const [query, setQuery] = useState('')
   const [directoryState, setDirectoryState] = useState<{
     loaded: boolean
@@ -82,7 +95,7 @@ export default function PlayerProfilePage({
     linkedAccounts.find((acc) => acc.uuid === senderUuid)?.uuid ?? linkedAccounts[0]?.uuid ?? ''
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || embedded) return
     let active = true
     const timer = window.setTimeout(async () => {
       try {
@@ -95,7 +108,7 @@ export default function PlayerProfilePage({
           setDirectoryState((prev) => ({
             loaded: true,
             players: prev.players,
-            error: 'Could not load players from the server.',
+            error: t('profile.errDirectory'),
           }))
         }
       }
@@ -105,7 +118,7 @@ export default function PlayerProfilePage({
       active = false
       window.clearTimeout(timer)
     }
-  }, [visible, query, reloadKey])
+  }, [visible, embedded, query, reloadKey, t])
 
   useEffect(() => {
     if (!visible || !target) return
@@ -122,8 +135,8 @@ export default function PlayerProfilePage({
         if (!active) return
         const error =
           err instanceof ApiError && err.status === 404
-            ? 'Player not found on this server yet.'
-            : 'Could not load this player profile. Please try again.'
+            ? t('profile.errNotFound')
+            : t('profile.errLoad')
         setProfileState({ key, data: null, error })
       }
     }
@@ -132,7 +145,7 @@ export default function PlayerProfilePage({
     return () => {
       active = false
     }
-  }, [visible, target, reloadKey])
+  }, [visible, target, reloadKey, t])
 
   const profileLoading = Boolean(target && profileState.key !== targetKey)
   const profile = target && profileState.key === targetKey ? profileState.data : null
@@ -153,7 +166,7 @@ export default function PlayerProfilePage({
       onOpenChatConversation(conv.id)
     } catch {
       playSound('click')
-      setActionNotice({ tone: 'error', text: 'Could not open direct conversation.' })
+      setActionNotice({ tone: 'error', text: t('profile.errDm') })
     } finally {
       setActionBusy(null)
     }
@@ -172,22 +185,22 @@ export default function PlayerProfilePage({
       playSound('done')
       setActionNotice({
         tone: 'ok',
-        text: `Clan invitation sent to ${displayPlayerName(profile.username)}.`,
+        text: t('profile.okClanInvite', { name: displayPlayerName(profile.username) }),
       })
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 403) {
         setActionNotice({
           tone: 'error',
-          text: 'Only a clan leader or officer can send clan invitations.',
+          text: t('profile.errClanPerm'),
         })
       } else if (err instanceof ApiError && err.status === 409) {
         setActionNotice({
           tone: 'error',
-          text: 'This player is already in a clan or already has an active invite.',
+          text: t('profile.errClanConflict'),
         })
       } else {
-        setActionNotice({ tone: 'error', text: 'Could not send clan invitation.' })
+        setActionNotice({ tone: 'error', text: t('profile.errClanGeneric') })
       }
     } finally {
       setActionBusy(null)
@@ -199,7 +212,7 @@ export default function PlayerProfilePage({
     if (!profile || !effectiveSenderUuid) return
     const coinsNum = Number(parcelCoins)
     if (!Number.isFinite(coinsNum) || coinsNum <= 0 || !Number.isInteger(coinsNum)) {
-      setActionNotice({ tone: 'error', text: 'Enter a valid whole number of coins.' })
+      setActionNotice({ tone: 'error', text: t('profile.errInvalidCoins') })
       return
     }
     setActionBusy('mail')
@@ -218,16 +231,19 @@ export default function PlayerProfilePage({
       setMailOpen(false)
       setActionNotice({
         tone: 'ok',
-        text: `Sent ${coinsNum.toLocaleString()} coins by mail to ${displayPlayerName(profile.username)}. They can claim it in game with /mail claim.`,
+        text: t('profile.okParcel', {
+          coins: formatCoinsLabel(coinsNum, locale),
+          name: displayPlayerName(profile.username),
+        }),
       })
     } catch (err) {
       playSound('click')
       if (err instanceof ApiError && err.status === 422) {
-        setActionNotice({ tone: 'error', text: 'Not enough coins on the selected sender account.' })
+        setActionNotice({ tone: 'error', text: t('profile.errParcelCoins') })
       } else if (err instanceof ApiError && err.status === 400) {
-        setActionNotice({ tone: 'error', text: 'Cannot send a parcel to yourself or invalid input.' })
+        setActionNotice({ tone: 'error', text: t('profile.errParcelInvalid') })
       } else {
-        setActionNotice({ tone: 'error', text: 'Failed to send mail parcel. Try again.' })
+        setActionNotice({ tone: 'error', text: t('profile.errParcelFail') })
       }
     } finally {
       setActionBusy(null)
@@ -237,50 +253,48 @@ export default function PlayerProfilePage({
   const friendlyName = profile ? displayPlayerName(profile.username) : ''
   const statValues = profile?.stats ? countersOf(profile.stats) : null
 
-  return (
-    <div className="workspace stats-workspace">
-      <main className="main">
-        <div className="aero-list" style={{ gap: 16 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="search"
-              placeholder="Search player by nickname…"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                if (target) onClearTarget()
-              }}
-              aria-label="Search players"
-              style={{ flex: '1 1 220px', minWidth: 180 }}
-            />
-            {target && (
-              <button
-                type="button"
-                className="btn btn-quiet"
-                onClick={() => onClearTarget()}
-              >
-                ← All players
-              </button>
-            )}
+  const content = (
+    <div className="aero-list" style={{ gap: 16 }}>
+      {!embedded && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <input
+            type="search"
+            placeholder={t('profile.searchPlaceholder')}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              if (target) onClearTarget()
+            }}
+            aria-label={t('profile.searchAria')}
+            style={{ flex: '1 1 220px', minWidth: 180 }}
+          />
+          {target && (
             <button
               type="button"
-              className="btn btn-quiet"
-              onClick={() => setReloadKey((k) => k + 1)}
+              className="btn btn-secondary btn-sm"
+              onClick={() => onClearTarget()}
             >
-              Refresh
+              {t('profile.allPlayers')}
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setReloadKey((k) => k + 1)}
+          >
+            {t('profile.refresh')}
+          </button>
+        </div>
+      )}
 
           {!target ? (
             <>
               <div className="page-head" style={{ marginBottom: 4 }}>
                 <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <img src={collabIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-                  Player Profiles
+                  {t('profile.title')}
                 </h1>
-                <p className="page-sub">
-                  Pick any player to inspect their server statistics, clan, online status, and send a message, parcel, or invite.
-                </p>
+                <p className="page-sub">{t('profile.subtitle')}</p>
               </div>
 
               {directoryState.error && (
@@ -290,10 +304,10 @@ export default function PlayerProfilePage({
               )}
 
               {!directoryState.loaded ? (
-                <p className="loading">Loading players…</p>
+                <p className="loading">{t('profile.loadingList')}</p>
               ) : directoryState.players.length === 0 ? (
                 <div className="note">
-                  <p>{query.trim() ? `No players matched "${query}".` : 'No players found yet.'}</p>
+                  <p>{query.trim() ? t('profile.noMatches', { query }) : t('profile.noneYet')}</p>
                 </div>
               ) : (
                 <div
@@ -332,7 +346,7 @@ export default function PlayerProfilePage({
                         </div>
                         <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)' }}>
                           <StatusBadge status={entry.status} label={entry.status_label} compact />
-                          <span>{formatDuration(entry.play_seconds)}</span>
+                          <span>{formatDuration(entry.play_seconds, locale)}</span>
                         </div>
                       </div>
                     </button>
@@ -341,12 +355,16 @@ export default function PlayerProfilePage({
               )}
             </>
           ) : profileLoading ? (
-            <p className="loading">Loading player profile…</p>
+            <p className="loading">{t('profile.loadingProfile')}</p>
           ) : profileError ? (
             <div className="note" data-tone="error" role="alert">
               <p>{profileError}</p>
-              <button type="button" className="btn" onClick={() => onClearTarget()}>
-                Browse all players
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => (embedded ? setReloadKey((k) => k + 1) : onClearTarget())}
+              >
+                {embedded ? t('profile.refresh') : t('profile.browseAll')}
               </button>
             </div>
           ) : profile ? (
@@ -359,10 +377,10 @@ export default function PlayerProfilePage({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <h1 style={{ margin: 0, fontSize: 20 }}>{friendlyName}</h1>
                         {profile.clan && (
-                          <span className="badge">[{profile.clan.tag}] {profile.clan.name} · {profile.clan.role}</span>
+                          <span className="badge">[{profile.clan.tag}] {profile.clan.name} · {t(`clan.role.${profile.clan.role}`)}</span>
                         )}
-                        {profile.is_self && <span className="badge">You</span>}
-                        {!profile.linked && <span className="badge">Unlinked MC</span>}
+                        {profile.is_self && <span className="badge">{t('profile.you')}</span>}
+                        {!profile.linked && <span className="badge">{t('profile.unlinked')}</span>}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
                         <StatusBadge
@@ -373,17 +391,20 @@ export default function PlayerProfilePage({
                         />
                         {profile.presence.world && (
                           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                            World: {profile.presence.world}
+                            {t('profile.world', { world: profile.presence.world })}
                           </span>
                         )}
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 600 }}>
                           <img src={coinIcon} alt="" style={{ width: 15, height: 15 }} />
-                          {profile.coins.toLocaleString()} coins
+                          {formatCoinsLabel(profile.coins, locale)}
                         </span>
                       </div>
                       {profile.stats && (
                         <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-                          First seen {formatDate(profile.stats.first_seen_at)} · Last seen {formatDate(profile.stats.last_seen_at)}
+                          {t('profile.seenMeta', {
+                            first: formatDate(profile.stats.first_seen_at, locale),
+                            last: formatDate(profile.stats.last_seen_at, locale),
+                          })}
                         </p>
                       )}
                     </div>
@@ -392,47 +413,49 @@ export default function PlayerProfilePage({
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
                   {profile.is_self ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => onOpenPlayerControls(profile.uuid)}
-                    >
-                      Open Player Controls
-                    </button>
+                    !embedded && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onOpenPlayerControls(profile.uuid)}
+                      >
+                        {t('profile.openControls')}
+                      </button>
+                    )
                   ) : (
                     <>
                       <button
                         type="button"
-                        className="btn btn-primary"
+                        className="btn btn-primary btn-sm"
                         disabled={actionBusy === 'dm' || (user !== null && !profile.chat_user_id)}
                         title={
                           user === null
-                            ? 'Log in to message players'
+                            ? t('profile.dmTitleLogin')
                             : !profile.chat_user_id
-                              ? 'This player has not linked a website account yet'
-                              : `Open direct chat with ${friendlyName}`
+                              ? t('profile.dmTitleUnlinked')
+                              : t('profile.dmTitleReady', { name: friendlyName })
                         }
                         onClick={() => { void handleOpenDm() }}
                       >
                         {actionBusy === 'dm'
-                          ? 'Opening chat…'
+                          ? t('profile.dmOpening')
                           : !user
-                            ? 'Log in to message'
+                            ? t('profile.dmLogin')
                             : profile.chat_user_id
-                              ? 'Message in Chat'
-                              : 'Chat unavailable (not linked)'}
+                              ? t('profile.dmSend')
+                              : t('profile.dmUnavailable')}
                       </button>
 
                       <button
                         type="button"
-                        className="btn"
+                        className="btn btn-secondary btn-sm"
                         disabled={user !== null && linkedAccounts.length === 0}
                         title={
                           user === null
-                            ? 'Log in to send mail'
+                            ? t('profile.mailTitleLogin')
                             : linkedAccounts.length === 0
-                              ? 'Link a Minecraft account first to send coins by mail'
-                              : `Send coins or a note to ${friendlyName}`
+                              ? t('profile.mailTitleNeedLink')
+                              : t('profile.mailTitleReady', { name: friendlyName })
                         }
                         onClick={() => {
                           if (!user) {
@@ -443,17 +466,17 @@ export default function PlayerProfilePage({
                           setActionNotice(null)
                         }}
                       >
-                        {mailOpen ? 'Hide mail form' : 'Send Mail / Coins'}
+                        {mailOpen ? t('profile.hideMail') : t('profile.sendMail')}
                       </button>
 
                       {user !== null && !profile.clan && (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn btn-secondary btn-sm"
                           disabled={actionBusy === 'clan'}
                           onClick={() => { void handleInviteClan() }}
                         >
-                          {actionBusy === 'clan' ? 'Inviting…' : 'Invite to Clan'}
+                          {actionBusy === 'clan' ? t('profile.inviting') : t('profile.inviteClan')}
                         </button>
                       )}
                     </>
@@ -461,16 +484,26 @@ export default function PlayerProfilePage({
 
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => onOpenMarketplaceSeller(profile.username)}
                   >
-                    Marketplace ({profile.active_listings})
+                    {t('profile.marketplaceBtn', { count: formatNumber(locale, profile.active_listings) })}
                   </button>
+
+                  {embedded && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setReloadKey((k) => k + 1)}
+                    >
+                      {t('profile.refresh')}
+                    </button>
+                  )}
 
                   {!profile.is_self && (
                     <button
                       type="button"
-                      className="btn btn-quiet"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => {
                         if (!user) {
                           onOpenAccount()
@@ -479,7 +512,7 @@ export default function PlayerProfilePage({
                         onOpenReportPlayer(profile.username)
                       }}
                     >
-                      Report Player
+                      {t('profile.reportBtn')}
                     </button>
                   )}
                 </div>
@@ -509,67 +542,210 @@ export default function PlayerProfilePage({
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                       {linkedAccounts.length > 1 && (
                         <label style={{ display: 'grid', gap: 4, flex: '1 1 180px' }}>
-                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>From account</span>
+                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.fromAccount')}</span>
                           <select
                             value={effectiveSenderUuid}
                             onChange={(e) => setSenderUuid(e.target.value)}
                           >
                             {linkedAccounts.map((acc) => (
                               <option key={acc.uuid} value={acc.uuid}>
-                                {displayPlayerName(acc.username)} ({acc.coins.toLocaleString()} coins)
+                                {displayPlayerName(acc.username)} ({formatCoinsLabel(acc.coins, locale)})
                               </option>
                             ))}
                           </select>
                         </label>
                       )}
                       <label style={{ display: 'grid', gap: 4, flex: '1 1 140px' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Coins</span>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.coinsLabel')}</span>
                         <input
                           type="number"
                           min={1}
                           step={1}
                           required
-                          placeholder="e.g. 100"
+                          placeholder={t('profile.coinsPlaceholder')}
                           value={parcelCoins}
                           onChange={(e) => setParcelCoins(e.target.value)}
                         />
                       </label>
                       <label style={{ display: 'grid', gap: 4, flex: '2 1 220px' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Message (optional)</span>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.noteLabel')}</span>
                         <input
                           type="text"
                           maxLength={140}
-                          placeholder={`Note for ${friendlyName}…`}
+                          placeholder={t('profile.notePlaceholder', { name: friendlyName })}
                           value={parcelMessage}
                           onChange={(e) => setParcelMessage(e.target.value)}
                         />
                       </label>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                      <button type="button" className="btn btn-quiet" onClick={() => setMailOpen(false)}>
-                        Cancel
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setMailOpen(false)}>
+                        {t('profile.cancel')}
                       </button>
-                      <button type="submit" className="btn btn-primary" disabled={actionBusy === 'mail'}>
-                        {actionBusy === 'mail' ? 'Sending…' : `Send Parcel to ${friendlyName}`}
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={actionBusy === 'mail'}>
+                        {actionBusy === 'mail' ? t('profile.sendingParcel') : t('profile.sendParcelBtn', { name: friendlyName })}
                       </button>
                     </div>
                   </form>
                 )}
               </section>
 
+              {profile.contracts && (
+                <section className="section" aria-label={t('profile.contractsTitle')}>
+                  <div className="section-head">
+                    <h2>{t('profile.contractsTitle')}</h2>
+                    <span className="aero-badge">
+                      {t('profile.contractsCompleted', { count: formatNumber(locale, profile.contracts.completed_count) })}
+                    </span>
+                  </div>
+                  <div className="aero-card profile-contracts-card">
+                    {profile.contracts.active ? (
+                      <>
+                        <div className="profile-contract-top">
+                          <strong>{t('profile.contractActive')}</strong>
+                          <span className="muted">
+                            {t('profile.contractReward', { reward: formatCoinsLabel(profile.contracts.active.reward, locale) })}
+                          </span>
+                        </div>
+                        <div className="profile-progress-row">
+                          <div className="profile-progress-track" role="progressbar" aria-valuenow={formatContractProgressPercent(profile.contracts.active.progress, profile.contracts.active.target)} aria-valuemin={0} aria-valuemax={100}>
+                            <div
+                              className="profile-progress-fill"
+                              style={{ width: `${formatContractProgressPercent(profile.contracts.active.progress, profile.contracts.active.target)}%` }}
+                            />
+                          </div>
+                          <span className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                            {t('profile.contractProgress', {
+                              progress: formatNumber(locale, profile.contracts.active.progress),
+                              target: formatNumber(locale, profile.contracts.active.target),
+                            })}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="muted" style={{ margin: 0, fontSize: 13 }}>{t('profile.contractNone')}</p>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {profile.badges && profile.badges.length > 0 && (
+                <section className="section" aria-label={t('profile.badgesTitle')}>
+                  <div className="section-head">
+                    <h2>{t('profile.badgesTitle')}</h2>
+                    <span className="aero-badge">
+                      {t('profile.badgesUnlocked', {
+                        unlocked: countUnlockedBadges(profile.badges),
+                        total: profile.badges.length,
+                      })}
+                    </span>
+                  </div>
+                  <div className="profile-badges-grid">
+                    {profile.badges.map((badge) => {
+                      const pct = badgeProgressPercent(badge.value, badge.target)
+                      return (
+                        <div
+                          key={badge.id}
+                          className="aero-card profile-badge-card"
+                          data-unlocked={badge.unlocked ? 'true' : 'false'}
+                        >
+                          <div className="profile-badge-head">
+                            <strong>{t(`profile.badge.${badge.id}.title`)}</strong>
+                            {badge.unlocked && <span className="aero-badge">{t('profile.badgeUnlocked')}</span>}
+                          </div>
+                          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                            {t(`profile.badge.${badge.id}.desc`)}
+                          </p>
+                          <div className="profile-progress-row">
+                            <div className="profile-progress-track">
+                              <div className="profile-progress-fill" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="muted" style={{ fontSize: 11 }}>{pct}%</span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {profile.activity && (
+                <section className="section" aria-label={t('profile.activityTitle')}>
+                  <div className="section-head"><h2>{t('profile.activityTitle')}</h2></div>
+                  {profile.activity.length === 0 ? (
+                    <p className="note" style={{ margin: 0 }}>{t('profile.activityEmpty')}</p>
+                  ) : (
+                    <ul className="rows profile-activity-list" style={{ margin: 0 }}>
+                      {profile.activity.map((event: PlayerActivityEvent) => {
+                        const meta = event.meta ?? {}
+                        let description = event.kind
+                        if (event.kind === 'minigame_win') {
+                          const rawGame = typeof meta.game === 'string' ? meta.game : 'lucky_chest'
+                          const gameLabel = ['lucky_chest', 'minesweeper', 'minefall'].includes(rawGame)
+                            ? t(`profile.game.${rawGame}`)
+                            : rawGame
+                          description = t('profile.activity.minigame_win', {
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                            game: gameLabel,
+                          })
+                        } else if (event.kind === 'market_buy' || event.kind === 'market_sell') {
+                          const key = typeof meta.item_key === 'string' ? meta.item_key : 'minecraft:air'
+                          const displayName = typeof meta.display_name === 'string' ? meta.display_name : null
+                          const qty = typeof meta.quantity === 'number' ? meta.quantity : 1
+                          const label = itemName({
+                            key,
+                            amount: qty,
+                            damage: null,
+                            max_damage: null,
+                            display_name: displayName,
+                            enchantments: {},
+                            icon: null,
+                            fingerprint: null,
+                          }, locale)
+                          description = t(`profile.activity.${event.kind}`, {
+                            qty,
+                            item: label,
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                          })
+                        } else if (event.kind === 'contract_paid') {
+                          const targetVal = typeof meta.target === 'number' ? meta.target : 0
+                          description = t('profile.activity.contract_paid', {
+                            target: formatNumber(locale, targetVal),
+                            amount: formatCoinsLabel(event.amount ?? 0, locale),
+                          })
+                        } else if (event.kind === 'clan_join') {
+                          description = t('profile.activity.clan_join', {
+                            tag: typeof meta.tag === 'string' ? meta.tag : '',
+                            name: typeof meta.name === 'string' ? meta.name : '',
+                          })
+                        }
+                        return (
+                          <li key={event.id} className="row profile-activity-row">
+                            <span>{description}</span>
+                            <span className="muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+                              {formatDateTime(locale, event.created_at)}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
+
               {statValues === null ? (
                 <div className="note">
-                  <p>No in-game statistics reported for {friendlyName} yet.</p>
+                  <p>{t('profile.noStats', { name: friendlyName })}</p>
                 </div>
               ) : (
                 STAT_GROUPS.map((group) => (
-                  <section className="section" key={group.title}>
-                    <div className="section-head"><h2>{group.title}</h2></div>
+                  <section className="section" key={group.id}>
+                    <div className="section-head"><h2>{t(`stats.group.${group.id}`)}</h2></div>
                     <div className="stat-grid">
                       {group.metrics.map((metric) => (
                         <div className="stat-card" key={metric.key}>
-                          <span className="stat-value">{metric.format(statValues[metric.key])}</span>
-                          <span className="stat-label">{metric.label}</span>
+                          <span className="stat-value">{metric.format(statValues[metric.key], locale)}</span>
+                          <span className="stat-label">{t(`stats.metric.${metric.key}`)}</span>
                         </div>
                       ))}
                     </div>
@@ -578,8 +754,14 @@ export default function PlayerProfilePage({
               )}
             </>
           ) : null}
-        </div>
-      </main>
+    </div>
+  )
+
+  return embedded ? (
+    content
+  ) : (
+    <div className="workspace stats-workspace">
+      <main className="main">{content}</main>
     </div>
   )
 }

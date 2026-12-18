@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fitWindow, initialWindow } from '../src/lib/windowGeometry.ts'
+import { fitWindow, initialWindow, resizeWindow } from '../src/lib/windowGeometry.ts'
 
 test('dragging cannot lose the title bar or window outside the desktop', () => {
   const area = { width: 1440, height: 752 }
@@ -17,7 +17,7 @@ test('resizing respects usable minimums and shrinks to a smaller viewport', () =
 })
 test('initial windows reserve space for the menu and dock', () => {
   const area = { width: 1280, height: 620 }
-  for (const kind of ['account', 'settings', 'stats', 'casino', 'leaderboards', 'profile'] as const) {
+  for (const kind of ['account', 'settings', 'stats', 'casino', 'leaderboards', 'profile', 'music'] as const) {
     const rect = initialWindow(area, kind)
     assert.ok(rect.x >= 12 && rect.y >= 8)
     assert.ok(rect.x + rect.width <= area.width - 12)
@@ -36,4 +36,26 @@ test('each app window starts at its own place on the desktop', () => {
   // Statistics sits between them in height and starts below Account's title bar.
   assert.ok(stats.height >= settings.height && stats.height <= account.height)
   assert.ok(stats.y > account.y)
+})
+
+test('resizing works from all four edges and corners while keeping opposite edges anchored', () => {
+  const area = { width: 1440, height: 752 }
+  const start = { x: 200, y: 120, width: 640, height: 360 }
+
+  assert.deepEqual(resizeWindow(start, 'e', 80, 50, area), { x: 200, y: 120, width: 720, height: 360 })
+  assert.deepEqual(resizeWindow(start, 's', 50, 90, area), { x: 200, y: 120, width: 640, height: 450 })
+  assert.deepEqual(resizeWindow(start, 'w', -60, 0, area), { x: 140, y: 120, width: 700, height: 360 })
+  assert.deepEqual(resizeWindow(start, 'n', 0, -40, area), { x: 200, y: 80, width: 640, height: 400 })
+  assert.deepEqual(resizeWindow(start, 'nw', -50, -30, area), { x: 150, y: 90, width: 690, height: 390 })
+  assert.deepEqual(resizeWindow(start, 'ne', 70, -20, area), { x: 200, y: 100, width: 710, height: 380 })
+  assert.deepEqual(resizeWindow(start, 'sw', -40, 60, area), { x: 160, y: 120, width: 680, height: 420 })
+  assert.deepEqual(resizeWindow(start, 'se', 40, 60, area), { x: 200, y: 120, width: 680, height: 420 })
+
+  // Shrinking from west or north stops at minWidth/minHeight with opposite edge anchored.
+  assert.deepEqual(resizeWindow(start, 'w', 400, 0, area, 520, 240), { x: 320, y: 120, width: 520, height: 360 })
+  assert.deepEqual(resizeWindow(start, 'n', 0, 300, area, 520, 240), { x: 200, y: 240, width: 640, height: 240 })
+
+  // Growing past desktop margins clamps cleanly without shifting anchored edge.
+  assert.deepEqual(resizeWindow(start, 'w', -500, 0, area), { x: 12, y: 120, width: 828, height: 360 })
+  assert.deepEqual(resizeWindow(start, 'n', 0, -500, area), { x: 200, y: 8, width: 640, height: 472 })
 })

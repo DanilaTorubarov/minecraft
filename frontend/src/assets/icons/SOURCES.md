@@ -33,6 +33,11 @@ Catalog: https://frutigeraeroarchive.org/icons
 | game-minesweeper.png | https://icons.iconarchive.com/icons/everaldo/crystal-clear/128/App-core-bomb-icon.png |
 | game-minefall.png | Sourced Minecraft Diamond Pickaxe texture, integer 16x upscale (256x256) |
 | coin.png | https://icons.iconarchive.com/icons/hopstarter/soft-scraps/256/Coin-icon.png |
+| oxygen-settings.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/categories/preferences-system.png (KDE Oxygen Icons, LGPL-3.0) |
+| oxygen-profile.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/preferences-desktop-user.png (KDE Oxygen Icons, LGPL-3.0) |
+| oxygen-profiles-manage.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/system-users.png (KDE Oxygen Icons, LGPL-3.0) |
+| oxygen-notifications.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/preferences-desktop-notification-bell.png (KDE Oxygen Icons, LGPL-3.0) |
+| oxygen-close-all.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/48x48/actions/dialog-close.png (KDE Oxygen Icons, LGPL-3.0) |
 
 Each PNG is the original 256×256, 32-bit RGBA PNG frame extracted byte-for-byte
 from its ICO container, with no redraw, generation, resizing, or pixel changes.

@@ -8,7 +8,7 @@
 # which scripts/mc-init.sh generates (and which is never committed).
 
 bind = "0.0.0.0:25565"
-motd = "A Velocity Server"
+motd = "<aqua><bold>Сервер Minecraft</bold></aqua> <dark_gray>—</dark_gray> <gray>Выживание, приваты и кланы</gray>"
 show-max-players = 100
 
 # Offline (cracked) mode. Velocity performs no Mojang authentication, so players

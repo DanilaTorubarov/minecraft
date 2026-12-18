@@ -4,6 +4,7 @@ import { invalidateServerData } from '../lib/serverData'
 import {
   clampBet,
   formatCoins,
+  formatCoinsLabel,
   formatMultiplier,
   formatReturn,
   minigameFailure,
@@ -11,6 +12,7 @@ import {
   type MinigameRules,
   type Payer,
 } from '../lib/minigames'
+import { useI18n } from '../lib/useI18n'
 import {
   BLOCK_CONFIGS,
   MINEFALL_COLS,
@@ -282,6 +284,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   onBack: () => void
   bankCoins: number
 }) {
+  const { locale, t } = useI18n()
   const mfRules = rules.minefall
   const { balance, applySettled } = useStakedBalance(payer.uuid, bankCoins)
   const [bet, setBet] = useState(() => clampBet(Math.max(rules.min_bet, 10), rules.min_bet, rules.max_bet, bankCoins))
@@ -333,6 +336,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const bonusTierRef = useRef<PickaxeTier | null>(bonusTier)
   const pityStreakRef = useRef(pityStreak)
   const balanceRef = useRef(balance)
+  const tRef = useRef(t)
 
   useEffect(() => { phaseRef.current = phase }, [phase])
   useEffect(() => { turboRef.current = turbo }, [turbo])
@@ -340,6 +344,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   useEffect(() => { bonusTierRef.current = bonusTier }, [bonusTier])
   useEffect(() => { pityStreakRef.current = pityStreak }, [pityStreak])
   useEffect(() => { balanceRef.current = balance }, [balance])
+  useEffect(() => { tRef.current = t }, [t])
 
   useEffect(() => {
     unmountedRef.current = false
@@ -566,11 +571,11 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       } else if (failure instanceof ApiError && failure.status !== 0) {
         clientIdRef.current = null
       }
-      setError(minigameFailure(failure instanceof ApiError ? failure.status : 0).message)
+      setError(minigameFailure(failure instanceof ApiError ? failure.status : 0, locale).message)
     } finally {
       if (!unmountedRef.current) setBusy(false)
     }
-  }, [applySettled, bankCoins, busy, clampedBet, payer.uuid, playSfx, rules.economy.level])
+  }, [applySettled, bankCoins, busy, clampedBet, locale, payer.uuid, playSfx, rules.economy.level])
 
   // Auto-spin scheduler
   useEffect(() => {
@@ -730,7 +735,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#fb923c', 1, 'ring')
               spawnParticles(px, py, '#fde047', 16, 'spark')
-              popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: 'BOOM!', color: '#fb923c', life: 0, maxLife: 40 })
+              popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: tRef.current('games.minefall.canvas.boom'), color: '#fb923c', life: 0, maxLife: 40 })
             } else if (ev.type === 'workbench') {
               playSfx('workbench')
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
@@ -739,7 +744,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 x: px,
                 y: py,
                 vy: -1.0,
-                text: `${PICKAXE_CONFIGS[ev.nextPickaxe].name.split(' ')[0].toUpperCase()} +${ev.restoredHp} HP`,
+                text: `${tRef.current(`games.minefall.pickaxeShort.${ev.nextPickaxe}`)} +${ev.restoredHp} HP`,
                 color: '#a3e635',
                 life: 0,
                 maxLife: 55,
@@ -752,7 +757,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 x: px,
                 y: py,
                 vy: -1.1,
-                text: `ENLARGE ${(ev.scaleX100 / 100).toFixed(1)}x!`,
+                text: tRef.current('games.minefall.canvas.enlarge', { scale: (ev.scaleX100 / 100).toFixed(1) }),
                 color: '#38bdf8',
                 life: 0,
                 maxLife: 50,
@@ -952,7 +957,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           for (let mark = 10; mark < MINEFALL_ROWS; mark += 10) {
             const my = SURFACE_Y + mark * TILE - camY + 15
             if (my > 20 && my < CANVAS_H - 70) {
-              ctx.fillText(`-${mark}m`, SHAFT_LEFT + SHAFT_TILES_W + TILE + 8, my)
+              ctx.fillText(`-${mark}${tRef.current('games.minefall.canvas.depthUnit')}`, SHAFT_LEFT + SHAFT_TILES_W + TILE + 8, my)
             }
           }
 
@@ -1068,7 +1073,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               ctx.fillStyle = '#ffffff'
               ctx.font = 'bold 11px sans-serif'
               ctx.textAlign = 'center'
-              ctx.fillText('NEXT PICK GUARANTEED!', cx, cy + radius + 27)
+              ctx.fillText(tRef.current('games.minefall.canvas.guaranteed'), cx, cy + radius + 27)
               ctx.textAlign = 'start'
             }
           }
@@ -1163,10 +1168,10 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   return (
     <div className="minigame-workspace minefall-workspace">
       <div className="game-top">
-        <button className="btn" onClick={onBack}>All minigames</button>
+        <button className="btn" onClick={onBack}>{t('games.allMinigamesBtn')}</button>
         <div className="minefall-top-right">
           <div className={`aero-badge ${pityStreak >= MINEFALL_PITY_LIMIT ? 'minefall-pity-ready' : ''}`} data-tone={pityStreak >= MINEFALL_PITY_LIMIT ? 'ok' : 'info'}>
-            <span>Pity Streak:</span>
+            <span>{t('games.minefall.pityStreak')}</span>
             <strong className="tabular-nums">{pityStreak} / {MINEFALL_PITY_LIMIT}</strong>
           </div>
           <PayerSelect payer={payer} accounts={accounts} onChoose={onChoosePayer} />
@@ -1181,26 +1186,30 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           width={CANVAS_W}
           height={CANVAS_H}
           className="minefall-canvas"
-          aria-label="Falling Pickaxe mine shaft"
+          aria-label={t('games.minefall.canvasAria')}
         />
 
         {/* Result Win/End Plaque */}
         {phase === 'result' && activeRound ? (
           <div className="minefall-win-plaque" role="status">
             <span className="minefall-plaque-title">
-              {activeRound.payout > 0 ? 'SHAFT EXTRACTED' : 'PICKAXE SHATTERED'}
+              {activeRound.payout > 0 ? t('games.minefall.plaqueWin') : t('games.minefall.plaqueLoss')}
             </span>
             <strong className={`minefall-plaque-amount tabular-nums ${activeRound.payout > 0 ? 'is-win' : ''}`}>
-              {activeRound.payout > 0 ? `+${formatCoins(activeRound.payout)} coins` : '0 coins'}
+              {activeRound.payout > 0 ? `+${formatCoinsLabel(activeRound.payout, locale)}` : formatCoinsLabel(0, locale)}
             </strong>
             <span className="minefall-plaque-sub tabular-nums">
-              {formatMultiplier(activeRound.multiplier_x100)} · Depth -{activeRound.max_depth}m · {activeRound.hits} hits
+              {t('games.minefall.plaqueSub', {
+                mult: formatMultiplier(activeRound.multiplier_x100),
+                depth: activeRound.max_depth,
+                hits: activeRound.hits,
+              })}
             </span>
             {Object.keys(activeRound.ores_collected).length > 0 ? (
               <div className="minefall-plaque-ores">
                 {Object.entries(activeRound.ores_collected).map(([ore, count]) => (
                   <span key={ore} className="minefall-ore-pill">
-                    {BLOCK_CONFIGS[ore as BlockType]?.name ?? ore} ×{count}
+                    {ore in BLOCK_CONFIGS ? t(`games.minefall.block.${ore}`) : ore} ×{count}
                   </span>
                 ))}
               </div>
@@ -1221,14 +1230,14 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               }}
             >
               {bonusTier
-                ? `DISABLE (${PICKAXE_CONFIGS[bonusTier].name.split(' ')[0].toUpperCase()})`
-                : 'BONUS BUY'}
+                ? t('games.minefall.bonusDisable', { pickaxe: t(`games.minefall.pickaxeShort.${bonusTier}`) })
+                : t('games.minefall.bonusBuyBtn')}
             </button>
             <button
               type="button"
               className="minefall-icon-btn"
-              title="Rules & Paytable"
-              aria-label="Rules and paytable"
+              title={t('games.minefall.rulesAria')}
+              aria-label={t('games.minefall.rulesAria')}
               onClick={() => setShowRulesModal(true)}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1239,8 +1248,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             <button
               type="button"
               className={`minefall-icon-btn ${muted ? 'is-muted' : ''}`}
-              title={muted ? 'Unmute effects' : 'Mute effects'}
-              aria-label={muted ? 'Unmute effects' : 'Mute effects'}
+              title={muted ? t('games.minefall.unmuteAria') : t('games.minefall.muteAria')}
+              aria-label={muted ? t('games.minefall.unmuteAria') : t('games.minefall.muteAria')}
               onClick={() => setMuted((m) => !m)}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1254,22 +1263,22 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
           <div className="minefall-hud-center">
             <div className="minefall-stat-cell">
-              <span>BANK</span>
-              <strong className="tabular-nums">{formatCoins(balance)}</strong>
+              <span>{t('games.minefall.hudBank')}</span>
+              <strong className="tabular-nums">{formatCoins(balance, locale)}</strong>
             </div>
             <div className="minefall-stat-cell">
-              <span>WIN</span>
+              <span>{t('games.minefall.hudWin')}</span>
               <strong className="tabular-nums win-accent">
                 {phase === 'dropping' && activeRound
-                  ? formatCoins(Math.floor((activeRound.base_bet * liveMultiplierX100) / 100))
+                  ? formatCoins(Math.floor((activeRound.base_bet * liveMultiplierX100) / 100), locale)
                   : phase === 'result' && activeRound
-                    ? formatCoins(activeRound.payout)
+                    ? formatCoins(activeRound.payout, locale)
                     : '0'}
               </strong>
             </div>
             <div className="minefall-stat-cell">
-              <span>{bonusTier ? 'BUY COST' : 'BET'}</span>
-              <strong className="tabular-nums">{formatCoins(currentCost)}</strong>
+              <span>{bonusTier ? t('games.minefall.hudBuyCost') : t('games.minefall.hudBet')}</span>
+              <strong className="tabular-nums">{formatCoins(currentCost, locale)}</strong>
             </div>
           </div>
 
@@ -1278,9 +1287,9 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               type="button"
               className={`minefall-chip-btn ${turbo ? 'is-active' : ''}`}
               aria-pressed={turbo}
-              onClick={() => setTurbo((t) => !t)}
+              onClick={() => setTurbo((prev) => !prev)}
             >
-              Turbo
+              {t('games.minefall.turbo')}
             </button>
 
             <div className="minefall-auto-wrap">
@@ -1290,7 +1299,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                   className="minefall-chip-btn is-stop"
                   onClick={() => setAutoRemaining(0)}
                 >
-                  Stop ({autoRemaining === -1 ? '∞' : autoRemaining})
+                  {t('games.minefall.stopAuto', { count: autoRemaining === -1 ? '∞' : autoRemaining })}
                 </button>
               ) : (
                 <button
@@ -1299,7 +1308,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                   disabled={isActionBusy || !canAffordRound}
                   onClick={() => setShowAutoMenu((s) => !s)}
                 >
-                  Auto
+                  {t('games.minefall.auto')}
                 </button>
               )}
               {showAutoMenu ? (
@@ -1325,7 +1334,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               <button
                 type="button"
                 className="minefall-step-btn"
-                aria-label="Decrease bet"
+                aria-label={t('games.minefall.decBetAria')}
                 disabled={isActionBusy || clampedBet <= rules.min_bet}
                 onClick={() => setBet((b) => stepStake(b, -1, rules.min_bet, rules.max_bet, balance))}
               >
@@ -1337,7 +1346,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                   className="minefall-spin-btn is-skip"
                   onClick={finishDropImmediately}
                 >
-                  SKIP
+                  {t('games.minefall.skip')}
                 </button>
               ) : (
                 <button
@@ -1349,13 +1358,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                     void triggerPlay()
                   }}
                 >
-                  {busy ? '…' : bonusTier ? 'DROP' : 'SPIN'}
+                  {busy ? '…' : bonusTier ? t('games.minefall.drop') : t('games.minefall.spin')}
                 </button>
               )}
               <button
                 type="button"
                 className="minefall-step-btn"
-                aria-label="Increase bet"
+                aria-label={t('games.minefall.incBetAria')}
                 disabled={isActionBusy || clampedBet >= (rules.max_bet === null ? Math.floor(balance) : Math.min(rules.max_bet, balance))}
                 onClick={() => setBet((b) => stepStake(b, 1, rules.min_bet, rules.max_bet, balance))}
               >
@@ -1368,14 +1377,14 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
       {/* Bonus Buy Modal */}
       {showBonusModal ? (
-        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label="Buy Pickaxe Drop">
+        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('games.minefall.bonusModalAria')}>
           <div className="aero-modal minefall-modal">
             <div className="aero-card-head">
-              <h3>Bonus Buy · Instant Drop</h3>
-              <button type="button" className="btn btn-sm" onClick={() => setShowBonusModal(false)}>Close</button>
+              <h3>{t('games.minefall.bonusModalTitle')}</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowBonusModal(false)}>{t('games.minefall.close')}</button>
             </div>
             <p className="subtext" style={{ marginBottom: 12 }}>
-              Skip the reel and lock a guaranteed pickaxe drop for a multiplier of your base bet ({formatCoins(clampedBet)} coins).
+              {t('games.minefall.bonusModalDesc', { bet: formatCoinsLabel(clampedBet, locale) })}
             </p>
             <div className="minefall-bonus-grid">
               {TIERS.map((tier) => {
@@ -1383,6 +1392,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 const cost = bonusBuyCost(clampedBet, cfg.buyMultiplierX100)
                 const affordable = cost <= balance
                 const spriteUrl = tier === 'wooden' ? woodenPickUrl : tier === 'stone' ? stonePickUrl : tier === 'iron' ? ironPickUrl : diamondPickUrl
+                const pickLabel = t(`games.minefall.pickaxe.${tier}`)
                 return (
                   <button
                     key={tier}
@@ -1394,12 +1404,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                       setShowBonusModal(false)
                     }}
                   >
-                    <img src={spriteUrl} alt={cfg.name} className="pixelated" />
+                    <img src={spriteUrl} alt={pickLabel} className="pixelated" />
                     <div className="minefall-bonus-meta">
-                      <strong>{cfg.name}</strong>
-                      <span className="muted">{cfg.durability} HP · {(cfg.buyMultiplierX100 / 100).toFixed(2)}× bet</span>
+                      <strong>{pickLabel}</strong>
+                      <span className="muted">{t('games.minefall.bonusCardMeta', { hp: cfg.durability, mult: (cfg.buyMultiplierX100 / 100).toFixed(2) })}</span>
                     </div>
-                    <span className="minefall-bonus-price tabular-nums">{formatCoins(cost)} coins</span>
+                    <span className="minefall-bonus-price tabular-nums">{formatCoinsLabel(cost, locale)}</span>
                   </button>
                 )
               })}
@@ -1410,26 +1420,26 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
       {/* Rules & Paytable Modal */}
       {showRulesModal ? (
-        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label="Minefall Rules and Paytable">
+        <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('games.minefall.rulesModalAria')}>
           <div className="aero-modal minefall-modal">
             <div className="aero-card-head">
-              <h3>Falling Pickaxe · Rules & Paytable</h3>
-              <button type="button" className="btn btn-sm" onClick={() => setShowRulesModal(false)}>Close</button>
+              <h3>{t('games.minefall.rulesModalTitle')}</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowRulesModal(false)}>{t('games.minefall.close')}</button>
             </div>
             <p className="subtext" style={{ marginBottom: 10 }}>
-              Every Spin rolls the mossy circular reel ({mfRules.grid_cols}×{mfRules.grid_rows} deterministic shaft).
-              After <strong>{mfRules.pity_limit}</strong> consecutive misses, the next spin guarantees a pickaxe!
-              Every block hit consumes 1 pickaxe HP.
+              {t('games.minefall.rulesModalDesc1', { cols: mfRules.grid_cols, rows: mfRules.grid_rows })}
+              <strong>{mfRules.pity_limit}</strong>
+              {t('games.minefall.rulesModalDesc2')}
             </p>
             <div className="aero-grid-2">
               <div className="aero-card">
-                <h4 className="section-title">Ores & Rewards</h4>
+                <h4 className="section-title">{t('games.minefall.oresRewardsTitle')}</h4>
                 <ul className="minefall-paytable-list">
                   {(['copper_ore', 'redstone_ore', 'gold_ore', 'diamond_ore', 'emerald_ore'] as const).map((ore) => {
                     const b = BLOCK_CONFIGS[ore]
                     return (
                       <li key={ore}>
-                        <span>{b.name} ({b.hp} HP)</span>
+                        <span>{t('games.minefall.oreRow', { name: t(`games.minefall.block.${ore}`), hp: b.hp })}</span>
                         <strong>+{(b.multiplierX100 / 100).toFixed(2)}×</strong>
                       </li>
                     )
@@ -1437,29 +1447,29 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                 </ul>
               </div>
               <div className="aero-card">
-                <h4 className="section-title">Special Shaft Blocks</h4>
+                <h4 className="section-title">{t('games.minefall.specialBlocksTitle')}</h4>
                 <ul className="minefall-paytable-list">
-                  <li><span>TNT</span><strong>3×3 chained blast</strong></li>
-                  <li><span>Crafting Table</span><strong>+Tier & Full Heal</strong></li>
-                  <li><span>Enlarge Arrow</span><strong>+0.5× size (3s, max 2.5×)</strong></li>
-                  <li><span>Slime Block</span><strong>High vertical bounce</strong></li>
+                  <li><span>{t('games.minefall.specTnt')}</span><strong>{t('games.minefall.specTntDesc')}</strong></li>
+                  <li><span>{t('games.minefall.specWorkbench')}</span><strong>{t('games.minefall.specWorkbenchDesc')}</strong></li>
+                  <li><span>{t('games.minefall.specArrow')}</span><strong>{t('games.minefall.specArrowDesc')}</strong></li>
+                  <li><span>{t('games.minefall.specSlime')}</span><strong>{t('games.minefall.specSlimeDesc')}</strong></li>
                 </ul>
                 <p className="muted" style={{ marginTop: 8 }}>
-                  Published RTP: {formatReturn(mfRules.rtp_x10000)}
+                  {t('games.minefall.publishedRtp', { rtp: formatReturn(mfRules.rtp_x10000) })}
                 </p>
               </div>
             </div>
             {history.length > 0 ? (
               <div className="aero-card" style={{ marginTop: 12 }}>
-                <h4 className="section-title">Recent Session Spins</h4>
+                <h4 className="section-title">{t('games.minefall.recentSpins')}</h4>
                 <ul className="minefall-paytable-list">
                   {history.slice(0, 6).map((h) => (
                     <li key={h.round_id}>
                       <span>
-                        {h.mode === 'bonus_buy' ? 'Buy' : 'Spin'} · {h.reel_outcome === 'cross' ? 'Miss' : PICKAXE_CONFIGS[h.reel_outcome].name}
+                        {h.mode === 'bonus_buy' ? t('games.minefall.modeBuy') : t('games.minefall.modeSpin')} · {h.reel_outcome === 'cross' ? t('games.minefall.missOutcome') : t(`games.minefall.pickaxe.${h.reel_outcome}`)}
                       </span>
                       <strong className={h.payout > 0 ? 'win-text' : 'loss-text'}>
-                        {h.payout > 0 ? `+${formatCoins(h.payout)} (${formatMultiplier(h.multiplier_x100)})` : '0 coins'}
+                        {h.payout > 0 ? `+${formatCoins(h.payout, locale)} (${formatMultiplier(h.multiplier_x100)})` : formatCoinsLabel(0, locale)}
                       </strong>
                     </li>
                   ))}

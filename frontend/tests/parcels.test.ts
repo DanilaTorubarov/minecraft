@@ -53,6 +53,22 @@ test('parcelSummary describes coins, items, and mixed bundles', () => {
     }),
     '250 coins + 1x iron sword'
   )
+  assert.equal(
+    parcelSummary({
+      coins: 0,
+      quantity: 160,
+      item: {
+        key: 'minecraft:diamond',
+        amount: 128,
+        display_name: null,
+        items: [
+          { key: 'minecraft:diamond', amount: 128, display_name: 'Bonus' },
+          { key: 'minecraft:ender_pearl', amount: 32, display_name: null },
+        ],
+      },
+    }),
+    '128x Bonus, 32x ender pearl'
+  )
 })
 
 test('alert classification identifies breach and fuel alert kinds', () => {

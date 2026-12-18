@@ -37,6 +37,48 @@ export const TRACKS: Track[] = [
     credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
   },
   {
+    id: 'airport-lounge',
+    title: 'Airport Lounge',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'inspired',
+    title: 'Inspired',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'vibing-over-venus',
+    title: 'Vibing Over Venus',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'smooth-lovin',
+    title: 'Smooth Lovin',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'pamgaea',
+    title: 'Pamgaea',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'past-sadness',
+    title: 'Past Sadness',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
+    id: 'backed-vibes-clean',
+    title: 'Backed Vibes (clean)',
+    artist: 'Kevin MacLeod',
+    credit: 'Licensed under Creative Commons: By Attribution 3.0 (incompetech.com)',
+  },
+  {
     id: 'tropical-beach',
     title: 'Tropical Beach (ambience)',
     artist: 'Frutiger Aero Archive',

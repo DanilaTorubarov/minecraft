@@ -1,7 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { durabilityParts, enchantmentList, itemName, slotDescription } from '../lib/inventory'
+import {
+  durabilityParts,
+  enchantmentList,
+  isContainerSlot,
+  itemName,
+  slotDescription,
+} from '../lib/inventory'
 import { getCustomItemIcon } from '../lib/customIconSources'
+import { useI18n } from '../lib/useI18n'
 import type { InventorySlot } from '../lib/api'
 import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 
@@ -56,6 +63,7 @@ export default function ItemBubble({
   badgeIndex?: number
   slotKind?: ArmorSlotKind
 }) {
+  const { locale, t } = useI18n()
   const [failedIcon, setFailedIcon] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<{ left: number; top: number; below: boolean } | null>(null)
   const tooltipId = useId()
@@ -102,7 +110,7 @@ export default function ItemBubble({
         <div
           className="inv-bubble inv-empty"
           role="img"
-          aria-label={label ? `${label}: empty slot` : 'Empty slot'}
+          aria-label={label ? t('inv.emptySlotLabel', { label }) : t('inv.emptySlot')}
         >
           {badgeIndex !== undefined && <span className="inv-hotbar-num">{badgeIndex}</span>}
           {slotKind && <EmptySlotVector kind={slotKind} />}
@@ -112,16 +120,19 @@ export default function ItemBubble({
     )
   }
 
-  const description = slotDescription(slot)
-  const enchants = enchantmentList(slot)
+  const description = slotDescription(slot, locale)
+  const enchants = enchantmentList(slot, locale)
   const enchanted = enchants.length > 0
+  const isContainer = isContainerSlot(slot)
+  const containerItems = Array.isArray(slot.contents) ? slot.contents : null
   const wear = durabilityParts(slot)
   const worn = wear !== null && slot.damage !== null && slot.damage > 0
   const durabilityLeft = wear === null ? 0 : Math.min(1, wear.remaining / wear.max)
   const durabilityLevel = durabilityLeft > 0.5 ? 'ok' : durabilityLeft > 0.25 ? 'warn' : 'low'
   const customIcon = getCustomItemIcon(slot)
-  const iconSrc = customIcon ?? (slot.icon !== null && failedIcon !== slot.icon ? slot.icon : sidebarIcon)
-  const missingTexture = customIcon === null && (slot.icon === null || failedIcon === slot.icon)
+  const hasServerIcon = slot.icon !== null && failedIcon !== slot.icon
+  const iconSrc = hasServerIcon ? slot.icon! : (customIcon ?? sidebarIcon)
+  const missingTexture = !hasServerIcon && customIcon === null
 
   return (
     <div className="inv-cell" data-dimmed={dimmed || undefined}>
@@ -134,7 +145,7 @@ export default function ItemBubble({
         className={`inv-bubble${enchanted ? ' inv-enchanted' : ''}`}
         data-selected={selected || undefined}
         aria-pressed={selected}
-        aria-label={`Inspect ${description}`}
+        aria-label={t('inv.inspect', { item: description })}
         ref={bubbleRef}
         tabIndex={0}
         aria-describedby={tooltip ? tooltipId : undefined}
@@ -151,9 +162,9 @@ export default function ItemBubble({
           alt=""
           loading="lazy"
           draggable={false}
-          style={customIcon !== null ? { imageRendering: 'pixelated' } : undefined}
+          style={!hasServerIcon && customIcon !== null ? { imageRendering: 'pixelated' } : undefined}
           onError={() => {
-            if (customIcon === null) {
+            if (hasServerIcon) {
               setFailedIcon(slot.icon)
             }
           }}
@@ -187,7 +198,7 @@ export default function ItemBubble({
             onMouseEnter={keepTooltip}
             onMouseLeave={hideTooltip}
           >
-            <strong>{itemName(slot)}</strong>
+            <strong>{itemName(slot, locale)}</strong>
             {slot.amount > 1 && <span>×{slot.amount}</span>}
             {wear && (
               <span>
@@ -203,7 +214,37 @@ export default function ItemBubble({
                 ))}
               </div>
             )}
-            {missingTexture && <span>Item texture unavailable</span>}
+            {isContainer && containerItems !== null && (
+              <div className="inv-tooltip-contents">
+                {containerItems.length === 0 ? (
+                  <span className="inv-tooltip-contents-empty">{t('inv.containerEmpty')}</span>
+                ) : (
+                  <>
+                    <span className="inv-tooltip-contents-head">
+                      {t('inv.containerItems', { count: containerItems.length })}
+                    </span>
+                    <ul className="inv-tooltip-contents-list">
+                      {containerItems.slice(0, 5).map((child, idx) => {
+                        const childEnchants = enchantmentList(child, locale)
+                        return (
+                          <li key={`${child.key}-${child.slot ?? idx}`}>
+                            {itemName(child, locale)}
+                            {child.amount > 1 ? ` ×${child.amount}` : ''}
+                            {childEnchants.length > 0
+                              ? ` (${childEnchants.map((e) => `${e.name} ${e.level}`).join(', ')})`
+                              : ''}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {containerItems.length > 5 && (
+                      <span>{t('inv.containerMore', { count: containerItems.length - 5 })}</span>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {missingTexture && <span>{t('inv.noTexture')}</span>}
           </div>,
           document.body,
         )}

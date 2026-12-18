@@ -11,6 +11,12 @@ decorative and do not depict the actual server world.
 - [Source, processing, and rights sidecar](asadal-stock-18.webp.json)
 - [Night scene processing and rights sidecar](night-park.webp.json)
 
+Additional selectable presets in Settings → Wallpaper (encoded to WebP at max 2400px wide, quality 88, sourced from the Frutiger Aero Archive wallpaper catalog; `Auto by theme` remains the default using `asadal-stock-18.webp` for Light and `night-park.webp` for Dark):
+- [wallpapers/asadal-stock-2.webp](wallpapers/asadal-stock-2.webp) — [asadal_stock_2.jpg](https://frutigeraeroarchive.org/images/wallpapers/asadal_stock/asadal_stock_2.jpg)
+- [wallpapers/asadal-stock-15.webp](wallpapers/asadal-stock-15.webp) — [asadal_stock_15.jpg](https://frutigeraeroarchive.org/images/wallpapers/asadal_stock/asadal_stock_15.jpg)
+- [wallpapers/perfect-hue-1.webp](wallpapers/perfect-hue-1.webp) — [perfect_hue_1.jpg](https://frutigeraeroarchive.org/images/wallpapers/perfect_hue/perfect_hue_1.jpg)
+- [wallpapers/perfect-hue-3.webp](wallpapers/perfect-hue-3.webp) — [perfect_hue_3.jpg](https://frutigeraeroarchive.org/images/wallpapers/perfect_hue/perfect_hue_3.jpg)
+
 The supplied Asadal image was resized to 2400px wide and encoded as WebP at quality 88.
 The archive labels Asadal images for archival/personal use; commercial licensing
 is available from Asadal or Pixta. Attribution is not a license.

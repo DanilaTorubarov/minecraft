@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import { parseTheme, readTheme, resolveTheme, THEME_KEY, type ThemePreference } from '../lib/theme'
+import { useI18n } from '../lib/useI18n'
 
 export default function ThemeControl() {
+  const { t } = useI18n()
   const [preference, setPreference] = useState<ThemePreference>(readTheme)
 
   useEffect(() => {
@@ -31,11 +33,11 @@ export default function ThemeControl() {
   return (
     <label className="theme-control">
       <img src={personalizationIcon} alt="" aria-hidden="true" />
-      <span>Color theme</span>
+      <span>{t('settings.themeLabel')}</span>
       <select value={preference} onChange={(event) => change(event.target.value)}>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-        <option value="system">System</option>
+        <option value="light">{t('settings.themeLight')}</option>
+        <option value="dark">{t('settings.themeDark')}</option>
+        <option value="system">{t('settings.themeSystem')}</option>
       </select>
     </label>
   )

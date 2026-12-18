@@ -1,7 +1,10 @@
+import { formatNumber, plural, type Locale } from './i18n.ts'
+
 export type ParcelItem = {
   key: string
   amount: number
   display_name?: string | null
+  items?: ParcelItem[]
 }
 
 export type ParcelSummaryData = {
@@ -18,28 +21,47 @@ export function isFuelCriticallyLow(fuelSeconds: number): boolean {
   return fuelSeconds > 0 && fuelSeconds <= 7200
 }
 
-export function formatFuelRemaining(fuelSeconds: number): string {
-  if (fuelSeconds <= 0) return 'Depleted'
+export function formatFuelRemaining(fuelSeconds: number, locale: Locale = 'en'): string {
+  if (fuelSeconds <= 0) return locale === 'en' ? 'Depleted' : 'Разряжено'
   const hours = Math.floor(fuelSeconds / 3600)
   const minutes = Math.floor((fuelSeconds % 3600) / 60)
   if (hours > 0) {
-    return `${hours}h ${minutes}m`
+    return locale === 'en' ? `${hours}h ${minutes}m` : `${hours} ч ${minutes} мин`
   }
-  return `${minutes}m`
+  return locale === 'en' ? `${minutes}m` : `${minutes} мин`
 }
 
-export function parcelSummary(parcel: ParcelSummaryData): string {
+export function parcelSummary(parcel: ParcelSummaryData, locale: Locale = 'en'): string {
   const parts: string[] = []
   if (parcel.coins > 0) {
-    parts.push(`${parcel.coins.toLocaleString()} coin${parcel.coins === 1 ? '' : 's'}`)
+    const unit = plural(locale, parcel.coins, {
+      one: locale === 'en' ? 'coin' : 'монета',
+      few: 'монеты',
+      many: 'монет',
+      other: locale === 'en' ? 'coins' : 'монет',
+    })
+    parts.push(`${formatNumber(locale, parcel.coins)} ${unit}`)
   }
-  if (parcel.quantity > 0 && parcel.item) {
+  if (parcel.item?.items && parcel.item.items.length > 0) {
+    const formatted = parcel.item.items.map((entry) => {
+      const name = entry.display_name || entry.key.replace(/^minecraft:/, '').replace(/_/g, ' ')
+      const count = entry.amount || 1
+      return locale === 'en' ? `${count}x ${name}` : `${count}× ${name}`
+    })
+    parts.push(formatted.join(', '))
+  } else if (parcel.quantity > 0 && parcel.item) {
     const name = parcel.item.display_name || parcel.item.key.replace(/^minecraft:/, '').replace(/_/g, ' ')
-    parts.push(`${parcel.quantity}x ${name}`)
+    parts.push(locale === 'en' ? `${parcel.quantity}x ${name}` : `${parcel.quantity}× ${name}`)
   } else if (parcel.quantity > 0) {
-    parts.push(`${parcel.quantity} item${parcel.quantity === 1 ? '' : 's'}`)
+    const unit = plural(locale, parcel.quantity, {
+      one: locale === 'en' ? 'item' : 'предмет',
+      few: 'предмета',
+      many: 'предметов',
+      other: locale === 'en' ? 'items' : 'предметов',
+    })
+    parts.push(`${formatNumber(locale, parcel.quantity)} ${unit}`)
   }
-  return parts.join(' + ') || 'Empty parcel'
+  return parts.join(' + ') || (locale === 'en' ? 'Empty parcel' : 'Пустая посылка')
 }
 
 export function isBreachAlert(alert: TerritoryAlertSummary): boolean {

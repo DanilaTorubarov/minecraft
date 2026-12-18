@@ -1,19 +1,21 @@
 import movieIcon from '../assets/icons/vista-movie.png'
 import { useSoundSetting } from '../lib/soundSetting'
+import { useI18n } from '../lib/useI18n'
 
 export default function SoundControl() {
+  const { t } = useI18n()
   const [enabled, setEnabled] = useSoundSetting()
 
   return (
     <label className="theme-control">
       <img src={movieIcon} alt="" aria-hidden="true" />
-      <span>Interface sounds</span>
+      <span>{t('settings.soundLabel')}</span>
       <select
         value={enabled ? 'on' : 'off'}
         onChange={(event) => setEnabled(event.target.value === 'on')}
       >
-        <option value="on">On</option>
-        <option value="off">Off</option>
+        <option value="on">{t('settings.soundOn')}</option>
+        <option value="off">{t('settings.soundOff')}</option>
       </select>
     </label>
   )

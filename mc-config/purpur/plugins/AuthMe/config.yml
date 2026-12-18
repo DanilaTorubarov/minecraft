@@ -26,6 +26,9 @@
 #                                                   vector on an offline server
 
 settings:
+    # Russian default UI messages; clients with other supported locales still receive theirs if available.
+    messagesLanguage: ru
+    perPlayerLocale: true
     restrictions:
         # Regex pattern of allowed characters in the player name.
         # Floodgate prepends '.' to Bedrock usernames (e.g. .Kokochi7232), so '.' must be allowed.

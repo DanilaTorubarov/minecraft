@@ -1,4 +1,5 @@
 import type { ChestSpin, MinesRound, MinigameRules, MinefallMode, MinefallRound, PickaxeTier } from './minigames'
+import { getAppLocale, intlLocale, type Locale } from './i18n.ts'
 
 export type Me = {
   id: number
@@ -6,8 +7,10 @@ export type Me = {
   email: string
   login_displayed: string
   is_admin?: boolean
+  is_moderator?: boolean
   is_full_admin?: boolean
   bank_coins?: number
+  locale?: Locale
 }
 
 export type LinkedAccount = {
@@ -91,6 +94,7 @@ export type Registration = {
   login: string
   email: string
   password: string
+  locale?: Locale
 }
 
 /**
@@ -109,12 +113,16 @@ export class ApiError extends Error {
 }
 
 /** The two failures every form shares, before a page adds its own statuses. */
-export function sharedMessage(status: number): string | null {
+export function sharedMessage(status: number, locale: Locale = getAppLocale()): string | null {
   if (status === 0) {
-    return 'Could not reach the server. Check your connection and try again.'
+    return locale === 'ru'
+      ? 'Не удалось связаться с сервером. Проверьте подключение и попробуйте снова.'
+      : 'Could not reach the server. Check your connection and try again.'
   }
   if (status === 429) {
-    return 'Too many attempts from here. Wait a minute, then try again.'
+    return locale === 'ru'
+      ? 'Слишком много попыток. Подождите минуту и попробуйте снова.'
+      : 'Too many attempts from here. Wait a minute, then try again.'
   }
   return null
 }
@@ -146,6 +154,13 @@ export async function getMe(): Promise<Me | null> {
   return (await response.json()) as Me
 }
 
+export async function setMyLocale(locale: Locale): Promise<void> {
+  const response = await send('POST', '/api/me/locale', { locale })
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+}
+
 export async function logIn(identifier: string, password: string): Promise<void> {
   const response = await send('POST', '/api/login', { identifier, password })
   if (!response.ok) {
@@ -156,7 +171,10 @@ export async function logIn(identifier: string, password: string): Promise<void>
 export type RegistrationChallenge = { challenge: string; expires_in: number; email_delivery: 'preview' | 'smtp' | 'unavailable' }
 
 export async function register(input: Registration): Promise<RegistrationChallenge> {
-  const response = await send('POST', '/api/register', input)
+  const response = await send('POST', '/api/register', {
+    ...input,
+    locale: input.locale ?? getAppLocale(),
+  })
   if (response.status !== 202) throw new ApiError(response.status)
   return await response.json() as RegistrationChallenge
 }
@@ -244,13 +262,13 @@ export async function unlink(uuid: string): Promise<void> {
   }
 }
 
-/** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026`. */
-export function formatDate(value: string): string {
+/** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026` / `15 окт. 2026 г.`. */
+export function formatDate(value: string, locale: Locale = getAppLocale()): string {
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) {
     return value
   }
-  return parsed.toLocaleDateString(undefined, {
+  return parsed.toLocaleDateString(intlLocale(locale), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -258,27 +276,31 @@ export function formatDate(value: string): string {
 }
 
 /**
- * Seconds as a compact duration: `2d 4h`, `58m`, or `45s`. Whole units only, so
+ * Seconds as a compact duration: `2d 4h` / `2д 4ч`, `58m` / `58м`, or `45s` / `45с`. Whole units only, so
  * a play time never reads as a countdown or a fraction.
  */
-export function formatDuration(totalSeconds: number): string {
+export function formatDuration(totalSeconds: number, locale: Locale = 'en'): string {
   const safe = Math.max(0, Math.floor(totalSeconds))
   const days = Math.floor(safe / 86400)
   const hours = Math.floor((safe % 86400) / 3600)
   const minutes = Math.floor((safe % 3600) / 60)
   const seconds = safe % 60
+  const dUnit = locale === 'ru' ? 'д' : 'd'
+  const hUnit = locale === 'ru' ? 'ч' : 'h'
+  const mUnit = locale === 'ru' ? 'м' : 'm'
+  const sUnit = locale === 'ru' ? 'с' : 's'
   const parts: string[] = []
   if (days > 0) {
-    parts.push(`${days}d`)
+    parts.push(`${days}${dUnit}`)
   }
   if (hours > 0) {
-    parts.push(`${hours}h`)
+    parts.push(`${hours}${hUnit}`)
   }
   if (minutes > 0) {
-    parts.push(`${minutes}m`)
+    parts.push(`${minutes}${mUnit}`)
   }
   if (parts.length === 0) {
-    parts.push(`${seconds}s`)
+    parts.push(`${seconds}${sUnit}`)
   }
   return parts.join(' ')
 }
@@ -298,7 +320,7 @@ export type SkinView = {
 }
 
 /** One inventory slot as the game holds it; null means the slot is empty. */
-export type InventorySlot = {
+export type InventoryItem = {
   fingerprint: string | null
   /** registry key, e.g. `minecraft:diamond_sword` */
   key: string
@@ -312,7 +334,13 @@ export type InventorySlot = {
   enchantments: Record<string, number>
   /** data URL of the item texture from the server jar, or null when none is stored */
   icon: string | null
-} | null
+  /** optional container slot index (0..26 inside shulker boxes) */
+  slot?: number | null
+  /** nested contents reported for shulker boxes and bundles */
+  contents?: InventoryItem[]
+}
+
+export type InventorySlot = InventoryItem | null
 
 /**
  * The 41-slot layout the plugin reports: hotbar 0-8, main inventory 9-35,
@@ -364,6 +392,71 @@ export async function getMarketplace(options: { mine?: boolean; q?: string; curs
   const response = await send('GET', `/api/marketplace?${query}`)
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as MarketView
+}
+
+export type MarketAnalyticsPeriod = '7d' | '30d' | 'all'
+
+export type MarketAnalyticsSummary = {
+  purchases_count: number
+  total_spent: number
+  sales_count: number
+  total_earned: number
+  total_commission: number
+  net_earned: number
+}
+
+export type MarketTradeEntry = {
+  id: string
+  role: 'buy' | 'sell'
+  item_key: string
+  display_name: string | null
+  icon: string | null
+  quantity: number
+  unit_price: number
+  total: number
+  commission: number
+  counterparty: string
+  created_at: string
+}
+
+export type MarketTopItem = {
+  item_key: string
+  display_name: string | null
+  icon: string | null
+  trades_count: number
+  total_quantity: number
+  total_volume: number
+  avg_unit_price: number
+  min_unit_price: number
+  max_unit_price: number
+  active_listings_count: number
+}
+
+export type MarketPricePoint = {
+  day: string
+  avg_unit_price: number
+  volume: number
+  trades: number
+}
+
+export type MarketAnalytics = {
+  period: MarketAnalyticsPeriod
+  summary: MarketAnalyticsSummary
+  trades: MarketTradeEntry[]
+  top_items: MarketTopItem[]
+  selected_item_key: string | null
+  price_series: MarketPricePoint[]
+}
+
+export async function getMarketplaceAnalytics(
+  period: MarketAnalyticsPeriod = '30d',
+  itemKey?: string | null,
+): Promise<MarketAnalytics> {
+  const query = new URLSearchParams({ period })
+  if (itemKey) query.set('item_key', itemKey)
+  const response = await send('GET', `/api/marketplace/analytics?${query}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as MarketAnalytics
 }
 export async function buyMarketListing(id: string, body: MarketPurchase): Promise<void> {
   await marketWrite(`/api/marketplace/${encodeURIComponent(id)}/buy`, body)
@@ -693,10 +786,41 @@ export type AdminModerationList = {
   mutes: AdminModerationItem[]
 }
 
+export type AdminInventorySummary = {
+  uuid: string
+  username: string
+  updated_at: string | null
+  has_inventory: boolean
+  has_ender_chest: boolean
+}
+
+export type AdminPlayerInventory = {
+  uuid: string
+  username: string
+  updated_at: string | null
+  slots: InventorySlot[] | null
+  ender_chest: InventorySlot[] | null
+}
+
 export async function getAdminAccounts(): Promise<AdminAccount[]> {
   const response = await send('GET', '/api/admin/accounts')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminAccount[]
+}
+
+export async function getAdminInventories(query = ''): Promise<AdminInventorySummary[]> {
+  const params = new URLSearchParams()
+  if (query.trim()) params.set('q', query.trim())
+  const suffix = params.toString() ? `?${params}` : ''
+  const response = await send('GET', `/api/admin/inventories${suffix}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminInventorySummary[]
+}
+
+export async function getAdminPlayerInventory(identifier: string): Promise<AdminPlayerInventory> {
+  const response = await send('GET', `/api/admin/players/${encodeURIComponent(identifier)}/inventory`)
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminPlayerInventory
 }
 
 export async function adjustAdminBalance(input: {
@@ -960,7 +1084,7 @@ export type Parcel = {
   recipient_uuid: string
   recipient_username: string
   coins: number
-  item: InventorySlot | null
+  item: (InventorySlot & { items?: AdminMailItemSpec[] }) | null
   quantity: number
   message: string
   status: 'pending' | 'claimed' | 'cancelled'
@@ -1041,6 +1165,7 @@ export type TerritoryAlert = {
   y?: number
   z?: number
   fuel_seconds?: number
+  actor?: string | null
   read: boolean
   created_at: string
 }
@@ -1055,6 +1180,45 @@ export async function markTerritoryAlertsRead(id?: string): Promise<void> {
   // Without an id the panel dismisses every stored alert; the toast names the one
   // the player actually clicked so a waiting breach is not swallowed with it.
   const response = await send('POST', '/api/territory/alerts/read', id === undefined ? {} : { id })
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+// --- Unified Notification Center ---------------------------------------------
+
+export type NotificationKind = 'breach' | 'fuel_low' | 'mail' | 'market' | 'clan' | 'report' | string
+
+export type NotificationItem = {
+  id: string
+  kind: NotificationKind
+  title: string
+  message: string
+  target_window?: string | null
+  uuid?: string | null
+  read: boolean
+  urgent: boolean
+  created_at: string
+  block_index?: number
+  world?: string
+  x?: number
+  y?: number
+  z?: number
+  fuel_seconds?: number
+  actor?: string | null
+}
+
+export type NotificationsFeed = {
+  unread_count: number
+  items: NotificationItem[]
+}
+
+export async function getNotifications(): Promise<NotificationsFeed> {
+  const response = await send('GET', '/api/notifications')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as NotificationsFeed
+}
+
+export async function markNotificationsRead(id?: string): Promise<void> {
+  const response = await send('POST', '/api/notifications/read', id === undefined ? {} : { id })
   if (!response.ok) throw new ApiError(response.status)
 }
 
@@ -1115,6 +1279,385 @@ export async function setAdminReportStatus(
 ): Promise<void> {
   const response = await send('POST', `/api/admin/reports/${encodeURIComponent(id)}/status`, input)
   if (!response.ok) throw new ApiError(response.status)
+}
+
+// --- Admin Security & Audit -------------------------------------------------
+
+export type AdminSecurityAuditEntry = {
+  id: number
+  at: string
+  event: string
+  user_id: number | null
+  login: string | null
+  email: string | null
+  detail: string | null
+  ip: string | null
+}
+
+export type AdminSecurityAuditResponse = {
+  entries: AdminSecurityAuditEntry[]
+  events: string[]
+}
+
+export type AdminSecurityMinecraftAccount = {
+  uuid: string
+  username: string
+  linked_at: string
+}
+
+export type AdminSecurityUserSummary = {
+  id: number
+  login: string
+  login_displayed: string
+  email: string
+  displayed_nickname: string
+  is_admin: boolean
+  is_moderator: boolean
+  active_sessions: number
+  last_ip: string | null
+  last_seen_at: string | null
+  locked_until: string | null
+  failed_count: number
+  minecraft_accounts: AdminSecurityMinecraftAccount[]
+}
+
+export type AdminSecuritySessionInfo = {
+  id: number
+  created_at: string
+  expires_at: string
+  ip: string | null
+  user_agent: string | null
+  is_current: boolean
+}
+
+export type AdminSecuritySharedIpUser = {
+  id: number
+  login_displayed: string
+  email: string
+  minecraft_usernames: string[]
+}
+
+export type AdminSecuritySharedIp = {
+  ip: string
+  users: AdminSecuritySharedIpUser[]
+}
+
+export type AdminSecurityLockout = {
+  failed_count: number
+  first_failed_at: string
+  locked_until: string | null
+}
+
+export type AdminSecurityUserDetail = {
+  user: {
+    id: number
+    login: string
+    login_displayed: string
+    email: string
+    displayed_nickname: string
+    is_admin: boolean
+    is_moderator: boolean
+  }
+  lockout: AdminSecurityLockout | null
+  minecraft_accounts: AdminSecurityMinecraftAccount[]
+  sessions: AdminSecuritySessionInfo[]
+  shared_ips: AdminSecuritySharedIp[]
+  recent_audit: AdminSecurityAuditEntry[]
+}
+
+export type AdminSecurityAltAccount = {
+  user_id: number
+  login_displayed: string
+  email: string
+  minecraft_usernames: string[]
+  last_seen_at: string
+}
+
+export type AdminSecurityAltGroup = {
+  ip: string
+  account_count: number
+  last_seen_at: string
+  accounts: AdminSecurityAltAccount[]
+}
+
+export async function getAdminSecurityAudit(query?: {
+  q?: string
+  event?: string
+  limit?: number
+  beforeId?: number
+}): Promise<AdminSecurityAuditResponse> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.event?.trim()) params.set('event', query.event.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  if (query?.beforeId) params.set('before_id', String(query.beforeId))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/audit${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminSecurityAuditResponse
+}
+
+export async function getAdminSecurityUsers(query?: {
+  q?: string
+  limit?: number
+}): Promise<AdminSecurityUserSummary[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/users${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { users: AdminSecurityUserSummary[] }
+  return data.users
+}
+
+export async function getAdminSecurityUserDetail(userId: number): Promise<AdminSecurityUserDetail> {
+  const response = await send('GET', `/api/admin/security/users/${userId}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminSecurityUserDetail
+}
+
+export async function getAdminSecurityAlts(q?: string): Promise<AdminSecurityAltGroup[]> {
+  const params = new URLSearchParams()
+  if (q?.trim()) params.set('q', q.trim())
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/security/alts${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { groups: AdminSecurityAltGroup[] }
+  return data.groups
+}
+
+export async function revokeAdminUserSession(userId: number, sessionId: number): Promise<number> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/sessions/${sessionId}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { revoked: number }
+  return data.revoked
+}
+
+export async function revokeAllAdminUserSessions(userId: number): Promise<number> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/sessions`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { revoked: number }
+  return data.revoked
+}
+
+export async function unlockAdminUserLogin(userId: number): Promise<boolean> {
+  const response = await send('POST', `/api/admin/security/users/${userId}/unlock`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { cleared: boolean }
+  return data.cleared
+}
+
+export async function unlinkAdminUserMinecraft(userId: number, uuid: string): Promise<void> {
+  const response = await send(
+    'DELETE',
+    `/api/admin/security/users/${userId}/minecraft/${encodeURIComponent(uuid)}`,
+  )
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function getAdminSecurityStaff(): Promise<AdminSecurityUserSummary[]> {
+  const response = await send('GET', '/api/admin/security/staff')
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { users: AdminSecurityUserSummary[] }
+  return data.users
+}
+
+export async function setAdminUserModerator(
+  userId: number,
+  isModerator: boolean,
+): Promise<{ id: number; is_moderator: boolean }> {
+  const response = await send('POST', `/api/admin/security/users/${userId}/moderator`, {
+    is_moderator: isModerator,
+  })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { id: number; is_moderator: boolean }
+}
+
+// --- Admin Marketplace Moderation & System Mail -----------------------------
+
+export type AdminMarketListingItem = {
+  key: string
+  amount: number
+  damage: number | null
+  max_damage: number | null
+  display_name: string | null
+  enchantments: Record<string, number>
+}
+
+export type AdminMarketListing = {
+  id: string
+  user_id: number
+  uuid: string
+  username: string
+  status: string
+  quantity: number
+  remaining: number
+  unit_price: number | null
+  lot_price: number | null
+  item: AdminMarketListingItem
+  icon: string | null
+  created_at: string
+}
+
+export type AdminMailItemOption = {
+  key: string
+  icon: string
+}
+
+export type AdminMailItemSpec = {
+  key: string
+  amount: number
+  display_name?: string | null
+  enchantments?: Record<string, number>
+}
+
+export type AdminMailParcel = {
+  id: string
+  sender_uuid: string
+  sender_username: string
+  recipient_uuid: string
+  recipient_username: string
+  coins: number
+  item: (AdminMailItemSpec & { items?: AdminMailItemSpec[] }) | null
+  icon: string | null
+  quantity: number
+  message: string
+  status: 'pending' | 'claimed' | 'cancelled'
+  source: string
+  created_at: string
+  claimed_at: string | null
+}
+
+export type AdminMailSendInput = {
+  recipient_uuid?: string
+  broadcast_all: boolean
+  coins: number
+  message: string
+  item?: AdminMailItemSpec
+  items?: AdminMailItemSpec[]
+}
+
+export async function getAdminMarketListings(query?: {
+  q?: string
+  status?: string
+  limit?: number
+}): Promise<AdminMarketListing[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.status?.trim()) params.set('status', query.status.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/marketplace/listings${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { listings: AdminMarketListing[] }
+  return data.listings
+}
+
+export async function removeAdminMarketListing(
+  id: string,
+  input: { mode: 'return' | 'confiscate'; reason?: string },
+): Promise<{ status: string; returned_quantity: number }> {
+  const response = await send('POST', `/api/admin/marketplace/listings/${encodeURIComponent(id)}/remove`, input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { status: string; returned_quantity: number }
+}
+
+export async function searchAdminMailItems(q = '', limit = 30): Promise<AdminMailItemOption[]> {
+  const params = new URLSearchParams()
+  if (q.trim()) params.set('q', q.trim())
+  params.set('limit', String(limit))
+  const response = await send('GET', `/api/admin/mail/items?${params.toString()}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { items: AdminMailItemOption[] }
+  return data.items
+}
+
+export async function getAdminMailParcels(query?: {
+  q?: string
+  status?: string
+  source?: string
+  limit?: number
+}): Promise<AdminMailParcel[]> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.status?.trim()) params.set('status', query.status.trim())
+  if (query?.source?.trim()) params.set('source', query.source.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/mail/parcels${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { parcels: AdminMailParcel[] }
+  return data.parcels
+}
+
+export async function sendAdminMailParcel(input: AdminMailSendInput): Promise<number> {
+  const response = await send('POST', '/api/admin/mail/send', input)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { sent_count: number }
+  return data.sent_count
+}
+
+export async function cancelAdminMailParcel(parcelId: string): Promise<void> {
+  const response = await send('POST', `/api/admin/mail/parcels/${encodeURIComponent(parcelId)}/cancel`, {})
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+// --- Admin Server Controls, Broadcast & Maintenance -------------------------
+
+export type ServerMaintenanceState = {
+  enabled: boolean
+  message: string
+  updated_at: string
+  kicked?: number
+}
+
+export async function getServerMaintenance(): Promise<ServerMaintenanceState> {
+  const response = await send('GET', '/api/server/maintenance')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ServerMaintenanceState
+}
+
+export async function setAdminServerMaintenance(input: {
+  enabled: boolean
+  message?: string
+  kick_non_ops?: boolean
+}): Promise<ServerMaintenanceState> {
+  const response = await send('POST', '/api/admin/server/maintenance', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ServerMaintenanceState
+}
+
+export async function sendAdminBroadcast(input: {
+  title?: string
+  message: string
+  chat: boolean
+  title_screen: boolean
+  actionbar: boolean
+  web_notification: boolean
+}): Promise<{ queued_commands: number; notified_users: number }> {
+  const response = await send('POST', '/api/admin/server/broadcast', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { queued_commands: number; notified_users: number }
+}
+
+export async function runAdminWhitelistAction(input: {
+  action: 'add' | 'remove' | 'list' | 'reload'
+  username?: string
+}): Promise<string[]> {
+  const response = await send('POST', '/api/admin/server/whitelist', input)
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { output: string[] }
+  return data.output
+}
+
+export async function runAdminWorldAction(
+  action: 'time_day' | 'time_night' | 'weather_clear' | 'weather_rain' | 'weather_thunder' | 'save_all',
+): Promise<string[]> {
+  const response = await send('POST', '/api/admin/server/world-action', { action })
+  if (!response.ok) throw new ApiError(response.status)
+  const data = (await response.json()) as { output: string[] }
+  return data.output
 }
 
 // --- Clan & Factions System -------------------------------------------------
@@ -1336,6 +1879,33 @@ export interface PlayerProfileClan {
   joined_at: string
 }
 
+export interface PlayerProfileActiveContract {
+  target: number
+  progress: number
+  reward: number
+  expires_at: string
+}
+
+export interface PlayerProfileContracts {
+  active: PlayerProfileActiveContract | null
+  completed_count: number
+}
+
+export interface PlayerProfileBadge {
+  id: string
+  unlocked: boolean
+  value: number
+  target: number
+}
+
+export interface PlayerActivityEvent {
+  id: string
+  kind: 'minigame_win' | 'market_buy' | 'market_sell' | 'contract_paid' | 'clan_join' | string
+  created_at: string
+  amount: number | null
+  meta: Record<string, unknown>
+}
+
 export interface PlayerProfileView {
   uuid: string
   username: string
@@ -1349,6 +1919,9 @@ export interface PlayerProfileView {
   linked: boolean
   chat_user_id: number | null
   is_self: boolean
+  contracts?: PlayerProfileContracts
+  badges?: PlayerProfileBadge[]
+  activity?: PlayerActivityEvent[]
 }
 
 export async function searchPlayers(q = '', limit = 20): Promise<PlayerSearchResponse> {
@@ -1387,6 +1960,44 @@ export async function getEconomyHistory(options?: {
   if (options?.ledger && options.ledger !== 'all') params.set('ledger', options.ledger)
   const suffix = params.toString()
   const response = await send('GET', `/api/economy/history${suffix ? `?${suffix}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export interface TroutProgress {
+  clicks: number
+  golden_hits: number
+  achievements: string[]
+  newly_unlocked: string[]
+}
+
+export async function getTroutProgress(): Promise<TroutProgress> {
+  const response = await send('GET', '/api/easter/trout')
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export async function recordTroutClicks(payload: {
+  delta: number
+  golden?: number
+  fast_combo?: boolean
+}): Promise<TroutProgress> {
+  const response = await send('POST', '/api/easter/trout/click', payload)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export interface TroutLeaderboardEntry {
+  rank: number
+  display_name: string
+  clicks: number
+  golden_hits: number
+  achievements_count: number
+  is_self: boolean
+}
+
+export async function getTroutLeaderboard(): Promise<TroutLeaderboardEntry[]> {
+  const response = await send('GET', '/api/easter/trout/leaderboard')
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }

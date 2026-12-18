@@ -220,7 +220,7 @@ test('damaged items preserve damage values and format durability correctly', asy
   }
   const desc = slotDescription(damagedSword)
   assert.match(desc, /1171\/1561 durability/)
-  assert.match(desc, /sharpness 5/)
+  assert.match(desc, /Sharpness 5/)
 })
 
 test('durability reads as remaining uses out of the maximum, never a rounded percent', async () => {

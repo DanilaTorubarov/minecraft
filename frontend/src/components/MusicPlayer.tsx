@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatTime, readPlayerSettings, TRACKS, writePlayerSettings, type PlayerSettings } from '../lib/player'
 import { TRACK_SOURCES } from '../lib/playerSources'
+import { useI18n } from '../lib/useI18n'
 
 interface MusicPlayerProps {
+  embedded?: boolean
   mobileOpen?: boolean
   onToggleMobile?: () => void
   showDefaultToggle?: boolean
 }
 
-// Desktop transport; mobile keeps the controls behind a compact toggle.
+// Desktop transport; mobile keeps the controls behind a compact toggle unless embedded in a window.
 export default function MusicPlayer({
+  embedded = false,
   mobileOpen: controlledMobileOpen,
   onToggleMobile,
   showDefaultToggle = true,
 }: MusicPlayerProps = {}) {
+  const { t } = useI18n()
   const [settings, setSettings] = useState<PlayerSettings>(readPlayerSettings)
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(true)
@@ -63,7 +67,7 @@ export default function MusicPlayer({
   }, [])
 
   useEffect(() => {
-    if (!mobileOpen) return
+    if (!mobileOpen || embedded) return
     const keyboard = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && !creditsOpen && window.matchMedia('(max-width: 760px)').matches) {
         toggleMobile()
@@ -72,7 +76,7 @@ export default function MusicPlayer({
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [mobileOpen, creditsOpen, toggleMobile])
+  }, [mobileOpen, creditsOpen, toggleMobile, embedded])
 
   useEffect(() => {
     if (!creditsOpen) return
@@ -125,14 +129,14 @@ export default function MusicPlayer({
 
   return (
     <>
-    {showDefaultToggle && (
+    {!embedded && showDefaultToggle && (
       <button ref={toggleRef} type="button" className="btn music-mobile-toggle"
         aria-controls="music-player" aria-expanded={mobileOpen}
         onClick={toggleMobile}>
-        {mobileOpen ? 'Hide music' : 'Music'}
+        {mobileOpen ? t('nav.hideMusic') : t('nav.music')}
       </button>
     )}
-    <aside id="music-player" ref={playerRef} className="music-player" data-mobile-open={mobileOpen} data-playing={playing} data-visible={pageVisible} aria-label="Music player">
+    <aside id="music-player" ref={playerRef} className={embedded ? 'music-player music-player-window' : 'music-player'} data-mobile-open={embedded || mobileOpen} data-playing={playing} data-visible={pageVisible} aria-label={t('music.ariaPlayer')}>
       <audio
         ref={audioRef}
         src={trackSrc}
@@ -152,7 +156,7 @@ export default function MusicPlayer({
       <div className="music-header">
         <span className="music-visualizer" aria-hidden="true"><i /><i /><i /><i /><i /></span>
         <label className="music-track-select">
-          <span className="visually-hidden">Choose a track</span>
+          <span className="visually-hidden">{t('music.chooseTrack')}</span>
           <select value={settings.track} title={track.title + ' — ' + track.artist}
             onChange={(event) => setSettings((current) => ({ ...current, track: Number(event.target.value) }))}>
             {TRACKS.map((entry, index) => (
@@ -162,38 +166,38 @@ export default function MusicPlayer({
         </label>
         <button ref={creditsRef} type="button" className="music-credits-toggle"
           aria-expanded={creditsOpen} aria-controls="music-credits"
-          onClick={() => setCreditsOpen((value) => !value)}>Credits</button>
+          onClick={() => setCreditsOpen((value) => !value)}>{t('music.credits')}</button>
       </div>
       <div className="music-controls">
-        <button type="button" className="music-btn" onClick={() => step(-1)} aria-label="Previous track" title="Previous track">
+        <button type="button" className="music-btn" onClick={() => step(-1)} aria-label={t('music.prev')} title={t('music.prev')}>
           <span className="music-glyph glyph-prev" aria-hidden="true" />
         </button>
-        <button type="button" className="music-btn music-play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause' : 'Play'}>
+        <button type="button" className="music-btn music-play" onClick={togglePlay} aria-label={playing ? t('music.pause') : t('music.play')} title={playing ? t('music.pause') : t('music.play')}>
           <span className={'music-glyph ' + (playing ? 'glyph-pause' : 'glyph-play')} aria-hidden="true" />
         </button>
-        <button type="button" className="music-btn" onClick={stop} aria-label="Stop" title="Stop and rewind">
+        <button type="button" className="music-btn" onClick={stop} aria-label={t('music.stop')} title={t('music.stopTitle')}>
           <span className="music-glyph glyph-stop" aria-hidden="true" />
         </button>
-        <button type="button" className="music-btn" onClick={() => step(1)} aria-label="Next track" title="Next track">
+        <button type="button" className="music-btn" onClick={() => step(1)} aria-label={t('music.next')} title={t('music.next')}>
           <span className="music-glyph glyph-next" aria-hidden="true" />
         </button>
         <button type="button" className="music-btn music-mute" onClick={() => setSettings((current) => ({ ...current, muted: !current.muted }))}
-          aria-pressed={settings.muted} aria-label={settings.muted ? 'Unmute' : 'Mute'} title={settings.muted ? 'Unmute' : 'Mute'}>
+          aria-pressed={settings.muted} aria-label={settings.muted ? t('music.unmute') : t('music.mute')} title={settings.muted ? t('music.unmute') : t('music.mute')}>
           <span className="music-glyph glyph-note" aria-hidden="true">♪</span>
         </button>
         <label className="music-volume-control">
-          <span className="visually-hidden">Volume</span>
+          <span className="visually-hidden">{t('music.volume')}</span>
           <input className="music-volume" type="range" min={0} max={1} step={0.05} value={settings.volume}
             onChange={(event) => setSettings((current) => ({ ...current, volume: Number(event.target.value), muted: false }))} />
         </label>
         <button type="button" className="music-btn music-loop" onClick={() => setLoop((value) => !value)}
-          aria-pressed={loop} aria-label={loop ? 'Looping on — turn looping off' : 'Looping off — turn looping on'} title="Toggle looping">
+          aria-pressed={loop} aria-label={loop ? t('music.loopOn') : t('music.loopOff')} title={t('music.loopTitle')}>
           <span className="music-glyph glyph-loop" aria-hidden="true">↻</span>
         </button>
       </div>
       <div className="music-progress-row">
         <input className="music-progress" type="range" min={0} max={Math.max(1, Math.floor(duration))} step={1}
-          value={Math.min(time, Math.floor(duration))} disabled={duration === 0} aria-label="Seek"
+          value={Math.min(time, Math.floor(duration))} disabled={duration === 0} aria-label={t('music.seek')}
           onChange={(event) => {
             if (audioRef.current !== null && duration > 0) {
               const next = Number(event.target.value)

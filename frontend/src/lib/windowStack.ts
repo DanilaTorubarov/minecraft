@@ -13,6 +13,8 @@ export type DesktopWindowId =
   | 'player'
   | 'profile'
   | 'guide'
+  | 'trout'
+  | 'music'
 
 /**
  * Open a window (or bring an already-open window to the front of the stack).

@@ -69,3 +69,7 @@
 		}
 	}
 }
+
+# Optional machine-local extra site configs (mounted via gitignored compose.override.yaml).
+# Glob import is a no-op when no files match.
+import /etc/caddy/conf.d/*.caddy

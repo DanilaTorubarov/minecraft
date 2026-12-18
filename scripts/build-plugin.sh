@@ -19,7 +19,7 @@ lib="$root/.plugin-build/lib"
 # Must match PLUGINS in compose.yaml, and the JDK must match the backend's Java
 # (itzg/minecraft-server runs Java 25, and paper-api 26.3 is built for it).
 AUTHME="6.0.1"
-GRADLE_IMAGE="gradle:jdk25"
+GRADLE_IMAGE="${GRADLE_IMAGE:-mirror.gcr.io/library/gradle:jdk25}"
 SKINSRESTORER="15.12.6"
 
 version="$(sed -n "s/^version:[[:space:]]*'\{0,1\}\([^']*\)'\{0,1\}[[:space:]]*$/\1/p" \

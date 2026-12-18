@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getMe, logIn, logOut, type Me } from './api'
 import { AuthContext } from './auth-context'
+import { getAppLocale, parseLocale, setAppLocale } from './i18n'
+
+function syncAccountLocale(me: Me | null) {
+  if (!me) return
+  const parsed = parseLocale(me.locale)
+  if (parsed && parsed !== getAppLocale()) {
+    setAppLocale(parsed)
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Me | null>(null)
@@ -11,6 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     getMe()
       .then((me) => {
         if (active) {
+          syncAccountLocale(me)
           setUser(me)
         }
       })
@@ -35,7 +45,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await logIn(identifier, password)
     // Re-read rather than trusting the login response: the session cookie is
     // HttpOnly, so the server's own view of it is the only view that counts.
-    setUser(await getMe())
+    const me = await getMe()
+    syncAccountLocale(me)
+    setUser(me)
   }, [])
 
   const signOut = useCallback(async () => {
@@ -44,7 +56,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refresh = useCallback(async () => {
-    try { setUser(await getMe()) } catch { setUser(null) }
+    try {
+      const me = await getMe()
+      syncAccountLocale(me)
+      setUser(me)
+    } catch {
+      setUser(null)
+    }
   }, [])
 
   const value = useMemo(

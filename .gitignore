@@ -16,6 +16,7 @@
 # "Traps"). Never deploy these; main keeps the hardened images.
 compose.override.yaml
 Dockerfile.local
+/caddy-local/
 
 # Logs and machine-specific files
 *.log
@@ -32,6 +33,8 @@ Dockerfile.local
 /.plugin-build/
 /plugin/build/
 /plugin/.gradle/
+/plugin/buildSrc/build/
+/plugin/buildSrc/.gradle/
 
 # Local test binaries
 /phantom*
