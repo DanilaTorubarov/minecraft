@@ -1208,7 +1208,7 @@ function Shell() {
                 </div>
               )}
               {logoutError !== '' && <p className="note" data-tone="error" role="alert">{logoutError}</p>}
-              <Outlet />
+              <Outlet context={{ openPlayer, openProfile }} />
             </main>
           </div>
         </DesktopWindow>
