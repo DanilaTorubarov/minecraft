@@ -112,15 +112,37 @@ test('minefallPickaxeAngularDelta is frame-rate independent across 60Hz, 144Hz, 
   assert.ok(Math.abs(r60 - r240) < 1e-9, `60Hz (${r60}) vs 240Hz (${r240}) diverged`)
   assert.equal(minefallPickaxeAngularDelta(0, 16.667, false), 0)
   assert.ok(Math.abs(minefallPickaxeAngularDelta(100, 16.667, false) + minefallPickaxeAngularDelta(-100, 16.667, false)) < 1e-9)
-  assert.ok(Math.abs(minefallPickaxeAngularDelta(500, 1000 / 60, false)) <= 0.085 + 1e-9)
+  assert.ok(Math.abs(minefallPickaxeAngularDelta(500, 1000 / 60, false)) <= 0.26 + 1e-9)
+  assert.ok(Math.abs(r60) > Math.PI * 2 * 1.5, `Expected >= 1.5 rev/s at vx=110, got ${r60}`)
+})
+
+test('Minefall pickaxe bounces across the shaft width and hits side walls', () => {
+  let totalSpanCols = 0
+  let wallHits = 0
+  for (let i = 1; i <= 20; i += 1) {
+    const sim = createMinefallSim('stone', (i * 2654435761) >>> 0, 0)
+    let minX = sim.x
+    let maxX = sim.x
+    while (!sim.done) {
+      for (const ev of stepMinefallTick(sim)) {
+        if (ev.type === 'wall') wallHits += 1
+      }
+      if (sim.x < minX) minX = sim.x
+      if (sim.x > maxX) maxX = sim.x
+    }
+    totalSpanCols += (maxX - minX) / 1000
+  }
+  const avgSpan = totalSpanCols / 20
+  assert.ok(avgSpan >= 5.0, `Expected average horizontal span >= 5.0 columns, got ${avgSpan.toFixed(2)}`)
+  assert.ok(wallHits > 0, 'Expected pickaxe to rebound off side walls across 20 runs')
 })
 
 test('Minefall simulation matches backend Rust parity vectors', () => {
   const cases = [
-    ['wooden', 1, 'wooden', 343, 19, 100, 2, 0, 1],
-    ['stone', 0xdeadbeef, 'stone', 494, 29, 150, 2, 0, 1],
-    ['iron', 2654435761, 'iron', 217, 35, 200, 4, 0, 4],
-    ['diamond', 987654321, 'diamond', 3466, 290, 1398, 15, 4, 15],
+    ['wooden', 1, 'stone', 279, 26, 207, 3, 1, 1],
+    ['stone', 0xdeadbeef, 'stone', 227, 20, 150, 1, 0, 1],
+    ['iron', 2654435761, 'iron', 156, 26, 200, 2, 0, 2],
+    ['diamond', 987654321, 'diamond', 886, 80, 630, 4, 1, 6],
   ] as const
 
   for (const [startPick, seed, endPick, mult, maxDepth, hits, tnt, wb, arrows] of cases) {

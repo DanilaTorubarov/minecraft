@@ -330,6 +330,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const cameraYRef = useRef<number>(0)
   const shakeRef = useRef<number>(0)
   const pickAngleRef = useRef<number>(0)
+  const pickSpinBoostRef = useRef<number>(0)
   const activeRoundRef = useRef<MinefallRound | null>(null)
   const turboRef = useRef(turbo)
   const mutedRef = useRef(muted)
@@ -359,7 +360,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     }
   }, [])
 
-  const playSfx = useCallback((kind: 'spin' | 'miss' | 'hit' | 'break' | 'ore' | 'tnt' | 'workbench' | 'arrow' | 'win', rank = 1) => {
+  const playSfx = useCallback((kind: 'spin' | 'miss' | 'hit' | 'break' | 'ore' | 'tnt' | 'workbench' | 'arrow' | 'win' | 'wall' | 'slime', rank = 1) => {
     if (mutedRef.current || !soundEnabled()) return
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
@@ -421,6 +422,22 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3)
         osc.start(now)
         osc.stop(now + 0.3)
+      } else if (kind === 'wall') {
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(310, now)
+        osc.frequency.exponentialRampToValueAtTime(175, now + 0.055)
+        gain.gain.setValueAtTime(0.035, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06)
+        osc.start(now)
+        osc.stop(now + 0.06)
+      } else if (kind === 'slime') {
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(185, now)
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.12)
+        gain.gain.setValueAtTime(0.055, now)
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13)
+        osc.start(now)
+        osc.stop(now + 0.13)
       } else if (kind === 'workbench' || kind === 'arrow') {
         osc.type = 'triangle'
         osc.frequency.setValueAtTime(440, now)
@@ -526,6 +543,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       particlesRef.current = []
       popupsRef.current = []
       pickAngleRef.current = 0
+      pickSpinBoostRef.current = 0.14
       shakeRef.current = 0
 
       if (round.reel_outcome === 'cross') {
@@ -705,6 +723,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           for (const ev of events) {
             if (ev.type === 'hit') {
               playSfx('hit')
+              pickSpinBoostRef.current = Math.min(0.24, pickSpinBoostRef.current + 0.03)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, colorForBlock(ev.block), 3)
@@ -731,11 +750,25 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             } else if (ev.type === 'tnt') {
               playSfx('tnt')
               shakeRef.current = 12
+              pickSpinBoostRef.current = 0.30
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#fb923c', 1, 'ring')
               spawnParticles(px, py, '#fde047', 16, 'spark')
               popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: tRef.current('games.minefall.canvas.boom'), color: '#fb923c', life: 0, maxLife: 40 })
+            } else if (ev.type === 'wall') {
+              playSfx('wall')
+              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.16)
+              const px = SHAFT_LEFT + (ev.x / 1000) * TILE
+              const py = SURFACE_Y + (ev.y / 1000) * TILE
+              spawnParticles(px, py, '#cbd5e1', 6, 'spark')
+            } else if (ev.type === 'slime') {
+              playSfx('slime')
+              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.24)
+              const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
+              const py = SURFACE_Y + (ev.row + 0.5) * TILE
+              spawnParticles(px, py, '#73e24b', 1, 'ring')
+              spawnParticles(px, py, '#97f66f', 10, 'chip')
             } else if (ev.type === 'workbench') {
               playSfx('workbench')
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
@@ -773,7 +806,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           }
         }
         if (!sim.done) {
-          pickAngleRef.current += minefallPickaxeAngularDelta(sim.vx, dtMs, turboRef.current)
+          const dir = sim.vx < 0 ? -1 : 1
+          const boostMult = turboRef.current ? 2.25 : 1
+          pickAngleRef.current +=
+            minefallPickaxeAngularDelta(sim.vx, dtMs, turboRef.current) +
+            dir * pickSpinBoostRef.current * dtScale * boostMult
+          pickSpinBoostRef.current *= Math.pow(0.9, dtScale)
         }
       }
 
