@@ -5300,7 +5300,10 @@ async fn get_player_profile(
                 mobs_killed, deaths, distance_cm, items_crafted, fish_caught,
                 damage_dealt, damage_taken, logins, items_picked_up,
                 items_enchanted, tools_broken, animals_bred, times_slept,
-                advancements,
+                advancements, ores_mined, logs_chopped, foraged_items,
+                crops_harvested, crops_planted, sheep_sheared, honey_collected,
+                composter_used, fishing_treasures, fishing_junk, jumps,
+                food_eaten, items_smelted, villager_trades, raids_won,
                 first_seen_at::text AS first_seen_at,
                 last_seen_at::text AS last_seen_at
          FROM player_stats
