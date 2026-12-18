@@ -20,7 +20,8 @@
 .desktop-menubar button { transition: background 160ms ease; }
 .entry, .stat-card, .claim, .panel, .code { transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease; }
 .entry:hover { transform: translateY(-1px); }
-.shell { position: relative; isolation: isolate; min-height: 100dvh; }
+html, body { max-width: 100%; overflow-x: clip; }
+.shell { position: relative; isolation: isolate; min-height: 100dvh; max-width: 100%; overflow-x: clip; }
 .desktop-menubar { height: 40px; display: flex; align-items: center; gap: 22px; padding: 0 24px; position: relative; z-index: 50; color: var(--text); background: linear-gradient(var(--chrome-top), var(--surface-soft)); border-bottom: 1px solid var(--frame); box-shadow: 0 2px 8px rgb(0 30 50 / 15%); backdrop-filter: blur(24px) saturate(145%); }
 .desktop-menubar button { color: inherit; border: 0; background: transparent; min-height: 32px; border-radius: 4px; padding: 3px 9px; font-size: 12px; }
 .desktop-menubar button:hover { background: var(--reflection); }
@@ -350,8 +351,16 @@
 }
 /* Mobile Apps & Music Bottom Bar & Drawer */
 .mobile-bottom-bar,
-.mobile-apps-overlay {
+.mobile-apps-overlay,
+.mobile-empty-stage {
   display: none;
+}
+
+.admin-inspect-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
 }
 
 @keyframes fadeInOverlay {
@@ -368,12 +377,30 @@
   html, body {
     -webkit-overflow-scrolling: touch;
   }
-  .desktop-menubar { position: sticky; top: 0; gap: 8px; padding: 0 10px; backdrop-filter: blur(10px) saturate(125%) !important; -webkit-backdrop-filter: blur(10px) saturate(125%) !important; }
+  .desktop-menubar { position: sticky; top: 0; min-height: 44px; height: auto; gap: 6px; padding: 4px 10px; justify-content: space-between; backdrop-filter: blur(10px) saturate(125%) !important; -webkit-backdrop-filter: blur(10px) saturate(125%) !important; }
+  .desktop-menubar-left { flex: 1 1 auto; min-width: 0; overflow: hidden; }
   .desktop-brand span, .desktop-menu-caption { display: none; }
-  .desktop-menubar .desktop-brand { font-size: 12px; gap: 4px; }
-  .desktop-menubar-right { gap: 6px; }
+  .desktop-menubar .desktop-brand { font-size: 12px; gap: 4px; flex: none; }
+  .desktop-menu-presence-pill { max-width: 132px; overflow: hidden; padding: 2px 7px !important; }
+  .desktop-menu-presence-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desktop-menu-alert-badge { margin-right: 0 !important; padding: 2px 7px !important; max-width: 112px; overflow: hidden; }
+  .desktop-menu-alert-badge > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desktop-menubar-right { gap: 5px; flex: none; }
   .desktop-menubar button { padding: 3px 6px; font-size: 11px; }
-  .desktop-stage { height: auto; min-height: calc(100dvh - 40px); padding: 16px 10px 140px; display: flex; flex-direction: column; gap: 18px; }
+  .menu-close-all > span { display: none; }
+  .menu-profiles-dropdown { position: fixed !important; top: 48px !important; right: 10px !important; left: auto !important; max-width: calc(100vw - 20px); }
+  .desktop-stage { height: auto; min-height: calc(100dvh - 44px); padding: 10px 8px calc(env(safe-area-inset-bottom, 0px) + 88px); display: flex; flex-direction: column; gap: 12px; }
+
+  .mobile-empty-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--frame);
+    background: var(--surface-soft);
+    box-shadow: 0 4px 14px rgb(0 25 50 / 18%);
+  }
 
   /* On phone, instead of a lot of windows you can only select one */
   .desktop-window {
@@ -396,9 +423,9 @@
   .map-window.desktop-window,
   #chat-window.desktop-window,
   .chat-window.desktop-window {
-    height: calc(100dvh - 140px) !important;
-    min-height: 500px;
-    max-height: calc(100dvh - 80px);
+    height: calc(100dvh - 142px) !important;
+    min-height: 420px;
+    max-height: calc(100dvh - 110px);
   }
   .map-window .window-body,
   .chat-window .window-body {
@@ -438,59 +465,171 @@
 
   .desktop-window::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-soft) !important; opacity: 0.98 !important; }
   .window-body { overflow: visible; background: var(--surface-soft); }
-  .window-titlebar { cursor: default; }
+  .window-titlebar { cursor: default; touch-action: pan-y; min-height: 46px; padding: 6px 10px; gap: 8px; }
+  .window-lights { gap: 6px; flex: none; }
+  .window-light { width: 30px; height: 30px; }
+  .window-light::before { width: 17px; height: 17px; }
+  .window-light::after { opacity: 0.88; font-size: 13px; font-weight: 700; }
   .window-reset, .window-resize, .window-resize-edge, .light-maximize { display: none; }
-  .window-title { font-size: 12px; }
-  .window-footer { padding: 8px 12px; font-size: 9px; gap: 6px; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-soft) !important; }
-  .account-toolbar { padding: 10px 14px; }
+  .window-title { position: static; left: auto; transform: none; flex: 1 1 auto; min-width: 0; max-width: none !important; justify-content: flex-start; font-size: 13px; }
+  .player-account-picker { width: 100%; }
+  .player-account-picker select { font-size: 15px; max-width: 100%; background: var(--surface); border: 1px solid var(--frame); padding: 4px 8px; border-radius: 6px; }
+  .window-footer { padding: 8px 12px; font-size: 10px; gap: 6px; flex-wrap: wrap; row-gap: 2px; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-soft) !important; }
+
+  .account-toolbar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; }
   .account-toolbar > span { font-size: 11px; }
-  .main { padding: 25px 18px; }
-  .page-head h1 { font-size: 26px; }
+  .account-toolbar .nav { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 6px; padding-bottom: 2px; }
+  .account-toolbar .nav::-webkit-scrollbar { display: none; }
+  .account-toolbar .nav .btn { flex: 0 0 auto; white-space: nowrap; min-height: 36px; padding: 6px 12px; }
+
+  .aero-tabs { display: flex; width: 100%; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .aero-tabs::-webkit-scrollbar { display: none; }
+  .aero-tab { flex: 0 0 auto; white-space: nowrap; min-height: 36px; }
+
+  .main { padding: 16px 12px 20px; }
+  .page-head { margin-bottom: 18px; }
+  .page-head h1 { font-size: 24px; }
+  .security-grid { grid-template-columns: 1fr; gap: 22px; }
+  .cabinet-grid { display: flex; flex-direction: column; gap: 18px; }
+  .cabinet-grid > * { width: 100%; }
+  .workspace-auth { grid-template-columns: 1fr; }
+  .welcome-scene { display: none; }
+  .entry { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 15px; }
+  .entry-state { grid-column: 2; justify-self: start; }
   .entry-name { font-size: 17px; }
   .entry-motd { font-size: 12px; }
-  .claim { padding: 16px; }
-  .code { padding: 13px; gap: 8px; }
-  .code-value { font-size: 24px; letter-spacing: 1px; }
-  .code-copy { padding: 5px 8px; }
-  .settings-content { padding: 24px 20px; }
-  .field input { font-size: 16px; }
+  .claim { padding: 14px; }
+  .code { grid-template-areas: 'label' 'value' 'expiry' 'copy'; grid-template-columns: minmax(0, 1fr); padding: 13px; gap: 8px; }
+  .code-value { font-size: 22px; letter-spacing: 1px; }
+  .code-copy { width: 100%; margin-top: 4px; padding: 7px 10px; }
+  .settings-content { padding: 18px 14px; }
+  :is(.field input, .field select, .field textarea, .inv-search-input, .market-fields input, .market-fields select, .market-search input, .chat-composer input, .skin-upload select, .theme-control select, .casino-payer-select) { font-size: 16px; }
 
-  /* Replace heavy horizontal dock on mobile with the centered Apps + Music row */
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-card { padding: 12px; }
+  .stat-value { font-size: 18px; }
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+  .stat-row > div:first-child { grid-column: 1 / -1; }
+  .stat-cell { text-align: left; }
+
+  .aero-item-main { min-width: 0; flex: 1 1 100%; }
+  .aero-grid-2, .aero-grid-3, .admin-inspect-layout { grid-template-columns: minmax(0, 1fr); }
+  .aero-modal-backdrop { padding: 10px; align-items: flex-end; }
+  .aero-modal { max-width: 100%; max-height: 86dvh; overflow-y: auto; border-radius: 16px 16px 10px 10px; padding: 16px; }
+
+  .chat-workspace-shell { padding: 10px; gap: 8px; }
+  .chat-body { flex-direction: column; gap: 8px; }
+  .chat-sidebar { flex: 0 0 auto !important; max-height: 148px; padding: 8px; }
+  .chat-bubble-row { max-width: 94%; }
+
+  .inv-workspace { grid-template-columns: minmax(0, 1fr); }
+  .inv-hero { padding: 12px; }
+  .inv-capacity-card { width: 100%; min-width: 0; }
+  .inv-search-wrap { flex: 1 1 100%; max-width: none; }
+  .inv-filter-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; padding-bottom: 2px; }
+  .inv-filter-pills::-webkit-scrollbar { display: none; }
+  .inv-filter-pill { flex: 0 0 auto; white-space: nowrap; }
+  .inv-tray { padding: 10px 8px; }
+  .inv-main-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+  .inv-equipment-armor { grid-template-columns: repeat(4, minmax(0, 48px)); gap: 5px; }
+  .inv-equipment-hand { width: 48px; }
+  .inv-durability { display: none; }
+  .inv-label { font-size: 9px; }
+  .inv-inspector-col { position: static; }
+
+  .market-listing { flex-wrap: wrap; gap: 12px; }
+  .game-layout, .mines-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .mine-board { margin-inline: auto; }
+  .minefall-hud-bar { padding: 10px; gap: 8px; justify-content: space-between; }
+  .minefall-win-plaque { min-width: 0; width: min(270px, calc(100% - 20px)); padding: 12px 14px; }
+  .minefall-plaque-amount { font-size: 20px; }
+
+  /* Replace heavy horizontal dock on mobile with Apps + Open Window Switcher + Music pill */
   .desktop-dock { display: none !important; }
 
   .mobile-bottom-bar {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 10px;
+    justify-content: space-between;
+    gap: 6px;
     position: fixed;
     z-index: 55;
-    bottom: 18px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
     left: 50%;
     transform: translateX(-50%);
-    width: max-content;
-    max-width: calc(100vw - 24px);
-    pointer-events: none;
+    width: calc(100vw - 16px);
+    max-width: 460px;
+    padding: 5px 6px;
+    border-radius: 26px;
+    border: 1px solid var(--glass-edge);
+    background: var(--surface-soft);
+    box-shadow: 0 8px 24px rgb(0 25 50 / 28%);
+    pointer-events: auto;
   }
 
-  .mobile-bottom-bar > button {
+  .mobile-bottom-bar > * {
     pointer-events: auto;
+  }
+
+  .mobile-open-strip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-open-strip::-webkit-scrollbar { display: none; }
+
+  .mobile-open-pill {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    position: relative;
+    touch-action: manipulation;
+  }
+  .mobile-open-pill[data-active='true'] {
+    background: var(--surface);
+    border-color: var(--focus);
+    box-shadow: 0 2px 6px rgb(0 30 60 / 16%);
+  }
+  .mobile-open-pill img,
+  .mobile-open-pill .player-head {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+  }
+  .mobile-open-pill .dock-badge {
+    top: 0;
+    right: 0;
+    min-width: 15px;
+    height: 15px;
+    font-size: 9px;
+    line-height: 13px;
   }
 
   .mobile-apps-btn,
   .mobile-music-btn {
+    position: relative;
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    height: 44px;
-    padding: 0 18px;
+    gap: 7px;
+    height: 38px;
+    padding: 0 13px;
     border: 1px solid var(--glass-edge);
-    border-radius: 22px;
+    border-radius: 20px;
     background: linear-gradient(135deg, rgb(255 255 255 / 80%), rgb(255 255 255 / 45%)), var(--surface-soft);
-    backdrop-filter: blur(14px) saturate(135%);
-    -webkit-backdrop-filter: blur(14px) saturate(135%);
-    box-shadow: 0 8px 24px rgba(0, 25, 50, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    box-shadow: 0 2px 8px rgba(0, 25, 50, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
     color: var(--text);
     font-size: 13px;
     font-weight: 700;
@@ -498,6 +637,14 @@
     touch-action: manipulation;
     white-space: nowrap;
     transition: transform 120ms ease;
+  }
+  .mobile-apps-alert-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger);
+    box-shadow: 0 0 6px var(--danger);
+    flex: none;
   }
 
   [data-theme='dark'] .mobile-apps-btn,
@@ -689,6 +836,15 @@
 }
 @media (min-width: 761px) and (max-width: 1100px) {
   .music-player:not(.music-player-window) { right: 12px; bottom: calc(var(--desktop-dock-height) + 28px); }
+}
+@media (max-width: 480px) {
+  .menu-profiles-label { display: none; }
+  .desktop-menu-presence-pill > span:last-child { max-width: 72px; }
+  .desktop-menu-alert-badge > span { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row .btn { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 4px; }
+  .mobile-music-btn { padding: 0 12px; }
+  .mobile-music-btn > span:not(.mobile-music-icon) { display: none; }
 }
 @media (max-width: 380px) {
   .code { grid-template-areas: 'label' 'value' 'expiry' 'copy'; grid-template-columns: minmax(0, 1fr); }
