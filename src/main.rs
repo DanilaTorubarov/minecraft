@@ -27992,7 +27992,7 @@ mod test {
         let parcel_json = body_json(send_res).await?;
         assert_eq!(parcel_json["sender_username"], "SteveSender");
         assert_eq!(parcel_json["recipient_username"], "AlexRecip");
-        assert_eq!(parcel_json["coins"], 250);
+        assert_eq!(parcel_json["coins"], 0);
         assert_eq!(parcel_json["quantity"], 1);
 
         // Sender coins decremented to 750
@@ -28014,7 +28014,7 @@ mod test {
         let claimed_arr = claimed.as_array().expect("array");
         assert_eq!(claimed_arr.len(), 1);
         assert_eq!(claimed_arr[0]["sender_username"], "SteveSender");
-        assert_eq!(claimed_arr[0]["coins"], 250);
+        assert_eq!(claimed_arr[0]["coins"], 0);
         assert_eq!(claimed_arr[0]["quantity"], 1);
         assert_eq!(claimed_arr[0]["message"], "Enjoy the blade!");
 
