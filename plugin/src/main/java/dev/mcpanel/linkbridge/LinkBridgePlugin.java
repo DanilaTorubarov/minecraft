@@ -417,7 +417,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimer(this, this::updateAeroScoreboards, 20L, 20L);
         getServer().getScheduler()
-            .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 200L);
+            .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 40L);
         getServer().getScheduler()
             .runTaskTimer(this, this::tickPvpCombat, 5L, 5L);
     }
@@ -4014,7 +4014,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Path file=getServer().getLevelDirectory().resolve("players/data").resolve(uuid+".dat");
         if(!result.toString().equals(InventoryNbt.read(Files.readAllBytes(file)).economyReceipt()))throw new IOException("Economy receipt not saved");
         inventoryPending.remove(uuid);inventoryAccepted.remove(uuid);inventoryAcceptedAt.remove(uuid);
-        if(fresh)player.sendMessage(result.get("status").getAsString().equals("done")?"[Economy] Your quest rewards or repair were delivered.":"[Economy] The repair item changed. Your payment will be refunded.");
+        if(fresh) {
+            player.sendMessage(result.get("status").getAsString().equals("done")?"[Economy] Your quest rewards or repair were delivered.":"[Economy] The repair item changed. Your payment will be refunded.");
+            refreshPlayerBalanceNow(player.getUniqueId());
+        }
         return result.toString();
     }
 
@@ -6815,6 +6818,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void refreshBalanceForPlayerAsync(UUID uuid) {
         if (uuid == null || !isEnabled() || balanceUrl.isBlank()) return;
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = post(balanceUrl, "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
+            if (response != null && response.statusCode() == 200) {
+                try {
+                    long coins = Long.parseLong(response.body().trim());
+                    if (coins >= 0) {
+                        cachedBalances.put(uuid, coins);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        });
+    }
+
+    private void refreshPlayerBalanceNow(UUID uuid) {
+        if (!isEnabled() || balanceUrl.isBlank() || uuid == null) return;
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
             HttpResponse<String> response = post(balanceUrl, "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
             if (response != null && response.statusCode() == 200) {

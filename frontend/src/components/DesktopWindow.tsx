@@ -3,7 +3,7 @@ import { fitWindow, initialWindow, type WindowKind, type WindowRect } from '../l
 import { useI18n } from '../lib/useI18n'
 
 type Props = {
-  id: string; title: string; icon: string | ReactNode; open: boolean; activation: number; active: boolean; kind?: WindowKind
+  id: string; title: string; icon: string | ReactNode; open: boolean; activation: number; active: boolean; zIndex?: number; kind?: WindowKind
   onFocus: () => void; onClose: () => void; onMinimize: () => void
   /** Optional controls that sit in the title bar, just left of Reset. */
   titlebarExtra?: ReactNode
@@ -48,7 +48,7 @@ function wobbleTransform(x: number, y: number, scale = 1.001): string {
   return `perspective(1100px) rotateX(${-y * 0.32}deg) rotateY(${x * 0.26}deg) rotate(${rotate}deg) skew(${x}deg, ${y * 0.58}deg) scale(${scale})`
 }
 
-export default function DesktopWindow({ id, title, icon, open, activation, active, kind = 'account', onFocus, onClose, onMinimize, titlebarExtra, titleContent, children }: Props) {
+export default function DesktopWindow({ id, title, icon, open, activation, active, zIndex, kind = 'account', onFocus, onClose, onMinimize, titlebarExtra, titleContent, children }: Props) {
   const { t } = useI18n()
   const [area, setArea] = useState(desktopSize)
   const [rect, setRect] = useState(() => initialWindow(desktopSize(), kind))
@@ -206,7 +206,7 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
     <section ref={windowRef} id={id} className={`desktop-window ${kind}-window${dragging ? ' dragging' : ''}`}
       aria-label={`${title} window`} hidden={!open} data-open={open} aria-hidden={!open} inert={!open} data-active={active}
       onPointerDownCapture={onFocus} onFocusCapture={onFocus}
-      style={{ left: fitted.x, top: fitted.y, width: fitted.width, height: fitted.height }}>
+      style={{ left: fitted.x, top: fitted.y, width: fitted.width, height: fitted.height, zIndex }}>
       <div className="window-titlebar" ref={titleRef} tabIndex={0} role="toolbar"
         aria-label={`${title} window controls`} aria-describedby={`${id}-help`}
         onPointerDown={(event) => begin(event, false)} onPointerMove={move}

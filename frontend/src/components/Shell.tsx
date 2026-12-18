@@ -700,7 +700,7 @@ function Shell() {
             </div>
           </aside>
         )}
-        <DesktopWindow id="account-window" title={t('app.account')} icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
+        <DesktopWindow id="account-window" title={t('app.account')} icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} zIndex={10 + Math.max(0, openWindows.indexOf('account'))} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
             <span>{user === null ? t('account.welcomeTitle') : t('account.identityTitle')}</span>
             <nav className="nav" aria-label={t('app.account')}>
@@ -757,7 +757,7 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="stats-window" title={t('app.stats')} icon={perfCenterIcon} kind="stats" open={statsOpen} activation={activations.stats} active={active === 'stats'} onFocus={() => focusWindow('stats')} onClose={hideStats} onMinimize={hideStats}>
+        <DesktopWindow id="stats-window" title={t('app.stats')} icon={perfCenterIcon} kind="stats" open={statsOpen} activation={activations.stats} active={active === 'stats'} zIndex={10 + Math.max(0, openWindows.indexOf('stats'))} onFocus={() => focusWindow('stats')} onClose={hideStats} onMinimize={hideStats}>
           <div className="workspace stats-workspace">
             <main className="main" id="stats-content">
               {user === null ? (
@@ -784,20 +784,20 @@ function Shell() {
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow id="marketplace-window" title={t('app.market')} icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
+        <DesktopWindow id="marketplace-window" title={t('app.market')} icon={marketplaceIcon} kind="marketplace" open={marketOpen} activation={activations.market} active={active === 'market'} zIndex={10 + Math.max(0, openWindows.indexOf('market'))} onFocus={() => focusWindow('market')} onClose={hideMarket} onMinimize={hideMarket}>
           <div className="workspace stats-workspace"><main className="main">
             {user === null ? <div className="note"><p>Log in to browse Marketplace and trade with your linked players.</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>Log in</button></div>
               : <MarketplacePage key={user.id} visible={marketOpen} accounts={statsAccounts} onOpenInventory={openInventory} initialSearch={marketSearchLaunch} onOpenProfile={openProfile} />}
           </main></div>
         </DesktopWindow>
-        <DesktopWindow id="casino-window" title={t('app.casino')} icon={minigamesIcon} kind="casino" open={casinoOpen} activation={activations.casino} active={active === 'casino'} onFocus={() => focusWindow('casino')} onClose={hideCasino} onMinimize={hideCasino}>
+        <DesktopWindow id="casino-window" title={t('app.casino')} icon={minigamesIcon} kind="casino" open={casinoOpen} activation={activations.casino} active={active === 'casino'} zIndex={10 + Math.max(0, openWindows.indexOf('casino'))} onFocus={() => focusWindow('casino')} onClose={hideCasino} onMinimize={hideCasino}>
           <div className="workspace stats-workspace">
             <main className="main" id="casino-content">
               <MinigamesPage onGoToAccount={() => { navigate(user === null ? '/login' : '/cabinet', { replace: true }); openAccount() }} />
             </main>
           </div>
         </DesktopWindow>
-        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title={t('app.player')} icon={pcIcon} kind="player"
+        <DesktopWindow key={`player-controls-${user?.id ?? 'guest'}`} id="player-controls-window" title={t('app.player')} icon={pcIcon} kind="player" zIndex={10 + Math.max(0, openWindows.indexOf('player'))}
           titleContent={selectedPlayer ? <span className="player-account-picker"><PlayerHead username={selectedPlayer.username} textureHash={selectedPlayer.skin_hash} /><select aria-label="Player account" value={selectedPlayer.uuid} onChange={(event) => { if (user) setPlayerSelection({ userId: user.id, uuid: event.target.value }) }}>
             {statsAccounts.map((account) => <option key={account.uuid} value={account.uuid}>{displayPlayerName(account.username)}</option>)}
           </select></span> : undefined}
@@ -814,7 +814,7 @@ function Shell() {
               : stats === null ? <p className="loading">Loading your linked players…</p>
               : <div className="note"><p>Link a Minecraft account to use Player Controls. You can link up to four accounts.</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>Link an account</button></div>}</main></div>}
         </DesktopWindow>
-        <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
+        <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} zIndex={10 + Math.max(0, openWindows.indexOf('settings'))} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
             <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
             <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
@@ -825,26 +825,26 @@ function Shell() {
           </div>
         </DesktopWindow>
         {user?.is_admin && (
-          <DesktopWindow id="admin-window" title={t('app.admin')} icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
+          <DesktopWindow id="admin-window" title={t('app.admin')} icon={adminIcon} kind="admin" open={adminOpen} activation={activations.admin} active={active === 'admin'} zIndex={10 + Math.max(0, openWindows.indexOf('admin'))} onFocus={() => focusWindow('admin')} onClose={hideAdmin} onMinimize={hideAdmin}>
             <AdminPage visible={adminOpen} />
           </DesktopWindow>
         )}
-        <DesktopWindow id="chat-window" title={t('app.chatWindow')} icon={messengerIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
+        <DesktopWindow id="chat-window" title={t('app.chatWindow')} icon={messengerIcon} kind="chat" open={chatOpen} activation={activations.chat} active={active === 'chat'} zIndex={10 + Math.max(0, openWindows.indexOf('chat'))} onFocus={() => focusWindow('chat')} onClose={hideChat} onMinimize={hideChat}>
           <ChatPage visible={chatOpen} onOpenAccount={openAccount} initialConversation={chatLaunch} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="reports-window" title={t('app.reports')} icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
+        <DesktopWindow id="reports-window" title={t('app.reports')} icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} zIndex={10 + Math.max(0, openWindows.indexOf('reports'))} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} initialPlayerTarget={reportPlayerLaunch} />
         </DesktopWindow>
-        <DesktopWindow id="map-window" title={t('app.mapWindow')} icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
+        <DesktopWindow id="map-window" title={t('app.mapWindow')} icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} zIndex={10 + Math.max(0, openWindows.indexOf('map'))} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} focusTarget={mapFocusTarget} />
         </DesktopWindow>
-        <DesktopWindow id="clan-window" title={t('app.clanWindow')} icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
+        <DesktopWindow id="clan-window" title={t('app.clanWindow')} icon={netcenterIcon} kind="clan" open={clanOpen} activation={activations.clan} active={active === 'clan'} zIndex={10 + Math.max(0, openWindows.indexOf('clan'))} onFocus={() => focusWindow('clan')} onClose={hideClan} onMinimize={hideClan}>
           <ClanPage visible={clanOpen} onOpenMap={openMap} onOpenProfile={openProfile} />
         </DesktopWindow>
-        <DesktopWindow id="leaderboards-window" title={t('app.leaderboards')} icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
+        <DesktopWindow id="leaderboards-window" title={t('app.leaderboards')} icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} zIndex={10 + Math.max(0, openWindows.indexOf('leaderboards'))} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
           <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} onOpenProfile={openProfile} linkedUuids={statsAccounts.map((a) => a.uuid)} />
         </DesktopWindow>
-        <DesktopWindow id="profile-window" title={t('app.profile')} icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
+        <DesktopWindow id="profile-window" title={t('app.profile')} icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} zIndex={10 + Math.max(0, openWindows.indexOf('profile'))} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
           <PlayerProfilePage
             visible={profileOpen}
             target={profileTarget}
@@ -858,7 +858,7 @@ function Shell() {
             onOpenAccount={openAccount}
           />
         </DesktopWindow>
-        <DesktopWindow id="guide-window" title={t('app.guideWindow')} icon={guideIcon} kind="guide" open={guideOpen} activation={activations.guide} active={active === 'guide'} onFocus={() => focusWindow('guide')} onClose={hideGuide} onMinimize={hideGuide}>
+        <DesktopWindow id="guide-window" title={t('app.guideWindow')} icon={guideIcon} kind="guide" open={guideOpen} activation={activations.guide} active={active === 'guide'} zIndex={10 + Math.max(0, openWindows.indexOf('guide'))} onFocus={() => focusWindow('guide')} onClose={hideGuide} onMinimize={hideGuide}>
           <GuidePage
             linkedCount={statsAccounts.length}
             onOpenAccount={openAccount}
