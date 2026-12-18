@@ -16327,7 +16327,7 @@ async fn send_parcel(
     let parcel_status = if item_json.is_none() { "claimed" } else { "pending" };
     let stored_coins = if body.coins > 0 {
         credit_coins(&mut tx, &recipient_uuid, body.coins).await?;
-        0
+        if item_json.is_none() { body.coins } else { 0 }
     } else {
         0
     };
@@ -28038,7 +28038,7 @@ mod test {
         assert_eq!(parcels_b["received"][0]["sender_username"], "SteveSender");
         assert_eq!(parcels_b["received"][0]["status"], "claimed");
 
-        // 7. Claiming coin-only parcel from the website credits coins & prevents double claim
+        // 7. Coin-only parcel from the website auto-credits coins immediately & prevents double claim
         let web_coin_send = send(&pool, "POST", "/api/parcels/send", Some(&cookie_a), Some(serde_json::json!({
             "sender_uuid": sender_uuid,
             "recipient_username": "AlexRecip",
@@ -28048,19 +28048,12 @@ mod test {
         assert_eq!(web_coin_send.status(), StatusCode::CREATED);
         let web_coin_id = body_json(web_coin_send).await?["id"].as_str().unwrap().to_string();
 
-        let web_coin_claim = send(&pool, "POST", &format!("/api/parcels/{web_coin_id}/claim"), Some(&cookie_b), None).await?;
-        assert_eq!(web_coin_claim.status(), StatusCode::OK);
-        let web_coin_json = body_json(web_coin_claim).await?;
-        assert_eq!(web_coin_json["claimed_count"], 1);
-        assert_eq!(web_coin_json["coins_claimed"], 120);
-        assert_eq!(web_coin_json["items_queued"], 0);
-
         let recip_coins_after_web: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1")
             .bind(&recip_uuid).fetch_one(&pool).await?;
         assert_eq!(recip_coins_after_web, 370);
 
-        let double_claim = send(&pool, "POST", &format!("/api/parcels/{web_coin_id}/claim"), Some(&cookie_b), None).await?;
-        assert_eq!(double_claim.status(), StatusCode::NOT_FOUND);
+        let web_coin_claim = send(&pool, "POST", &format!("/api/parcels/{web_coin_id}/claim"), Some(&cookie_b), None).await?;
+        assert_eq!(web_coin_claim.status(), StatusCode::NOT_FOUND);
 
         // 8. Item parcel without item_bytes returns 409 Conflict; once withdrawn, web claim queues market_tasks delivery
         let unready_item_id: String = sqlx::query_scalar(
