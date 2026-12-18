@@ -331,6 +331,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const shakeRef = useRef<number>(0)
   const pickAngleRef = useRef<number>(0)
   const pickSpinBoostRef = useRef<number>(0)
+  const pendingSettlementRef = useRef<{ balance: number; payerUuid: string; bankCoins: number } | null>(null)
   const activeRoundRef = useRef<MinefallRound | null>(null)
   const turboRef = useRef(turbo)
   const mutedRef = useRef(muted)
@@ -536,8 +537,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       activeRoundRef.current = round
       setActiveRound(round)
       setPityStreak(round.pity_streak)
-      applySettled(round.balance, payer.uuid, bankCoins)
-      invalidateServerData('stats')
+      pendingSettlementRef.current = { balance: round.balance, payerUuid: payer.uuid, bankCoins }
       setHistory((prev) => [round, ...prev].slice(0, 12))
 
       particlesRef.current = []
@@ -549,6 +549,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       if (round.reel_outcome === 'cross') {
         reelOutcomeRef.current = 'cross'
         if (reducedMotion) {
+          const pending = pendingSettlementRef.current
+          if (pending) {
+            pendingSettlementRef.current = null
+            applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+            invalidateServerData('stats')
+          }
           playSfx('miss')
           setPhase('miss')
           missTimerRef.current = 200
@@ -566,6 +572,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           while (!sim.done) stepMinefallTick(sim)
           previewGridRef.current = sim.grid
           setLiveMultiplierX100(round.multiplier_x100)
+          const pending = pendingSettlementRef.current
+          if (pending) {
+            pendingSettlementRef.current = null
+            applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+            invalidateServerData('stats')
+          }
           if (round.payout > 0) playSfx('win')
           setPhase('result')
         } else if (round.mode === 'bonus_buy') {
@@ -698,6 +710,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
         spinTimerRef.current -= dtMs
         if (spinTimerRef.current <= 0) {
           if (reelOutcomeRef.current === 'cross') {
+            const pending = pendingSettlementRef.current
+            if (pending) {
+              pendingSettlementRef.current = null
+              applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+              invalidateServerData('stats')
+            }
             playSfx('miss')
             missTimerRef.current = turboRef.current ? 300 : 620
             setPhase('miss')
@@ -799,6 +817,12 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               const px = SHAFT_LEFT + (ev.x / 1000) * TILE
               const py = SURFACE_Y + (ev.y / 1000) * TILE
               spawnParticles(px, py, '#e2e8f0', 18, 'spark')
+              const pending = pendingSettlementRef.current
+              if (pending) {
+                pendingSettlementRef.current = null
+                applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+                invalidateServerData('stats')
+              }
               if ((activeRoundRef.current?.payout ?? 0) > 0) playSfx('win')
               setLiveMultiplierX100(sim.multiplierX100)
               setPhase('result')
