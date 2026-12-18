@@ -9549,7 +9549,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         var obj = elem.getAsJsonObject();
                         if (obj.has("item_bytes") && !obj.get("item_bytes").isJsonNull()) {
                             String b64 = obj.get("item_bytes").getAsString();
-                            ItemStack item = deserializeItemBytes(b64);
+                            ItemStack item = ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(b64));
                             if (item != null) {
                                 var leftovers = player.getInventory().addItem(item);
                                 for (ItemStack left : leftovers.values()) {
