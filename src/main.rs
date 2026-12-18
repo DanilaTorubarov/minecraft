@@ -14586,6 +14586,8 @@ struct InternalMailPendingResponse {
 #[derive(serde::Deserialize)]
 struct InternalMailClaimRequest {
     uuid: String,
+    #[serde(default)]
+    parcel_id: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -14786,9 +14788,17 @@ async fn send_parcel(
         deletion_req = Some((slot, expected_fp.to_string(), qty));
     }
 
+    let parcel_status = if item_json.is_none() { "claimed" } else { "pending" };
+    let stored_coins = if body.coins > 0 {
+        credit_coins(&mut tx, &recipient_uuid, body.coins).await?;
+        0
+    } else {
+        0
+    };
+
     let inserted = sqlx::query(
-        "INSERT INTO mail_parcels (sender_user_id, sender_uuid, sender_username, recipient_uuid, recipient_username, coins, item, quantity, message, status, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', 'inventory')
+        "INSERT INTO mail_parcels (sender_user_id, sender_uuid, sender_username, recipient_uuid, recipient_username, coins, item, quantity, message, status, source, claimed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'inventory', CASE WHEN $10 = 'claimed' THEN NOW() ELSE NULL END)
          RETURNING id::text AS id, created_at::text AS created_at",
     )
     .bind(user_id)
@@ -14796,10 +14806,11 @@ async fn send_parcel(
     .bind(&sender_username)
     .bind(&recipient_uuid)
     .bind(&recipient_canonical_name)
-    .bind(body.coins)
+    .bind(stored_coins)
     .bind(&item_json)
     .bind(item_quantity)
     .bind(message)
+    .bind(parcel_status)
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -15395,19 +15406,43 @@ async fn internal_mail_claim(
         return Err(StatusCode::BAD_REQUEST);
     }
 
+    let parcel_filter = match body.parcel_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pid) => {
+            if !is_uuid(pid) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some(pid.to_lowercase())
+        }
+        None => None,
+    };
+
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let rows = sqlx::query(
-        "SELECT id::text AS id, sender_username, coins, item, item_bytes, quantity, message
-         FROM mail_parcels
-         WHERE recipient_uuid = $1 AND status = 'pending'
-         ORDER BY created_at ASC
-         FOR UPDATE",
-    )
-    .bind(&uuid)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = if let Some(ref pid) = parcel_filter {
+        sqlx::query(
+            "SELECT id::text AS id, sender_username, coins, item, item_bytes, quantity, message
+             FROM mail_parcels
+             WHERE recipient_uuid = $1 AND id = $2::uuid AND status = 'pending'
+             FOR UPDATE",
+        )
+        .bind(&uuid)
+        .bind(pid)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        sqlx::query(
+            "SELECT id::text AS id, sender_username, coins, item, item_bytes, quantity, message
+             FROM mail_parcels
+             WHERE recipient_uuid = $1 AND status = 'pending'
+             ORDER BY created_at ASC
+             FOR UPDATE",
+        )
+        .bind(&uuid)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
 
     let mut claimed = Vec::new();
     let mut total_coins: i64 = 0;

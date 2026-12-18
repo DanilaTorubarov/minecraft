@@ -97,7 +97,15 @@ commands:
         usage: /lang [ru|en]
         aliases: [language, язык]
         permission: linkbridge.lang
+    mail:
+        description: Open your parcel mailbox GUI to view and claim incoming parcels.
+        usage: /mail
+        aliases: [parcels, почта]
+        permission: linkbridge.mail
 permissions:
+    linkbridge.mail:
+        description: Open and claim parcels from /mail after authentication.
+        default: true
     linkbridge.lang:
         description: Choose personal server message language (RU/EN).
         default: true
