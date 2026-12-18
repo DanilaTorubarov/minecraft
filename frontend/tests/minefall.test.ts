@@ -112,8 +112,11 @@ test('minefallPickaxeAngularDelta is frame-rate independent across 60Hz, 144Hz, 
   assert.ok(Math.abs(r60 - r240) < 1e-9, `60Hz (${r60}) vs 240Hz (${r240}) diverged`)
   assert.equal(minefallPickaxeAngularDelta(0, 16.667, false), 0)
   assert.ok(Math.abs(minefallPickaxeAngularDelta(100, 16.667, false) + minefallPickaxeAngularDelta(-100, 16.667, false)) < 1e-9)
-  assert.ok(Math.abs(minefallPickaxeAngularDelta(500, 1000 / 60, false)) <= 0.26 + 1e-9)
-  assert.ok(Math.abs(r60) > Math.PI * 2 * 1.5, `Expected >= 1.5 rev/s at vx=110, got ${r60}`)
+  assert.ok(Math.abs(minefallPickaxeAngularDelta(500, 1000 / 60, false)) <= 0.157 + 1e-9)
+  assert.ok(
+    Math.abs(r60) >= Math.PI * 2 * 0.75 && Math.abs(r60) <= Math.PI * 2 * 1.5,
+    `Expected 0.75–1.5 rev/s at vx=110, got ${r60 / (Math.PI * 2)}`,
+  )
 })
 
 test('Minefall pickaxe bounces across the shaft width and hits side walls', () => {

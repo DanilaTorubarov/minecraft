@@ -543,7 +543,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       particlesRef.current = []
       popupsRef.current = []
       pickAngleRef.current = 0
-      pickSpinBoostRef.current = 0.14
+      pickSpinBoostRef.current = 0.07
       shakeRef.current = 0
 
       if (round.reel_outcome === 'cross') {
@@ -723,7 +723,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           for (const ev of events) {
             if (ev.type === 'hit') {
               playSfx('hit')
-              pickSpinBoostRef.current = Math.min(0.24, pickSpinBoostRef.current + 0.03)
+              pickSpinBoostRef.current = Math.min(0.12, pickSpinBoostRef.current + 0.015)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, colorForBlock(ev.block), 3)
@@ -750,7 +750,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             } else if (ev.type === 'tnt') {
               playSfx('tnt')
               shakeRef.current = 12
-              pickSpinBoostRef.current = 0.30
+              pickSpinBoostRef.current = 0.15
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#fb923c', 1, 'ring')
@@ -758,13 +758,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: tRef.current('games.minefall.canvas.boom'), color: '#fb923c', life: 0, maxLife: 40 })
             } else if (ev.type === 'wall') {
               playSfx('wall')
-              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.16)
+              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.08)
               const px = SHAFT_LEFT + (ev.x / 1000) * TILE
               const py = SURFACE_Y + (ev.y / 1000) * TILE
               spawnParticles(px, py, '#cbd5e1', 6, 'spark')
             } else if (ev.type === 'slime') {
               playSfx('slime')
-              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.24)
+              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.12)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#73e24b', 1, 'ring')

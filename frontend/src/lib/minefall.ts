@@ -573,7 +573,7 @@ export function minefallPickaxeAngularDelta(vx: number, dtMs: number, turbo: boo
   const dtScale = Math.min(50, Math.max(0, dtMs)) / (1000 / 60)
   const dir = vx < 0 ? -1 : 1
   const mag = Math.min(1, Math.abs(vx) / 230)
-  const spinPerTick = dir * (0.15 + 0.11 * mag)
+  const spinPerTick = dir * (0.0785 + 0.0785 * mag)
   return spinPerTick * dtScale * (turbo ? 2.25 : 1)
 }
 
