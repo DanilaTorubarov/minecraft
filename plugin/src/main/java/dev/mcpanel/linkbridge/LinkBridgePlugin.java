@@ -118,7 +118,15 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.Statistic;
+import org.bukkit.block.data.Ageable;
+import org.bukkit.block.data.type.Beehive;
+import org.bukkit.entity.Sheep;
+import org.bukkit.event.inventory.FurnaceExtractEvent;
 import org.bukkit.event.player.PlayerItemBreakEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerShearEntityEvent;
+import org.bukkit.event.player.PlayerStatisticIncrementEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -4841,11 +4849,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.MONITOR)
     public void onBlockPlaced(BlockPlaceEvent event) {
         Player player = event.getPlayer();
-        if (!isAuthenticated(player)) {
+        if (!isAuthenticated(player) || event.isCancelled()) {
             return;
         }
         lastActive.put(player.getUniqueId(),System.currentTimeMillis());
-        addCapped(countersFor(player).blocksPlaced, 1);
+        Counters c = countersFor(player);
+        addCapped(c.blocksPlaced, 1);
+        if (isPlantableCropMaterial(event.getBlockPlaced().getType())) {
+            addCapped(c.cropsPlanted, 1);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -4856,7 +4868,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
         lastActive.put(player.getUniqueId(),System.currentTimeMillis());
-        addCapped(countersFor(player).blocksBroken, 1);
+        Counters c = countersFor(player);
+        addCapped(c.blocksBroken, 1);
+        Block broken = event.getBlock();
+        Material mat = broken.getType();
+        if (isOreMaterial(mat)) {
+            addCapped(c.oresMined, 1);
+        } else if (isLogMaterial(mat)) {
+            addCapped(c.logsChopped, 1);
+        } else if (isHarvestedCrop(broken)) {
+            addCapped(c.cropsHarvested, 1);
+        } else if (isForagedMaterial(mat)) {
+            addCapped(c.foragedItems, 1);
+        }
     }
 
     /**
@@ -5369,8 +5393,137 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         Player player = event.getPlayer();
         if (isAuthenticated(player)) {
-            addCapped(countersFor(player).fishCaught, 1);
+            Counters c = countersFor(player);
+            addCapped(c.fishCaught, 1);
+            if (event.getCaught() instanceof org.bukkit.entity.Item caughtItem) {
+                Material caughtMat = caughtItem.getItemStack().getType();
+                if (isFishingTreasure(caughtMat)) {
+                    addCapped(c.fishingTreasures, 1);
+                } else if (isFishingJunk(caughtMat)) {
+                    addCapped(c.fishingJunk, 1);
+                }
+            }
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onShearEntity(PlayerShearEntityEvent event) {
+        Player player = event.getPlayer();
+        if (isAuthenticated(player) && event.getEntity() instanceof Sheep) {
+            addCapped(countersFor(player).sheepSheared, 1);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFarmingInteract(PlayerInteractEvent event) {
+        if (event.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) return;
+        Block clicked = event.getClickedBlock();
+        if (clicked == null) return;
+        Player player = event.getPlayer();
+        if (!isAuthenticated(player)) return;
+        Material blockType = clicked.getType();
+        ItemStack hand = event.getItem();
+        if ((blockType == Material.BEEHIVE || blockType == Material.BEE_NEST)
+            && clicked.getBlockData() instanceof Beehive beehive
+            && beehive.getHoneyLevel() >= beehive.getMaximumHoneyLevel()
+            && hand != null
+            && (hand.getType() == Material.SHEARS || hand.getType() == Material.GLASS_BOTTLE)) {
+            addCapped(countersFor(player).honeyCollected, 1);
+        } else if (blockType == Material.COMPOSTER && hand != null && !hand.getType().isAir()) {
+            addCapped(countersFor(player).composterUsed, 1);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFoodConsume(PlayerItemConsumeEvent event) {
+        Player player = event.getPlayer();
+        if (isAuthenticated(player) && event.getItem().getType().isEdible()) {
+            addCapped(countersFor(player).foodEaten, 1);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onFurnaceExtract(FurnaceExtractEvent event) {
+        Player player = event.getPlayer();
+        if (isAuthenticated(player) && event.getItemAmount() > 0) {
+            addCapped(countersFor(player).itemsSmelted, event.getItemAmount());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerStatIncrement(PlayerStatisticIncrementEvent event) {
+        Player player = event.getPlayer();
+        if (!isAuthenticated(player)) return;
+        int delta = Math.max(0, event.getNewValue() - event.getPreviousValue());
+        if (delta <= 0) return;
+        Statistic stat = event.getStatistic();
+        if (stat == Statistic.JUMP) {
+            addCapped(countersFor(player).jumps, delta);
+        } else if (stat == Statistic.TRADED_WITH_VILLAGER) {
+            addCapped(countersFor(player).villagerTrades, delta);
+        } else if (stat == Statistic.RAID_WIN) {
+            addCapped(countersFor(player).raidsWon, delta);
+        }
+    }
+
+    private static boolean isOreMaterial(Material m) {
+        String name = m.name();
+        return name.endsWith("_ORE") || m == Material.ANCIENT_DEBRIS;
+    }
+
+    private static boolean isLogMaterial(Material m) {
+        String name = m.name();
+        return name.endsWith("_LOG") || name.endsWith("_STEM") || name.endsWith("_HYPHAE");
+    }
+
+    private static boolean isPlantableCropMaterial(Material m) {
+        return switch (m) {
+            case WHEAT, CARROTS, POTATOES, BEETROOTS, NETHER_WART, COCOA,
+                MELON_STEM, PUMPKIN_STEM, TORCHFLOWER_CROP, PITCHER_CROP,
+                SWEET_BERRY_BUSH, BAMBOO_SAPLING, SUGAR_CANE -> true;
+            default -> m.name().endsWith("_SAPLING");
+        };
+    }
+
+    private static boolean isHarvestedCrop(Block b) {
+        Material m = b.getType();
+        if (m == Material.MELON || m == Material.PUMPKIN || m == Material.SUGAR_CANE || m == Material.CACTUS || m == Material.BAMBOO) {
+            return true;
+        }
+        if (b.getBlockData() instanceof Ageable ageable) {
+            return switch (m) {
+                case WHEAT, CARROTS, POTATOES, BEETROOTS, NETHER_WART, COCOA, SWEET_BERRY_BUSH ->
+                    ageable.getAge() >= ageable.getMaximumAge();
+                default -> false;
+            };
+        }
+        return false;
+    }
+
+    private static boolean isForagedMaterial(Material m) {
+        return switch (m) {
+            case DANDELION, POPPY, BLUE_ORCHID, ALLIUM, AZURE_BLUET, RED_TULIP, ORANGE_TULIP,
+                WHITE_TULIP, PINK_TULIP, OXEYE_DAISY, CORNFLOWER, LILY_OF_THE_VALLEY,
+                WITHER_ROSE, TORCHFLOWER, PITCHER_PLANT, SUNFLOWER, LILAC, ROSE_BUSH, PEONY,
+                RED_MUSHROOM, BROWN_MUSHROOM, CRIMSON_FUNGUS, WARPED_FUNGUS,
+                KELP, KELP_PLANT, SEA_PICKLE, GLOW_BERRIES, CAVE_VINES, CAVE_VINES_PLANT -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isFishingTreasure(Material m) {
+        return switch (m) {
+            case BOW, ENCHANTED_BOOK, FISHING_ROD, NAME_TAG, NAUTILUS_SHELL, SADDLE -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isFishingJunk(Material m) {
+        return switch (m) {
+            case LILY_PAD, BOWL, LEATHER, LEATHER_BOOTS, ROTTEN_FLESH, STICK, STRING,
+                POTION, BONE, INK_SAC, TRIPWIRE_HOOK, BAMBOO -> true;
+            default -> false;
+        };
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -5565,7 +5718,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 Math.max(0, total.toolsBroken.get() - sent.toolsBroken.get()),
                 Math.max(0, total.animalsBred.get() - sent.animalsBred.get()),
                 Math.max(0, total.timesSlept.get() - sent.timesSlept.get()),
-                Math.max(0, total.advancements.get() - sent.advancements.get()));
+                Math.max(0, total.advancements.get() - sent.advancements.get()),
+                Math.max(0, total.oresMined.get() - sent.oresMined.get()),
+                Math.max(0, total.logsChopped.get() - sent.logsChopped.get()),
+                Math.max(0, total.foragedItems.get() - sent.foragedItems.get()),
+                Math.max(0, total.cropsHarvested.get() - sent.cropsHarvested.get()),
+                Math.max(0, total.cropsPlanted.get() - sent.cropsPlanted.get()),
+                Math.max(0, total.sheepSheared.get() - sent.sheepSheared.get()),
+                Math.max(0, total.honeyCollected.get() - sent.honeyCollected.get()),
+                Math.max(0, total.composterUsed.get() - sent.composterUsed.get()),
+                Math.max(0, total.fishingTreasures.get() - sent.fishingTreasures.get()),
+                Math.max(0, total.fishingJunk.get() - sent.fishingJunk.get()),
+                Math.max(0, total.jumps.get() - sent.jumps.get()),
+                Math.max(0, total.foodEaten.get() - sent.foodEaten.get()),
+                Math.max(0, total.itemsSmelted.get() - sent.itemsSmelted.get()),
+                Math.max(0, total.villagerTrades.get() - sent.villagerTrades.get()),
+                Math.max(0, total.raidsWon.get() - sent.raidsWon.get()));
             if (delta.isEmpty()) {
                 continue;
             }
@@ -5600,6 +5768,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             sent.animalsBred.addAndGet(delta.animalsBred());
             sent.timesSlept.addAndGet(delta.timesSlept());
             sent.advancements.addAndGet(delta.advancements());
+            sent.oresMined.addAndGet(delta.oresMined());
+            sent.logsChopped.addAndGet(delta.logsChopped());
+            sent.foragedItems.addAndGet(delta.foragedItems());
+            sent.cropsHarvested.addAndGet(delta.cropsHarvested());
+            sent.cropsPlanted.addAndGet(delta.cropsPlanted());
+            sent.sheepSheared.addAndGet(delta.sheepSheared());
+            sent.honeyCollected.addAndGet(delta.honeyCollected());
+            sent.composterUsed.addAndGet(delta.composterUsed());
+            sent.fishingTreasures.addAndGet(delta.fishingTreasures());
+            sent.fishingJunk.addAndGet(delta.fishingJunk());
+            sent.jumps.addAndGet(delta.jumps());
+            sent.foodEaten.addAndGet(delta.foodEaten());
+            sent.itemsSmelted.addAndGet(delta.itemsSmelted());
+            sent.villagerTrades.addAndGet(delta.villagerTrades());
+            sent.raidsWon.addAndGet(delta.raidsWon());
         }
     }
 
@@ -5634,7 +5817,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 .append(",\"tools_broken\":").append(delta.toolsBroken())
                 .append(",\"animals_bred\":").append(delta.animalsBred())
                 .append(",\"times_slept\":").append(delta.timesSlept())
-                .append(",\"advancements\":").append(delta.advancements()).append('}');
+                .append(",\"advancements\":").append(delta.advancements())
+                .append(",\"ores_mined\":").append(delta.oresMined())
+                .append(",\"logs_chopped\":").append(delta.logsChopped())
+                .append(",\"foraged_items\":").append(delta.foragedItems())
+                .append(",\"crops_harvested\":").append(delta.cropsHarvested())
+                .append(",\"crops_planted\":").append(delta.cropsPlanted())
+                .append(",\"sheep_sheared\":").append(delta.sheepSheared())
+                .append(",\"honey_collected\":").append(delta.honeyCollected())
+                .append(",\"composter_used\":").append(delta.composterUsed())
+                .append(",\"fishing_treasures\":").append(delta.fishingTreasures())
+                .append(",\"fishing_junk\":").append(delta.fishingJunk())
+                .append(",\"jumps\":").append(delta.jumps())
+                .append(",\"food_eaten\":").append(delta.foodEaten())
+                .append(",\"items_smelted\":").append(delta.itemsSmelted())
+                .append(",\"villager_trades\":").append(delta.villagerTrades())
+                .append(",\"raids_won\":").append(delta.raidsWon()).append('}');
         }
         body.append("]}");
         return body.toString();
@@ -5668,6 +5866,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         private final AtomicLong animalsBred = new AtomicLong();
         private final AtomicLong timesSlept = new AtomicLong();
         private final AtomicLong advancements = new AtomicLong();
+        private final AtomicLong oresMined = new AtomicLong();
+        private final AtomicLong logsChopped = new AtomicLong();
+        private final AtomicLong foragedItems = new AtomicLong();
+        private final AtomicLong cropsHarvested = new AtomicLong();
+        private final AtomicLong cropsPlanted = new AtomicLong();
+        private final AtomicLong sheepSheared = new AtomicLong();
+        private final AtomicLong honeyCollected = new AtomicLong();
+        private final AtomicLong composterUsed = new AtomicLong();
+        private final AtomicLong fishingTreasures = new AtomicLong();
+        private final AtomicLong fishingJunk = new AtomicLong();
+        private final AtomicLong jumps = new AtomicLong();
+        private final AtomicLong foodEaten = new AtomicLong();
+        private final AtomicLong itemsSmelted = new AtomicLong();
+        private final AtomicLong villagerTrades = new AtomicLong();
+        private final AtomicLong raidsWon = new AtomicLong();
     }
 
     /**
@@ -5695,7 +5908,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         long toolsBroken,
         long animalsBred,
         long timesSlept,
-        long advancements
+        long advancements,
+        long oresMined,
+        long logsChopped,
+        long foragedItems,
+        long cropsHarvested,
+        long cropsPlanted,
+        long sheepSheared,
+        long honeyCollected,
+        long composterUsed,
+        long fishingTreasures,
+        long fishingJunk,
+        long jumps,
+        long foodEaten,
+        long itemsSmelted,
+        long villagerTrades,
+        long raidsWon
     ) {
         boolean isEmpty() {
             return playSeconds <= 0 && blocksPlaced <= 0 && blocksBroken <= 0
@@ -5703,14 +5931,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && itemsCrafted <= 0 && fishCaught <= 0 && damageDealt <= 0
                 && damageTaken <= 0 && logins <= 0 && itemsPickedUp <= 0
                 && itemsEnchanted <= 0 && toolsBroken <= 0 && animalsBred <= 0
-                && timesSlept <= 0 && advancements <= 0;
+                && timesSlept <= 0 && advancements <= 0
+                && oresMined <= 0 && logsChopped <= 0 && foragedItems <= 0
+                && cropsHarvested <= 0 && cropsPlanted <= 0 && sheepSheared <= 0
+                && honeyCollected <= 0 && composterUsed <= 0 && fishingTreasures <= 0
+                && fishingJunk <= 0 && jumps <= 0 && foodEaten <= 0
+                && itemsSmelted <= 0 && villagerTrades <= 0 && raidsWon <= 0;
         }
 
         Delta withUsername(String name) {
             return new Delta(uuid, name, playSeconds, blocksPlaced, blocksBroken,
                 mobsKilled, deaths, distanceCm, itemsCrafted, fishCaught,
                 damageDealt, damageTaken, logins, itemsPickedUp, itemsEnchanted,
-                toolsBroken, animalsBred, timesSlept, advancements);
+                toolsBroken, animalsBred, timesSlept, advancements,
+                oresMined, logsChopped, foragedItems, cropsHarvested, cropsPlanted,
+                sheepSheared, honeyCollected, composterUsed, fishingTreasures,
+                fishingJunk, jumps, foodEaten, itemsSmelted, villagerTrades, raidsWon);
         }
     }
 

@@ -26,6 +26,21 @@ export type StatMetricKey =
   | 'animals_bred'
   | 'times_slept'
   | 'advancements'
+  | 'ores_mined'
+  | 'logs_chopped'
+  | 'foraged_items'
+  | 'crops_harvested'
+  | 'crops_planted'
+  | 'sheep_sheared'
+  | 'honey_collected'
+  | 'composter_used'
+  | 'fishing_treasures'
+  | 'fishing_junk'
+  | 'jumps'
+  | 'food_eaten'
+  | 'items_smelted'
+  | 'villager_trades'
+  | 'raids_won'
 
 /** The counters alone; both a summary and a per-account stats object fit it. */
 export type StatCounters = Record<StatMetricKey, number>
@@ -66,7 +81,7 @@ export type StatMetric = {
   format: (value: number, locale?: Locale) => string
 }
 
-export type StatGroupId = 'play_travel' | 'building' | 'combat' | 'the_wild'
+export type StatGroupId = 'play_travel' | 'building' | 'gathering' | 'farming' | 'fishing' | 'combat' | 'the_wild'
 
 export type StatGroup = {
   id: StatGroupId
@@ -87,6 +102,7 @@ export const STAT_GROUPS: StatGroup[] = [
     metrics: [
       { key: 'play_seconds', label: 'Play time', format: formatDuration },
       { key: 'distance_cm', label: 'Distance traveled', format: formatDistance },
+      { key: 'jumps', label: 'Jumps', format: count },
       { key: 'logins', label: 'Logins', format: count },
     ],
   },
@@ -97,7 +113,38 @@ export const STAT_GROUPS: StatGroup[] = [
       { key: 'blocks_placed', label: 'Blocks placed', format: count },
       { key: 'blocks_broken', label: 'Blocks broken', format: count },
       { key: 'items_crafted', label: 'Items crafted', format: count },
+      { key: 'items_smelted', label: 'Items smelted', format: count },
       { key: 'items_picked_up', label: 'Items picked up', format: count },
+    ],
+  },
+  {
+    id: 'gathering',
+    title: 'Gathering',
+    metrics: [
+      { key: 'ores_mined', label: 'Ores mined', format: count },
+      { key: 'logs_chopped', label: 'Logs chopped', format: count },
+      { key: 'foraged_items', label: 'Plants & fungi foraged', format: count },
+    ],
+  },
+  {
+    id: 'farming',
+    title: 'Farming',
+    metrics: [
+      { key: 'crops_harvested', label: 'Crops harvested', format: count },
+      { key: 'crops_planted', label: 'Crops & saplings planted', format: count },
+      { key: 'animals_bred', label: 'Animals bred', format: count },
+      { key: 'sheep_sheared', label: 'Sheep sheared', format: count },
+      { key: 'honey_collected', label: 'Honey collected', format: count },
+      { key: 'composter_used', label: 'Composter uses', format: count },
+    ],
+  },
+  {
+    id: 'fishing',
+    title: 'Fishing',
+    metrics: [
+      { key: 'fish_caught', label: 'Fish caught', format: count },
+      { key: 'fishing_treasures', label: 'Fishing treasures', format: count },
+      { key: 'fishing_junk', label: 'Fishing junk', format: count },
     ],
   },
   {
@@ -108,14 +155,15 @@ export const STAT_GROUPS: StatGroup[] = [
       { key: 'deaths', label: 'Deaths', format: count },
       { key: 'damage_dealt', label: 'Damage dealt', format: formatDamage },
       { key: 'damage_taken', label: 'Damage taken', format: formatDamage },
+      { key: 'raids_won', label: 'Raids won', format: count },
     ],
   },
   {
     id: 'the_wild',
     title: 'The wild',
     metrics: [
-      { key: 'fish_caught', label: 'Fish caught', format: count },
-      { key: 'animals_bred', label: 'Animals bred', format: count },
+      { key: 'food_eaten', label: 'Food eaten', format: count },
+      { key: 'villager_trades', label: 'Villager trades', format: count },
       { key: 'items_enchanted', label: 'Items enchanted', format: count },
       { key: 'tools_broken', label: 'Tools broken', format: count },
       { key: 'times_slept', label: 'Times slept', format: count },

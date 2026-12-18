@@ -2379,6 +2379,21 @@ struct StatsPlayer {
     #[serde(default)] animals_bred: i64,
     #[serde(default)] times_slept: i64,
     #[serde(default)] advancements: i64,
+    #[serde(default)] ores_mined: i64,
+    #[serde(default)] logs_chopped: i64,
+    #[serde(default)] foraged_items: i64,
+    #[serde(default)] crops_harvested: i64,
+    #[serde(default)] crops_planted: i64,
+    #[serde(default)] sheep_sheared: i64,
+    #[serde(default)] honey_collected: i64,
+    #[serde(default)] composter_used: i64,
+    #[serde(default)] fishing_treasures: i64,
+    #[serde(default)] fishing_junk: i64,
+    #[serde(default)] jumps: i64,
+    #[serde(default)] food_eaten: i64,
+    #[serde(default)] items_smelted: i64,
+    #[serde(default)] villager_trades: i64,
+    #[serde(default)] raids_won: i64,
 }
 
 fn valid_counter(value: i64) -> bool {
@@ -2408,6 +2423,21 @@ fn valid_stats_report(report: &StatsReport) -> bool {
                 && valid_counter(player.animals_bred)
                 && valid_counter(player.times_slept)
                 && valid_counter(player.advancements)
+                && valid_counter(player.ores_mined)
+                && valid_counter(player.logs_chopped)
+                && valid_counter(player.foraged_items)
+                && valid_counter(player.crops_harvested)
+                && valid_counter(player.crops_planted)
+                && valid_counter(player.sheep_sheared)
+                && valid_counter(player.honey_collected)
+                && valid_counter(player.composter_used)
+                && valid_counter(player.fishing_treasures)
+                && valid_counter(player.fishing_junk)
+                && valid_counter(player.jumps)
+                && valid_counter(player.food_eaten)
+                && valid_counter(player.items_smelted)
+                && valid_counter(player.villager_trades)
+                && valid_counter(player.raids_won)
         })
 }
 
@@ -2449,9 +2479,14 @@ async fn report_stats(
                    uuid, username, play_seconds, blocks_placed, blocks_broken,
                    mobs_killed, deaths, distance_cm, items_crafted, fish_caught,
                    damage_dealt, damage_taken, logins, items_picked_up, items_enchanted,
-                   tools_broken, animals_bred, times_slept, advancements, coins)
+                   tools_broken, animals_bred, times_slept, advancements,
+                   ores_mined, logs_chopped, foraged_items, crops_harvested, crops_planted,
+                   sheep_sheared, honey_collected, composter_used, fishing_treasures,
+                   fishing_junk, jumps, food_eaten, items_smelted, villager_trades,
+                   raids_won, coins)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                         $16, $17, $18, $19, 0)
+                         $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
+                         $29, $30, $31, $32, $33, $34, 0)
                  ON CONFLICT (uuid) DO UPDATE SET
                    username = EXCLUDED.username,
                    play_seconds = player_stats.play_seconds + EXCLUDED.play_seconds,
@@ -2471,6 +2506,21 @@ async fn report_stats(
                    animals_bred = player_stats.animals_bred + EXCLUDED.animals_bred,
                    times_slept = player_stats.times_slept + EXCLUDED.times_slept,
                    advancements = player_stats.advancements + EXCLUDED.advancements,
+                   ores_mined = player_stats.ores_mined + EXCLUDED.ores_mined,
+                   logs_chopped = player_stats.logs_chopped + EXCLUDED.logs_chopped,
+                   foraged_items = player_stats.foraged_items + EXCLUDED.foraged_items,
+                   crops_harvested = player_stats.crops_harvested + EXCLUDED.crops_harvested,
+                   crops_planted = player_stats.crops_planted + EXCLUDED.crops_planted,
+                   sheep_sheared = player_stats.sheep_sheared + EXCLUDED.sheep_sheared,
+                   honey_collected = player_stats.honey_collected + EXCLUDED.honey_collected,
+                   composter_used = player_stats.composter_used + EXCLUDED.composter_used,
+                   fishing_treasures = player_stats.fishing_treasures + EXCLUDED.fishing_treasures,
+                   fishing_junk = player_stats.fishing_junk + EXCLUDED.fishing_junk,
+                   jumps = player_stats.jumps + EXCLUDED.jumps,
+                   food_eaten = player_stats.food_eaten + EXCLUDED.food_eaten,
+                   items_smelted = player_stats.items_smelted + EXCLUDED.items_smelted,
+                   villager_trades = player_stats.villager_trades + EXCLUDED.villager_trades,
+                   raids_won = player_stats.raids_won + EXCLUDED.raids_won,
                    last_seen_at = now()"
             )
             .bind(&player.uuid)
@@ -2492,6 +2542,21 @@ async fn report_stats(
             .bind(player.animals_bred)
             .bind(player.times_slept)
             .bind(player.advancements)
+            .bind(player.ores_mined)
+            .bind(player.logs_chopped)
+            .bind(player.foraged_items)
+            .bind(player.crops_harvested)
+            .bind(player.crops_planted)
+            .bind(player.sheep_sheared)
+            .bind(player.honey_collected)
+            .bind(player.composter_used)
+            .bind(player.fishing_treasures)
+            .bind(player.fishing_junk)
+            .bind(player.jumps)
+            .bind(player.food_eaten)
+            .bind(player.items_smelted)
+            .bind(player.villager_trades)
+            .bind(player.raids_won)
             .execute(&mut *transaction).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
@@ -4563,6 +4628,21 @@ struct AccountStats {
     animals_bred: i64,
     times_slept: i64,
     advancements: i64,
+    ores_mined: i64,
+    logs_chopped: i64,
+    foraged_items: i64,
+    crops_harvested: i64,
+    crops_planted: i64,
+    sheep_sheared: i64,
+    honey_collected: i64,
+    composter_used: i64,
+    fishing_treasures: i64,
+    fishing_junk: i64,
+    jumps: i64,
+    food_eaten: i64,
+    items_smelted: i64,
+    villager_trades: i64,
+    raids_won: i64,
     first_seen_at: String,
     last_seen_at: String,
 }
@@ -4599,6 +4679,21 @@ struct StatsSummary {
     animals_bred: i64,
     times_slept: i64,
     advancements: i64,
+    ores_mined: i64,
+    logs_chopped: i64,
+    foraged_items: i64,
+    crops_harvested: i64,
+    crops_planted: i64,
+    sheep_sheared: i64,
+    honey_collected: i64,
+    composter_used: i64,
+    fishing_treasures: i64,
+    fishing_junk: i64,
+    jumps: i64,
+    food_eaten: i64,
+    items_smelted: i64,
+    villager_trades: i64,
+    raids_won: i64,
 }
 
 impl StatsSummary {
@@ -4624,6 +4719,21 @@ impl StatsSummary {
             animals_bred: 0,
             times_slept: 0,
             advancements: 0,
+            ores_mined: 0,
+            logs_chopped: 0,
+            foraged_items: 0,
+            crops_harvested: 0,
+            crops_planted: 0,
+            sheep_sheared: 0,
+            honey_collected: 0,
+            composter_used: 0,
+            fishing_treasures: 0,
+            fishing_junk: 0,
+            jumps: 0,
+            food_eaten: 0,
+            items_smelted: 0,
+            villager_trades: 0,
+            raids_won: 0,
         }
     }
 
@@ -4648,6 +4758,21 @@ impl StatsSummary {
         self.animals_bred += stats.animals_bred;
         self.times_slept += stats.times_slept;
         self.advancements += stats.advancements;
+        self.ores_mined += stats.ores_mined;
+        self.logs_chopped += stats.logs_chopped;
+        self.foraged_items += stats.foraged_items;
+        self.crops_harvested += stats.crops_harvested;
+        self.crops_planted += stats.crops_planted;
+        self.sheep_sheared += stats.sheep_sheared;
+        self.honey_collected += stats.honey_collected;
+        self.composter_used += stats.composter_used;
+        self.fishing_treasures += stats.fishing_treasures;
+        self.fishing_junk += stats.fishing_junk;
+        self.jumps += stats.jumps;
+        self.food_eaten += stats.food_eaten;
+        self.items_smelted += stats.items_smelted;
+        self.villager_trades += stats.villager_trades;
+        self.raids_won += stats.raids_won;
     }
 }
 
@@ -4685,6 +4810,21 @@ fn account_stats_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<AccountS
             animals_bred: stat_counter(row, "animals_bred")?,
             times_slept: stat_counter(row, "times_slept")?,
             advancements: stat_counter(row, "advancements")?,
+            ores_mined: stat_counter(row, "ores_mined")?,
+            logs_chopped: stat_counter(row, "logs_chopped")?,
+            foraged_items: stat_counter(row, "foraged_items")?,
+            crops_harvested: stat_counter(row, "crops_harvested")?,
+            crops_planted: stat_counter(row, "crops_planted")?,
+            sheep_sheared: stat_counter(row, "sheep_sheared")?,
+            honey_collected: stat_counter(row, "honey_collected")?,
+            composter_used: stat_counter(row, "composter_used")?,
+            fishing_treasures: stat_counter(row, "fishing_treasures")?,
+            fishing_junk: stat_counter(row, "fishing_junk")?,
+            jumps: stat_counter(row, "jumps")?,
+            food_eaten: stat_counter(row, "food_eaten")?,
+            items_smelted: stat_counter(row, "items_smelted")?,
+            villager_trades: stat_counter(row, "villager_trades")?,
+            raids_won: stat_counter(row, "raids_won")?,
             first_seen_at: row.try_get("first_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             last_seen_at: row.try_get("last_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         })),
@@ -4708,7 +4848,10 @@ async fn stats_for_user(
                     ps.mobs_killed, ps.deaths, ps.distance_cm, ps.items_crafted, ps.fish_caught,
                     ps.damage_dealt, ps.damage_taken, ps.logins, ps.items_picked_up,
                     ps.items_enchanted, ps.tools_broken, ps.animals_bred, ps.times_slept,
-                    ps.advancements,
+                    ps.advancements, ps.ores_mined, ps.logs_chopped, ps.foraged_items,
+                    ps.crops_harvested, ps.crops_planted, ps.sheep_sheared, ps.honey_collected,
+                    ps.composter_used, ps.fishing_treasures, ps.fishing_junk, ps.jumps,
+                    ps.food_eaten, ps.items_smelted, ps.villager_trades, ps.raids_won,
                     ps.first_seen_at::text AS first_seen_at,
                     ps.last_seen_at::text AS last_seen_at
              FROM minecraft_accounts ma

@@ -39,6 +39,21 @@ export type AccountStats = {
   animals_bred: number
   times_slept: number
   advancements: number
+  ores_mined: number
+  logs_chopped: number
+  foraged_items: number
+  crops_harvested: number
+  crops_planted: number
+  sheep_sheared: number
+  honey_collected: number
+  composter_used: number
+  fishing_treasures: number
+  fishing_junk: number
+  jumps: number
+  food_eaten: number
+  items_smelted: number
+  villager_trades: number
+  raids_won: number
   first_seen_at: string
   last_seen_at: string
 }
@@ -76,6 +91,21 @@ export type StatsSummary = {
   animals_bred: number
   times_slept: number
   advancements: number
+  ores_mined: number
+  logs_chopped: number
+  foraged_items: number
+  crops_harvested: number
+  crops_planted: number
+  sheep_sheared: number
+  honey_collected: number
+  composter_used: number
+  fishing_treasures: number
+  fishing_junk: number
+  jumps: number
+  food_eaten: number
+  items_smelted: number
+  villager_trades: number
+  raids_won: number
 }
 
 export type StatsView = {

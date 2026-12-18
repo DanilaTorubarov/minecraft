@@ -38,6 +38,9 @@ test('the catalog covers every reported counter exactly once', () => {
     'mobs_killed', 'deaths', 'distance_cm', 'items_crafted', 'fish_caught',
     'damage_dealt', 'damage_taken', 'logins', 'items_picked_up',
     'items_enchanted', 'tools_broken', 'animals_bred', 'times_slept', 'advancements',
+    'ores_mined', 'logs_chopped', 'foraged_items', 'crops_harvested', 'crops_planted',
+    'sheep_sheared', 'honey_collected', 'composter_used', 'fishing_treasures',
+    'fishing_junk', 'jumps', 'food_eaten', 'items_smelted', 'villager_trades', 'raids_won',
   ]
   assert.deepEqual([...STAT_METRIC_KEYS].sort(), [...expected].sort())
   for (const group of STAT_GROUPS) {
