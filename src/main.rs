@@ -6781,7 +6781,7 @@ fn simulate_minefall_physics(
     let mut x: i32 = 5000;
     let mut y: i32 = -1100;
     let init_dir = if minefall_rng_below(&mut phys_rng, 2) == 0 { 1 } else { -1 };
-    let mut vx: i32 = init_dir * (20 + minefall_rng_below(&mut phys_rng, 32) as i32);
+    let mut vx: i32 = init_dir * (115 + minefall_rng_below(&mut phys_rng, 85) as i32);
     let mut vy: i32 = 175;
 
     let mut ores_collected = std::collections::BTreeMap::new();
@@ -6818,7 +6818,7 @@ fn simulate_minefall_physics(
         }
 
         vy = (vy + 18).min(360);
-        vx = vx.clamp(-135, 135);
+        vx = vx.clamp(-230, 230);
         let tick_vx = vx;
         let tick_vy = vy;
 
@@ -6833,10 +6833,16 @@ fn simulate_minefall_physics(
             let shaft_w = (MINEFALL_COLS as i32) * 1000;
             if x - half < 0 {
                 x = half;
-                vx = (vx.abs() * 62) / 100 + 18;
+                vx = ((vx.abs() * 84) / 100 + 65).min(230);
+                if vy > -85 {
+                    vy = -85;
+                }
             } else if x + half > shaft_w {
                 x = shaft_w - half;
-                vx = -((vx.abs() * 62) / 100 + 18);
+                vx = -((vx.abs() * 84) / 100 + 65).min(230);
+                if vy > -85 {
+                    vy = -85;
+                }
             }
 
             if y >= (MINEFALL_ROWS as i32) * 1000 {
@@ -6892,21 +6898,26 @@ fn simulate_minefall_physics(
                 let came_from_above = vy > 0 && prev_y + half <= top_edge + 260;
                 let came_from_below = vy < 0 && prev_y - half >= bot_edge - 260;
 
-                if came_from_above {
-                    y = top_edge - half;
+                let mut apply_top_bounce = |vx_ref: &mut i32, vy_ref: &mut i32, y_ref: &mut i32| {
+                    *y_ref = top_edge - half;
                     if block == MinefallBlock::Slime {
-                        vy = -290;
+                        *vy_ref = -295;
                     } else if will_break {
-                        vy = -42;
+                        *vy_ref = -52;
                     } else {
-                        vy = -((vy.abs() * 38 / 100).clamp(72, 108));
+                        *vy_ref = -((vy_ref.abs() * 42 / 100).clamp(88, 126));
                     }
-                    let kick = (minefall_rng_below(&mut phys_rng, 71) as i32) - 35;
-                    vx = ((vx * 62 / 100) + kick).clamp(-135, 135);
-                    if vx.abs() < 16 {
-                        let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 22 } else { -22 };
-                        vx += nudge;
+                    let (kick_range, kick_half) = if block == MinefallBlock::Slime { (241u32, 120i32) } else { (151u32, 75i32) };
+                    let kick = (minefall_rng_below(&mut phys_rng, kick_range) as i32) - kick_half;
+                    *vx_ref = ((*vx_ref * 86 / 100) + kick).clamp(-230, 230);
+                    if vx_ref.abs() < 62 {
+                        let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 82 } else { -82 };
+                        *vx_ref += nudge;
                     }
+                };
+
+                if came_from_above {
+                    apply_top_bounce(&mut vx, &mut vy, &mut y);
                 } else if came_from_below {
                     y = bot_edge + half;
                     vy = (vy.abs() * 45 / 100).max(55);
@@ -6917,27 +6928,17 @@ fn simulate_minefall_physics(
                         x += ox;
                     }
                     vx = if x < cx {
-                        -(vx.abs() * 60 / 100 + 18)
+                        -((vx.abs() * 80 / 100 + 56).min(230))
                     } else {
-                        vx.abs() * 60 / 100 + 18
+                        (vx.abs() * 80 / 100 + 56).min(230)
                     };
+                    if vy > -46 {
+                        vy = -46;
+                    }
                 } else {
                     let cy = r as i32 * 1000 + 500;
                     if y < cy {
-                        y = top_edge - half;
-                        if block == MinefallBlock::Slime {
-                            vy = -290;
-                        } else if will_break {
-                            vy = -42;
-                        } else {
-                            vy = -((vy.abs() * 38 / 100).clamp(72, 108));
-                        }
-                        let kick = (minefall_rng_below(&mut phys_rng, 71) as i32) - 35;
-                        vx = ((vx * 62 / 100) + kick).clamp(-135, 135);
-                        if vx.abs() < 16 {
-                            let nudge = if minefall_rng_below(&mut phys_rng, 2) == 0 { 22 } else { -22 };
-                            vx += nudge;
-                        }
+                        apply_top_bounce(&mut vx, &mut vy, &mut y);
                     } else {
                         y = bot_edge + half;
                         vy = (vy.abs() * 45 / 100).max(55);
@@ -6984,7 +6985,10 @@ fn simulate_minefall_physics(
                                         }
                                     }
                                 }
-                                vy = -225;
+                                vy = -230;
+                                let tnt_dir = if minefall_rng_below(&mut phys_rng, 2) == 0 { 1 } else { -1 };
+                                let tnt_kick = tnt_dir * (95 + minefall_rng_below(&mut phys_rng, 95) as i32);
+                                vx = (vx + tnt_kick).clamp(-230, 230);
                             }
                             MinefallBlock::UpgradeArrow => {
                                 arrows += 1;
@@ -25254,22 +25258,22 @@ mod test {
         let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1, 0);
         assert_eq!(
             (v1.final_pickaxe, v1.multiplier_x100, v1.max_depth, v1.hits, v1.tnt_blasts, v1.workbenches, v1.arrows),
-            (MinefallPickaxe::Wooden, 343, 19, 100, 2, 0, 1)
+            (MinefallPickaxe::Stone, 279, 26, 207, 3, 1, 1)
         );
         let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef, 0);
         assert_eq!(
             (v2.final_pickaxe, v2.multiplier_x100, v2.max_depth, v2.hits, v2.tnt_blasts, v2.workbenches, v2.arrows),
-            (MinefallPickaxe::Stone, 494, 29, 150, 2, 0, 1)
+            (MinefallPickaxe::Stone, 227, 20, 150, 1, 0, 1)
         );
         let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761, 0);
         assert_eq!(
             (v3.final_pickaxe, v3.multiplier_x100, v3.max_depth, v3.hits, v3.tnt_blasts, v3.workbenches, v3.arrows),
-            (MinefallPickaxe::Iron, 217, 35, 200, 4, 0, 4)
+            (MinefallPickaxe::Iron, 156, 26, 200, 2, 0, 2)
         );
         let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321, 0);
         assert_eq!(
             (v4.final_pickaxe, v4.multiplier_x100, v4.max_depth, v4.hits, v4.tnt_blasts, v4.workbenches, v4.arrows),
-            (MinefallPickaxe::Diamond, 3466, 290, 1398, 15, 4, 15)
+            (MinefallPickaxe::Diamond, 886, 80, 630, 4, 1, 6)
         );
 
         // 2. Pity guarantee after 7 consecutive misses
