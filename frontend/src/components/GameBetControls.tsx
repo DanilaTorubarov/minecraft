@@ -10,8 +10,11 @@ export default function GameBetControls({ id, bet, balance, rules, disabled, onC
   const set = (value: number) => onChange(clampBet(value, rules.min_bet, maxBet, balance))
   return <fieldset className="game-stake" disabled={disabled}>
     <div className="field"><label htmlFor={id}>{t('games.bet.label')} <span className="muted">{t('games.bet.unitParen')}</span></label>
-    <input id={id} type="number" min={rules.min_bet} max={maxBet ?? undefined} step="1" value={bet} aria-invalid={bet < rules.min_bet || overMax || bet > balance} aria-describedby={`${id}-hint`}
-      onChange={(event) => onChange(Number.isFinite(event.target.valueAsNumber) ? Math.max(0, Math.floor(event.target.valueAsNumber)) : 0)} /></div>
+    <input id={id} type="text" inputMode="numeric" pattern="[0-9]*" placeholder="0" value={bet > 0 ? String(bet) : ''} aria-invalid={bet < rules.min_bet || overMax || bet > balance} aria-describedby={`${id}-hint`}
+      onChange={(event) => {
+        const digits = event.target.value.replace(/\D+/g, '').replace(/^0+/, '')
+        onChange(digits === '' ? 0 : Math.max(0, Number.parseInt(digits, 10)))
+      }} /></div>
     <div className="game-stake-presets" aria-label={t('games.bet.presetsAria')}>
       {[10, 50, 100, 250, 500].filter((value) => value >= rules.min_bet && (maxBet === null || value <= maxBet)).map((value) =>
         <button className="btn btn-quiet" type="button" key={value} disabled={value > balance} aria-pressed={bet === value} onClick={() => onChange(value)}>{value}</button>)}
