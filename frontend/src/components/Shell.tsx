@@ -95,6 +95,7 @@ import {
   openWindowInStack,
   type DesktopWindowId,
 } from '../lib/windowStack'
+import { readOpenWindows, writeOpenWindows } from '../lib/desktopState'
 
 const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   account: 0,
@@ -129,7 +130,14 @@ function Shell() {
     location.pathname === '/forgot-password'
   const [leaving, setLeaving] = useState(false)
   const [logoutError, setLogoutError] = useState('')
-  const [openWindows, setOpenWindows] = useState<DesktopWindowId[]>(['account'])
+  const [openWindows, setOpenWindows] = useState<DesktopWindowId[]>(() =>
+    authPage ? ['account'] : readOpenWindows(['account']),
+  )
+  useEffect(() => {
+    if (!authPage) {
+      writeOpenWindows(openWindows)
+    }
+  }, [authPage, openWindows])
   const [activations, setActivations] = useState<Record<DesktopWindowId, number>>(INITIAL_ACTIVATIONS)
   const marketDock = useRef<HTMLButtonElement>(null)
   const [inventoryLaunch, setInventoryLaunch] = useState<{ uuid: string; activation: number } | null>(null)
