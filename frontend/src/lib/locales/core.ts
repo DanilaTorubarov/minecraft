@@ -110,6 +110,8 @@ export const core: LocaleDict = {
     'notifications.kind.market': 'Market',
     'notifications.kind.clan': 'Clans',
     'notifications.kind.report': 'Reports',
+    'notifications.kind.broadcast': 'Server',
+    'notifications.kind.system': 'System',
 
     'settings.title': 'Settings',
     'settings.subtitle': 'Make this desktop yours.',
@@ -472,6 +474,8 @@ export const core: LocaleDict = {
     'notifications.kind.market': 'Маркет',
     'notifications.kind.clan': 'Кланы',
     'notifications.kind.report': 'Репорты',
+    'notifications.kind.broadcast': 'Сервер',
+    'notifications.kind.system': 'Система',
 
     'settings.title': 'Настройки',
     'settings.subtitle': 'Настройте рабочий стол под себя.',

@@ -541,7 +541,7 @@ function Shell() {
         kindLabel: t('notifications.kind.urgent'),
       }
     }
-    const knownKind = ['mail', 'market', 'clan', 'report'].includes(item.kind) ? item.kind : 'mail'
+    const knownKind = ['mail', 'market', 'clan', 'report', 'broadcast', 'system'].includes(item.kind) ? item.kind : 'system'
     return {
       title: item.title,
       message: item.message,
