@@ -26,3 +26,14 @@ packet-limiter:
     max-packet-rate: 500.0
   kick-message: '<red><lang:disconnect.exceeded_packet_rate>'
   overrides: {}
+chunk-loading-basic:
+  player-max-chunk-generate-rate: -1.0
+  player-max-chunk-load-rate: 100.0
+  player-max-chunk-send-rate: 75.0
+chunk-loading-advanced:
+  auto-config-send-distance: true
+  player-max-concurrent-chunk-generates: 2
+  player-max-concurrent-chunk-loads: 4
+chunk-system:
+  io-threads: 2
+  worker-threads: 4

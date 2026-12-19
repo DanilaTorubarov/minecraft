@@ -62,12 +62,25 @@ collisions:
   fix-climbing-bypassing-cramming-rule: true
   max-entity-collisions: 2
 entities:
+  behavior:
+    disable-chest-cat-detection: true
   armor-stands:
     do-collision-entity-lookups: false
   spawning:
     creative-arrow-despawn-rate: 60
     non-player-arrow-despawn-rate: 60
     per-player-mob-spawns: true
+    alt-item-despawn-rate:
+      enabled: true
+      items:
+        cobblestone: 2400
+        cobbled_deepslate: 2400
+        netherrack: 2400
+        dirt: 2400
+        gravel: 2400
+        sand: 2400
+        kelp: 2400
+        rotten_flesh: 2400
 environment:
   optimize-explosions: true
 hopper:

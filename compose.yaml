@@ -111,7 +111,7 @@ services:
     environment:
       EULA: "TRUE"
       TYPE: PURPUR
-      VERSION: ${MC_VERSION:-LATEST}
+      VERSION: ${MC_VERSION:-26.4.1}
       # Paper-supported European mirror; avoid stalled NA mirror library downloads.
       PAPER_DEFAULT_CENTRAL_REPOSITORY: https://maven-central-eu.storage-download.googleapis.com/maven2
       # Avoid stalled HTTP/2 artifact transfers in mc-image-helper.
@@ -127,8 +127,14 @@ services:
       # Spawn protection is off until the planned spawn rework. The image maps
       # this to vanilla's spawn-protection on every boot (0 = no protection).
       SPAWN_PROTECTION: "0"
-      MEMORY: ${MC_MEMORY:-24G}
-      USE_AIKAR_FLAGS: "true"
+      MEMORY: ${MC_MEMORY:-16G}
+      USE_AIKAR_FLAGS: "false"
+      JVM_XX_OPTS: "-XX:+UseZGC -XX:+AlwaysPreTouch -XX:+UseStringDeduplication"
+      VIEW_DISTANCE: "32"
+      SIMULATION_DISTANCE: "6"
+      SYNC_CHUNK_WRITES: "false"
+      NETWORK_COMPRESSION_THRESHOLD: "-1"
+      ENTITY_BROADCAST_RANGE_PERCENTAGE: "75"
       REPLACE_ENV_VARIABLES: "true"
       REPLACE_ENV_DURING_SYNC: "true"
       SYNC_SKIP_NEWER_IN_DESTINATION: "false"
@@ -149,6 +155,9 @@ services:
         https://cdn.modrinth.com/data/LJNGWSvH/versions/X7350Avd/grimac-bukkit-2.3.75-8baa16f.jar
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/141/downloads/spigot
         https://github.com/Imprex-Development/orebfuscator/releases/download/5.6.2/orebfuscator-bukkit-5.6.2.jar
+        https://cdn.modrinth.com/data/fALzjamp/versions/OHR5NWjD/Chunky-Paper-1.5.123.jar
+        https://cdn.modrinth.com/data/rRqO39TI/versions/oQMpRaPc/FarmControl-1.3.0.jar
+        https://cdn.modrinth.com/data/Hn8OHmqL/versions/oHcryM75/PurpurExtras-1.37.2.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       # Consumed by the link plugin's config.yml placeholder.
