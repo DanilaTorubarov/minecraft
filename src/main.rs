@@ -173,10 +173,13 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/clans/relation", post(set_clan_relation))
         .route("/internal/clans/sync", get(internal_clans_sync))
         .route("/internal/clans/action", post(internal_clan_action))
-        .route("/api/chat/messages", get(get_chat_messages).post(send_chat_message))
+        .route("/api/chat/messages", get(get_chat_messages).post(send_chat_message)
+            .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
         .route("/api/chat/users", get(search_chat_users))
-        .route("/api/chat/conversations", get(list_chat_conversations).post(create_chat_conversation))
-        .route("/api/chat/conversations/{id}/messages", get(get_conversation_messages).post(send_conversation_message))
+        .route("/api/chat/conversations", get(list_chat_conversations).post(create_chat_conversation)
+            .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
+        .route("/api/chat/conversations/{id}/messages", get(get_conversation_messages).post(send_conversation_message)
+            .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
         .route("/api/chat/conversations/{id}/read", post(mark_conversation_read))
         .route("/api/chat/conversations/{id}/members", post(add_conversation_members))
         .route("/api/chat/conversations/{id}/members/me", delete(leave_chat_conversation))
@@ -217,7 +220,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/parcels", get(get_parcels))
         .route("/api/parcels/claim", post(claim_all_parcels))
         .route("/api/parcels/{id}/claim", post(claim_parcel))
-        .route("/api/parcels/send", post(send_parcel))
+        .route("/api/parcels/send", post(send_parcel)
+            .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
         .route("/api/marketplace/{id}/gift", post(gift_market_listing))
         .route("/internal/mail/pending", post(internal_mail_pending))
         .route("/internal/mail/claim", post(internal_mail_claim))
@@ -227,7 +231,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/notifications", get(get_notifications))
         .route("/api/notifications/read", post(mark_notifications_read))
         .route("/api/notifications/{id}", delete(delete_notification))
-        .route("/api/reports", post(create_report))
+        .route("/api/reports", post(create_report)
+            .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
         .route("/api/reports/mine", get(my_reports))
         .route("/internal/reports", post(internal_submit_report))
         .route("/api/admin/reports", get(admin_list_reports))
@@ -282,6 +287,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         // that this route exists.
         .fallback_service(ServeDir::new("frontend/dist").fallback(get(spa_fallback)))
         .layer(middleware::from_fn(rate_limit_global_api))
+        .layer(middleware::from_fn(enforce_csrf_origin))
         .with_state(pool)
 }
 
@@ -497,6 +503,13 @@ async fn rate_limit_security_ip(State(pool): State<sqlx::PgPool>, request: Reque
     rate_limit_request(&pool, "security_ip", 30, 900, request, next).await
 }
 
+async fn rate_limit_social_write_ip(State(pool): State<sqlx::PgPool>, request: Request, next: Next) -> Response {
+    if request.method() == axum::http::Method::GET || request.method() == axum::http::Method::HEAD {
+        return next.run(request).await;
+    }
+    rate_limit_request(&pool, "social_write_ip", 30, 60, request, next).await
+}
+
 static API_DDOS_LIMITER: std::sync::LazyLock<
     std::sync::RwLock<std::collections::HashMap<String, (u64, u32)>>,
 > = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
@@ -543,6 +556,53 @@ async fn rate_limit_global_api(
         return rate_limited(retry_after as i64);
     }
 
+    next.run(request).await
+}
+
+/// Rejects cross-origin state-changing requests to `/api/*` using `Sec-Fetch-Site` and `Origin`.
+async fn enforce_csrf_origin(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let method = request.method();
+    let state_changing = matches!(
+        *method,
+        axum::http::Method::POST
+            | axum::http::Method::PUT
+            | axum::http::Method::PATCH
+            | axum::http::Method::DELETE
+    );
+    if path.starts_with("/api/") && state_changing {
+        let headers = request.headers();
+        if let Some(sec_fetch_site) = headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+        {
+            if sec_fetch_site.eq_ignore_ascii_case("cross-site") {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+        }
+        if let Some(origin) = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            let origin_authority = origin
+                .strip_prefix("https://")
+                .or_else(|| origin.strip_prefix("http://"))
+                .map(|rest| rest.split('/').next().unwrap_or(""));
+            let host = headers
+                .get("x-forwarded-host")
+                .or_else(|| headers.get(header::HOST))
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            match (origin_authority, host) {
+                (Some(oa), Some(h)) if !oa.is_empty() && oa.eq_ignore_ascii_case(h) => {}
+                _ => return StatusCode::FORBIDDEN.into_response(),
+            }
+        }
+    }
     next.run(request).await
 }
 
@@ -31901,5 +31961,58 @@ mod admin_mail_tests {
             build_admin_mail_parcel_payload(None, too_many).unwrap_err(),
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn csrf_origin_middleware_blocks_cross_origin_and_allows_same_origin() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let router = Router::new()
+            .route("/api/logout", post(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn(enforce_csrf_origin));
+
+        // Cross-origin subdomain should be rejected
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/logout")
+            .header(header::HOST, "oasisaero.ru")
+            .header(header::ORIGIN, "https://evil.oasisaero.ru")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // Sec-Fetch-Site: cross-site should be rejected
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/logout")
+            .header(header::HOST, "oasisaero.ru")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // Matching Origin should be allowed
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/logout")
+            .header(header::HOST, "oasisaero.ru")
+            .header(header::ORIGIN, "https://oasisaero.ru")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // No Origin / Sec-Fetch-Site (non-browser/tests) should be allowed
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/logout")
+            .header(header::HOST, "oasisaero.ru")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 }
