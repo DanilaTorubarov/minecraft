@@ -60,6 +60,7 @@ export const core: LocaleDict = {
     'auth.registerLink': 'Register',
     'auth.noAccountTail': ', then link your in-game character via /link.',
     'auth.errInvalidLogin': 'Those sign-in details do not match an account.',
+    'auth.errAccountBanned': 'This web account is banned or temporarily timed out. Contact an administrator.',
     'auth.errGeneric': 'Something went wrong. Try again.',
 
     'auth.registerTitle': 'Create Oasis Aero account',
@@ -425,6 +426,7 @@ export const core: LocaleDict = {
     'auth.registerLink': 'Зарегистрируйтесь',
     'auth.noAccountTail': ', а затем привяжите персонажа командой /link в игре.',
     'auth.errInvalidLogin': 'Неверный логин/email или пароль.',
+    'auth.errAccountBanned': 'Этот веб-аккаунт заблокирован или находится в таймауте. Обратитесь к администратору.',
     'auth.errGeneric': 'Что-то пошло не так. Попробуйте ещё раз.',
 
     'auth.registerTitle': 'Регистрация в Oasis Aero',

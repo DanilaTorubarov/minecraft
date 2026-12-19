@@ -1340,6 +1340,13 @@ export type AdminSecurityMinecraftAccount = {
   linked_at: string
 }
 
+export type AdminSecurityWebBan = {
+  reason: string
+  banned_by_name: string
+  banned_at: string
+  expires_at: string | null
+}
+
 export type AdminSecurityUserSummary = {
   id: number
   login: string
@@ -1354,6 +1361,7 @@ export type AdminSecurityUserSummary = {
   locked_until: string | null
   failed_count: number
   minecraft_accounts: AdminSecurityMinecraftAccount[]
+  web_ban: AdminSecurityWebBan | null
 }
 
 export type AdminSecuritySessionInfo = {
@@ -1398,6 +1406,7 @@ export type AdminSecurityUserDetail = {
   sessions: AdminSecuritySessionInfo[]
   shared_ips: AdminSecuritySharedIp[]
   recent_audit: AdminSecurityAuditEntry[]
+  web_ban: AdminSecurityWebBan | null
 }
 
 export type AdminSecurityAltAccount = {
@@ -1507,6 +1516,25 @@ export async function setAdminUserModerator(
   })
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as { id: number; is_moderator: boolean }
+}
+
+export async function banAdminWebUser(
+  userId: number,
+  payload: { reason: string; duration_minutes: number | null; also_ban_minecraft?: boolean },
+): Promise<{ banned: boolean; expires_at: string | null; sessions_revoked: number; minecraft_banned: number }> {
+  const response = await send('POST', `/api/admin/security/users/${userId}/ban`, payload)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as {
+    banned: boolean
+    expires_at: string | null
+    sessions_revoked: number
+    minecraft_banned: number
+  }
+}
+
+export async function unbanAdminWebUser(userId: number): Promise<void> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/ban`)
+  if (!response.ok) throw new ApiError(response.status)
 }
 
 // --- Admin Marketplace Moderation & System Mail -----------------------------

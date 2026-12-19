@@ -14,7 +14,7 @@ use sha2::{ Digest, Sha256 };
 use sqlx::Row;
 
 const SESSION_TTL_HOURS: i32 = 24;
-const MAX_LINKED_ACCOUNTS: i64 = 4;
+const MAX_LINKED_ACCOUNTS: i64 = 3;
 const ECONOMY_STARTER_GRANT: i64 = 100;
 const ECONOMY_DAILY_CONTRACT_LIMIT: i64 = 2;
 const MARKET_MAX_PENDING_DELIVERIES: i64 = 5;
@@ -252,6 +252,10 @@ fn app(pool: sqlx::PgPool) -> Router {
             delete(admin_revoke_user_session),
         )
         .route("/api/admin/security/users/{id}/unlock", post(admin_unlock_user_login))
+        .route(
+            "/api/admin/security/users/{id}/ban",
+            post(admin_ban_web_user).delete(admin_unban_web_user),
+        )
         .route(
             "/api/admin/security/users/{id}/minecraft/{uuid}",
             delete(admin_unlink_user_minecraft),
@@ -1014,6 +1018,10 @@ async fn confirm_password_reset(
         revoke_account_credentials(&mut tx, user_id).await?;
     }
 
+    if active_web_ban(&pool, user_id).await?.is_some() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
     let token = new_session_token()?;
     sqlx::query(
         "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))",
@@ -1036,7 +1044,7 @@ async fn confirm_password_reset(
 async fn login_user(
     State(pool): State<sqlx::PgPool>,
     Json(input): Json<Login>
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<Response, StatusCode> {
     let identifier = input.identifier.trim().to_lowercase();
     // Email wins a cross-field collision; never try another account's password.
     let row = sqlx
@@ -1074,6 +1082,17 @@ async fn login_user(
         return Err(StatusCode::UNAUTHORIZED);
     }
     clear_login_failures(&pool, &email).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Some(ban) = active_web_ban(&pool, user_id).await? {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "account_banned",
+                "reason": ban.reason,
+                "expires_at": ban.expires_at,
+            })),
+        )
+            .into_response());
+    }
     let token = new_session_token()?;
     let mut login_tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     // Serialize session issuance with password/email changes. A password verified
@@ -1091,7 +1110,7 @@ async fn login_user(
         .execute(&mut *login_tx).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     login_tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(([(header::SET_COOKIE, session_cookie(&token))], StatusCode::OK))
+    Ok(([(header::SET_COOKIE, session_cookie(&token))], StatusCode::OK).into_response())
 }
 
 async fn logout_user(
@@ -1374,7 +1393,15 @@ impl FromRequestParts<sqlx::PgPool> for SessionUser {
     ) -> Result<Self, Self::Rejection> {
         let token = session_token_from_headers(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
         let row = sqlx
-            ::query("SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now()")
+            ::query(
+                "SELECT s.user_id FROM sessions s
+                 WHERE s.token_hash = $1
+                   AND s.expires_at > now()
+                   AND NOT EXISTS (
+                       SELECT 1 FROM user_web_bans b
+                       WHERE b.user_id = s.user_id AND (b.expires_at IS NULL OR b.expires_at > now())
+                   )"
+            )
             .bind(hash_token(&token))
             .fetch_optional(pool).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -1390,7 +1417,13 @@ impl FromRequestParts<sqlx::PgPool> for SessionUser {
 async fn optional_session_user_id(pool: &sqlx::PgPool, headers: &HeaderMap) -> Option<i64> {
     let token = session_token_from_headers(headers)?;
     let user_id: i64 = sqlx::query_scalar(
-        "SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now()"
+        "SELECT s.user_id FROM sessions s
+         WHERE s.token_hash = $1
+           AND s.expires_at > now()
+           AND NOT EXISTS (
+               SELECT 1 FROM user_web_bans b
+               WHERE b.user_id = s.user_id AND (b.expires_at IS NULL OR b.expires_at > now())
+           )"
     )
     .bind(hash_token(&token))
     .fetch_optional(pool)
@@ -18315,6 +18348,36 @@ struct AdminSecurityUserSummary {
     locked_until: Option<String>,
     failed_count: i32,
     minecraft_accounts: Vec<AdminSecurityMinecraftAccount>,
+    web_ban: Option<AdminSecurityWebBan>,
+}
+
+#[derive(serde::Serialize, Clone)]
+struct AdminSecurityWebBan {
+    reason: String,
+    banned_by_name: String,
+    banned_at: String,
+    expires_at: Option<String>,
+}
+
+async fn active_web_ban(
+    pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<Option<AdminSecurityWebBan>, StatusCode> {
+    let row = sqlx::query(
+        "SELECT reason, banned_by_name, banned_at::text AS banned_at, expires_at::text AS expires_at
+         FROM user_web_bans
+         WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(row.map(|r| AdminSecurityWebBan {
+        reason: r.get("reason"),
+        banned_by_name: r.get("banned_by_name"),
+        banned_at: r.get("banned_at"),
+        expires_at: r.get("expires_at"),
+    }))
 }
 
 #[derive(serde::Serialize)]
@@ -18375,9 +18438,14 @@ async fn admin_list_security_users(
                     (SELECT jsonb_agg(jsonb_build_object('uuid', ma.uuid, 'username', ma.username, 'linked_at', ma.linked_at::text) ORDER BY ma.linked_at ASC)::text
                      FROM minecraft_accounts ma WHERE ma.user_id = mu.id),
                     '[]'
-                ) AS mc_json
+                ) AS mc_json,
+                wb.reason AS ban_reason,
+                wb.banned_by_name AS ban_by_name,
+                wb.banned_at::text AS ban_at,
+                wb.expires_at::text AS ban_expires_at
          FROM matched_users mu
          LEFT JOIN login_failures lf ON lf.email = mu.email
+         LEFT JOIN user_web_bans wb ON wb.user_id = mu.id AND (wb.expires_at IS NULL OR wb.expires_at > now())
          ORDER BY (lf.locked_until IS NOT NULL AND lf.locked_until > now()) DESC,
                   active_sessions DESC,
                   mu.id DESC
@@ -18394,6 +18462,13 @@ async fn admin_list_security_users(
         let mc_json: String = row.get("mc_json");
         let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
             serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let ban_reason: Option<String> = row.get("ban_reason");
+        let web_ban = ban_reason.map(|reason| AdminSecurityWebBan {
+            reason,
+            banned_by_name: row.get::<Option<String>, _>("ban_by_name").unwrap_or_default(),
+            banned_at: row.get::<Option<String>, _>("ban_at").unwrap_or_default(),
+            expires_at: row.get("ban_expires_at"),
+        });
         users.push(AdminSecurityUserSummary {
             id: row.get("id"),
             login: row.get("login"),
@@ -18408,6 +18483,7 @@ async fn admin_list_security_users(
             locked_until: row.get("locked_until"),
             failed_count: row.get("failed_count"),
             minecraft_accounts,
+            web_ban,
         });
     }
 
@@ -18467,6 +18543,7 @@ struct AdminSecurityUserDetail {
     sessions: Vec<AdminSecuritySessionInfo>,
     shared_ips: Vec<AdminSecuritySharedIp>,
     recent_audit: Vec<AdminSecurityAuditEntry>,
+    web_ban: Option<AdminSecurityWebBan>,
 }
 
 async fn admin_get_security_user_detail(
@@ -18647,6 +18724,8 @@ async fn admin_get_security_user_detail(
         })
         .collect();
 
+    let web_ban = active_web_ban(&pool, target_user_id).await?;
+
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(AdminSecurityUserDetail {
@@ -18656,6 +18735,7 @@ async fn admin_get_security_user_detail(
             sessions,
             shared_ips,
             recent_audit,
+            web_ban,
         }),
     ))
 }
@@ -18893,6 +18973,229 @@ struct AdminUnlockLoginResponse {
     cleared: bool,
 }
 
+#[derive(serde::Deserialize)]
+struct AdminWebBanInput {
+    reason: Option<String>,
+    duration_minutes: Option<i64>,
+    also_ban_minecraft: Option<bool>,
+}
+
+async fn admin_ban_web_user(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+    Json(input): Json<AdminWebBanInput>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if target_user_id == admin_user_id {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let target_row = sqlx::query("SELECT login, is_admin FROM users WHERE id = $1")
+        .bind(target_user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let target_login: String = target_row.get("login");
+    let target_is_admin: bool = target_row.get("is_admin");
+    if is_owner_login(&target_login)
+        || (target_is_admin && !is_user_full_admin(&pool, admin_user_id, &headers).await?)
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let duration_minutes = match input.duration_minutes {
+        Some(m) if m > 525_600 => return Err(StatusCode::BAD_REQUEST),
+        Some(m) if m > 0 => Some(m),
+        _ => None,
+    };
+
+    let reason = input
+        .reason
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(300)
+        .collect::<String>();
+    let reason = if reason.is_empty() {
+        "Нарушение правил".to_string()
+    } else {
+        reason
+    };
+
+    let banned_by_name = resolve_staff_display_name(&pool, admin_user_id, "WebAdmin").await?;
+
+    let expires_at: Option<String> = if let Some(minutes) = duration_minutes {
+        sqlx::query_scalar(
+            "INSERT INTO user_web_bans (user_id, reason, banned_by, banned_by_name, banned_at, expires_at)
+             VALUES ($1, $2, $3, $4, now(), now() + make_interval(mins => $5))
+             ON CONFLICT (user_id) DO UPDATE SET
+               reason = EXCLUDED.reason,
+               banned_by = EXCLUDED.banned_by,
+               banned_by_name = EXCLUDED.banned_by_name,
+               banned_at = now(),
+               expires_at = EXCLUDED.expires_at
+             RETURNING expires_at::text",
+        )
+        .bind(target_user_id)
+        .bind(&reason)
+        .bind(admin_user_id)
+        .bind(&banned_by_name)
+        .bind(minutes as i32)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        sqlx::query_scalar(
+            "INSERT INTO user_web_bans (user_id, reason, banned_by, banned_by_name, banned_at, expires_at)
+             VALUES ($1, $2, $3, $4, now(), NULL)
+             ON CONFLICT (user_id) DO UPDATE SET
+               reason = EXCLUDED.reason,
+               banned_by = EXCLUDED.banned_by,
+               banned_by_name = EXCLUDED.banned_by_name,
+               banned_at = now(),
+               expires_at = NULL
+             RETURNING expires_at::text",
+        )
+        .bind(target_user_id)
+        .bind(&reason)
+        .bind(admin_user_id)
+        .bind(&banned_by_name)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+
+    let session_hashes: Vec<String> =
+        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
+            .bind(target_user_id)
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let sessions_revoked = session_hashes.len() as i64;
+    if !session_hashes.is_empty() {
+        let mut elevated = GLOBAL_ELEVATED_SESSIONS.write().await;
+        for h in &session_hashes {
+            elevated.remove(h);
+        }
+    }
+
+    let mut minecraft_banned = 0i64;
+    if input.also_ban_minecraft.unwrap_or(false) {
+        let mc_rows = sqlx::query("SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1")
+            .bind(target_user_id)
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        for r in mc_rows {
+            let uuid: String = r.get("uuid");
+            let username: String = r.get("username");
+            if let Some(minutes) = duration_minutes {
+                sqlx::query(
+                    "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
+                     VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5), true)",
+                )
+                .bind(&uuid)
+                .bind(&username)
+                .bind(&reason)
+                .bind(&banned_by_name)
+                .bind(minutes as i32)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            } else {
+                sqlx::query(
+                    "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
+                     VALUES ($1, $2, $3, $4, NULL, true)",
+                )
+                .bind(&uuid)
+                .bind(&username)
+                .bind(&reason)
+                .bind(&banned_by_name)
+                .execute(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
+            let _ = queue_server_command(format!("kick {username} {reason}")).await;
+            minecraft_banned += 1;
+        }
+    }
+
+    let ip = client_ip(&headers);
+    let _ = audit(
+        &pool,
+        "admin_web_user_banned",
+        Some(target_user_id),
+        Some(&format!("by={banned_by_name} duration={duration_minutes:?} mc={minecraft_banned} reason={reason}")),
+        Some(&ip),
+    )
+    .await;
+    let _ = sqlx::query(
+        "INSERT INTO moderation_audit_log (admin_user_id, action, target_username, reason, detail)
+         VALUES ($1, 'web_ban', $2, $3, $4)",
+    )
+    .bind(admin_user_id)
+    .bind(&target_login)
+    .bind(&reason)
+    .bind(serde_json::json!({
+        "target_user_id": target_user_id,
+        "duration_minutes": duration_minutes,
+        "sessions_revoked": sessions_revoked,
+        "minecraft_banned": minecraft_banned,
+        "ip": ip,
+    }))
+    .execute(&pool)
+    .await;
+
+    Ok(Json(serde_json::json!({
+        "banned": true,
+        "expires_at": expires_at,
+        "sessions_revoked": sessions_revoked,
+        "minecraft_banned": minecraft_banned,
+    })))
+}
+
+async fn admin_unban_web_user(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id: admin_user_id }: SessionUser,
+    headers: HeaderMap,
+    Path(target_user_id): Path<i64>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_admin(&pool, admin_user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    sqlx::query("DELETE FROM user_web_bans WHERE user_id = $1")
+        .bind(target_user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let ip = client_ip(&headers);
+    let _ = audit(
+        &pool,
+        "admin_web_user_unbanned",
+        Some(target_user_id),
+        Some(&format!("by_admin_id={admin_user_id}")),
+        Some(&ip),
+    )
+    .await;
+    let _ = sqlx::query(
+        "INSERT INTO moderation_audit_log (admin_user_id, action, reason, detail)
+         VALUES ($1, 'web_unban', 'Unbanned', $2)",
+    )
+    .bind(admin_user_id)
+    .bind(serde_json::json!({ "target_user_id": target_user_id, "ip": ip }))
+    .execute(&pool)
+    .await;
+
+    Ok(Json(serde_json::json!({ "unbanned": true })))
+}
+
 async fn admin_unlock_user_login(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id: admin_user_id }: SessionUser,
@@ -19027,6 +19330,7 @@ async fn admin_list_security_staff(
             locked_until: None,
             failed_count: 0,
             minecraft_accounts,
+            web_ban: None,
         });
     }
 
@@ -22590,24 +22894,24 @@ mod test {
     async fn link_limit_allows_four_and_rejects_fifth_without_consuming_code() -> TestResult {
         let pool = connect().await?;
         let (email, cookie) = fresh_user(&pool).await?;
-        let players: Vec<String> = (0..5).map(|_| test_uuid(&random_id())).collect();
+        let players: Vec<String> = (0..4).map(|_| test_uuid(&random_id())).collect();
         let outcome = async {
             let mut statuses = Vec::new();
-            for uuid in &players[..4] {
+            for uuid in &players[..3] {
                 statuses.push(claim(&pool, &start_code(&pool, &cookie).await?, uuid, "LimitTest").await?);
             }
             let issuance = send(&pool, "POST", "/api/link/start", Some(&cookie), None).await?.status();
-            // Model an outstanding valid code issued before the fourth claim.
+            // Model an outstanding valid code issued before the third claim.
             let code = new_link_code().map_err(|s| format!("{s}"))?;
             sqlx::query("INSERT INTO link_codes(user_id,code_hash,expires_at) SELECT id,$2,now()+interval '5 minutes' FROM users WHERE email=$1")
                 .bind(&email).bind(hash_token(&code)).execute(&pool).await?;
-            let rejected = claim(&pool, &code, &players[4], "LimitTest").await?;
+            let rejected = claim(&pool, &code, &players[3], "LimitTest").await?;
             let unused: bool = sqlx::query_scalar("SELECT used_at IS NULL FROM link_codes WHERE code_hash=$1")
                 .bind(hash_token(&code)).fetch_one(&pool).await?;
             let count: i64 = sqlx::query_scalar("SELECT count(*) FROM minecraft_accounts WHERE user_id=(SELECT id FROM users WHERE email=$1)")
                 .bind(&email).fetch_one(&pool).await?;
             let unlink = send(&pool,"DELETE",&format!("/api/link/{}",players[0]),Some(&cookie),None).await?.status();
-            let retry = claim(&pool,&code,&players[4],"LimitTest").await?;
+            let retry = claim(&pool,&code,&players[3],"LimitTest").await?;
             Ok::<_,Box<dyn std::error::Error>>((statuses,issuance,rejected,unused,count,unlink,retry))
         }.await;
         delete_user(&pool,&email).await?;
@@ -22617,7 +22921,7 @@ mod test {
         assert_eq!(issuance,StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(rejected,StatusCode::UNPROCESSABLE_ENTITY);
         assert!(unused);
-        assert_eq!(count,4);
+        assert_eq!(count,3);
         assert_eq!(unlink,StatusCode::NO_CONTENT);
         assert_eq!(retry,StatusCode::OK);
         Ok(())
@@ -22627,15 +22931,15 @@ mod test {
     async fn concurrent_claims_cannot_exceed_four_linked_accounts() -> TestResult {
         let pool = connect().await?;
         let (email,cookie) = fresh_user(&pool).await?;
-        let players: Vec<String> = (0..5).map(|_| test_uuid(&random_id())).collect();
+        let players: Vec<String> = (0..4).map(|_| test_uuid(&random_id())).collect();
         let outcome = async {
-            for uuid in &players[..3] { claim(&pool,&start_code(&pool,&cookie).await?,uuid,"LimitTest").await?; }
+            for uuid in &players[..2] { claim(&pool,&start_code(&pool,&cookie).await?,uuid,"LimitTest").await?; }
             let codes = [new_link_code().map_err(|s| format!("{s}"))?,new_link_code().map_err(|s| format!("{s}"))?];
             for code in &codes {
                 sqlx::query("INSERT INTO link_codes(user_id,code_hash,expires_at) SELECT id,$2,now()+interval '5 minutes' FROM users WHERE email=$1")
                     .bind(&email).bind(hash_token(code)).execute(&pool).await?;
             }
-            let (one,two) = tokio::join!(claim(&pool,&codes[0],&players[3],"LimitTest"),claim(&pool,&codes[1],&players[4],"LimitTest"));
+            let (one,two) = tokio::join!(claim(&pool,&codes[0],&players[2],"LimitTest"),claim(&pool,&codes[1],&players[3],"LimitTest"));
             let count: i64 = sqlx::query_scalar("SELECT count(*) FROM minecraft_accounts WHERE user_id=(SELECT id FROM users WHERE email=$1)")
                 .bind(&email).fetch_one(&pool).await?;
             let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM link_codes WHERE user_id=(SELECT id FROM users WHERE email=$1) AND used_at IS NULL")
@@ -22646,7 +22950,7 @@ mod test {
         for uuid in &players { sqlx::query("DELETE FROM player_skins WHERE uuid=$1").bind(uuid).execute(&pool).await?; }
         let (one,two,count,remaining) = outcome?;
         assert!(matches!((one,two),(StatusCode::OK,StatusCode::UNPROCESSABLE_ENTITY)|(StatusCode::UNPROCESSABLE_ENTITY,StatusCode::OK)));
-        assert_eq!(count,4);
+        assert_eq!(count,3);
         assert_eq!(remaining,1);
         Ok(())
     }
