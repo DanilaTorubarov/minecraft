@@ -428,6 +428,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         initializeEconomyServices();
         initializePrivateAndMining();
         setupOverworldBorder();
+        buildWinterVillageSpawnIfNeeded();
         disableLocatorBarInAllWorlds();
         enforceOpAllowlist();
         initBlueMapIntegration();
@@ -7951,6 +7952,376 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
         });
+    }
+
+    private static final int SPAWN_PROTECT_RADIUS = 50;
+
+    private boolean isInSpawnZone(org.bukkit.World world, int x, int z) {
+        return world != null
+                && world.getEnvironment() == org.bukkit.World.Environment.NORMAL
+                && !world.getName().contains("mine")
+                && Math.abs(x) <= SPAWN_PROTECT_RADIUS
+                && Math.abs(z) <= SPAWN_PROTECT_RADIUS;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockBreak(BlockBreakEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("§b[Спавн] §7Территория спавна (100×100) защищена от разрушения.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockPlace(BlockPlaceEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("§b[Спавн] §7Территория спавна (100×100) защищена от строительства.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBucketEmpty(PlayerBucketEmptyEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBucketFill(PlayerBucketFillEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockIgnite(BlockIgniteEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockBurn(BlockBurnEvent event) {
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnEntityExplode(EntityExplodeEvent event) {
+        event.blockList().removeIf(b -> isInSpawnZone(b.getWorld(), b.getX(), b.getZ()));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockExplode(BlockExplodeEvent event) {
+        event.blockList().removeIf(b -> isInSpawnZone(b.getWorld(), b.getX(), b.getZ()));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnFluidFlow(BlockFromToEvent event) {
+        Block to = event.getToBlock();
+        Block from = event.getBlock();
+        if (isInSpawnZone(to.getWorld(), to.getX(), to.getZ())
+                && !isInSpawnZone(from.getWorld(), from.getX(), from.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnPistonExtend(org.bukkit.event.block.BlockPistonExtendEvent event) {
+        if (isInSpawnZone(event.getBlock().getWorld(), event.getBlock().getX(), event.getBlock().getZ())) {
+            return;
+        }
+        for (Block b : event.getBlocks()) {
+            Block next = b.getRelative(event.getDirection());
+            if (isInSpawnZone(next.getWorld(), next.getX(), next.getZ())) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnPistonRetract(org.bukkit.event.block.BlockPistonRetractEvent event) {
+        if (isInSpawnZone(event.getBlock().getWorld(), event.getBlock().getX(), event.getBlock().getZ())) {
+            return;
+        }
+        for (Block b : event.getBlocks()) {
+            if (isInSpawnZone(b.getWorld(), b.getX(), b.getZ())) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnPvp(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) {
+            return;
+        }
+        Player attacker = null;
+        if (event.getDamager() instanceof Player p) {
+            attacker = p;
+        } else if (event.getDamager() instanceof org.bukkit.entity.Projectile proj
+                && proj.getShooter() instanceof Player p) {
+            attacker = p;
+        }
+        if (attacker != null && (isInSpawnZone(victim.getWorld(), victim.getLocation().getBlockX(), victim.getLocation().getBlockZ())
+                || isInSpawnZone(attacker.getWorld(), attacker.getLocation().getBlockX(), attacker.getLocation().getBlockZ()))) {
+            event.setCancelled(true);
+        }
+    }
+
+    private void buildWinterVillageSpawnIfNeeded() {
+        getServer().getScheduler().runTaskLater(this, () -> {
+            java.io.File marker = new java.io.File(getDataFolder(), ".winter_spawn_v1");
+            if (marker.exists()) {
+                return;
+            }
+            org.bukkit.World world = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    world = w;
+                    break;
+                }
+            }
+            if (world == null) {
+                return;
+            }
+
+            int baseY = Math.max(64, Math.min(108, world.getHighestBlockYAt(0, 0)));
+
+            // 1. Central circular plaza (r <= 14)
+            for (int dx = -14; dx <= 14; dx++) {
+                for (int dz = -14; dz <= 14; dz++) {
+                    double dist = Math.hypot(dx, dz);
+                    if (dist > 14.5) continue;
+                    for (int y = baseY + 1; y <= baseY + 20; y++) {
+                        world.getBlockAt(dx, y, dz).setType(Material.AIR, false);
+                    }
+                    for (int y = baseY - 6; y < baseY; y++) {
+                        Block b = world.getBlockAt(dx, y, dz);
+                        if (b.isEmpty() || b.isLiquid()) {
+                            b.setType(Material.STONE, false);
+                        }
+                    }
+                    Material floor;
+                    if (dist <= 3.2) {
+                        floor = Material.STONE_BRICKS;
+                    } else if (dist <= 10.5) {
+                        floor = ((dx + dz) & 1) == 0 ? Material.COBBLESTONE : Material.SPRUCE_PLANKS;
+                    } else {
+                        floor = ((dx * dx + dz * dz) % 3 == 0) ? Material.SNOW_BLOCK : Material.COBBLESTONE;
+                    }
+                    world.getBlockAt(dx, baseY, dz).setType(floor, false);
+                }
+            }
+
+            // 2. Decorated Winter Spruce Tree at (0, baseY + 1, 0)
+            for (int y = baseY + 1; y <= baseY + 11; y++) {
+                world.getBlockAt(0, y, 0).setType(Material.SPRUCE_LOG, false);
+            }
+            for (int dy = 3; dy <= 11; dy++) {
+                int r = dy <= 4 ? 3 : dy <= 7 ? 2 : dy <= 10 ? 1 : 0;
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dz = -r; dz <= r; dz++) {
+                        if (dx == 0 && dz == 0 && dy < 11) continue;
+                        if (Math.abs(dx) + Math.abs(dz) > r + 1) continue;
+                        Block leaf = world.getBlockAt(dx, baseY + dy, dz);
+                        if (leaf.isEmpty()) {
+                            leaf.setType(Material.SPRUCE_LEAVES, false);
+                        }
+                        if ((dx + dz + dy) % 5 == 0 && dy < 10) {
+                            world.getBlockAt(dx, baseY + dy - 1, dz).setType(
+                                    ((dx + dy) & 1) == 0 ? Material.LANTERN : Material.GLOWSTONE, false);
+                        }
+                    }
+                }
+            }
+            world.getBlockAt(0, baseY + 12, 0).setType(Material.GLOWSTONE, false);
+            world.getBlockAt(0, baseY + 13, 0).setType(Material.SNOW, false);
+
+            // 4 corner lantern posts around central plaza
+            int[][] plazaPosts = { { -8, -8 }, { 8, -8 }, { -8, 8 }, { 8, 8 } };
+            for (int[] p : plazaPosts) {
+                placeLanternPost(world, p[0], baseY, p[1]);
+            }
+
+            // 3. Four cardinal roads (width 3, out to ±48) with lantern posts & archway gates
+            for (int i = -48; i <= 48; i++) {
+                for (int w = -1; w <= 1; w++) {
+                    if (Math.abs(i) > 13) {
+                        placeRoadTile(world, i, baseY, w);
+                        placeRoadTile(world, w, baseY, i);
+                    }
+                }
+                if (Math.abs(i) >= 20 && Math.abs(i) <= 44 && Math.abs(i) % 12 == 0) {
+                    placeLanternPost(world, i, baseY, -2);
+                    placeLanternPost(world, i, baseY, 2);
+                    placeLanternPost(world, -2, baseY, i);
+                    placeLanternPost(world, 2, baseY, i);
+                }
+            }
+            placeArchway(world, 0, baseY, -48, true);
+            placeArchway(world, 0, baseY, 48, true);
+            placeArchway(world, -48, baseY, 0, false);
+            placeArchway(world, 48, baseY, 0, false);
+
+            // 4. Six cozy winter cottages
+            int[][] cottages = {
+                { -24, -22 },
+                { 24, -22 },
+                { -24, 22 },
+                { 24, 22 },
+                { -34, -14 },
+                { 34, 14 },
+            };
+            for (int[] c : cottages) {
+                buildWinterCottage(world, c[0], baseY, c[1]);
+            }
+
+            // 5. Public utility stall at (16, baseY, 6)
+            buildUtilityStall(world, 16, baseY, 6);
+
+            // 6. Set world spawn at central plaza facing the tree
+            world.setSpawnLocation(0, baseY + 1, 8);
+
+            try {
+                if (!getDataFolder().exists()) {
+                    getDataFolder().mkdirs();
+                }
+                java.nio.file.Files.writeString(marker.toPath(), "v1\n");
+            } catch (IOException ignored) {
+            }
+            getLogger().info("[Spawn] Built 100x100 winter village spawn at (0, " + baseY + ", 0).");
+        }, 40L);
+    }
+
+    private void placeRoadTile(org.bukkit.World world, int x, int baseY, int z) {
+        for (int y = baseY + 1; y <= baseY + 8; y++) {
+            world.getBlockAt(x, y, z).setType(Material.AIR, false);
+        }
+        for (int y = baseY - 4; y < baseY; y++) {
+            Block b = world.getBlockAt(x, y, z);
+            if (b.isEmpty() || b.isLiquid()) {
+                b.setType(Material.STONE, false);
+            }
+        }
+        int hash = Math.abs((x * 31 + z * 17) % 5);
+        Material m = hash == 0 ? Material.SNOW_BLOCK : (hash % 2 == 0 ? Material.COBBLESTONE : Material.GRAVEL);
+        world.getBlockAt(x, baseY, z).setType(m, false);
+    }
+
+    private void placeLanternPost(org.bukkit.World world, int x, int baseY, int z) {
+        world.getBlockAt(x, baseY, z).setType(Material.COBBLESTONE, false);
+        world.getBlockAt(x, baseY + 1, z).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(x, baseY + 2, z).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(x, baseY + 3, z).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(x, baseY + 4, z).setType(Material.LANTERN, false);
+    }
+
+    private void placeArchway(org.bukkit.World world, int x, int baseY, int z, boolean alongX) {
+        for (int side = -2; side <= 2; side += 4) {
+            int px = alongX ? x + side : x;
+            int pz = alongX ? z : z + side;
+            for (int y = baseY; y <= baseY + 5; y++) {
+                world.getBlockAt(px, y, pz).setType(Material.SPRUCE_LOG, false);
+            }
+        }
+        for (int span = -2; span <= 2; span++) {
+            int px = alongX ? x + span : x;
+            int pz = alongX ? z : z + span;
+            world.getBlockAt(px, baseY + 5, pz).setType(Material.SPRUCE_PLANKS, false);
+            world.getBlockAt(px, baseY + 6, pz).setType(Material.SNOW, false);
+        }
+        world.getBlockAt(x, baseY + 4, z).setType(Material.LANTERN, false);
+    }
+
+    private void buildWinterCottage(org.bukkit.World world, int cx, int baseY, int cz) {
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int y = baseY + 1; y <= baseY + 10; y++) {
+                    world.getBlockAt(cx + dx, y, cz + dz).setType(Material.AIR, false);
+                }
+                for (int y = baseY - 5; y < baseY; y++) {
+                    Block b = world.getBlockAt(cx + dx, y, cz + dz);
+                    if (b.isEmpty() || b.isLiquid()) {
+                        b.setType(Material.COBBLESTONE, false);
+                    }
+                }
+                world.getBlockAt(cx + dx, baseY, cz + dz).setType(
+                        (Math.abs(dx) <= 3 && Math.abs(dz) <= 3) ? Material.SPRUCE_PLANKS : Material.SNOW_BLOCK, false);
+            }
+        }
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                boolean edgeX = Math.abs(dx) == 3;
+                boolean edgeZ = Math.abs(dz) == 3;
+                if (!edgeX && !edgeZ) continue;
+                boolean corner = edgeX && edgeZ;
+                for (int dy = 1; dy <= 3; dy++) {
+                    Material m;
+                    if (corner) {
+                        m = Material.SPRUCE_LOG;
+                    } else if (dy == 2 && (dx == 0 || dz == 0) && !(dx == 0 && dz == 3)) {
+                        m = Material.GLASS_PANE;
+                    } else {
+                        m = Material.SPRUCE_PLANKS;
+                    }
+                    world.getBlockAt(cx + dx, baseY + dy, cz + dz).setType(m, false);
+                }
+            }
+        }
+        // Doorway on south side
+        world.getBlockAt(cx, baseY + 1, cz + 3).setType(Material.AIR, false);
+        world.getBlockAt(cx, baseY + 2, cz + 3).setType(Material.AIR, false);
+        // Pitched snow-covered roof
+        for (int layer = 0; layer <= 3; layer++) {
+            int span = 3 - layer;
+            for (int dx = -span; dx <= span; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    world.getBlockAt(cx + dx, baseY + 4 + layer, cz + dz).setType(Material.SPRUCE_PLANKS, false);
+                    world.getBlockAt(cx + dx, baseY + 5 + layer, cz + dz).setType(Material.SNOW, false);
+                }
+            }
+        }
+        // Cozy interior utilities
+        world.getBlockAt(cx - 2, baseY + 1, cz - 2).setType(Material.CRAFTING_TABLE, false);
+        world.getBlockAt(cx - 1, baseY + 1, cz - 2).setType(Material.FURNACE, false);
+        world.getBlockAt(cx + 2, baseY + 1, cz - 2).setType(Material.TORCH, false);
+        world.getBlockAt(cx, baseY + 3, cz).setType(Material.LANTERN, false);
+    }
+
+    private void buildUtilityStall(org.bukkit.World world, int sx, int baseY, int sz) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int y = baseY + 1; y <= baseY + 5; y++) {
+                    world.getBlockAt(sx + dx, y, sz + dz).setType(Material.AIR, false);
+                }
+                world.getBlockAt(sx + dx, baseY, sz + dz).setType(Material.STONE_BRICKS, false);
+                world.getBlockAt(sx + dx, baseY + 4, sz + dz).setType(Material.SPRUCE_PLANKS, false);
+                world.getBlockAt(sx + dx, baseY + 5, sz + dz).setType(Material.SNOW, false);
+            }
+        }
+        world.getBlockAt(sx - 2, baseY + 1, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx - 2, baseY + 2, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx - 2, baseY + 3, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx + 2, baseY + 1, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx + 2, baseY + 2, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx + 2, baseY + 3, sz - 1).setType(Material.SPRUCE_FENCE, false);
+        world.getBlockAt(sx - 2, baseY + 1, sz + 1).setType(Material.CRAFTING_TABLE, false);
+        world.getBlockAt(sx - 1, baseY + 1, sz + 1).setType(Material.FURNACE, false);
+        world.getBlockAt(sx, baseY + 1, sz + 1).setType(Material.ANVIL, false);
+        world.getBlockAt(sx + 1, baseY + 1, sz + 1).setType(Material.ENCHANTING_TABLE, false);
+        world.getBlockAt(sx + 2, baseY + 1, sz + 1).setType(Material.ENDER_CHEST, false);
+        world.getBlockAt(sx, baseY + 3, sz).setType(Material.LANTERN, false);
     }
 
     private void setupOverworldBorder() {
