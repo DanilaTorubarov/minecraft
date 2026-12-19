@@ -14,6 +14,9 @@
 			idle 120s
 		}
 		max_header_size 16KB
+		# Container listens on internal :8443 mapped from host :443; disable h3 so
+		# Caddy does not advertise broken Alt-Svc: h3=":8443" to browsers.
+		protocols h1 h2
 	}
 
 	# Set SITE_ADDRESS in .env.docker to your domain to get automatic public

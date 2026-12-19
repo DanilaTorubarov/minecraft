@@ -1074,6 +1074,7 @@ struct InternalLocaleSetInput {
     locale: String,
 }
 
+#[cfg(test)]
 const DEFAULT_ADMIN_ELEVATION_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$upueB/Wo/MyP1+pY/caseg$FRQ4hZmFFKN7N2WraZ4c7miJKQeqw+JTh3oiInBhJt8";
 const ADMIN_ELEVATION_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
@@ -11737,10 +11738,22 @@ async fn admin_elevate_session(
     }
 
     let candidate = input.passphrase.trim();
-    let expected_hash = std::env::var("ADMIN_ELEVATION_HASH")
+    let expected_hash = match std::env::var("ADMIN_ELEVATION_HASH")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_ADMIN_ELEVATION_HASH.to_owned());
+    {
+        Some(value) => value,
+        None => {
+            #[cfg(test)]
+            {
+                DEFAULT_ADMIN_ELEVATION_HASH.to_owned()
+            }
+            #[cfg(not(test))]
+            {
+                return Err(StatusCode::NOT_FOUND);
+            }
+        }
+    };
 
     let matched = PasswordHash::new(&expected_hash).is_ok_and(|parsed| {
         Argon2::default()
