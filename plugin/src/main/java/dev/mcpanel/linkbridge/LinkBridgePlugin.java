@@ -8794,9 +8794,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     + "<gradient:" + titleColor1 + ":" + titleColor2 + "><bold>" + sparkL + " OASIS AERO " + sparkR + "</bold></gradient><newline>"
                     + "<color:" + motdColor + "><i>✦ " + motd + " ✦</i></color><newline>"
                     + divider + "<newline>"
-                    + "<color:#94a3b8>" + (en ? "Online Players:" : "Онлайн:") + "</color> " + pulseDot + " <color:#38bdf8><bold>" + online + "</bold></color><color:#475569>/</color><color:#94a3b8>" + max + "</color>   "
-                    + "<color:#475569>•</color>   "
-                    + "<color:#94a3b8>" + (en ? "Realm:" : "Режим:") + "</color> <color:#38bdf8>" + (en ? "Survival 3D" : "Выживание 3D") + "</color><newline>";
+                    + "<color:#94a3b8>" + (en ? "Online Players:" : "Онлайн:") + "</color> " + pulseDot + " <color:#38bdf8><bold>" + online + "</bold></color><color:#475569>/</color><color:#94a3b8>" + max + "</color><newline>";
 
             int ping = p.getPing();
             String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
@@ -8814,8 +8812,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     + "<color:#475569>•</color>   "
                     + "<color:#94a3b8>" + (en ? "Server Time:" : "Время сервера:") + "</color> <color:#38bdf8>" + timeStr + "</color><newline>"
                     + questLine
-                    + "<color:#94a3b8>" + (en ? "Website & 3D Map:" : "Сайт и 3D-карта:") + "</color> <gradient:" + siteColor + ":#38bdf8><u>" + site + "</u></gradient><newline>"
-                    + "<gradient:#bae6fd:#38bdf8>" + (en ? "✦ Trade · Chat · Protect · Explore ✦" : "✦ Маркет · Чат · Приваты · Шахта ✦") + "</gradient><newline>";
+                    + "<color:#94a3b8>" + (en ? "Website & 3D Map:" : "Сайт и 3D-карта:") + "</color> <gradient:" + siteColor + ":#38bdf8><u>" + site + "</u></gradient><newline>";
 
             p.sendPlayerListHeaderAndFooter(mm.deserialize(headerText), mm.deserialize(footerText));
 
