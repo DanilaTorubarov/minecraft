@@ -103,7 +103,6 @@ services:
     volumes:
       - ./mc/velocity:/server
       - ./mc-config/velocity:/config:ro
-      - ./mc-config/velocity/server-icon.png:/server/server-icon.png:ro
     depends_on:
       - purpur
 
