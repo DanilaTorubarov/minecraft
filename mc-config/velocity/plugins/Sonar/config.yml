@@ -44,7 +44,7 @@ attack-tracker:
 database:
   # Type of database Sonar uses to store verified players
   # Possible types: NONE, MYSQL, MARIADB, POSTGRESQL, H2
-  type: NONE
+  type: H2
   # File in Sonar's plugin directory used for the H2 database
   filename: verified_players
   # Host address for authenticating with the SQL database
