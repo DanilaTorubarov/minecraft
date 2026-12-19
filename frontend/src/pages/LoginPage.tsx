@@ -18,6 +18,9 @@ function messageFor(error: unknown, t: (key: string) => string, locale: Locale):
       // does this copy: it must not hint at which accounts exist.
       return t('auth.errInvalidLogin')
     }
+    if (error.status === 403) {
+      return t('auth.errAccountBanned')
+    }
   }
   return t('auth.errGeneric')
 }

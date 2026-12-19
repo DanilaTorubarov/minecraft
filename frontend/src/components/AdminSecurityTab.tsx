@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ApiError,
+  banAdminWebUser,
   getAdminSecurityAlts,
   getAdminSecurityAudit,
   getAdminSecurityStaff,
@@ -9,6 +10,7 @@ import {
   revokeAllAdminUserSessions,
   revokeAdminUserSession,
   setAdminUserModerator,
+  unbanAdminWebUser,
   unlinkAdminUserMinecraft,
   unlockAdminUserLogin,
   type AdminSecurityAltGroup,
@@ -68,6 +70,9 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
   const [detail, setDetail] = useState<AdminSecurityUserDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [actionBusy, setActionBusy] = useState<string | null>(null)
+  const [banReason, setBanReason] = useState('')
+  const [banDuration, setBanDuration] = useState<string>('60')
+  const [banAlsoMc, setBanAlsoMc] = useState(false)
 
   useEffect(() => {
     if (!visible) return
@@ -236,6 +241,55 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
       await unlockAdminUserLogin(userId)
       playSound('done')
       onSuccess(t('admin.sec.ok.unlocked', { login }))
+      triggerRefresh()
+    } catch {
+      onError(t('admin.sec.err.action'))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  const handleBanWebUser = async (userId: number, login: string) => {
+    if (!window.confirm(t('admin.sec.ban.confirmBan', { login }))) return
+    playSound('click')
+    onError('')
+    onSuccess('')
+    setActionBusy('ban')
+    try {
+      const parsed = banDuration === '' ? null : Number(banDuration)
+      const duration_minutes = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null
+      const res = await banAdminWebUser(userId, {
+        reason: banReason.trim(),
+        duration_minutes,
+        also_ban_minecraft: banAlsoMc,
+      })
+      playSound('done')
+      onSuccess(
+        t('admin.sec.ban.okBanned', {
+          login,
+          sessions: res.sessions_revoked,
+          mc: res.minecraft_banned,
+        }),
+      )
+      setBanReason('')
+      triggerRefresh()
+    } catch {
+      onError(t('admin.sec.err.action'))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  const handleUnbanWebUser = async (userId: number, login: string) => {
+    if (!window.confirm(t('admin.sec.ban.confirmUnban', { login }))) return
+    playSound('click')
+    onError('')
+    onSuccess('')
+    setActionBusy('unban')
+    try {
+      await unbanAdminWebUser(userId)
+      playSound('done')
+      onSuccess(t('admin.sec.ban.okUnbanned', { login }))
       triggerRefresh()
     } catch {
       onError(t('admin.sec.err.action'))
@@ -553,6 +607,11 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                                 {t('admin.sec.role.moderator')}
                               </span>
                             )}
+                            {u.web_ban && (
+                              <span className="aero-badge" data-tone="warn" style={{ fontSize: 10 }}>
+                                {u.web_ban.expires_at ? t('admin.sec.ban.badgeTimeout') : t('admin.sec.ban.badgeBan')}
+                              </span>
+                            )}
                             {locked && (
                               <span className="aero-badge" data-tone="danger" style={{ fontSize: 10 }}>
                                 {t('admin.sec.accounts.lockedBadge')}
@@ -846,6 +905,86 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                         {t('admin.sec.detail.unlockBtn')}
                       </button>
                     )}
+                  </div>
+                  {/* Web Account Ban / Timeout */}
+                  <div
+                    style={{
+                      marginTop: 8,
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--line)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 12 }}>{t('admin.sec.ban.title')}</strong>
+                      {detail.web_ban && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={actionBusy !== null}
+                          onClick={() => void handleUnbanWebUser(detail.user.id, detail.user.login_displayed)}
+                        >
+                          {t('admin.sec.ban.unbanBtn')}
+                        </button>
+                      )}
+                    </div>
+                    {detail.web_ban && (
+                      <div className="note" data-tone="error" style={{ margin: 0, fontSize: 12 }}>
+                        <div>
+                          <strong>
+                            {detail.web_ban.expires_at
+                              ? t('admin.sec.ban.activeUntil', { date: formatDateTime(locale, detail.web_ban.expires_at) })
+                              : t('admin.sec.ban.activePerm')}
+                          </strong>
+                        </div>
+                        <div>{detail.web_ban.reason} ({detail.web_ban.banned_by_name})</div>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[
+                        { val: '15', key: 'admin.sec.ban.dur15m' },
+                        { val: '60', key: 'admin.sec.ban.dur1h' },
+                        { val: '1440', key: 'admin.sec.ban.dur24h' },
+                        { val: '10080', key: 'admin.sec.ban.dur7d' },
+                        { val: '', key: 'admin.sec.ban.durPerm' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={banDuration === opt.val ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+                          onClick={() => setBanDuration(opt.val)}
+                        >
+                          {t(opt.key)}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={banReason}
+                        onChange={(e) => setBanReason(e.target.value)}
+                        placeholder={t('admin.sec.ban.reasonPlaceholder')}
+                        style={{ flex: '1 1 180px', fontSize: 12, padding: '5px 8px' }}
+                      />
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={banAlsoMc}
+                          onChange={(e) => setBanAlsoMc(e.target.checked)}
+                        />
+                        {t('admin.sec.ban.alsoMc')}
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={actionBusy !== null}
+                        onClick={() => void handleBanWebUser(detail.user.id, detail.user.login_displayed)}
+                      >
+                        {t('admin.sec.ban.applyBtn')}
+                      </button>
+                    </div>
                   </div>
                   {!detail.lockout || (detail.lockout.failed_count === 0 && !detail.lockout.locked_until) ? (
                     <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('admin.sec.detail.lockoutClean')}</div>

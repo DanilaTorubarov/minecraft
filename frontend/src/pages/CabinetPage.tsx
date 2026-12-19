@@ -24,7 +24,7 @@ import { useI18n } from '../lib/useI18n'
 import StatusBadge from '../components/StatusBadge'
 import BankTransferCard from '../components/BankTransferCard'
 
-const ACCOUNT_LIMIT = 4
+const ACCOUNT_LIMIT = 3
 
 function CabinetPage() {
   const { user } = useAuth()
