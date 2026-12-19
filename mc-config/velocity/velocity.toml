@@ -23,7 +23,7 @@ player-info-forwarding-mode = "modern"
 forwarding-secret-file = "forwarding.secret"
 
 # Anti-DDoS and connection flood protection: rate limit rapid logins from same IP (ms)
-login-ratelimit = 500
+login-ratelimit = 1500
 
 # Connection timeouts to prevent slow connection exhaustion attacks
 connection-timeout = 15000
@@ -40,8 +40,8 @@ try = ["purpur"]
 # Packet limiter: mitigates packet-level flood attacks and compression bombs
 [packet-limiter]
 interval = 7
-packets-per-second = 350
-bytes-per-second = 1048576
+packets-per-second = 800
+bytes-per-second = 2097152
 decompressed-bytes-per-second = 5242880
 
 # The mc-proxy image merges Velocity's bundled default template underneath this

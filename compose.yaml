@@ -91,7 +91,7 @@ services:
       PLUGINS: |
         https://download.geysermc.org/v2/projects/geyser/versions/2.12.0/builds/1269/downloads/velocity
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/141/downloads/velocity
-        https://cdn.modrinth.com/data/I2qO6xbc/versions/YZGJbFHA/Sonar-Velocity.jar
+        https://cdn.modrinth.com/data/I2qO6xbc/versions/cYUJcPCD/Sonar-Velocity.jar
     ports:
       - "25565:25565"
       - "19132:19132/udp"
