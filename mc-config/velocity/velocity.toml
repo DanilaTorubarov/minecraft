@@ -8,7 +8,7 @@
 # which scripts/mc-init.sh generates (and which is never committed).
 
 bind = "0.0.0.0:25565"
-motd = "<gradient:#38bdf8:#22d3ee:#6ee7b7><bold>✦ OASIS AERO ✦</bold></gradient> <dark_gray>│</dark_gray> <white>Выживание · Приваты · Кланы</white>\n<gray>Экономика, веб-панель и 3D-карта</gray> <dark_gray>»</dark_gray> <aqua>oasisaero.ru</aqua>"
+motd = "§b§l✦ OASIS AERO ✦ §8│ §fВыживание · Приваты · Кланы\n§7Экономика, веб-панель и 3D-карта §8» §boasisaero.ru"
 show-max-players = 100
 
 # Offline (cracked) mode. Velocity performs no Mojang authentication, so players

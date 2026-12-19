@@ -81,6 +81,7 @@ services:
       TYPE: VELOCITY
       MEMORY: ${VELOCITY_MEMORY:-1G}
       REPLACE_ENV_VARIABLES: "true"
+      SYNC_SKIP_NEWER_IN_DESTINATION: "false"
       # Same secret as the backend, from a single source in .env.docker.
       VELOCITY_FORWARDING_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       PUID: "1000"
@@ -101,6 +102,7 @@ services:
     volumes:
       - ./mc/velocity:/server
       - ./mc-config/velocity:/config:ro
+      - ./mc-config/velocity/server-icon.png:/server/server-icon.png:ro
     depends_on:
       - purpur
 
