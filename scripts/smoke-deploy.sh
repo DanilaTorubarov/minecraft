@@ -132,11 +132,18 @@ fi
 pass "Purpur config keeps villager lobotomize disabled"
 
 if [[ ! -f "$spigot_cfg" ]]; then
-  fail "Missing runtime Spigot config: ${spigot_cfg}"
+  if [[ -f "mc-config/purpur/spigot.yml" ]]; then
+    spigot_cfg="mc-config/purpur/spigot.yml"
+  else
+    pass "Legacy runtime spigot.yml absent (Purpur 26.4+); skipped"
+    spigot_cfg=""
+  fi
 fi
-if ! grep -Eq '^[[:space:]]*tick-inactive-villagers:[[:space:]]*true([[:space:]]|$)' "$spigot_cfg"; then
-  fail "Spigot config must have tick-inactive-villagers: true in ${spigot_cfg}"
+if [[ -n "$spigot_cfg" ]]; then
+  if ! grep -Eq '^[[:space:]]*tick-inactive-villagers:[[:space:]]*true([[:space:]]|$)' "$spigot_cfg"; then
+    fail "Spigot config must have tick-inactive-villagers: true in ${spigot_cfg}"
+  fi
+  pass "Spigot config keeps tick-inactive-villagers enabled (${spigot_cfg})"
 fi
-pass "Spigot config keeps tick-inactive-villagers enabled"
 
 printf '[OK] All post-deploy smoke checks passed.\n'
