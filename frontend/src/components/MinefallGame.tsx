@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getMinigameFullState, playMinefall } from '../lib/api'
 import { invalidateServerData } from '../lib/serverData'
+import { demoPlayMinefall } from '../lib/demoMinigames'
 import {
   clampBet,
   formatCoins,
@@ -21,7 +22,8 @@ import {
   PICKAXE_CONFIGS,
   createMinefallSim,
   generateMinefallGrid,
-  minefallPickaxeAngularDelta,
+  minefallCollisionImpulse,
+  minefallCollisionSpinStep,
   stepMinefallTick,
   type BlockType,
   type MinefallRound,
@@ -276,13 +278,15 @@ function colorForBlock(block: BlockType): string {
   }
 }
 
-export default function MinefallGame({ payer, accounts, onChoosePayer, rules, onBack, bankCoins }: {
+export default function MinefallGame({ payer, accounts, onChoosePayer, rules, onBack, bankCoins, demo = false, onDemoBalanceChange }: {
   payer: Payer
   accounts: Payer[]
   onChoosePayer: (uuid: string) => void
   rules: MinigameRules
   onBack: () => void
   bankCoins: number
+  demo?: boolean
+  onDemoBalanceChange?: (next: number) => void
 }) {
   const { locale, t } = useI18n()
   const mfRules = rules.minefall
@@ -330,7 +334,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const cameraYRef = useRef<number>(0)
   const shakeRef = useRef<number>(0)
   const pickAngleRef = useRef<number>(0)
-  const pickSpinBoostRef = useRef<number>(0)
+  const pickSpinVelRef = useRef<number>(0)
   const pendingSettlementRef = useRef<{ balance: number; payerUuid: string; bankCoins: number } | null>(null)
   const activeRoundRef = useRef<MinefallRound | null>(null)
   const turboRef = useRef(turbo)
@@ -350,11 +354,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
   useEffect(() => {
     unmountedRef.current = false
-    getMinigameFullState()
-      .then((s) => {
-        if (!unmountedRef.current) setPityStreak(s.minefall_miss_streak)
-      })
-      .catch(() => {})
+    if (!demo) {
+      getMinigameFullState()
+        .then((s) => {
+          if (!unmountedRef.current) setPityStreak(s.minefall_miss_streak)
+        })
+        .catch(() => {})
+    }
     return () => {
       unmountedRef.current = true
       if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current)
@@ -523,14 +529,23 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
     try {
-      const round = await playMinefall({
-        uuid: payer.uuid,
-        bet: clampedBet,
-        mode: modeTier ? 'bonus_buy' : 'spin',
-        bonus_pickaxe: modeTier ?? undefined,
-        client_id: clientId,
-        economy_level: rules.economy.level,
-      })
+      const round = demo
+        ? demoPlayMinefall(
+            rules,
+            clampedBet,
+            modeTier ? 'bonus_buy' : 'spin',
+            modeTier ?? undefined,
+            balanceRef.current,
+            pityStreakRef.current,
+          )
+        : await playMinefall({
+            uuid: payer.uuid,
+            bet: clampedBet,
+            mode: modeTier ? 'bonus_buy' : 'spin',
+            bonus_pickaxe: modeTier ?? undefined,
+            client_id: clientId,
+            economy_level: rules.economy.level,
+          })
       clientIdRef.current = null
       if (unmountedRef.current) return
 
@@ -543,7 +558,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       particlesRef.current = []
       popupsRef.current = []
       pickAngleRef.current = 0
-      pickSpinBoostRef.current = 0.07
+      pickSpinVelRef.current = 0
       shakeRef.current = 0
 
       if (round.reel_outcome === 'cross') {
@@ -552,8 +567,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           const pending = pendingSettlementRef.current
           if (pending) {
             pendingSettlementRef.current = null
-            applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
-            invalidateServerData('stats')
+            if (demo) { onDemoBalanceChange?.(pending.balance) } else { applySettled(pending.balance, pending.payerUuid, pending.bankCoins); invalidateServerData('stats') }
           }
           playSfx('miss')
           setPhase('miss')
@@ -575,8 +589,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           const pending = pendingSettlementRef.current
           if (pending) {
             pendingSettlementRef.current = null
-            applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
-            invalidateServerData('stats')
+            if (demo) { onDemoBalanceChange?.(pending.balance) } else { applySettled(pending.balance, pending.payerUuid, pending.bankCoins); invalidateServerData('stats') }
           }
           if (round.payout > 0) playSfx('win')
           setPhase('result')
@@ -741,7 +754,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           for (const ev of events) {
             if (ev.type === 'hit') {
               playSfx('hit')
-              pickSpinBoostRef.current = Math.min(0.12, pickSpinBoostRef.current + 0.015)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.022)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, colorForBlock(ev.block), 3)
@@ -768,7 +781,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             } else if (ev.type === 'tnt') {
               playSfx('tnt')
               shakeRef.current = 12
-              pickSpinBoostRef.current = 0.15
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.055)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#fb923c', 1, 'ring')
@@ -776,13 +789,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: tRef.current('games.minefall.canvas.boom'), color: '#fb923c', life: 0, maxLife: 40 })
             } else if (ev.type === 'wall') {
               playSfx('wall')
-              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.08)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.045)
               const px = SHAFT_LEFT + (ev.x / 1000) * TILE
               const py = SURFACE_Y + (ev.y / 1000) * TILE
               spawnParticles(px, py, '#cbd5e1', 6, 'spark')
             } else if (ev.type === 'slime') {
               playSfx('slime')
-              pickSpinBoostRef.current = Math.max(pickSpinBoostRef.current, 0.12)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.035)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#73e24b', 1, 'ring')
@@ -830,12 +843,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           }
         }
         if (!sim.done) {
-          const dir = sim.vx < 0 ? -1 : 1
-          const boostMult = turboRef.current ? 2.25 : 1
-          pickAngleRef.current +=
-            minefallPickaxeAngularDelta(sim.vx, dtMs, turboRef.current) +
-            dir * pickSpinBoostRef.current * dtScale * boostMult
-          pickSpinBoostRef.current *= Math.pow(0.9, dtScale)
+          const { angleDelta, nextSpinVel } = minefallCollisionSpinStep(
+            pickSpinVelRef.current,
+            dtMs,
+            turboRef.current,
+          )
+          pickAngleRef.current += angleDelta
+          pickSpinVelRef.current = nextSpinVel
         }
       }
 

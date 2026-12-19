@@ -8,6 +8,9 @@ import {
   PICKAXE_CONFIGS,
   createMinefallSim,
   generateMinefallGrid,
+  minefallCollisionImpulse,
+  minefallCollisionSpinStep,
+  MINEFALL_MAX_COLLISION_SPIN,
   minefallPickaxeAngularDelta,
   runMinefallSimToCompletion,
   stepMinefallTick,
@@ -117,6 +120,22 @@ test('minefallPickaxeAngularDelta is frame-rate independent across 60Hz, 144Hz, 
     Math.abs(r60) >= Math.PI * 2 * 0.75 && Math.abs(r60) <= Math.PI * 2 * 1.5,
     `Expected 0.75–1.5 rev/s at vx=110, got ${r60 / (Math.PI * 2)}`,
   )
+})
+
+test('collision-only spin stays zero until an impact and damps smoothly', () => {
+  const idle = minefallCollisionSpinStep(0, 1000 / 60, false)
+  assert.equal(idle.angleDelta, 0)
+  assert.equal(idle.nextSpinVel, 0)
+
+  const clamped = minefallCollisionImpulse(MINEFALL_MAX_COLLISION_SPIN, 100, 0.05)
+  assert.equal(clamped, MINEFALL_MAX_COLLISION_SPIN)
+
+  const neg = minefallCollisionImpulse(0, -80, 0.03)
+  assert.ok(neg < 0 && Math.abs(neg) <= MINEFALL_MAX_COLLISION_SPIN)
+
+  const step = minefallCollisionSpinStep(0.05, 1000 / 60, false)
+  assert.ok(step.angleDelta > 0)
+  assert.ok(step.nextSpinVel > 0 && step.nextSpinVel < 0.05)
 })
 
 test('Minefall pickaxe bounces across the shaft width and hits side walls', () => {

@@ -568,6 +568,30 @@ export function stepMinefallTick(sim: MinefallSimState): MinefallEvent[] {
   return events
 }
 
+export const MINEFALL_MAX_COLLISION_SPIN = 0.085
+
+export function minefallCollisionImpulse(currentSpinVel: number, vx: number, strength: number): number {
+  const dir = vx < -1 ? -1 : vx > 1 ? 1 : currentSpinVel < 0 ? -1 : 1
+  const next = currentSpinVel + dir * strength
+  return Math.max(-MINEFALL_MAX_COLLISION_SPIN, Math.min(MINEFALL_MAX_COLLISION_SPIN, next))
+}
+
+export function minefallCollisionSpinStep(
+  spinVel: number,
+  dtMs: number,
+  turbo: boolean,
+): { angleDelta: number; nextSpinVel: number } {
+  if (Math.abs(spinVel) < 1e-4) {
+    return { angleDelta: 0, nextSpinVel: 0 }
+  }
+  const dtScale = Math.min(50, Math.max(0, dtMs)) / (1000 / 60)
+  const speedMult = turbo ? 2.0 : 1
+  return {
+    angleDelta: spinVel * dtScale * speedMult,
+    nextSpinVel: spinVel * Math.pow(0.955, dtScale),
+  }
+}
+
 export function minefallPickaxeAngularDelta(vx: number, dtMs: number, turbo: boolean): number {
   if (vx === 0) return 0
   const dtScale = Math.min(50, Math.max(0, dtMs)) / (1000 / 60)

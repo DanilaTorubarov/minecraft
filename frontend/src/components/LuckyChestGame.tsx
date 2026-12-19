@@ -15,6 +15,7 @@ import { ApiError, spinChest } from '../lib/api'
 import { readChestRequest, writeChestRequest, type ChestRequest } from '../lib/chestRetry'
 import { plural } from '../lib/i18n'
 import { invalidateServerData } from '../lib/serverData'
+import { demoSpinLuckyChest } from '../lib/demoMinigames'
 import { useI18n } from '../lib/useI18n'
 import { useStakedBalance } from '../lib/useMinigames'
 import { playSound } from '../lib/sounds'
@@ -88,12 +89,12 @@ function BubbleReel({ symbol, phase, index }: { symbol: string; phase: 'idle' | 
 
 function tabStorage(): Storage | null { try { return sessionStorage } catch { return null } }
 
-export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer, rules, userId, bankCoins }: {
-  onBack: () => void; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; userId: number; bankCoins: number
+export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer, rules, userId, bankCoins, demo = false, onDemoBalanceChange }: {
+  onBack: () => void; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; userId: number; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
 }) {
   const { locale, t } = useI18n()
   const requestKey = `minecraft-chest-pending:${userId}`
-  const [pending, setPending] = useState<ChestRequest | null>(() => readChestRequest(tabStorage(), requestKey))
+  const [pending, setPending] = useState<ChestRequest | null>(() => (demo ? null : readChestRequest(tabStorage(), requestKey)))
   const [bet, setBet] = useState(() => clampBet(50, rules.min_bet, rules.max_bet, bankCoins))
   const [phase, setPhase] = useState<'idle' | 'spinning' | 'settling'>('idle')
   const [error, setError] = useState('')
@@ -114,36 +115,45 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
     sending.current = true
     const request = pending ?? { uuid: payer.uuid, bet, economy_level: rules.economy.level, client_id: newClientId() }
     setPending(request)
-    writeChestRequest(tabStorage(), requestKey, request)
+    if (!demo) writeChestRequest(tabStorage(), requestKey, request)
     setError(''); setResult(null); setPhase('spinning')
     try {
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
       // Fast replies still get a full bubble cycle before the reels decelerate.
-      const [next] = await Promise.all([spinChest(request), wait(reduced ? 0 : 650)])
+      const [next] = await Promise.all([
+        demo ? Promise.resolve(demoSpinLuckyChest(rules, request.bet, balance)) : spinChest(request),
+        wait(reduced ? 0 : 650),
+      ])
       // Resolve storage even if the window was unmounted while awaiting HTTP.
-      writeChestRequest(tabStorage(), requestKey, null)
-      invalidateServerData('stats')
+      if (!demo) {
+        writeChestRequest(tabStorage(), requestKey, null)
+        invalidateServerData('stats')
+      }
       if (!mounted.current) return
       setPending(null)
       const paidAccount = accounts.find((account) => account.uuid === request.uuid)
-      if (paidAccount) { onChoosePayer(request.uuid) }
-      applySettled(next.balance, 'bank', bankCoins)
+      if (!demo && paidAccount) { onChoosePayer(request.uuid) }
+      if (demo) {
+        onDemoBalanceChange?.(next.balance)
+      } else {
+        applySettled(next.balance, 'bank', bankCoins)
+      }
       setSymbols(next.reels)
       setPhase('settling')
       if (!reduced) await wait(1600)
       if (!mounted.current) return
-      setResult({ ...next, payerName: paidAccount?.username ?? 'Web Bank' }); setHistory((old) => [next, ...old.slice(0, 4)])
+      setResult({ ...next, payerName: demo ? t('games.demo.balanceLabel') : paidAccount?.username ?? 'Web Bank' }); setHistory((old) => [next, ...old.slice(0, 4)])
       playSound(next.payout > 0 ? 'done' : 'click')
     } catch (failure) {
       if (!mounted.current) return
       const status = failure instanceof ApiError ? failure.status : 0
       // Only a definitive validation/balance refusal permits a fresh stake.
-      if (status === 400 || status === 409 || status === 412) {
-        setPending(null); writeChestRequest(tabStorage(), requestKey, null)
+      if (demo || status === 400 || status === 409 || status === 412) {
+        setPending(null); if (!demo) writeChestRequest(tabStorage(), requestKey, null)
       }
       if (status === 412) window.dispatchEvent(new Event('economy-policy-changed'))
       setError(minigameFailure(status, locale).message)
-      invalidateServerData('stats')
+      if (!demo) invalidateServerData('stats')
     } finally {
       sending.current = false
       if (mounted.current) setPhase('idle')
