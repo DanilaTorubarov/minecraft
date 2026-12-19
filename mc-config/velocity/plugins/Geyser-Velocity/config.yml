@@ -94,8 +94,8 @@ java:
 motd:
   # The MOTD that will be broadcasted to Minecraft: Bedrock Edition clients. This is irrelevant if "passthrough-motd" is set to true.
   # If either of these are empty, the respective string will default to "Geyser"
-  primary-motd: Сервер Minecraft
-  secondary-motd: Выживание, приваты и кланы
+  primary-motd: "§b§l✦ OASIS AERO ✦"
+  secondary-motd: "§7Выживание · Приваты · Кланы §8» §boasisaero.ru"
 
   # Whether Geyser should relay the MOTD from the Java server to Bedrock players.
   passthrough-motd: true
