@@ -13,6 +13,7 @@ messages:
 world-settings:
   default:
     arrow-despawn-rate: 600
+    mob-spawn-range: 6
     hopper-can-load-chunks: false
     ticks-per:
       hopper-transfer: 8
@@ -25,10 +26,10 @@ world-settings:
       item: 3.5
       exp: 4.0
     entity-activation-range:
-      animals: 24
+      animals: 16
       monsters: 24
       raiders: 48
-      misc: 12
+      misc: 8
       water: 12
       villagers: 32
       flying-monsters: 24

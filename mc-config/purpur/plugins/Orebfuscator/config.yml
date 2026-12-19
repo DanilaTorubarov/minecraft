@@ -10,7 +10,7 @@ general:
   updateRadius: 2
 advanced:
   verbose: false
-  threads: -1
+  threads: 3
   obfuscation:
     timeout: 10000
   proximity:
@@ -21,7 +21,7 @@ cache:
   enabled: true
   memoryCache:
     maximumSize: 32768
-    expireAfterAccess: 60000
+    expireAfterAccess: 180000
   diskCache:
     enabled: false
     directory: orebfuscator_cache
@@ -31,8 +31,8 @@ cache:
 obfuscation:
   obfuscation-overworld:
     enabled: true
-    minY: -2032
-    maxY: 2031
+    minY: -64
+    maxY: 320
     worlds:
     - world
     layerObfuscation: false
