@@ -159,7 +159,6 @@ services:
         https://github.com/BlueMap-Minecraft/BlueMap/releases/download/v5.31/bluemap-5.31-paper.jar
         https://cdn.modrinth.com/data/LJNGWSvH/versions/pZsDXAfO/grimac-bukkit-2.3.75-5a12216.jar
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/143/downloads/spigot
-        https://github.com/Imprex-Development/orebfuscator/releases/download/5.6.2/orebfuscator-bukkit-5.6.2.jar
         https://cdn.modrinth.com/data/fALzjamp/versions/OHR5NWjD/Chunky-Paper-1.5.123.jar
         https://cdn.modrinth.com/data/rRqO39TI/versions/oQMpRaPc/FarmControl-1.3.0.jar
         https://cdn.modrinth.com/data/Hn8OHmqL/versions/oHcryM75/PurpurExtras-1.37.2.jar

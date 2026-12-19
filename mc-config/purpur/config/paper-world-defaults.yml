@@ -4,11 +4,10 @@
 _version: 31
 anticheat:
   anti-xray:
-    # Disabled because Orebfuscator (plugins/Orebfuscator/config.yml) handles
-    # chunk obfuscation and proximity hiding. Running both Paper's built-in
-    # anti-xray and Orebfuscator causes double obfuscation and conflicts.
-    enabled: false
-    engine-mode: 1
+    # Built-in Paper anti-xray (mode 2) is enabled because Orebfuscator 5.6.2
+    # corrupts level_chunk_with_light packets on Purpur 26.4.1.
+    enabled: true
+    engine-mode: 2
     # Obfuscate all underground and mountain layers up to Y=180 to cover
     # high mountain emerald, coal, and iron seams.
     max-block-height: 180
