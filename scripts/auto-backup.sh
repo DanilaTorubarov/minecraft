@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Automated hot Minecraft world & Postgres backup script with local retention
-# and optional Google Drive upload via rclone.
+# Automated incremental & deduplicated Minecraft world + Postgres backup script
+# powered by restic (local repository every 2h + Google Drive via rclone daily).
 #
 # Usage:
 #   ./scripts/auto-backup.sh [local|gdrive]
@@ -21,17 +21,20 @@ DB_CONTAINER="${DB_CONTAINER:-minecraft-db-1}"
 DB_NAME="${DB_NAME:-project_db}"
 DB_USER="${DB_USER:-postgres}"
 
-WORLD_RETENTION_MINUTES="${WORLD_RETENTION_MINUTES:-2880}" # 48h (2 days)
-WORLD_MAX_COUNT="${WORLD_MAX_COUNT:-24}"                   # 24 two-hourly backups
-DB_RETENTION_MINUTES="${DB_RETENTION_MINUTES:-4320}"       # 72h (3 days)
-MIN_FREE_GB="${MIN_FREE_GB:-15}"
-SAVE_FLUSH_WAIT_SECONDS="${SAVE_FLUSH_WAIT_SECONDS:-3}"
-
+RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-/home/cyclicoff/.config/oasis-restic.pass}"
+RESTIC_LOCAL_REPO="${RESTIC_LOCAL_REPO:-$BACKUP_ROOT/restic-repo}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
-RCLONE_BASE_PATH="${RCLONE_BASE_PATH:-oasis-backups}"
-GDRIVE_WORLD_MAX_AGE="${GDRIVE_WORLD_MAX_AGE:-48h}"
-GDRIVE_DB_MAX_AGE="${GDRIVE_DB_MAX_AGE:-72h}"
+RESTIC_GDRIVE_REPO="${RESTIC_GDRIVE_REPO:-rclone:${RCLONE_REMOTE}:oasis-restic}"
+
+WORLD_KEEP_WITHIN="${WORLD_KEEP_WITHIN:-48h}"
+WORLD_KEEP_LAST="${WORLD_KEEP_LAST:-24}"
+DB_KEEP_WITHIN="${DB_KEEP_WITHIN:-72h}"
+DB_RETENTION_MINUTES="${DB_RETENTION_MINUTES:-4320}" # 72h (3 days)
+SAVE_FLUSH_WAIT_SECONDS="${SAVE_FLUSH_WAIT_SECONDS:-3}"
 UPLOAD_ON_2H="${UPLOAD_ON_2H:-0}"
+
+export RESTIC_PASSWORD_FILE
+export RCLONE_DRIVE_USE_TRASH=false
 
 MODE="${1:-local}"
 if [[ "$MODE" != "local" && "$MODE" != "gdrive" ]]; then
@@ -39,11 +42,10 @@ if [[ "$MODE" != "local" && "$MODE" != "gdrive" ]]; then
   exit 1
 fi
 
-WORLD_DIR="$BACKUP_ROOT/world"
 DB_DIR="$BACKUP_ROOT/db"
 CONFIG_DIR="$BACKUP_ROOT/config"
 LOG_DIR="$BACKUP_ROOT/logs"
-mkdir -p "$WORLD_DIR" "$DB_DIR" "$CONFIG_DIR" "$LOG_DIR"
+mkdir -p "$DB_DIR" "$CONFIG_DIR" "$LOG_DIR"
 
 exec 9>"$BACKUP_ROOT/.backup.lock"
 if ! flock -n 9; then
@@ -76,63 +78,72 @@ is_purpur_running() {
   [[ "$running" == "true" ]]
 }
 
-run_local_backup() {
+collect_world_paths() {
+  local purpur_data="$PROJECT_DIR/mc/purpur"
+  world_paths=()
+  if [[ -d "$purpur_data" ]]; then
+    while IFS= read -r entry; do
+      [[ -n "$entry" ]] && world_paths+=("$entry")
+    done < <(find "$purpur_data" -maxdepth 1 -mindepth 1 -type d -name 'world*' | sort)
+  fi
+}
+
+backup_world_to_repo() {
+  local repo="$1"
+  collect_world_paths
+  if [[ "${#world_paths[@]}" -eq 0 ]]; then
+    echo "[$(date -Is)] No world* directories found in $PROJECT_DIR/mc/purpur; skipping world backup."
+    return 0
+  fi
+
+  if is_purpur_running; then
+    timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console save-off >/dev/null 2>&1 || true
+    save_disabled=1
+    timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console "save-all flush" >/dev/null 2>&1 || true
+    if [[ "$SAVE_FLUSH_WAIT_SECONDS" -gt 0 ]]; then
+      sleep "$SAVE_FLUSH_WAIT_SECONDS"
+    fi
+  fi
+
+  local rc=0
+  restic -r "$repo" backup \
+    --tag world \
+    --exclude '*/session.lock' \
+    "${world_paths[@]}" || rc=$?
+
+  if [[ "$save_disabled" -eq 1 ]]; then
+    timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console save-on >/dev/null 2>&1 || true
+    save_disabled=0
+  fi
+
+  # restic exit code 3 = completed with warning (e.g. a file vanished during hot read)
+  if [[ "$rc" -ne 0 && "$rc" -ne 3 ]]; then
+    echo "[$(date -Is)] restic world backup failed with exit code $rc" >&2
+    exit "$rc"
+  fi
+}
+
+dump_db_local() {
   local ts
   ts="$(date +%Y%m%d-%H%M%S)"
-  echo "[$(date -Is)] Starting local backup ($ts)"
-
-  # 1. Database backup
   local db_tmp="$DB_DIR/.db-$ts.dump.tmp"
   local db_out="$DB_DIR/db-$ts.dump"
   tmp_files+=("$db_tmp")
   docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -Fc "$DB_NAME" > "$db_tmp"
   mv "$db_tmp" "$db_out"
+  cp -f "$db_out" "$DB_DIR/db-latest.dump"
   echo "[$(date -Is)] DB backup written: $db_out"
+}
 
-  # 2. Hot Minecraft world backup
-  local purpur_data="$PROJECT_DIR/mc/purpur"
-  local world_dirs=()
-  if [[ -d "$purpur_data" ]]; then
-    while IFS= read -r entry; do
-      [[ -n "$entry" ]] && world_dirs+=("$entry")
-    done < <(find "$purpur_data" -maxdepth 1 -mindepth 1 -type d -name 'world*' -exec basename {} \; | sort)
-  fi
+run_local_backup() {
+  echo "[$(date -Is)] Starting incremental local restic backup"
 
-  if [[ "${#world_dirs[@]}" -gt 0 ]]; then
-    if is_purpur_running; then
-      timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console save-off >/dev/null 2>&1 || true
-      save_disabled=1
-      timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console "save-all flush" >/dev/null 2>&1 || true
-      if [[ "$SAVE_FLUSH_WAIT_SECONDS" -gt 0 ]]; then
-        sleep "$SAVE_FLUSH_WAIT_SECONDS"
-      fi
-    fi
+  # 1. Database dump (keeps 3 days locally)
+  dump_db_local
+  find "$DB_DIR" -maxdepth 1 -type f -name 'db-2*.dump' -mmin +"$DB_RETENTION_MINUTES" -delete || true
 
-    local world_tmp="$WORLD_DIR/.world-$ts.tar.zst.tmp"
-    local world_out="$WORLD_DIR/world-$ts.tar.zst"
-    tmp_files+=("$world_tmp")
-
-    local tar_rc=0
-    tar --warning=no-file-changed --ignore-failed-read \
-      --exclude='*/session.lock' \
-      -I 'zstd -T2 -3' \
-      -cf "$world_tmp" \
-      -C "$purpur_data" "${world_dirs[@]}" || tar_rc=$?
-
-    if [[ "$save_disabled" -eq 1 ]]; then
-      timeout 10 docker exec "$PURPUR_CONTAINER" mc-send-to-console save-on >/dev/null 2>&1 || true
-      save_disabled=0
-    fi
-
-    if [[ "$tar_rc" -gt 1 ]]; then
-      echo "[$(date -Is)] tar failed with exit code $tar_rc" >&2
-      exit "$tar_rc"
-    fi
-    mv "$world_tmp" "$world_out"
-    echo "[$(date -Is)] World backup written: $world_out"
-  else
-    echo "[$(date -Is)] No world* directories found in $purpur_data; skipping world archive."
-  fi
+  # 2. Incremental hot world backup into local restic repository
+  backup_world_to_repo "$RESTIC_LOCAL_REPO"
 
   # 3. Local config snapshot (secrets stay local-only)
   local cfg_items=()
@@ -148,38 +159,14 @@ run_local_backup() {
     mv "$cfg_tmp" "$cfg_out"
   fi
 
-  # 4. Local retention pruning
-  find "$WORLD_DIR" -maxdepth 1 -type f -name 'world-*.tar.zst' -mmin +"$WORLD_RETENTION_MINUTES" -delete || true
-  local count=0
-  while IFS= read -r f; do
-    [[ -z "$f" ]] && continue
-    count=$((count + 1))
-    if [[ "$count" -gt "$WORLD_MAX_COUNT" ]]; then
-      rm -f "$f"
-    fi
-  done < <(ls -1t "$WORLD_DIR"/world-*.tar.zst 2>/dev/null || true)
+  # 4. Prune local restic repo (keep 2 days / up to 24 snapshots)
+  restic -r "$RESTIC_LOCAL_REPO" forget \
+    --tag world \
+    --keep-last "$WORLD_KEEP_LAST" \
+    --keep-within "$WORLD_KEEP_WITHIN" \
+    --prune
 
-  # Disk-space safety guard
-  while true; do
-    local avail_gb=0
-    avail_gb="$(df -Pk "$BACKUP_ROOT" | awk 'NR==2 {print int($4/1024/1024)}')"
-    if [[ "${avail_gb:-0}" -ge "$MIN_FREE_GB" ]]; then
-      break
-    fi
-    local world_count=0
-    world_count="$(ls -1 "$WORLD_DIR"/world-*.tar.zst 2>/dev/null | wc -l | tr -d ' ')"
-    if [[ "${world_count:-0}" -le 2 ]]; then
-      break
-    fi
-    local oldest=""
-    oldest="$(ls -1tr "$WORLD_DIR"/world-*.tar.zst 2>/dev/null | head -n 1 || true)"
-    [[ -z "$oldest" ]] && break
-    echo "[$(date -Is)] Low disk (${avail_gb}G < ${MIN_FREE_GB}G); pruning oldest world backup: $oldest"
-    rm -f "$oldest"
-  done
-
-  find "$DB_DIR" -maxdepth 1 -type f -name 'db-*.dump' -mmin +"$DB_RETENTION_MINUTES" -delete || true
-  echo "[$(date -Is)] Local backup complete."
+  echo "[$(date -Is)] Local incremental backup complete."
 }
 
 run_gdrive_sync() {
@@ -192,35 +179,28 @@ run_gdrive_sync() {
     exit 0
   fi
 
-  local newest_world=""
-  local newest_db=""
-  newest_world="$(ls -1t "$WORLD_DIR"/world-*.tar.zst 2>/dev/null | head -n 1 || true)"
-  newest_db="$(ls -1t "$DB_DIR"/db-*.dump 2>/dev/null | head -n 1 || true)"
+  echo "[$(date -Is)] Starting incremental Google Drive restic backup ($RESTIC_GDRIVE_REPO)"
 
-  if [[ -z "$newest_world" && -z "$newest_db" ]]; then
-    run_local_backup
-    newest_world="$(ls -1t "$WORLD_DIR"/world-*.tar.zst 2>/dev/null | head -n 1 || true)"
-    newest_db="$(ls -1t "$DB_DIR"/db-*.dump 2>/dev/null | head -n 1 || true)"
+  # 1. Ensure fresh DB dump exists and upload incrementally
+  if [[ ! -f "$DB_DIR/db-latest.dump" ]]; then
+    dump_db_local
   fi
+  restic -r "$RESTIC_GDRIVE_REPO" backup --tag db "$DB_DIR/db-latest.dump"
 
-  if [[ -n "$newest_world" ]]; then
-    rclone copy "$newest_world" "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/world/" --drive-use-trash=false
-  fi
-  if [[ -n "$newest_db" ]]; then
-    rclone copy "$newest_db" "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/db/" --drive-use-trash=false
-  fi
+  # 2. Incremental hot world backup directly to Google Drive (only changed blocks transferred)
+  backup_world_to_repo "$RESTIC_GDRIVE_REPO"
 
-  # Remote retention cleanup without consuming Drive Trash quota
-  rclone delete "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/world" --min-age "$GDRIVE_WORLD_MAX_AGE" --drive-use-trash=false
-  rclone delete "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/db" --min-age "$GDRIVE_DB_MAX_AGE" --drive-use-trash=false
+  # 3. Prune Google Drive snapshots: world > 48h (cap 24), db > 72h
+  restic -r "$RESTIC_GDRIVE_REPO" forget \
+    --tag world \
+    --keep-within "$WORLD_KEEP_WITHIN" \
+    --keep-last "$WORLD_KEEP_LAST"
+  restic -r "$RESTIC_GDRIVE_REPO" forget \
+    --tag db \
+    --keep-within "$DB_KEEP_WITHIN"
+  restic -r "$RESTIC_GDRIVE_REPO" prune
 
-  local overflow_start=$((WORLD_MAX_COUNT + 1))
-  while IFS= read -r old_remote; do
-    [[ -z "$old_remote" ]] && continue
-    rclone deletefile "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/world/${old_remote}" --drive-use-trash=false
-  done < <(rclone lsf --files-only "${RCLONE_REMOTE}:${RCLONE_BASE_PATH}/world" 2>/dev/null | sort -r | tail -n +"$overflow_start" || true)
-
-  echo "[$(date -Is)] Google Drive sync complete."
+  echo "[$(date -Is)] Google Drive incremental backup complete."
 }
 
 if [[ "$MODE" == "local" ]]; then
