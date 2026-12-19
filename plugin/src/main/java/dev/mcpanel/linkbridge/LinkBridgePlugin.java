@@ -7956,11 +7956,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void setupOverworldBorder() {
         getServer().getScheduler().runTask(this, () -> {
             for (org.bukkit.World world : getServer().getWorlds()) {
-                if (world.getEnvironment() == org.bukkit.World.Environment.NORMAL && !world.getName().contains("mining")) {
+                org.bukkit.World.Environment env = world.getEnvironment();
+                if (env == org.bukkit.World.Environment.NORMAL && !world.getName().contains("mine")) {
                     org.bukkit.WorldBorder border = world.getWorldBorder();
                     border.setCenter(0, 0);
-                    border.setSize(5000);
-                    getLogger().info("[Map] Overworld world border configured to 5000x5000 blocks.");
+                    border.setSize(10000);
+                    getLogger().info("[Map] Overworld world border configured to 10000x10000 (±5000) blocks.");
+                } else if (env == org.bukkit.World.Environment.NETHER) {
+                    org.bukkit.WorldBorder border = world.getWorldBorder();
+                    border.setCenter(0, 0);
+                    border.setSize(10000);
+                    getLogger().info("[Map] Nether world border configured to 10000x10000 (±5000) blocks.");
+                } else if (env == org.bukkit.World.Environment.THE_END) {
+                    world.getWorldBorder().reset();
+                    getLogger().info("[Map] End world border reset (unlimited).");
                 }
             }
         });
@@ -7995,12 +8004,31 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         disableLocatorBar(event.getWorld());
     }
 
+    private boolean blueMapVisibilityTaskStarted = false;
+
     private void initBlueMapIntegration() {
         try {
             if (getServer().getPluginManager().getPlugin("BlueMap") != null) {
                 de.bluecolored.bluemap.api.BlueMapAPI.onEnable(api -> {
                     getLogger().info("[BlueMap] BlueMap detected, initializing territory markers.");
                     updateBlueMapMarkers();
+                    if (!blueMapVisibilityTaskStarted) {
+                        blueMapVisibilityTaskStarted = true;
+                        getServer().getScheduler().runTaskTimer(this, () -> {
+                            try {
+                                de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(bmApi -> {
+                                    for (org.bukkit.entity.Player p : getServer().getOnlinePlayers()) {
+                                        boolean inOverworld = p.getWorld().getEnvironment() == org.bukkit.World.Environment.NORMAL
+                                                && !p.getWorld().getName().contains("mine");
+                                        boolean inRenderBounds = Math.abs(p.getLocation().getX()) <= 1000.0
+                                                && Math.abs(p.getLocation().getZ()) <= 1000.0;
+                                        boolean onSurface = p.getLocation().getBlock().getLightFromSky() >= 4;
+                                        bmApi.getWebApp().setPlayerVisibility(p.getUniqueId(), inOverworld && inRenderBounds && onSurface);
+                                    }
+                                });
+                            } catch (Throwable ignored) {}
+                        }, 20L, 20L);
+                    }
                 });
             }
         } catch (Throwable t) {
@@ -8019,6 +8047,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                 for (PlacedPrivateBlock pb : placedPrivateBlocks.values()) {
                     if (!pb.placed) continue;
+                    if (Math.abs(pb.x) > 1000 || Math.abs(pb.z) > 1000) continue;
                     PlacedPrivateBlock primary = pb.effectivePrimary();
                     int effRadius = Math.max(8, primary.radius);
                     long effFuel = primary.fuelSeconds;
