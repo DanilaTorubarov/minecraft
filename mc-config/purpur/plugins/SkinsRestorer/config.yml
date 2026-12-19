@@ -8,6 +8,10 @@ server:
     detection: DISABLED
     api: false
 
+login:
+  offlineModeWarning:
+    enabled: false
+
 api:
   # 15.12.6 tries Ely.by first and falls back to Mojang. Matching nicknames on
   # both providers prefer Ely.by; a saved /skin selection overrides join lookup.
