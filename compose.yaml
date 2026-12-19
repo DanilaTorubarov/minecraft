@@ -86,14 +86,15 @@ services:
       VELOCITY_FORWARDING_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       PUID: "1000"
       PGID: "1000"
-      # Geyser + Floodgate for Minecraft Bedrock (crossplay on UDP 19132) + Sonar AntiBot.
+      # Geyser + Floodgate for Minecraft Bedrock (crossplay on UDP 19132).
+      # Note: Sonar 2.1.54 is temporarily removed because it only supports up to
+      # Minecraft 26.4 and kicks 26.4.1 clients with "unsupported version".
       # Pinned by build: a `latest` URL re-downloads whenever upstream publishes,
       # and a stalled 50 MB fetch leaves a truncated jar (the container exits 1,
       # then the next boot silently skips the plugin). See AGENTS.md Traps.
       PLUGINS: |
         https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/1344/downloads/velocity
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/143/downloads/velocity
-        https://cdn.modrinth.com/data/I2qO6xbc/versions/cYUJcPCD/Sonar-Velocity.jar
         https://cdn.modrinth.com/data/P1OZGk5p/versions/aVsrHTI7/ViaVersion-5.13.3-SNAPSHOT.jar
         https://cdn.modrinth.com/data/NpvuJQoq/versions/dEwi3U1a/ViaBackwards-5.13.2.jar
     ports:
