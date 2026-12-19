@@ -1252,6 +1252,11 @@ export async function markNotificationsRead(id?: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+export async function deleteNotification(id: string): Promise<void> {
+  const response = await send('DELETE', `/api/notifications/${encodeURIComponent(id)}`)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
 // --- Player & Bug Reports ----------------------------------------------------
 
 export type Report = {

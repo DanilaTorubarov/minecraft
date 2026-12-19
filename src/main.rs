@@ -226,6 +226,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/territory/alert", post(internal_report_territory_alert))
         .route("/api/notifications", get(get_notifications))
         .route("/api/notifications/read", post(mark_notifications_read))
+        .route("/api/notifications/{id}", delete(delete_notification))
         .route("/api/reports", post(create_report))
         .route("/api/reports/mine", get(my_reports))
         .route("/internal/reports", post(internal_submit_report))
@@ -17669,6 +17670,36 @@ async fn mark_notifications_read(
     }
 
     Ok(StatusCode::OK)
+}
+
+async fn delete_notification(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let id = id.trim();
+    if id.is_empty() || id.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    sqlx::query("DELETE FROM user_notifications WHERE user_id = $1 AND id::text = $2")
+        .bind(user_id)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    sqlx::query(
+        "UPDATE territory_alerts SET read = true
+         WHERE id::text = $1 AND uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2) AND read = false",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // --- Reports (player and bug reports) ---------------------------------------

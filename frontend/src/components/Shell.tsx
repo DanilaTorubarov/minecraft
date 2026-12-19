@@ -52,6 +52,7 @@ import TroutWindow from './TroutWindow'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
 import {
+  deleteNotification,
   getChatConversations,
   getNotifications,
   getParcels,
@@ -481,6 +482,18 @@ function Shell() {
     }
   }, [notifOpen])
 
+  function handleDeleteNotification(item: NotificationItem, now: number) {
+    if (item.kind === 'fuel_low' || item.kind === 'breach') {
+      setAlertDismissed((current) => {
+        const next = dismissAlert(current, item.id, now)
+        writeDismissedAlerts(next, now)
+        return next
+      })
+    }
+    setNotifications((current) => current.filter((entry) => entry.id !== item.id))
+    void deleteNotification(item.id).catch(() => {})
+  }
+
   function handleDismissNotification(item: NotificationItem, now: number) {
     setNotifNow(now)
     if (item.urgent) {
@@ -856,20 +869,18 @@ function Shell() {
                             <span className="notification-item-body">{display.message}</span>
                           </button>
                           <div className="notification-item-actions">
-                            {!item.read && (
-                              <button
-                                type="button"
-                                className="notification-dismiss-btn"
-                                title={t('notifications.dismissItem')}
-                                aria-label={t('notifications.dismissItem')}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  handleDismissNotification(item, Date.now())
-                                }}
-                              >
-                                ×
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="notification-dismiss-btn"
+                              title={t('notifications.deleteItem')}
+                              aria-label={t('notifications.deleteItem')}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                handleDeleteNotification(item, Date.now())
+                              }}
+                            >
+                              ×
+                            </button>
                           </div>
                         </div>
                       )
