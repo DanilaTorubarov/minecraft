@@ -8222,7 +8222,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void buildWinterVillageSpawnIfNeeded() {
         getServer().getScheduler().runTaskLater(this, () -> {
-            java.io.File marker = new java.io.File(getDataFolder(), ".winter_spawn_v3");
+            java.io.File marker = new java.io.File(getDataFolder(), ".winter_spawn_v4");
             if (marker.exists()) {
                 return;
             }
@@ -8237,7 +8237,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return;
             }
 
-            int baseY = Math.min(240, Math.max(64, Math.min(108, world.getHighestBlockYAt(0, 0))) + 100);
+            java.io.File legacyMarker = new java.io.File(getDataFolder(), ".winter_spawn_v3");
+            if (legacyMarker.exists()) {
+                lowerExistingWinterVillage(world);
+                try {
+                    if (!getDataFolder().exists()) {
+                        getDataFolder().mkdirs();
+                    }
+                    java.nio.file.Files.writeString(marker.toPath(), "v4\n");
+                } catch (IOException ignored) {
+                }
+                return;
+            }
+
+            int baseY = Math.min(240, Math.max(64, Math.min(108, world.getHighestBlockYAt(0, 0))) + 70);
 
             // 1. Central Nordic plaza (r <= 16)
             for (int dx = -16; dx <= 16; dx++) {
@@ -8356,11 +8369,40 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!getDataFolder().exists()) {
                     getDataFolder().mkdirs();
                 }
-                java.nio.file.Files.writeString(marker.toPath(), "v3\n");
+                java.nio.file.Files.writeString(marker.toPath(), "v4\n");
             } catch (IOException ignored) {
             }
             getLogger().info("[Spawn] Built 200x200 Skyrim-style Nordic winter village spawn at (0, " + baseY + ", 0).");
         }, 40L);
+    }
+
+    private void lowerExistingWinterVillage(org.bukkit.World world) {
+        int oldBaseY = world.getSpawnLocation().getBlockY() - 1;
+        int newBaseY = oldBaseY - 30;
+        record SavedBlock(int x, int y, int z, org.bukkit.block.data.BlockData data) {}
+        List<SavedBlock> saved = new ArrayList<>();
+        int minX = -96, maxX = 96, minZ = -96, maxZ = 96;
+        int minY = oldBaseY - 6, maxY = oldBaseY + 19;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = minY; y <= maxY; y++) {
+                    Block block = world.getBlockAt(x, y, z);
+                    if (!block.isEmpty()) {
+                        saved.add(new SavedBlock(x, y, z, block.getBlockData().clone()));
+                    }
+                }
+            }
+        }
+        for (SavedBlock block : saved) {
+            world.getBlockAt(block.x, block.y, block.z).setType(Material.AIR, false);
+        }
+        for (SavedBlock block : saved) {
+            if (block.y - 30 >= world.getMinHeight() && block.y - 30 < world.getMaxHeight()) {
+                world.getBlockAt(block.x, block.y - 30, block.z).setBlockData(block.data, false);
+            }
+        }
+        world.setSpawnLocation(0, newBaseY + 1, 10);
+        getLogger().info("[Spawn] Lowered existing winter village from Y=" + oldBaseY + " to Y=" + newBaseY + " (" + saved.size() + " blocks).");
     }
 
     private void placeNordicBrazier(org.bukkit.World world, int x, int baseY, int z) {
