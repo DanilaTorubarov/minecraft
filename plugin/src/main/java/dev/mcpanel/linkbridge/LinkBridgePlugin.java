@@ -3366,6 +3366,36 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         static boolean smeltable(String type){return cookedFood(type)||List.of("IRON_INGOT","GOLD_INGOT","COPPER_INGOT","NETHERITE_SCRAP","GLASS","SMOOTH_STONE","STONE","BRICK","NETHER_BRICK","CHARCOAL","TERRACOTTA").contains(type);}
         static boolean ironArmor(String type){return List.of("IRON_HELMET","IRON_CHESTPLATE","IRON_LEGGINGS","IRON_BOOTS").contains(type);}
         static boolean diamondTool(String type){return List.of("DIAMOND_PICKAXE","DIAMOND_AXE","DIAMOND_SHOVEL","DIAMOND_HOE","DIAMOND_SWORD").contains(type);}
+        static boolean isArtificialSpawnReason(String reason) {
+            if (reason == null) return false;
+            return switch (reason) {
+                case "SPAWNER", "SPAWNER_EGG", "TRIAL_SPAWNER", "DISPENSE_EGG",
+                     "COMMAND", "CUSTOM", "BUILD_IRONGOLEM", "BUILD_SNOWMAN",
+                     "BUILD_WITHER", "CURED", "BREEDING" -> true;
+                default -> false;
+            };
+        }
+        static int computeCraftedAmount(boolean isShiftClick, String clickType, String actionName,
+                                        int perCraft, int maxStackSize,
+                                        boolean cursorEmpty, boolean cursorMatchesResult, int cursorAmount,
+                                        boolean hotbarTargetEmpty, int maxCrafts, int storageFreeSpace) {
+            if (perCraft <= 0 || maxStackSize <= 0) return 0;
+            if ("NOTHING".equals(actionName) || "MIDDLE".equals(clickType) || "CREATIVE".equals(clickType)) return 0;
+            if (isShiftClick) {
+                if (maxCrafts <= 0 || storageFreeSpace < perCraft) return 0;
+                int craftsThatFit = storageFreeSpace / perCraft;
+                return Math.min(maxCrafts, craftsThatFit) * perCraft;
+            }
+            if ("NUMBER_KEY".equals(clickType)) {
+                return hotbarTargetEmpty ? perCraft : 0;
+            }
+            if ("DROP".equals(clickType) || "CONTROL_DROP".equals(clickType)) {
+                return cursorEmpty ? perCraft : 0;
+            }
+            if (cursorEmpty) return perCraft;
+            if (cursorMatchesResult && cursorAmount + perCraft <= maxStackSize) return perCraft;
+            return 0;
+        }
     }
     private final Object economyLock = new Object();
     private final Object economyFlushLock = new Object();
@@ -3457,11 +3487,36 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void economyLogin(Player player) {
         if (!isAuthenticated(player)) return;
         countersFor(player); // Remember a server-observed name even without activity.
-        economySampleAt.put(player.getUniqueId(),System.currentTimeMillis());
+        UUID uuid = player.getUniqueId();
+        String username = player.getName();
+        economySampleAt.put(uuid, System.currentTimeMillis());
         synchronized (economyLock) {
-            economyCounts.computeIfAbsent(new EconomyKey(player.getUniqueId(),economyDay(),""), k -> new EconomyCount());
+            economyCounts.computeIfAbsent(new EconomyKey(uuid, economyDay(), ""), k -> new EconomyCount());
         }
-        queryContract(player,false,false);
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            flushEconomy(requestTimeout);
+            var body = new com.google.gson.JsonObject();
+            body.addProperty("uuid", uuid.toString());
+            body.addProperty("username", username);
+            var resp = post(economyBase + "/session", body.toString(), requestTimeout);
+            if (resp != null && resp.statusCode() == 200) {
+                try {
+                    var json = com.google.gson.JsonParser.parseString(resp.body());
+                    if (json.isJsonNull()) {
+                        contracts.remove(uuid);
+                    } else if (json.isJsonObject()) {
+                        var contract = json.getAsJsonObject();
+                        if (contract.has("status") && "active".equals(contract.get("status").getAsString())) {
+                            contracts.put(uuid, contract);
+                        } else {
+                            contracts.remove(uuid);
+                        }
+                    }
+                    return;
+                } catch (Exception ignored) {}
+            }
+            queryContract(player, false, false);
+        });
     }
     private void sampleEconomy() {
         // A ten-second sample is credited only following recent physical activity.
@@ -3484,25 +3539,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onEconomySpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
-        if (event.getSpawnReason()==org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL
-            && event.getEntity() instanceof org.bukkit.entity.Monster) {
-            event.getEntity().getPersistentDataContainer().set(new NamespacedKey(this,"quest_natural"),org.bukkit.persistence.PersistentDataType.BYTE,(byte)1);
+        if (!(event.getEntity() instanceof org.bukkit.entity.Enemy)) return;
+        var key = new NamespacedKey(this, "quest_artificial");
+        if (QuestRules.isArtificialSpawnReason(event.getSpawnReason().name())) {
+            event.getEntity().getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
         }
     }
     private void economyKill(EntityDeathEvent event, Player killer) {
-        if (killer.getGameMode()!=org.bukkit.GameMode.SURVIVAL || !(event.getEntity() instanceof org.bukkit.entity.Monster)
-            || !event.getEntity().getPersistentDataContainer().has(new NamespacedKey(this,"quest_natural"),org.bukkit.persistence.PersistentDataType.BYTE)) return;
-        UUID uuid=killer.getUniqueId(); long now=System.currentTimeMillis();
-        if (now-lastActive.getOrDefault(uuid,0L)>60_000L || now-lastRewardKillAt.getOrDefault(uuid,0L)<2000L) return;
-        Location location=event.getEntity().getLocation(); Location previous=lastRewardKill.get(uuid);
-        if (previous!=null && previous.getWorld().equals(location.getWorld()) && previous.distanceSquared(location)<64) return;
-        var contract=contracts.get(uuid);
-        boolean hunt = questAccepts(killer,"hunting");
-        boolean starterKill = questAccepts(killer,"starter_18") || questAccepts(killer,"starter_34");
+        if (killer.getGameMode() != org.bukkit.GameMode.SURVIVAL || !(event.getEntity() instanceof org.bukkit.entity.Enemy)) return;
+        if (event.getEntity().getPersistentDataContainer().has(new NamespacedKey(this, "quest_artificial"), org.bukkit.persistence.PersistentDataType.BYTE)) return;
+        UUID uuid = killer.getUniqueId();
+        lastActive.put(uuid, System.currentTimeMillis());
+        var contract = contracts.get(uuid);
+        boolean hunt = questAccepts(killer, "hunting");
+        boolean starterKill = questAccepts(killer, "starter_18") || questAccepts(killer, "starter_34");
         if (!hunt && !starterKill) return;
-        lastRewardKill.put(uuid,location); lastRewardKillAt.put(uuid,now);
         synchronized (economyLock) {
-            var count = economyCounts.computeIfAbsent(new EconomyKey(uuid,economyDay(),contract.get("id").getAsString()),k -> new EconomyCount());
+            var count = economyCounts.computeIfAbsent(new EconomyKey(uuid, economyDay(), contract.get("id").getAsString()), k -> new EconomyCount());
             if (hunt) count.kills++;
             else count.starterProgress++;
         }
@@ -3538,7 +3591,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private final Set<String> questReadyNotified = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, Long> lastAutoQuestAttemptMs = new ConcurrentHashMap<>();
+    private final Set<UUID> autoQuestInFlight = ConcurrentHashMap.newKeySet();
 
     private long getPendingQuestDelta(UUID uuid, String contractId, String kind, boolean secondary) {
         if (uuid == null || contractId == null || contractId.isEmpty() || kind == null) return 0L;
@@ -3609,6 +3662,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long baseSec = contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L;
             long sec = Math.min(target, baseSec + getPendingQuestDelta(uuid, id, kind, true));
             ready = prog >= target && sec >= target;
+            if (ready) {
+                return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
+            }
+            return "<color:#bae6fd>" + title + "</color> <color:#475569>·</color> <color:#fde047><bold>" + prog + "/" + target + " · " + sec + "/" + target + "</bold></color>";
         }
         String title = formatQuestDisplayName(kind, en).replace("<", "").replace(">", "");
         if (title.length() > maxTitleLen) {
@@ -3646,16 +3703,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (questReadyNotified.add(uuid + ":" + id)) {
             boolean en = isEnglish(player);
             String title = formatQuestDisplayName(kind, en);
-            player.sendMessage(en
-                ? "§a§l[Quests] §fQuest ready to complete: §e" + title + "§f! Syncing reward..."
-                : "§a§l[Квесты] §fКвест готов к завершению: §e" + title + "§f! Начисляем награду...");
             player.sendActionBar(Component.text(en
-                ? "§a✔ Quest Ready: §e" + title + " §7(/quests)"
-                : "§a✔ Квест готов: §e" + title + " §7(/quests)"));
+                ? "§a✔ Completed: §e" + title + " §7— delivering reward..."
+                : "§a✔ Выполнен: §e" + title + " §7— начисляем награду..."));
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
             getServer().getScheduler().runTaskAsynchronously(this, () -> {
                 flushEconomy(requestTimeout);
-                queryContract(player, false, false);
             });
         }
     }
@@ -3663,20 +3716,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void autoAcceptAvailableQuestAsync(Player player) {
         if (player == null || !player.isOnline() || !isAuthenticated(player)) return;
         UUID uuid = player.getUniqueId();
-        long now = System.currentTimeMillis();
-        Long prevAttempt = lastAutoQuestAttemptMs.get(uuid);
-        if (prevAttempt != null && now - prevAttempt < 30_000L) return;
-        lastAutoQuestAttemptMs.put(uuid, now);
+        if (!autoQuestInFlight.add(uuid)) return;
 
         String username = player.getName();
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            flushEconomy(requestTimeout);
-            var ovBody = new com.google.gson.JsonObject();
-            ovBody.addProperty("uuid", uuid.toString());
-            ovBody.addProperty("username", username);
-            var ovResp = post(internalBase + "/economy/quests/overview", ovBody.toString(), requestTimeout);
-            if (ovResp == null || ovResp.statusCode() != 200) return;
             try {
+                flushEconomy(requestTimeout);
+                var ovBody = new com.google.gson.JsonObject();
+                ovBody.addProperty("uuid", uuid.toString());
+                ovBody.addProperty("username", username);
+                var ovResp = post(internalBase + "/economy/quests/overview", ovBody.toString(), requestTimeout);
+                if (ovResp == null || ovResp.statusCode() != 200) return;
                 var overview = com.google.gson.JsonParser.parseString(ovResp.body()).getAsJsonObject();
                 if (overview.has("active_contract") && !overview.get("active_contract").isJsonNull()) {
                     var active = overview.getAsJsonObject("active_contract");
@@ -3686,19 +3736,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     }
                 }
                 boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-                int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? QuestRules.STARTER_QUESTS.size() + 1 : 1);
-                String nextKind = null;
-                if (!starterCompleted && starterStep >= 1 && starterStep <= QuestRules.STARTER_QUESTS.size()) {
-                    nextKind = QuestRules.STARTER_QUESTS.get(starterStep - 1).kind();
-                } else {
-                    int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
-                    int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
-                    long reward = overview.has("reward") ? overview.get("reward").getAsLong() : 0L;
-                    if (completedToday < dailyLimit && reward > 0L) {
-                        nextKind = "mining";
-                    }
-                }
-                if (nextKind == null) return;
+                if (starterCompleted) return;
+                int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : 1;
+                if (starterStep < 1 || starterStep > QuestRules.STARTER_QUESTS.size()) return;
+                String nextKind = QuestRules.STARTER_QUESTS.get(starterStep - 1).kind();
 
                 var startBody = new com.google.gson.JsonObject();
                 startBody.addProperty("uuid", uuid.toString());
@@ -3718,10 +3759,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     String title = formatQuestDisplayName(acceptedKind, en);
                     player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
                     player.sendMessage(en
-                        ? "§8[§6Quests§8] §aAuto-accepted quest: §f" + title + " §7(Target: §e" + target + "§7, Reward: §6" + reward + " coins§7)"
-                        : "§8[§6Квесты§8] §aАвтоматически принят квест: §f" + title + " §7(Цель: §e" + target + "§7, Награда: §6" + reward + " монет§7)");
+                        ? "§8[§6Quests§8] §aAuto-accepted starter quest: §f" + title + " §7(Target: §e" + target + "§7, Reward: §6" + reward + " coins§7)"
+                        : "§8[§6Квесты§8] §aАвтоматически принят стартовый квест: §f" + title + " §7(Цель: §e" + target + "§7, Награда: §6" + reward + " монет§7)");
                 });
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            } finally {
+                autoQuestInFlight.remove(uuid);
+            }
         });
     }
     private boolean ironOre(org.bukkit.block.Block block) {
@@ -3795,8 +3839,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         boolean placed = tracked && placedOre(block,false,true);
         if(!isAuthenticated(player)||player.getGameMode()!=org.bukkit.GameMode.SURVIVAL||!event.isDropItems())return;
         Material mat = block.getType();
+        boolean hasDrops = !block.getDrops(player.getInventory().getItemInMainHand(), player).isEmpty();
         if(ironOre(block)&&!placed&&block.getDrops(player.getInventory().getItemInMainHand(),player).stream().anyMatch(item->item.getType()==org.bukkit.Material.RAW_IRON))questProgress(player,"starter_iron",4,1);
-        if(ore && !placed) {
+        if(ore && !placed && hasDrops) {
             questProgress(player,"mining",4,1);
             questProgress(player,"starter_36",11,1);
             if(mat==Material.COAL_ORE||mat==Material.DEEPSLATE_COAL_ORE) questProgress(player,"starter_09",11,1);
@@ -3807,8 +3852,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if(mat==Material.DIAMOND_ORE||mat==Material.DEEPSLATE_DIAMOND_ORE) questProgress(player,"starter_29",11,1);
             if(mat==Material.NETHER_QUARTZ_ORE) questProgress(player,"starter_33",11,1);
         }
-        if(mat==Material.OBSIDIAN && !placed) questProgress(player,"starter_32",11,1);
-        if(QuestRules.stoneBlock(mat.name())) questProgress(player,"starter_05",11,1);
+        if(mat==Material.OBSIDIAN && !placed && hasDrops) questProgress(player,"starter_32",11,1);
+        if(QuestRules.stoneBlock(mat.name()) && hasDrops) questProgress(player,"starter_05",11,1);
         if(isLog(block)&&!placedLog(block,false,true)) {
             questProgress(player,"starter_wood",6,1);
             questProgress(player,"lumberjack",6,1);
@@ -3843,23 +3888,48 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if(mat==org.bukkit.Material.GOLD_INGOT) questProgress(player,"starter_28",11,amt);
     }
     private int craftedAmount(CraftItemEvent event, Player player) {
+        if (player.getGameMode() != org.bukkit.GameMode.SURVIVAL) return 0;
         ItemStack result = event.getRecipe().getResult();
         if (result == null || result.getType().isAir()) return 0;
         int perCraft = result.getAmount();
-        if (!event.isShiftClick()) return perCraft;
-        int maxCrafts = Integer.MAX_VALUE;
-        for (ItemStack ing : event.getInventory().getMatrix()) {
-            if (ing != null && !ing.getType().isAir()) {
-                maxCrafts = Math.min(maxCrafts, ing.getAmount());
+        int maxStack = result.getMaxStackSize();
+        ItemStack cursor = event.getCursor();
+        boolean cursorEmpty = cursor == null || cursor.getType().isAir();
+        boolean cursorMatches = !cursorEmpty && cursor.isSimilar(result);
+        int cursorAmt = cursorEmpty ? 0 : cursor.getAmount();
+        boolean hotbarEmpty = true;
+        if (event.getClick() == org.bukkit.event.inventory.ClickType.NUMBER_KEY && event.getHotbarButton() >= 0) {
+            ItemStack hotbarItem = player.getInventory().getItem(event.getHotbarButton());
+            hotbarEmpty = hotbarItem == null || hotbarItem.getType().isAir();
+        }
+        int maxCrafts = 0;
+        int space = 0;
+        if (event.isShiftClick()) {
+            maxCrafts = Integer.MAX_VALUE;
+            for (ItemStack ing : event.getInventory().getMatrix()) {
+                if (ing != null && !ing.getType().isAir()) {
+                    maxCrafts = Math.min(maxCrafts, ing.getAmount());
+                }
+            }
+            if (maxCrafts == Integer.MAX_VALUE) maxCrafts = 0;
+            for (ItemStack slot : player.getInventory().getStorageContents()) {
+                if (slot == null || slot.getType().isAir()) space += maxStack;
+                else if (slot.isSimilar(result)) space += Math.max(0, maxStack - slot.getAmount());
             }
         }
-        if (maxCrafts == Integer.MAX_VALUE || maxCrafts <= 0) return perCraft;
-        int space = 0;
-        for (ItemStack slot : player.getInventory().getStorageContents()) {
-            if (slot == null || slot.getType().isAir()) space += result.getMaxStackSize();
-            else if (slot.isSimilar(result)) space += Math.max(0, result.getMaxStackSize() - slot.getAmount());
-        }
-        return Math.min(space, Math.min(64, perCraft * maxCrafts));
+        return QuestRules.computeCraftedAmount(
+            event.isShiftClick(),
+            event.getClick().name(),
+            event.getAction().name(),
+            perCraft,
+            maxStack,
+            cursorEmpty,
+            cursorMatches,
+            cursorAmt,
+            hotbarEmpty,
+            maxCrafts,
+            space
+        );
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestCraft(CraftItemEvent event) {
@@ -3950,17 +4020,82 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
     private boolean sendEconomyPending(Duration timeout) {
-        var response=post(economyBase+"/report",economyPending,timeout);
-        if (response==null || response.statusCode()!=200) return false;
-        try {Files.deleteIfExists(economyOutbox);} catch(IOException error) {return false;}
-        synchronized(economyLock) {
-            for(var entry:economyPendingCounts.entrySet()) {
-                var count=economyCounts.get(entry.getKey()); if(count==null) continue;
+        String payload = economyPending;
+        var response = post(economyBase + "/report", payload, timeout);
+        if (response == null || response.statusCode() != 200) return false;
+        try { Files.deleteIfExists(economyOutbox); } catch (IOException error) { return false; }
+        synchronized (economyLock) {
+            for (var entry : economyPendingCounts.entrySet()) {
+                var count = economyCounts.get(entry.getKey()); if (count == null) continue;
                 count.subtract(entry.getValue());
-                if(count.empty()) economyCounts.remove(entry.getKey());
+                if (count.empty()) economyCounts.remove(entry.getKey());
             }
         }
-        economyPending=null; economyPendingCounts=Map.of(); return true;
+        economyPending = null; economyPendingCounts = Map.of();
+        try {
+            if (payload != null && response.body() != null && !response.body().isBlank()) {
+                var sentJson = com.google.gson.JsonParser.parseString(payload).getAsJsonObject();
+                var respJson = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+                if (sentJson.has("uuid") && !respJson.has("replayed")) {
+                    UUID uuid = UUID.fromString(sentJson.get("uuid").getAsString());
+                    if (respJson.has("coins") && !respJson.get("coins").isJsonNull()) {
+                        cachedBalances.put(uuid, respJson.get("coins").getAsLong());
+                    }
+                    com.google.gson.JsonObject nextActive = null;
+                    if (respJson.has("active_contract") && !respJson.get("active_contract").isJsonNull()) {
+                        var candidate = respJson.getAsJsonObject("active_contract");
+                        if (candidate.has("status") && "active".equals(candidate.get("status").getAsString())) {
+                            contracts.put(uuid, candidate);
+                            nextActive = candidate;
+                        } else {
+                            contracts.remove(uuid);
+                        }
+                    } else if (respJson.has("active_contract")) {
+                        contracts.remove(uuid);
+                    }
+                    if (respJson.has("completed") && respJson.get("completed").isJsonArray()) {
+                        var completedArr = respJson.getAsJsonArray("completed");
+                        if (completedArr.size() > 0) {
+                            com.google.gson.JsonObject finalNext = nextActive;
+                            getServer().getScheduler().runTask(this, () -> {
+                                Player p = getServer().getPlayer(uuid);
+                                if (p == null || !p.isOnline() || !isAuthenticated(p)) return;
+                                boolean en = isEnglish(p);
+                                boolean finishedAllStarters = false;
+                                for (var el : completedArr) {
+                                    var c = el.getAsJsonObject();
+                                    String cKind = c.has("kind") ? c.get("kind").getAsString() : "hunting";
+                                    long cReward = c.has("reward") ? c.get("reward").getAsLong() : 0L;
+                                    String cTitle = formatQuestDisplayName(cKind, en);
+                                    if ("starter_36".equals(cKind)) finishedAllStarters = true;
+                                    p.sendMessage(en
+                                        ? "§8[§6Quests§8] §a✔ Quest completed: §f" + cTitle + " §8(§6+" + cReward + " coins§8)"
+                                        : "§8[§6Квесты§8] §a✔ Квест выполнен: §f" + cTitle + " §8(§6+" + cReward + " монет§8)");
+                                }
+                                p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
+                                if (finalNext != null) {
+                                    String nextKind = finalNext.has("kind") ? finalNext.get("kind").getAsString() : "";
+                                    var nextStarter = QuestRules.starterByKind(nextKind);
+                                    if (nextStarter != null) {
+                                        p.sendMessage(en
+                                            ? "§8[§6Quests§8] §b▶ Next Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true) + " §7(" + nextStarter.desc(true) + ", §6" + nextStarter.reward() + " coins§7)"
+                                            : "§8[§6Квесты§8] §b▶ Следующий этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false) + " §7(" + nextStarter.desc(false) + ", §6" + nextStarter.reward() + " монет§7)");
+                                        p.sendActionBar(Component.text(en
+                                            ? "§b▶ Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true)
+                                            : "§b▶ Этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false)));
+                                    }
+                                } else if (finishedAllStarters) {
+                                    p.sendMessage(en
+                                        ? "§8[§6Quests§8] §6★ All 36 Starter Stages complete! §aDaily Contracts are now unlocked in §f/quests§a!"
+                                        : "§8[§6Квесты§8] §6★ Все 36 стартовых этапов пройдены! §aЕжедневные контракты теперь открыты в §f/quests§a!");
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return true;
     }
     private void queryContract(Player player, boolean start, boolean announceResult) {queryContract(player,start,announceResult,"hunting");}
     private void queryContract(Player player, boolean start, boolean announceResult,String kind) {
@@ -4376,7 +4511,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Bar: " : "§7Шкала: ") + formatQuestProgressBar(prog, tgt, 14)));
                 }
                 if (active.has("expires")) {
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Time Remaining: §e" : "§7Осталось: §e") + formatQuestExpiry(active.get("expires").getAsLong(), en)));
+                    if (activeKind.startsWith("starter_")) {
+                        tlore.add(net.kyori.adventure.text.Component.text(en ? "§7Time Limit: §aNo expiration" : "§7Срок: §aБез ограничения"));
+                    } else {
+                        tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Time Remaining: §e" : "§7Осталось: §e") + formatQuestExpiry(active.get("expires").getAsLong(), en)));
+                    }
                 }
                 tm.lore(tlore);
                 tm.addEnchant(Enchantment.LURE, 1, true);
@@ -5591,6 +5730,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
         repairQuotes.remove(uuid);
+        contracts.remove(uuid);
+        autoQuestInFlight.remove(uuid);
         org.bukkit.scheduler.BukkitTask warmup = activeTeleportWarmups.remove(uuid);
         if (warmup != null) {
             warmup.cancel();
