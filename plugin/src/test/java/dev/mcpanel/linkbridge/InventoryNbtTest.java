@@ -279,6 +279,16 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.FuelRules.fuelRadius(3, 2) == 160, "3 cores Tier 2 = 20 chunks");
         check(LinkBridgePlugin.FuelRules.fuelRadius(3, 3) == 200, "3 cores Tier 3 = 25 chunks");
         check(LinkBridgePlugin.FuelRules.fuelRadius(3, 4) == 240, "3 cores Tier 4 = 30 chunks");
+        check(LinkBridgePlugin.FuelRules.isInsideRenderedMap("world", 0, 0), "Overworld origin is inside rendered map");
+        check(LinkBridgePlugin.FuelRules.isInsideRenderedMap("world", 1000, -1000), "Overworld ±1000 boundary is inside rendered map");
+        check(!LinkBridgePlugin.FuelRules.isInsideRenderedMap("world", 1001, 0), "Overworld >1000 is outside rendered map");
+        check(!LinkBridgePlugin.FuelRules.isInsideRenderedMap("world_nether", 0, 0), "Nether is outside rendered map");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 1, false) == 8, "Outside map: 1 core Tier 1 = 1x1 chunk");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 2, false) == 16, "Outside map: 1 core Tier 2 = 2x2 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 3, false) == 24, "Outside map: 1 core Tier 3 = 3x3 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(1, 4, false) == 40, "Outside map: 1 core Tier 4 = 5x5 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2, 4, false) == 56, "Outside map: 2 cores Tier 4 = 7x7 chunks");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(3, 4, false) == 80, "Outside map: 3 cores Tier 4 = 10x10 chunks");
         check(LinkBridgePlugin.FuelRules.calculateNewTier(1, 4) == 4, "Higher crystal tier upgrades zone tier");
         check(LinkBridgePlugin.FuelRules.calculateNewTier(4, 2) == 4, "Lower crystal tier retains existing higher tier");
         check(LinkBridgePlugin.FuelRules.calculateNewFuel(1000L, 1) == 8200L, "Fuel addition accumulates duration");

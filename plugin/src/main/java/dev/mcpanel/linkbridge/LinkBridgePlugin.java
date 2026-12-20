@@ -1472,29 +1472,63 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             };
         }
 
+        public static boolean isInsideRenderedMap(String world, int x, int z) {
+            return "world".equals(world) && Math.abs(x) <= 1000 && Math.abs(z) <= 1000;
+        }
+
         public static int fuelRadius(int coreCount, int tier) {
+            return fuelRadius(coreCount, tier, true);
+        }
+
+        public static int fuelRadius(int coreCount, int tier, boolean insideRenderedMap) {
             int cores = Math.max(1, Math.min(3, coreCount));
+            if (insideRenderedMap) {
+                return switch (cores) {
+                    case 1 -> switch (tier) {
+                        case 1 -> 8;
+                        case 2 -> 16;
+                        case 3 -> 32;
+                        case 4 -> 48;
+                        default -> 8;
+                    };
+                    case 2 -> switch (tier) {
+                        case 1 -> 40;
+                        case 2 -> 64;
+                        case 3 -> 96;
+                        case 4 -> 128;
+                        default -> 40;
+                    };
+                    case 3 -> switch (tier) {
+                        case 1 -> 120;
+                        case 2 -> 160;
+                        case 3 -> 200;
+                        case 4 -> 240;
+                        default -> 120;
+                    };
+                    default -> 8;
+                };
+            }
             return switch (cores) {
                 case 1 -> switch (tier) {
                     case 1 -> 8;
                     case 2 -> 16;
-                    case 3 -> 32;
-                    case 4 -> 48;
+                    case 3 -> 24;
+                    case 4 -> 40;
                     default -> 8;
                 };
                 case 2 -> switch (tier) {
-                    case 1 -> 40;
-                    case 2 -> 64;
-                    case 3 -> 96;
-                    case 4 -> 128;
-                    default -> 40;
+                    case 1 -> 16;
+                    case 2 -> 32;
+                    case 3 -> 48;
+                    case 4 -> 56;
+                    default -> 16;
                 };
                 case 3 -> switch (tier) {
-                    case 1 -> 120;
-                    case 2 -> 160;
-                    case 3 -> 200;
-                    case 4 -> 240;
-                    default -> 120;
+                    case 1 -> 32;
+                    case 2 -> 48;
+                    case 3 -> 64;
+                    case 4 -> 80;
+                    default -> 32;
                 };
                 default -> 8;
             };
@@ -2219,9 +2253,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public void updateComputedRadius() {
             this.fuelTier = activeTier();
             this.fuelSeconds = totalFuelSeconds();
+            boolean inMap = FuelRules.isInsideRenderedMap(this.world, this.x, this.z);
             this.radius = this.isClusterPrimary
-                ? FuelRules.fuelRadius(this.clusterCoreCount, this.fuelTier)
-                : FuelRules.fuelRadius(1, this.fuelTier);
+                ? FuelRules.fuelRadius(this.clusterCoreCount, this.fuelTier, inMap)
+                : FuelRules.fuelRadius(1, this.fuelTier, inMap);
         }
 
         public void tickSecond() {
@@ -10086,10 +10121,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             int size = PrivateRules.radiusToSize(pb.radius);
             int chunks = PrivateRules.radiusToChunks(pb.radius);
             int cores = pb.clusterCoreCount;
-            int c1 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 1));
-            int c2 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 2));
-            int c3 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 3));
-            int c4 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 4));
+            boolean inMap = FuelRules.isInsideRenderedMap(pb.world, pb.x, pb.z);
+            int c1 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 1, inMap));
+            int c2 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 2, inMap));
+            int c3 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 3, inMap));
+            int c4 = PrivateRules.radiusToChunks(FuelRules.fuelRadius(cores, 4, inMap));
             if (en) {
                 player.sendMessage("§6=== Protection Zone Info ===");
                 player.sendMessage("§7Owner: §f" + pb.ownerName + " §7| Linked Cores: §e" + cores + "/3");
@@ -11874,10 +11910,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         int size = PrivateRules.radiusToSize(core.radius);
         int chunks = PrivateRules.radiusToChunks(core.radius);
         int cores = core.clusterCoreCount;
-        int r1 = FuelRules.fuelRadius(cores, 1), c1 = PrivateRules.radiusToChunks(r1), s1 = PrivateRules.radiusToSize(r1);
-        int r2 = FuelRules.fuelRadius(cores, 2), c2 = PrivateRules.radiusToChunks(r2), s2 = PrivateRules.radiusToSize(r2);
-        int r3 = FuelRules.fuelRadius(cores, 3), c3 = PrivateRules.radiusToChunks(r3), s3 = PrivateRules.radiusToSize(r3);
-        int r4 = FuelRules.fuelRadius(cores, 4), c4 = PrivateRules.radiusToChunks(r4), s4 = PrivateRules.radiusToSize(r4);
+        boolean inMap = FuelRules.isInsideRenderedMap(core.world, core.x, core.z);
+        int r1 = FuelRules.fuelRadius(cores, 1, inMap), c1 = PrivateRules.radiusToChunks(r1), s1 = PrivateRules.radiusToSize(r1);
+        int r2 = FuelRules.fuelRadius(cores, 2, inMap), c2 = PrivateRules.radiusToChunks(r2), s2 = PrivateRules.radiusToSize(r2);
+        int r3 = FuelRules.fuelRadius(cores, 3, inMap), c3 = PrivateRules.radiusToChunks(r3), s3 = PrivateRules.radiusToSize(r3);
+        int r4 = FuelRules.fuelRadius(cores, 4, inMap), c4 = PrivateRules.radiusToChunks(r4), s4 = PrivateRules.radiusToSize(r4);
         ItemStack info = new ItemStack(Material.LODESTONE);
         ItemMeta im = info.getItemMeta();
         im.displayName(Component.text(en ? "§6§lProtection Core Info" : "§6§lИнформация о ядре привата"));
