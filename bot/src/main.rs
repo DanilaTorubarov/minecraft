@@ -1,0 +1,448 @@
+mod commands;
+mod config;
+
+use commands::{AERO_BLUE, AERO_GREEN};
+use config::Config;
+use poise::serenity_prelude::{
+    self as serenity, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
+    ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
+    CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
+    EditThread, FullEvent, GatewayIntents, Member,
+};
+use tracing::{error, info, warn};
+
+pub struct Data {
+    pub config: Config,
+}
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+pub type Context<'a> = poise::Context<'a, Data, Error>;
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let config = match Config::from_env() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            error!(error = %err, "Failed to load bot configuration");
+            std::process::exit(1);
+        }
+    };
+
+    let token = config.token.clone();
+    let guild_id = config.guild_id;
+
+    let intents = GatewayIntents::GUILDS
+        | GatewayIntents::GUILD_MEMBERS
+        | GatewayIntents::GUILD_MESSAGES
+        | GatewayIntents::GUILD_MODERATION;
+
+    let framework = poise::Framework::builder()
+        .options(poise::FrameworkOptions {
+            commands: vec![
+                commands::setup_rules(),
+                commands::setup_tickets(),
+                commands::mute(),
+                commands::kick(),
+                commands::ban(),
+                commands::clear(),
+            ],
+            event_handler: |ctx, event, _framework, data| {
+                Box::pin(event_handler(ctx, event, data))
+            },
+            ..Default::default()
+        })
+        .setup(move |ctx, ready, framework| {
+            Box::pin(async move {
+                info!(bot = %ready.user.name, guild = %guild_id, "Bot connected, registering guild commands");
+                poise::builtins::register_in_guild(
+                    ctx,
+                    &framework.options().commands,
+                    guild_id,
+                )
+                .await?;
+                Ok(Data { config })
+            })
+        })
+        .build();
+
+    let mut client = match serenity::ClientBuilder::new(token, intents)
+        .framework(framework)
+        .await
+    {
+        Ok(c) => c,
+        Err(err) => {
+            error!(error = %err, "Failed to create Discord client");
+            std::process::exit(1);
+        }
+    };
+
+    if let Err(err) = client.start().await {
+        error!(error = %err, "Discord client stopped with error");
+        std::process::exit(1);
+    }
+}
+
+async fn event_handler(
+    ctx: &serenity::Context,
+    event: &FullEvent,
+    data: &Data,
+) -> Result<(), Error> {
+    match event {
+        FullEvent::GuildMemberAddition { new_member } => {
+            handle_member_join(ctx, new_member, data).await;
+        }
+        FullEvent::InteractionCreate { interaction } => {
+            if let Some(component) = interaction.as_message_component() {
+                if let Err(err) = handle_component(ctx, component, data).await {
+                    warn!(
+                        error = %err,
+                        custom_id = %component.data.custom_id,
+                        user = %component.user.id,
+                        "Component interaction failed"
+                    );
+                    let _ = component
+                        .create_response(
+                            ctx,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new()
+                                    .content(format!("Не удалось выполнить действие: {err}"))
+                                    .ephemeral(true),
+                            ),
+                        )
+                        .await;
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+async fn handle_member_join(ctx: &serenity::Context, member: &Member, data: &Data) {
+    if member.guild_id != data.config.guild_id {
+        return;
+    }
+
+    if let Some(guest_role_id) = data.config.role_guest_id {
+        if let Err(err) = member.add_role(ctx, guest_role_id).await {
+            warn!(error = %err, user = %member.user.id, "Failed to assign @Guest role");
+        }
+    }
+
+    if let Some(welcome_channel_id) = data.config.channel_welcome_id {
+        let embed = CreateEmbed::new()
+            .title("👋 Добро пожаловать!")
+            .color(AERO_BLUE)
+            .description(format!(
+                "Привет, <@{}>!\n\n\
+                Чтобы открыть доступ к чатам и игре:\n\
+                1. Прочитайте правила в канале правил и нажмите **«Принять правила»**.\n\
+                2. Свяжите свой Minecraft-аккаунт с веб-панелью.\n\n\
+                Приятной игры! 🌐💎",
+                member.user.id
+            ));
+
+        if let Err(err) = welcome_channel_id
+            .send_message(ctx, CreateMessage::new().embed(embed))
+            .await
+        {
+            warn!(error = %err, channel = %welcome_channel_id, "Failed to send welcome message");
+        }
+    }
+}
+
+async fn handle_component(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    data: &Data,
+) -> Result<(), Error> {
+    let custom_id = component.data.custom_id.as_str();
+
+    if custom_id == "rules:accept" {
+        return handle_accept_rules(ctx, component, data).await;
+    }
+
+    if custom_id == "ticket:create" {
+        return handle_ticket_create(ctx, component, data).await;
+    }
+
+    if let Some(thread_id_str) = custom_id.strip_prefix("ticket:claim:") {
+        let thread_id = ChannelId::new(thread_id_str.parse::<u64>()?);
+        return handle_ticket_claim(ctx, component, thread_id).await;
+    }
+
+    if custom_id == "ticket:close" {
+        return handle_ticket_close(ctx, component, component.channel_id).await;
+    }
+
+    if let Some(thread_id_str) = custom_id.strip_prefix("ticket:close:") {
+        let thread_id = ChannelId::new(thread_id_str.parse::<u64>()?);
+        return handle_ticket_close(ctx, component, thread_id).await;
+    }
+
+    Ok(())
+}
+
+async fn handle_accept_rules(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    data: &Data,
+) -> Result<(), Error> {
+    let guild_id = component
+        .guild_id
+        .ok_or("Кнопка доступна только на сервере")?;
+    let member = guild_id.member(ctx, component.user.id).await?;
+
+    member.add_role(ctx, data.config.role_player_id).await?;
+
+    if let Some(guest_role_id) = data.config.role_guest_id {
+        if member.roles.contains(&guest_role_id) {
+            if let Err(err) = member.remove_role(ctx, guest_role_id).await {
+                warn!(error = %err, user = %member.user.id, "Failed to remove @Guest role");
+            }
+        }
+    }
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new()
+                    .content("✅ Правила приняты! Вам выдана роль <@&".to_string()
+                        + &data.config.role_player_id.to_string()
+                        + ">.")
+                    .ephemeral(true),
+            ),
+        )
+        .await?;
+
+    Ok(())
+}
+
+async fn handle_ticket_create(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    data: &Data,
+) -> Result<(), Error> {
+    let category = match &component.data.kind {
+        ComponentInteractionDataKind::StringSelect { values } => {
+            values.first().map(String::as_str).unwrap_or("other")
+        }
+        _ => "other",
+    };
+
+    let (category_label, short_slug) = match category {
+        "bug" => ("Баг / тех. проблема", "bug"),
+        "report" => ("Жалоба", "report"),
+        "link" => ("Привязка аккаунта", "link"),
+        _ => ("Другое", "other"),
+    };
+
+    let safe_name: String = component
+        .user
+        .name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(18)
+        .collect();
+    let thread_name = format!(
+        "ticket-{}-{}",
+        short_slug,
+        if safe_name.is_empty() {
+            "user".to_string()
+        } else {
+            safe_name
+        }
+    );
+
+    let thread = component
+        .channel_id
+        .create_thread(
+            ctx,
+            CreateThread::new(thread_name)
+                .kind(ChannelType::PrivateThread)
+                .invitable(false),
+        )
+        .await?;
+
+    thread.id.add_thread_member(ctx, component.user.id).await?;
+
+    let mention = match data.config.role_moderator_id {
+        Some(role_id) => format!("<@{}> <@&{}>", component.user.id, role_id),
+        None => format!("<@{}>", component.user.id),
+    };
+
+    let intro_embed = CreateEmbed::new()
+        .title(format!("🎫 Тикет: {category_label}"))
+        .color(AERO_BLUE)
+        .description(format!(
+            "Автор: <@{}>\n\n\
+            Подробно опишите вашу проблему или вопрос здесь. \
+            Команда ответит в ближайшее время.",
+            component.user.id
+        ));
+
+    let close_row = vec![CreateActionRow::Buttons(vec![CreateButton::new(
+        "ticket:close",
+    )
+    .label("Закрыть тикет")
+    .style(ButtonStyle::Danger)])];
+
+    thread
+        .id
+        .send_message(
+            ctx,
+            CreateMessage::new()
+                .content(mention)
+                .embed(intro_embed)
+                .components(close_row),
+        )
+        .await?;
+
+    if let Some(review_channel_id) = data.config.channel_tickets_review_id {
+        let card = CreateEmbed::new()
+            .title(format!("🆕 Новый тикет — {category_label}"))
+            .color(AERO_BLUE)
+            .description(format!(
+                "**Автор:** <@{}>\n**Ветка:** <#{}>",
+                component.user.id, thread.id
+            ));
+
+        let actions = vec![CreateActionRow::Buttons(vec![
+            CreateButton::new(format!("ticket:claim:{}", thread.id))
+                .label("Взять в работу")
+                .style(ButtonStyle::Primary),
+            CreateButton::new(format!("ticket:close:{}", thread.id))
+                .label("Закрыть тикет")
+                .style(ButtonStyle::Danger),
+        ])];
+
+        if let Err(err) = review_channel_id
+            .send_message(
+                ctx,
+                CreateMessage::new().embed(card).components(actions),
+            )
+            .await
+        {
+            warn!(error = %err, channel = %review_channel_id, "Failed to post ticket review card");
+        }
+    }
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new()
+                    .content(format!("✅ Тикет создан: <#{}>", thread.id))
+                    .ephemeral(true),
+            ),
+        )
+        .await?;
+
+    Ok(())
+}
+
+async fn handle_ticket_claim(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    thread_id: ChannelId,
+) -> Result<(), Error> {
+    let mod_id = component.user.id;
+
+    if let Err(err) = thread_id.add_thread_member(ctx, mod_id).await {
+        warn!(error = %err, thread = %thread_id, user = %mod_id, "Failed to add moderator to ticket thread");
+    }
+
+    let _ = thread_id
+        .send_message(
+            ctx,
+            CreateMessage::new().embed(
+                CreateEmbed::new()
+                    .color(AERO_GREEN)
+                    .description(format!("🛡️ Тикет взял в работу <@{mod_id}>.")),
+            ),
+        )
+        .await;
+
+    let mut updated_embed = component
+        .message
+        .embeds
+        .first()
+        .cloned()
+        .map(CreateEmbed::from)
+        .unwrap_or_else(|| CreateEmbed::new().title("Тикет"));
+
+    updated_embed = updated_embed
+        .color(AERO_GREEN)
+        .field("В работе у", format!("<@{mod_id}>"), true);
+
+    let actions = vec![CreateActionRow::Buttons(vec![
+        CreateButton::new(format!("ticket:claim:{thread_id}"))
+            .label("В работе")
+            .style(ButtonStyle::Secondary)
+            .disabled(true),
+        CreateButton::new(format!("ticket:close:{thread_id}"))
+            .label("Закрыть тикет")
+            .style(ButtonStyle::Danger),
+    ])];
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::UpdateMessage(
+                CreateInteractionResponseMessage::new()
+                    .embed(updated_embed)
+                    .components(actions),
+            ),
+        )
+        .await?;
+
+    Ok(())
+}
+
+async fn handle_ticket_close(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    thread_id: ChannelId,
+) -> Result<(), Error> {
+    let _ = thread_id
+        .send_message(
+            ctx,
+            CreateMessage::new().embed(
+                CreateEmbed::new()
+                    .color(AERO_BLUE)
+                    .description(format!(
+                        "🔒 Тикет закрыт пользователем <@{}>.",
+                        component.user.id
+                    )),
+            ),
+        )
+        .await;
+
+    thread_id
+        .edit_thread(ctx, EditThread::new().archived(true).locked(true))
+        .await?;
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new()
+                    .content(format!("🔒 Тикет <#{thread_id}> закрыт и заархивирован."))
+                    .ephemeral(true),
+            ),
+        )
+        .await?;
+
+    Ok(())
+}
