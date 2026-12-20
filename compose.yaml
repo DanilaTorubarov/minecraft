@@ -161,6 +161,13 @@ services:
         https://cdn.modrinth.com/data/rRqO39TI/versions/oQMpRaPc/FarmControl-1.3.0.jar
         https://cdn.modrinth.com/data/Hn8OHmqL/versions/oHcryM75/PurpurExtras-1.37.2.jar
         https://cdn.modrinth.com/data/Lu3KuzdV/versions/PTDli43x/CoreProtect-CE-25.0.jar
+        https://cdn.modrinth.com/data/vE2FN5qn/versions/TQCJjueW/LetMeDespawn-1.26.10.3.jar
+        https://cdn.modrinth.com/data/1u6JkXh5/versions/zKJ4fmA9/worldedit-bukkit-7.4.7-beta-01.jar
+        https://cdn.modrinth.com/data/XoHTb2Ap/versions/ZaI1Ynaa/calcmod-1.6.0%2Bpaper.26.3.jar
+        https://cdn.modrinth.com/data/hXiIvTyT/versions/nY6VN1XH/EssentialsX-2.22.0.jar
+        https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar
+        https://cdn.modrinth.com/data/EeyAn23L/versions/dUW8LoKR/FancyNpcs-2.13.0.jar
+        https://cdn.modrinth.com/data/ayRaM8J7/versions/m3BBeOb5/VaultUnlocked-2.21.0.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       # Consumed by the link plugin's config.yml placeholder.
