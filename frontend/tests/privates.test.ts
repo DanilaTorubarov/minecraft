@@ -87,9 +87,9 @@ test('radiusToChunks accurately maps protection radius to chunk dimensions', () 
 })
 
 test('PRIVATE_BLOCK_PRICES matches the server prices for cores 1, 2, and 3', () => {
-  assert.equal(PRIVATE_BLOCK_PRICES[1], 500)
-  assert.equal(PRIVATE_BLOCK_PRICES[2], 20000)
-  assert.equal(PRIVATE_BLOCK_PRICES[3], 50000)
+  assert.equal(PRIVATE_BLOCK_PRICES[1], 400)
+  assert.equal(PRIVATE_BLOCK_PRICES[2], 18000)
+  assert.equal(PRIVATE_BLOCK_PRICES[3], 55000)
 })
 
 test('canWithdrawFuel checks if tier has enough seconds for crystal withdrawal', () => {

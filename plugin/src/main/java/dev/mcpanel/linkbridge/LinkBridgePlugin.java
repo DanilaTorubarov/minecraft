@@ -1229,8 +1229,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     public static final class PrivateRules {
-        public static final long[] PRICES = {500L, 20000L, 50000L};
+        public static final long[] PRICES = {400L, 18000L, 55000L};
         public static final int MAX_BLOCKS = 3;
+
+        public static long requiredReserve(int blockIndex) {
+            return blockIndex <= 1 ? 0L : 1000L;
+        }
 
         public static long nextBlockPrice(int currentCount) {
             if (currentCount < 0 || currentCount >= MAX_BLOCKS) return -1L;
@@ -1573,7 +1577,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     public static final class PickaxeRules {
-        public static final long[] PRICES = {150L, 1000L, 5000L, 20000L};
+        public static final long[] PRICES = {200L, 1800L, 9500L, 45000L};
+
+        public static long requiredReserve(int tier) {
+            return tier <= 1 ? 0L : 1000L;
+        }
 
         public static long pickaxePrice(int tier) {
             if (tier < 1 || tier > 4) return -1L;
@@ -1902,8 +1910,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static final long BREACH_DURATION_SECONDS = 300L; // 5 minutes
         public static final int BREACH_RADIUS = 3; // 3 blocks
         public static final int FUSE_SECONDS = 10; // 10 seconds
-        public static final long CHARGE_PRICE = 20000L;
-        public static final long TNT_PRICE = 5000L;
+        public static final long CHARGE_PRICE = 35000L;
+        public static final long TNT_PRICE = 15000L;
     }
 
     public static final class SignSnapshot {
@@ -3354,42 +3362,42 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return list.get(Math.max(0, Math.min(list.size() - 1, chapterIdx)));
         }
         static final List<StarterQuest> STARTER_QUESTS = List.of(
-            new StarterQuest(1,  "starter_wood",    "Wood Gathering",    "Chop 16 natural wood logs",                "Заготовка древесины",  "Срубите 16 природных брёвен",                   16, 50,  "OAK_LOG"),
-            new StarterQuest(2,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней",            1,  50,  "RED_BED"),
-            new StarterQuest(3,  "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       "Железная кузница",     "Добудьте 10 железной руды и выплавьте 10 слитков", 10, 100, "BLAST_FURNACE"),
-            new StarterQuest(4,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)",               1,  150, "LODESTONE"),
-            new StarterQuest(5,  "starter_05",      "Stone Mason",       "Mine 32 stone or deepslate blocks",        "Каменотёс",            "Добудьте 32 камня или глубинного сланца",        32, 60,  "COBBLESTONE"),
-            new StarterQuest(6,  "starter_06",      "Light the Dark",    "Craft 16 torches",                         "Прочь, темнота!",      "Скрафтите 16 факелов",                           16, 60,  "TORCH"),
-            new StarterQuest(7,  "starter_07",      "Storage Master",    "Craft 4 wooden chests",                    "Мастер хранения",      "Скрафтите 4 деревянных сундука",                 4,  60,  "CHEST"),
-            new StarterQuest(8,  "starter_08",      "Warm Hearth",       "Craft 2 furnaces or blast furnaces",       "Тёплый очаг",          "Скрафтите 2 печи или плавильни",                 2,  65,  "FURNACE"),
-            new StarterQuest(9,  "starter_09",      "Coal Seeker",       "Mine 16 natural coal ore",                 "Угольная жила",        "Добудьте 16 природной угольной руды",            16, 70,  "COAL_ORE"),
-            new StarterQuest(10, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  70,  "BREAD"),
-            new StarterQuest(11, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 75,  "GLASS"),
-            new StarterQuest(12, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 80,  "WHEAT"),
-            new StarterQuest(13, "starter_13",      "Copper Prospector", "Mine 16 natural copper ore",               "Разведчик меди",       "Добудьте 16 природной медной руды",              16, 80,  "COPPER_ORE"),
-            new StarterQuest(14, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит",                           1,  80,  "SHIELD"),
-            new StarterQuest(15, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                "Железный бронник",     "Скрафтите 4 части железной брони",               4,  90,  "IRON_CHESTPLATE"),
-            new StarterQuest(16, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  90,  "FISHING_ROD"),
-            new StarterQuest(17, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 90,  "COOKED_BEEF"),
-            new StarterQuest(18, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  100, "IRON_SWORD"),
-            new StarterQuest(19, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 100, "SPRUCE_LOG"),
-            new StarterQuest(20, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   "Стригаль",             "Постригите 6 овец ножницами",                    6,  100, "WHITE_WOOL"),
-            new StarterQuest(21, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     "Животновод",           "Разведите 6 фермерских животных",                6,  110, "WHEAT_SEEDS"),
-            new StarterQuest(22, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  "Богатые поля",         "Соберите 32 спелые культуры",                    32, 110, "HAY_BLOCK"),
-            new StarterQuest(23, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 100, "ARROW"),
-            new StarterQuest(24, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  120, "BONE"),
-            new StarterQuest(25, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             "Искра редстоуна",      "Добудьте 12 природной редстоуновой руды",        12, 120, "REDSTONE_ORE"),
-            new StarterQuest(26, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте 8 природной лазуритовой руды",          8,  120, "LAPIS_ORE"),
-            new StarterQuest(27, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 "Золотая лихорадка",    "Добудьте 12 природной золотой руды",             12, 130, "GOLD_ORE"),
-            new StarterQuest(28, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     "Золотых дел мастер",   "Выплавьте 12 золотых слитков",                   12, 130, "GOLD_INGOT"),
-            new StarterQuest(29, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               "Охотник за алмазами",  "Добудьте 4 природной алмазной руды",             4,  160, "DIAMOND_ORE"),
-            new StarterQuest(30, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите 1 алмазный инструмент или оружие",     1,  170, "DIAMOND_PICKAXE"),
-            new StarterQuest(31, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  170, "ENCHANTING_TABLE"),
-            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  180, "OBSIDIAN"),
-            new StarterQuest(33, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                "Кварцевый старатель",  "Добудьте 16 незер-кварцевой руды",               16, 180, "NETHER_QUARTZ_ORE"),
-            new StarterQuest(34, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             "Охотник глубин",       "Убейте 15 природных враждебных мобов",           15, 200, "NETHERITE_SWORD"),
-            new StarterQuest(35, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 "Мастер рыбалки",       "Поймайте 10 рыб на удочку",                      10, 200, "HEART_OF_THE_SEA"),
-            new StarterQuest(36, "starter_36",      "Grand Miner",       "Mine 24 natural ores of any kind",         "Великий шахтёр",       "Добудьте 24 природные руды любого типа",         24, 250, "EMERALD_ORE")
+            new StarterQuest(1,  "starter_wood",    "Wood Gathering",    "Chop 16 natural wood logs",                "Заготовка древесины",  "Срубите 16 природных брёвен",                   16, 150, "OAK_LOG"),
+            new StarterQuest(2,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней",            1,  150, "RED_BED"),
+            new StarterQuest(3,  "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       "Железная кузница",     "Добудьте 10 железной руды и выплавьте 10 слитков", 10, 250, "BLAST_FURNACE"),
+            new StarterQuest(4,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)",               1,  300, "LODESTONE"),
+            new StarterQuest(5,  "starter_05",      "Stone Mason",       "Mine 32 stone or deepslate blocks",        "Каменотёс",            "Добудьте 32 камня или глубинного сланца",        32, 150, "COBBLESTONE"),
+            new StarterQuest(6,  "starter_06",      "Light the Dark",    "Craft 16 torches",                         "Прочь, темнота!",      "Скрафтите 16 факелов",                           16, 150, "TORCH"),
+            new StarterQuest(7,  "starter_07",      "Storage Master",    "Craft 4 wooden chests",                    "Мастер хранения",      "Скрафтите 4 деревянных сундука",                 4,  150, "CHEST"),
+            new StarterQuest(8,  "starter_08",      "Warm Hearth",       "Craft 2 furnaces or blast furnaces",       "Тёплый очаг",          "Скрафтите 2 печи или плавильни",                 2,  160, "FURNACE"),
+            new StarterQuest(9,  "starter_09",      "Coal Seeker",       "Mine 16 natural coal ore",                 "Угольная жила",        "Добудьте 16 природной угольной руды",            16, 175, "COAL_ORE"),
+            new StarterQuest(10, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  175, "BREAD"),
+            new StarterQuest(11, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 190, "GLASS"),
+            new StarterQuest(12, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 200, "WHEAT"),
+            new StarterQuest(13, "starter_13",      "Copper Prospector", "Mine 16 natural copper ore",               "Разведчик меди",       "Добудьте 16 природной медной руды",              16, 200, "COPPER_ORE"),
+            new StarterQuest(14, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит",                           1,  200, "SHIELD"),
+            new StarterQuest(15, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                "Железный бронник",     "Скрафтите 4 части железной брони",               4,  220, "IRON_CHESTPLATE"),
+            new StarterQuest(16, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  220, "FISHING_ROD"),
+            new StarterQuest(17, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 220, "COOKED_BEEF"),
+            new StarterQuest(18, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  250, "IRON_SWORD"),
+            new StarterQuest(19, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 250, "SPRUCE_LOG"),
+            new StarterQuest(20, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   "Стригаль",             "Постригите 6 овец ножницами",                    6,  250, "WHITE_WOOL"),
+            new StarterQuest(21, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     "Животновод",           "Разведите 6 фермерских животных",                6,  275, "WHEAT_SEEDS"),
+            new StarterQuest(22, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  "Богатые поля",         "Соберите 32 спелые культуры",                    32, 275, "HAY_BLOCK"),
+            new StarterQuest(23, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 250, "ARROW"),
+            new StarterQuest(24, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  300, "BONE"),
+            new StarterQuest(25, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             "Искра редстоуна",      "Добудьте 12 природной редстоуновой руды",        12, 300, "REDSTONE_ORE"),
+            new StarterQuest(26, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте 8 природной лазуритовой руды",          8,  300, "LAPIS_ORE"),
+            new StarterQuest(27, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 "Золотая лихорадка",    "Добудьте 12 природной золотой руды",             12, 325, "GOLD_ORE"),
+            new StarterQuest(28, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     "Золотых дел мастер",   "Выплавьте 12 золотых слитков",                   12, 325, "GOLD_INGOT"),
+            new StarterQuest(29, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               "Охотник за алмазами",  "Добудьте 4 природной алмазной руды",             4,  400, "DIAMOND_ORE"),
+            new StarterQuest(30, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите 1 алмазный инструмент или оружие",     1,  425, "DIAMOND_PICKAXE"),
+            new StarterQuest(31, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  425, "ENCHANTING_TABLE"),
+            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  450, "OBSIDIAN"),
+            new StarterQuest(33, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                "Кварцевый старатель",  "Добудьте 16 незер-кварцевой руды",               16, 450, "NETHER_QUARTZ_ORE"),
+            new StarterQuest(34, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             "Охотник глубин",       "Убейте 15 природных враждебных мобов",           15, 500, "NETHERITE_SWORD"),
+            new StarterQuest(35, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 "Мастер рыбалки",       "Поймайте 10 рыб на удочку",                      10, 500, "HEART_OF_THE_SEA"),
+            new StarterQuest(36, "starter_36",      "Grand Miner",       "Mine 24 natural ores of any kind",         "Великий шахтёр",       "Добудьте 24 природные руды любого типа",         24, 600, "EMERALD_ORE")
         );
         static StarterQuest starterByStage(int stage){return (stage>=1&&stage<=STARTER_QUESTS.size())?STARTER_QUESTS.get(stage-1):null;}
         static StarterQuest starterByKind(String kind){for(var q:STARTER_QUESTS)if(q.kind().equals(kind))return q;return null;}
@@ -9810,7 +9818,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     } else {
                         // Not purchased yet
                         long price = PrivateRules.nextBlockPrice(idx - 1);
-                        boolean canAfford = finalCoins >= price + 1000L;
+                        long reserve = PrivateRules.requiredReserve(idx);
+                        boolean canAfford = finalCoins >= price + reserve;
                         boolean isNextInQueue = (idx == owned.size() + 1);
 
                         ItemStack lockItem = new ItemStack(isNextInQueue ? Material.NETHER_STAR : Material.BARRIER);
@@ -9825,7 +9834,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 if (canAfford) {
                                     lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите для покупки!"));
                                 } else {
-                                    lore.add(Component.text(en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1 000 монет)"));
+                                    lore.add(Component.text(reserve > 0
+                                        ? (en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1 000 монет)")
+                                        : (en ? "§cInsufficient coins" : "§cНедостаточно монет")));
                                 }
                             } else {
                                 lore.add(Component.text(en ? "§8Purchase Core #" + (idx - 1) + " first" : "§8Сначала купите Ядро №" + (idx - 1)));
@@ -9951,7 +9962,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (args[0].equalsIgnoreCase("help")) {
             if (en) {
                 player.sendMessage("§6=== Private Block System ===");
-                player.sendMessage("§e/ps buy §7— Buy next private block (1/3: 500c, 2/3: 20k, 3/3: 50k)");
+                player.sendMessage("§e/ps buy §7— Buy next private block (1/3: 400c, 2/3: 18k, 3/3: 55k)");
                 player.sendMessage("§e/ps tp [1|2|3] §7— Fast travel to your placed & fueled core (25c, 3s warmup)");
                 player.sendMessage("§e/home [1|2|3] §7— Quick alias for /ps tp");
                 player.sendMessage("§e/ps claim §7— Recover any destroyed or lost private blocks for free");
@@ -9962,7 +9973,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage("§e/ps raid §7— Base raiding rules and breach charges");
             } else {
                 player.sendMessage("§6=== Система приватов ===");
-                player.sendMessage("§e/ps buy §7— Купить Ядро привата (1/3: 500, 2/3: 20к, 3/3: 50к монет)");
+                player.sendMessage("§e/ps buy §7— Купить Ядро привата (1/3: 400, 2/3: 18к, 3/3: 55к монет)");
                 player.sendMessage("§e/ps tp [1|2|3] §7— Телепорт к активному ядру (25 монет, задержка 3 с)");
                 player.sendMessage("§e/home [1|2|3] §7— Быстрый телепорт к привату");
                 player.sendMessage("§e/ps claim §7— Бесплатно вернуть потерянные ядра");
@@ -11407,7 +11418,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 inv.setItem(4, bal);
 
-                // Slot 11: Breach Charge (20,000c)
+                // Slot 11: Breach Charge (35,000c)
                 ItemStack charge = createBreachChargeItem(1, lang);
                 ItemMeta cm = charge.getItemMeta();
                 if (cm != null) {
@@ -11429,7 +11440,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 inv.setItem(11, charge);
 
-                // Slot 13: 1x Raid TNT (5,000c)
+                // Slot 13: 1x Raid TNT (15,000c)
                 ItemStack tnt1 = createRaidTntItem(1, lang);
                 ItemMeta t1m = tnt1.getItemMeta();
                 if (t1m != null) {
@@ -11451,7 +11462,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 inv.setItem(13, tnt1);
 
-                // Slot 15: 5x Raid TNT (25,000c)
+                // Slot 15: 5x Raid TNT (75,000c)
                 ItemStack tnt5 = createRaidTntItem(5, lang);
                 ItemMeta t5m = tnt5.getItemMeta();
                 if (t5m != null) {
@@ -11820,7 +11831,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     int slot = slots[tier - 1];
                     ItemStack pickaxe = createProspectorPickaxeItem(tier, lang);
                     long price = PickaxeRules.pickaxePrice(tier);
-                    boolean canAfford = finalCoins >= price + 1000L;
+                    long reserve = PickaxeRules.requiredReserve(tier);
+                    boolean canAfford = finalCoins >= price + reserve;
 
                     ItemMeta meta = pickaxe.getItemMeta();
                     if (meta != null) {
@@ -11834,7 +11846,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         if (canAfford) {
                             lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите, чтобы купить!"));
                         } else {
-                            lore.add(Component.text(en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1,000м)"));
+                            lore.add(Component.text(reserve > 0
+                                ? (en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1,000м)")
+                                : (en ? "§cInsufficient coins" : "§cНедостаточно монет")));
                         }
                         meta.lore(lore);
                         pickaxe.setItemMeta(meta);
@@ -11860,12 +11874,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         boolean en = isEnglish(getPlayerLang(player));
         long price = PickaxeRules.pickaxePrice(tier);
-        if (holder.getCoinBalance() < price + 1000L) {
+        long reserve = PickaxeRules.requiredReserve(tier);
+        if (holder.getCoinBalance() < price + reserve) {
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
             player.sendMessage(String.format(Locale.ROOT,
-                en ? "§c[Miners] You need at least %,d coins (including 1,000c reserve) to purchase %s!"
-                   : "§c[Шахтёры] Нужно минимум %,d монет (с учётом резерва 1,000м), чтобы купить «%s»!",
-                price + 1000L, PickaxeRules.pickaxeName(tier, en)));
+                reserve > 0
+                    ? (en ? "§c[Miners] You need at least %,d coins (including 1,000c reserve) to purchase %s!"
+                          : "§c[Шахтёры] Нужно минимум %,d монет (с учётом резерва 1,000м), чтобы купить «%s»!")
+                    : (en ? "§c[Miners] You need at least %,d coins to purchase %s!"
+                          : "§c[Шахтёры] Нужно минимум %,d монет, чтобы купить «%s»!"),
+                price + reserve, PickaxeRules.pickaxeName(tier, en)));
             return;
         }
 
@@ -11922,7 +11940,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             player.sendMessage(enNow ? "[Miners] Error reading purchase response." : "[Шахтёры] Ошибка чтения ответа покупки.");
                         }
                     } else if (response.statusCode() == 402) {
-                        player.sendMessage(enNow ? "[Miners] Insufficient coins! Keep at least 1,000 coins in reserve." : "[Шахтёры] Недостаточно монет! Оставьте хотя бы 1,000 монет в резерве.");
+                        long reserve = PickaxeRules.requiredReserve(tier);
+                        player.sendMessage(reserve > 0
+                            ? (enNow ? "[Miners] Insufficient coins! Keep at least 1,000 coins in reserve." : "[Шахтёры] Недостаточно монет! Оставьте хотя бы 1,000 монет в резерве.")
+                            : (enNow ? "[Miners] Insufficient coins!" : "[Шахтёры] Недостаточно монет!"));
                     } else {
                         player.sendMessage(enNow ? "[Miners] Cannot purchase pickaxe at this time (" + response.statusCode() + ")." : "[Шахтёры] Не удалось купить кирку (" + response.statusCode() + ").");
                     }
