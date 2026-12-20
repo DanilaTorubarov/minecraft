@@ -185,6 +185,12 @@ services:
       - ./mc/purpur:/data
       - ./mc-config/purpur:/config:ro
 
+  bot:
+    build: ./bot
+    profiles: ["bot"]
+    restart: unless-stopped
+    env_file: .env.docker
+
 volumes:
   pgdata:
   caddy_data:
