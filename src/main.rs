@@ -7943,7 +7943,7 @@ async fn expire_player_contracts(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     uuid: &str,
 ) -> Result<(), StatusCode> {
-    let rows=sqlx::query("UPDATE economy_contracts SET status='expired' WHERE uuid=$1 AND status='active' AND expires_at<=now() RETURNING reward,budget_day::text AS budget_day")
+    let rows=sqlx::query("UPDATE economy_contracts SET status='expired' WHERE uuid=$1 AND status='active' AND kind NOT LIKE 'starter_%' AND expires_at<=now() RETURNING reward,budget_day::text AS budget_day")
         .bind(uuid).fetch_all(&mut **tx).await.map_err(market_db)?;
     for row in rows {
         if let Some(day) = row.get::<Option<String>, _>("budget_day") {
@@ -8208,18 +8208,91 @@ async fn grant_starter(
     }
     Ok(())
 }
+async fn reconcile_starter_contract(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: &str,
+) -> Result<(), StatusCode> {
+    let player = sqlx::query(
+        "SELECT starter_completed, starter_step FROM economy_players WHERE uuid=$1 FOR UPDATE",
+    )
+    .bind(uuid)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(market_db)?;
+    let starter_completed: bool = player.get("starter_completed");
+    let starter_step: i32 = player.get("starter_step");
+
+    let active_row = sqlx::query(
+        "SELECT id, kind FROM economy_contracts WHERE uuid=$1 AND status='active' LIMIT 1",
+    )
+    .bind(uuid)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(market_db)?;
+
+    if starter_completed {
+        if let Some(row) = active_row {
+            let active_id: String = row.get("id");
+            let active_kind: String = row.get("kind");
+            if active_kind.starts_with("starter_") {
+                sqlx::query(
+                    "DELETE FROM economy_contracts WHERE id=$1 AND status='active' AND kind LIKE 'starter_%' AND NOT EXISTS(SELECT 1 FROM economy_tasks WHERE contract_id=$1)",
+                )
+                .bind(&active_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(market_db)?;
+            }
+        }
+        return Ok(());
+    }
+
+    let (desired_kind, desired_target, desired_reward) = starter_quest_by_step(starter_step);
+    if let Some(row) = active_row {
+        let active_id: String = row.get("id");
+        let active_kind: String = row.get("kind");
+        if active_kind == desired_kind || !active_kind.starts_with("starter_") {
+            return Ok(());
+        }
+        sqlx::query(
+            "DELETE FROM economy_contracts WHERE id=$1 AND status='active' AND kind LIKE 'starter_%' AND NOT EXISTS(SELECT 1 FROM economy_tasks WHERE contract_id=$1)",
+        )
+        .bind(&active_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(market_db)?;
+    }
+
+    let level = economy_policy(&mut **tx).await?.level;
+    sqlx::query(
+        "INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind,expires_at) VALUES($1,$2,$3,$4,$5,NULL,$6,now()+interval '365 days')",
+    )
+    .bind(new_round_id()?)
+    .bind(uuid)
+    .bind(desired_target)
+    .bind(desired_reward)
+    .bind(level)
+    .bind(desired_kind)
+    .execute(&mut **tx)
+    .await
+    .map_err(market_db)?;
+    Ok(())
+}
 async fn economy_session(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
     Json(mut body): Json<EconomyPlayerInput>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<Json<serde_json::Value>, StatusCode> {
     require_service_token(&headers)?;
     normalize_economy_player(&mut body)?;
     let mut tx = pool.begin().await.map_err(market_db)?;
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
+    expire_player_contracts(&mut tx, &body.uuid).await?;
+    reconcile_starter_contract(&mut tx, &body.uuid).await?;
+    let view = contract_view(&mut tx, &body.uuid).await?;
     tx.commit().await.map_err(market_db)?;
-    Ok(StatusCode::OK)
+    Ok(Json(view))
 }
 
 fn zero_quest_counter(value: &i32) -> bool {
@@ -8321,7 +8394,7 @@ async fn report_economy(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
     Json(body): Json<EconomyReport>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<Json<serde_json::Value>, StatusCode> {
     require_service_token(&headers)?;
     if !is_uuid(&body.id)
         || !is_uuid(&body.uuid)
@@ -8377,13 +8450,14 @@ async fn report_economy(
                 .await
                 .map_err(market_db)?;
         return if existing == hash {
-            Ok(StatusCode::OK)
+            Ok(Json(serde_json::json!({"replayed": true})))
         } else {
             Err(StatusCode::CONFLICT)
         };
     }
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
+    let mut completed_contracts = Vec::new();
     for day in &body.days {
         let valid: bool = sqlx::query_scalar("SELECT $1::date<=current_date")
             .bind(&day.day)
@@ -8415,7 +8489,7 @@ async fn report_economy(
                         ELSE $14
                     END),
                     secondary_progress = least(target, secondary_progress + CASE WHEN kind='starter_iron' THEN $8 ELSE 0 END)
-                WHERE id=$1 AND uuid=$2 AND status='active' AND $4::date BETWEEN created_at::date AND expires_at::date
+                WHERE id=$1 AND uuid=$2 AND status='active' AND (kind LIKE 'starter_%' OR $4::date BETWEEN created_at::date AND expires_at::date)
                 RETURNING kind,target,progress,secondary_progress,reward,budget_day::text AS budget_day,reward_iron,reward_bread,reward_xp"
             )
             .bind(id)
@@ -8484,12 +8558,31 @@ async fn report_economy(
                         .execute(&mut *tx)
                         .await
                         .map_err(market_db)?;
+                    completed_contracts.push(serde_json::json!({
+                        "id": id,
+                        "kind": kind,
+                        "reward": reward
+                    }));
+                    if is_starter && !starter_done {
+                        reconcile_starter_contract(&mut tx, &body.uuid).await?;
+                    }
                 }
             }
         }
     }
+    let active_contract = contract_view(&mut tx, &body.uuid).await?;
+    let coins: i64 = sqlx::query_scalar("SELECT coalesce(coins, 0) FROM player_stats WHERE uuid=$1")
+        .bind(&body.uuid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(market_db)?
+        .unwrap_or(0);
     tx.commit().await.map_err(market_db)?;
-    Ok(StatusCode::OK)
+    Ok(Json(serde_json::json!({
+        "completed": completed_contracts,
+        "active_contract": active_contract,
+        "coins": coins
+    })))
 }
 fn contract_terms(earned: i64, level: i32) -> (i32, i64) {
     let excess = (earned - 100_000).max(0) as i128;
@@ -8519,7 +8612,7 @@ async fn contract_view(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     uuid: &str,
 ) -> Result<serde_json::Value, StatusCode> {
-    let row=sqlx::query("SELECT id,kind,target,progress,secondary_progress,reward,reward_iron,reward_bread,reward_xp,status,extract(epoch FROM expires_at)::bigint AS expires FROM economy_contracts WHERE uuid=$1 ORDER BY created_at DESC,id DESC LIMIT 1")
+    let row=sqlx::query("SELECT id,kind,target,progress,secondary_progress,reward,reward_iron,reward_bread,reward_xp,status,extract(epoch FROM expires_at)::bigint AS expires FROM economy_contracts WHERE uuid=$1 ORDER BY (status = 'active') DESC, created_at DESC, id DESC LIMIT 1")
         .bind(uuid).fetch_optional(&mut **tx).await.map_err(market_db)?;
     Ok(row.map(|r|serde_json::json!({"id":r.get::<String,_>("id"),"kind":r.get::<String,_>("kind"),"target":r.get::<i32,_>("target"),"progress":r.get::<i32,_>("progress"),"secondary_progress":r.get::<i32,_>("secondary_progress"),"reward":r.get::<i64,_>("reward"),"status":r.get::<String,_>("status"),"expires":r.get::<i64,_>("expires"),"iron":r.get::<i32,_>("reward_iron"),"bread":r.get::<i32,_>("reward_bread"),"xp":r.get::<i32,_>("reward_xp")})).unwrap_or(serde_json::Value::Null))
 }
@@ -8552,6 +8645,7 @@ async fn economy_contract(
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     expire_player_contracts(&mut tx, &body.uuid).await?;
+    reconcile_starter_contract(&mut tx, &body.uuid).await?;
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM economy_contracts WHERE uuid=$1 AND status='active')",
     )
@@ -8601,18 +8695,14 @@ async fn economy_contract(
         .await
         .map_err(market_db)?;
         let reward = if let Some((_, _, starter_coin_reward)) = starter_quest_step_of(kind) {
-            if remaining.is_some() {
-                starter_coin_reward.min(remaining.unwrap_or(0))
-            } else {
-                0
-            }
+            starter_coin_reward
         } else {
             base_reward.min(remaining.unwrap_or(0))
         };
         if reward == 0 && !kind.starts_with("starter_") {
             return Err(StatusCode::PAYMENT_REQUIRED);
         }
-        if remaining.is_some() && reward > 0 {
+        if !kind.starts_with("starter_") && remaining.is_some() && reward > 0 {
             sqlx::query("UPDATE economy_allowances SET reserved=reserved+$2 WHERE day=current_date AND uuid=$1").bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(market_db)?;
             sqlx::query("UPDATE economy_budgets SET reserved=reserved+$1 WHERE day=current_date")
                 .bind(reward)
@@ -8620,8 +8710,13 @@ async fn economy_contract(
                 .await
                 .map_err(market_db)?;
         }
-        sqlx::query("INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind) VALUES($1,$2,$3,$4,$5,current_date,$6)")
-            .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(market_db)?;
+        if kind.starts_with("starter_") {
+            sqlx::query("INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind,expires_at) VALUES($1,$2,$3,$4,$5,NULL,$6,now()+interval '365 days')")
+                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(market_db)?;
+        } else {
+            sqlx::query("INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind) VALUES($1,$2,$3,$4,$5,current_date,$6)")
+                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(market_db)?;
+        }
     }
     let view = contract_view(&mut tx, &body.uuid).await?;
     tx.commit().await.map_err(market_db)?;
@@ -8645,6 +8740,7 @@ async fn economy_quests_overview(
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     expire_player_contracts(&mut tx, &body.uuid).await?;
+    reconcile_starter_contract(&mut tx, &body.uuid).await?;
 
     let player = sqlx::query(
         "SELECT quest_earned, contracts_completed, starter_completed, starter_step FROM economy_players WHERE uuid=$1",
@@ -26047,7 +26143,7 @@ mod test {
         let a = body_json(a?).await?;
         let b = body_json(b?).await?;
         assert_eq!(a, b);
-        assert_eq!(a["reward"], 0);
+        assert_eq!(a["reward"], 50);
         assert_eq!(a["xp"], 0);assert_eq!(a["kind"],"starter_wood");
         let day: String = sqlx::query_scalar("SELECT current_date::text")
             .fetch_one(&pool)
@@ -26072,7 +26168,7 @@ mod test {
         );
         assert_eq!(one?.status(), StatusCode::OK);
         assert_eq!(two?.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 100);
+        assert_eq!(coins_of(&pool, &uuid).await?, 150);
         let measured: i32 =
             sqlx::query_scalar("SELECT active_seconds FROM economy_activity WHERE uuid=$1")
                 .bind(&uuid)
@@ -26109,7 +26205,7 @@ mod test {
         );
         assert_eq!(
             coins_of(&pool, &uuid).await?,
-            100,
+            150,
             "new report cannot pay a finished contract again"
         );
         second["id"] = serde_json::json!(test_uuid(&random_ip()));
@@ -26126,7 +26222,7 @@ mod test {
         .bind(&uuid)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(ledger, (100, 1));
+        assert_eq!(ledger, (150, 2));
         assert!(
             sqlx::query("UPDATE coin_ledger SET reason='changed' WHERE uuid=$1")
                 .bind(&uuid)
@@ -26147,7 +26243,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 100);
+        assert_eq!(coins_of(&pool, &uuid).await?, 150);
         sqlx::query("UPDATE economy_budgets SET budget=1000,eligible=1 WHERE day=current_date").execute(&pool).await?;
         sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,1000,false)").bind(&uuid).execute(&pool).await?;
         sqlx::query("UPDATE economy_players SET starter_completed=true WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
@@ -27043,6 +27139,71 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
+    async fn starter_quests_auto_accept_on_session_advance_without_allowance_and_never_expire() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let uuid = test_uuid(&random_ip());
+        let token = test_service_token();
+        let ip = random_ip();
+        let session = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/session",
+                Some(&token),
+                serde_json::json!({"uuid": uuid, "username": "Newbie"}),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(session["kind"], "starter_wood");
+        assert_eq!(session["status"], "active");
+        assert_eq!(session["reward"], 50);
+
+        // Age the starter quest beyond 24 hours; it must not expire.
+        sqlx::query(
+            "UPDATE economy_contracts SET created_at=now()-interval '3 days', expires_at=now()-interval '2 days' WHERE id=$1",
+        )
+        .bind(session["id"].as_str().unwrap())
+        .execute(&pool)
+        .await?;
+        let still_active = budget_contract(&pool, &uuid, false).await?;
+        assert_eq!(still_active["id"], session["id"]);
+        assert_eq!(still_active["status"], "active");
+
+        let day: String = sqlx::query_scalar("SELECT current_date::text")
+            .fetch_one(&pool)
+            .await?;
+        let report_resp = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                serde_json::json!({
+                    "id": test_uuid(&random_ip()),
+                    "uuid": uuid,
+                    "username": "Newbie",
+                    "days": [{
+                        "day": day,
+                        "active_seconds": 60,
+                        "kills": 0,
+                        "wood_collected": 16,
+                        "contract_id": session["id"]
+                    }]
+                }),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(report_resp["coins"], 150);
+        assert_eq!(report_resp["completed"][0]["kind"], "starter_wood");
+        assert_eq!(report_resp["completed"][0]["reward"], 50);
+        assert_eq!(report_resp["active_contract"]["kind"], "starter_bed");
+        assert_eq!(report_resp["active_contract"]["status"], "active");
+        assert_eq!(report_resp["active_contract"]["reward"], 50);
+        drop_budget_pool(admin, pool, schema).await
+    }
+    #[tokio::test]
     #[ignore = "economy test"]
     async fn economy_budget_reserves_once_pays_promises_and_releases_expired_funding() -> TestResult
     {
@@ -27294,7 +27455,7 @@ mod test {
             .execute(&pool)
             .await?;
         let newcomer = budget_contract(&pool, &arrival, true).await?;
-        assert_eq!(newcomer["reward"], 0);
+        assert_eq!(newcomer["reward"], 50);
         assert_eq!(newcomer["iron"], 0);
         assert_eq!(newcomer["kind"], "starter_wood");
         assert_eq!(

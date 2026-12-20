@@ -129,6 +129,13 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.QuestRules.isDailyKind("lumberjack")&&LinkBridgePlugin.QuestRules.isDailyKind("smelting")&&LinkBridgePlugin.QuestRules.isDailyKind("ranching"),"New daily kinds qualify");
         check(LinkBridgePlugin.QuestRules.smeltable("IRON_INGOT")&&LinkBridgePlugin.QuestRules.cookedFood("COOKED_BEEF"),"Smelting and cooked food rules classify correctly");
         check(LinkBridgePlugin.QuestRules.ironArmor("IRON_CHESTPLATE")&&LinkBridgePlugin.QuestRules.diamondTool("DIAMOND_PICKAXE"),"Iron armor and diamond tool rules classify correctly");
+        check(LinkBridgePlugin.QuestRules.isArtificialSpawnReason("SPAWNER")&&LinkBridgePlugin.QuestRules.isArtificialSpawnReason("SPAWNER_EGG")&&LinkBridgePlugin.QuestRules.isArtificialSpawnReason("TRIAL_SPAWNER"),"Artificial spawn reasons are blocked");
+        check(!LinkBridgePlugin.QuestRules.isArtificialSpawnReason("NATURAL")&&!LinkBridgePlugin.QuestRules.isArtificialSpawnReason("JOCKEY")&&!LinkBridgePlugin.QuestRules.isArtificialSpawnReason("PATROL")&&!LinkBridgePlugin.QuestRules.isArtificialSpawnReason("NETHER_PORTAL"),"Natural spawn reasons are allowed");
+        check(LinkBridgePlugin.QuestRules.computeCraftedAmount(false,"LEFT","PICKUP_ALL",4,64,true,false,0,true,0,0)==4,"Normal click on empty cursor crafts one recipe output");
+        check(LinkBridgePlugin.QuestRules.computeCraftedAmount(false,"LEFT","PICKUP_ALL",4,64,false,true,61,true,0,0)==0,"Normal click with nearly full cursor does not fake craft progress");
+        check(LinkBridgePlugin.QuestRules.computeCraftedAmount(false,"NUMBER_KEY","HOTBAR_SWAP",1,1,true,false,0,false,0,0)==0,"Hotbar swap into occupied slot does not craft");
+        check(LinkBridgePlugin.QuestRules.computeCraftedAmount(true,"SHIFT_LEFT","MOVE_TO_OTHER_INVENTORY",4,64,true,false,0,true,20,128)==80,"Shift-click crafting counts more than 64 items when space allows");
+        check(LinkBridgePlugin.QuestRules.computeCraftedAmount(true,"SHIFT_LEFT","MOVE_TO_OTHER_INVENTORY",4,64,true,false,0,true,10,14)==12,"Shift-click crafting rounds down to whole recipe outputs");
 
         // In-game /sell command price and lot calculations
         check(LinkBridgePlugin.SellRules.parseUnitPrice("10") == 10L, "Valid unit price parses");
