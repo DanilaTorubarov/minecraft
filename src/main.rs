@@ -3260,7 +3260,8 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                 }
                 let new_fuel_seconds = t1 + t2 + t3 + t4;
                 let new_fuel_tier = tier_from_buckets(t1, t2, t3, t4);
-                let new_radius = fuel_radius_for_cores(core_count, new_fuel_tier);
+                let in_map = is_inside_rendered_map(&br.world, br.x, br.z);
+                let new_radius = fuel_radius_for_cores_at(core_count, new_fuel_tier, in_map);
                 sqlx::query(
                     "UPDATE private_blocks
                         SET fuel_seconds=$3, fuel_tier=$4, radius=$5,
@@ -9443,7 +9444,8 @@ async fn sync_private_block(
             }
             let new_fuel = t1 + t2 + t3 + t4;
             let new_tier = tier_from_buckets(t1, t2, t3, t4);
-            let new_radius = fuel_radius_for_cores(core_count, new_tier);
+            let in_map = is_inside_rendered_map(&r.world, r.x, r.z);
+            let new_radius = fuel_radius_for_cores_at(core_count, new_tier, in_map);
 
             sqlx::query(
                 "UPDATE private_blocks
@@ -9572,7 +9574,8 @@ async fn sync_private_block(
             );
             let d_total = dt1 + dt2 + dt3 + dt4;
             let d_tier = tier_from_buckets(dt1, dt2, dt3, dt4);
-            let d_rad = fuel_radius_for_cores(1, d_tier);
+            let d_in_map = is_inside_rendered_map(&dismantled.world, dismantled.x, dismantled.z);
+            let d_rad = fuel_radius_for_cores_at(1, d_tier, d_in_map);
             sqlx::query(
                 "UPDATE private_blocks
                     SET placed=false, radius=$3, fuel_seconds=$4, fuel_tier=$5,
@@ -9896,20 +9899,45 @@ fn fuel_duration(tier: i32) -> i64 {
     }
 }
 
+fn is_inside_rendered_map(world: &str, x: i32, z: i32) -> bool {
+    world == "world" && x.abs() <= 1000 && z.abs() <= 1000
+}
+
 fn fuel_radius_for_cores(core_count: usize, tier: i32) -> i32 {
+    fuel_radius_for_cores_at(core_count, tier, true)
+}
+
+fn fuel_radius_for_cores_at(core_count: usize, tier: i32, inside_rendered_map: bool) -> i32 {
+    if inside_rendered_map {
+        return match (core_count.clamp(1, 3), tier) {
+            (1, 1) => 8,
+            (1, 2) => 16,
+            (1, 3) => 32,
+            (1, 4) => 48,
+            (2, 1) => 40,
+            (2, 2) => 64,
+            (2, 3) => 96,
+            (2, 4) => 128,
+            (3, 1) => 120,
+            (3, 2) => 160,
+            (3, 3) => 200,
+            (3, 4) => 240,
+            _ => 8,
+        };
+    }
     match (core_count.clamp(1, 3), tier) {
         (1, 1) => 8,
         (1, 2) => 16,
-        (1, 3) => 32,
-        (1, 4) => 48,
-        (2, 1) => 40,
-        (2, 2) => 64,
-        (2, 3) => 96,
-        (2, 4) => 128,
-        (3, 1) => 120,
-        (3, 2) => 160,
-        (3, 3) => 200,
-        (3, 4) => 240,
+        (1, 3) => 24,
+        (1, 4) => 40,
+        (2, 1) => 16,
+        (2, 2) => 32,
+        (2, 3) => 48,
+        (2, 4) => 56,
+        (3, 1) => 32,
+        (3, 2) => 48,
+        (3, 3) => 64,
+        (3, 4) => 80,
         _ => 8,
     }
 }
@@ -10069,7 +10097,8 @@ fn compute_player_clusters(rows: &[PrivateClusterRow]) -> std::collections::Hash
             }
             let effective_fuel_seconds = s1 + s2 + s3 + s4;
             let effective_fuel_tier = tier_from_buckets(s1, s2, s3, s4);
-            let effective_radius = fuel_radius_for_cores(core_count, effective_fuel_tier);
+            let primary_in_map = is_inside_rendered_map(&comp[0].world, comp[0].x, comp[0].z);
+            let effective_radius = fuel_radius_for_cores_at(core_count, effective_fuel_tier, primary_in_map);
             let meta = PrivateClusterMeta {
                 primary_index,
                 core_count,
@@ -10133,7 +10162,12 @@ async fn reconcile_cluster_fuel_in_tx(
         }
         let p_total = s1 + s2 + s3 + s4;
         let p_tier = tier_from_buckets(s1, s2, s3, s4);
-        let p_rad = fuel_radius_for_cores(core_count, p_tier);
+        let p_in_map = rows
+            .iter()
+            .find(|r| r.block_index == primary_idx)
+            .map(|r| is_inside_rendered_map(&r.world, r.x, r.z))
+            .unwrap_or(false);
+        let p_rad = fuel_radius_for_cores_at(core_count, p_tier, p_in_map);
 
         for &pos in &indices {
             let is_primary = rows[pos].block_index == primary_idx;
@@ -10453,7 +10487,8 @@ async fn withdraw_player_private_fuel(
 
     let new_fuel_seconds = t1 + t2 + t3 + t4;
     let new_fuel_tier = tier_from_buckets(t1, t2, t3, t4);
-    let new_radius = fuel_radius_for_cores(core_count, new_fuel_tier);
+    let in_map = is_inside_rendered_map(&target_row.world, target_row.x, target_row.z);
+    let new_radius = fuel_radius_for_cores_at(core_count, new_fuel_tier, in_map);
 
     sqlx::query(
         "UPDATE private_blocks SET fuel_seconds=$3, fuel_tier=$4, radius=$5, tier_1_seconds=$6, tier_2_seconds=$7, tier_3_seconds=$8, tier_4_seconds=$9, updated_at=now() WHERE uuid=$1 AND block_index=$2",
