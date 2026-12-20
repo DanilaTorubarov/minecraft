@@ -8222,7 +8222,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void buildWinterVillageSpawnIfNeeded() {
         getServer().getScheduler().runTaskLater(this, () -> {
-            java.io.File marker = new java.io.File(getDataFolder(), ".winter_spawn_v3");
+            java.io.File marker = new java.io.File(getDataFolder(), ".winter_spawn_v4");
             if (marker.exists()) {
                 return;
             }
@@ -8237,7 +8237,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return;
             }
 
-            int baseY = Math.min(240, Math.max(64, Math.min(108, world.getHighestBlockYAt(0, 0))) + 100);
+            int baseY = Math.min(240, Math.max(64, Math.min(108, world.getHighestBlockYAt(0, 0))) + 70);
 
             // 1. Central Nordic plaza (r <= 16)
             for (int dx = -16; dx <= 16; dx++) {
@@ -8356,7 +8356,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!getDataFolder().exists()) {
                     getDataFolder().mkdirs();
                 }
-                java.nio.file.Files.writeString(marker.toPath(), "v3\n");
+                java.nio.file.Files.writeString(marker.toPath(), "v4\n");
             } catch (IOException ignored) {
             }
             getLogger().info("[Spawn] Built 200x200 Skyrim-style Nordic winter village spawn at (0, " + baseY + ", 0).");
