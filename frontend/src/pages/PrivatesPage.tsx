@@ -819,7 +819,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           }
 
           // Unpurchased Slot
-          const price = PRIVATE_BLOCK_PRICES[index] || 500
+          const price = PRIVATE_BLOCK_PRICES[index] || 400
           return (
             <article
               key={index}

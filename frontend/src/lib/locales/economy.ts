@@ -257,7 +257,7 @@ export const economy: LocaleDict = {
       'Place this Protection Core in-game to activate territory. If lost, type /ps claim in chat to recover it for free.',
     'privates.unpurchasedBadge': 'Unpurchased',
     'privates.unlockPriceLine': 'Unlock Private Block #{index} for {price}.',
-    'privates.unlockCmdHint': 'Type /ps buy in-game to purchase. Requires maintaining at least 1,000 coins in reserve.',
+    'privates.unlockCmdHint': 'Type /ps buy in-game to purchase. Core #1 has no reserve; cores #2–#3 require keeping at least 1,000 coins in reserve.',
     'privates.crystal.1': 'Ember Shard',
     'privates.crystal.2': 'Cobalt Crystal',
     'privates.crystal.3': 'Crimson Core',
@@ -609,7 +609,7 @@ export const economy: LocaleDict = {
     'privates.unpurchasedBadge': 'Не куплено',
     'privates.unlockPriceLine': 'Открыть слот привата №{index} за {price}.',
     'privates.unlockCmdHint':
-      'Введите /ps buy в игре для покупки. После оплаты на балансе должно оставаться не меньше 1 000 монет.',
+      'Введите /ps buy в игре для покупки. Для 1-го ядра резерв не нужен; для 2–3-го на балансе должно оставаться не меньше 1 000 монет.',
     'privates.crystal.1': 'Угольный осколок',
     'privates.crystal.2': 'Кобальтовый кристалл',
     'privates.crystal.3': 'Багровое ядро',

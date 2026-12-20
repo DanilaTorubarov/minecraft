@@ -7751,7 +7751,11 @@ async fn public_economy(State(pool): State<sqlx::PgPool>) -> Result<impl IntoRes
             "netherite":ECONOMY_NETHERITE_REPAIR_PRICE
         },
         "private_block_travel_available":false,
-        "private_block_travel_price":ECONOMY_TRAVEL_PRICE
+        "private_block_travel_price":ECONOMY_TRAVEL_PRICE,
+        "private_block_prices":PRIVATE_BLOCK_PRICES,
+        "miner_pickaxe_prices":MINER_PICKAXE_PRICES,
+        "breach_charge_price":BREACH_CHARGE_PRICE,
+        "raid_tnt_price":RAID_TNT_PRICE
     }))))
 }
 
@@ -8301,42 +8305,42 @@ fn zero_quest_counter(value: &i32) -> bool {
 }
 const STARTER_QUEST_COUNT: i32 = 36;
 const STARTER_QUESTS: [(&str, i32, i64); 36] = [
-    ("starter_wood", 16, 50),
-    ("starter_bed", 1, 50),
-    ("starter_iron", 10, 100),
-    ("starter_private", 1, 150),
-    ("starter_05", 32, 60),
-    ("starter_06", 16, 60),
-    ("starter_07", 4, 60),
-    ("starter_08", 2, 65),
-    ("starter_09", 16, 70),
-    ("starter_10", 8, 70),
-    ("starter_11", 16, 75),
-    ("starter_12", 16, 80),
-    ("starter_13", 16, 80),
-    ("starter_14", 1, 80),
-    ("starter_15", 4, 90),
-    ("starter_16", 5, 90),
-    ("starter_17", 12, 90),
-    ("starter_18", 8, 100),
-    ("starter_19", 32, 100),
-    ("starter_20", 6, 100),
-    ("starter_21", 6, 110),
-    ("starter_22", 32, 110),
-    ("starter_23", 16, 100),
-    ("starter_24", 1, 120),
-    ("starter_25", 12, 120),
-    ("starter_26", 8, 120),
-    ("starter_27", 12, 130),
-    ("starter_28", 12, 130),
-    ("starter_29", 4, 160),
-    ("starter_30", 1, 170),
-    ("starter_31", 3, 170),
-    ("starter_32", 8, 180),
-    ("starter_33", 16, 180),
-    ("starter_34", 15, 200),
-    ("starter_35", 10, 200),
-    ("starter_36", 24, 250),
+    ("starter_wood", 16, 150),
+    ("starter_bed", 1, 150),
+    ("starter_iron", 10, 250),
+    ("starter_private", 1, 300),
+    ("starter_05", 32, 150),
+    ("starter_06", 16, 150),
+    ("starter_07", 4, 150),
+    ("starter_08", 2, 160),
+    ("starter_09", 16, 175),
+    ("starter_10", 8, 175),
+    ("starter_11", 16, 190),
+    ("starter_12", 16, 200),
+    ("starter_13", 16, 200),
+    ("starter_14", 1, 200),
+    ("starter_15", 4, 220),
+    ("starter_16", 5, 220),
+    ("starter_17", 12, 220),
+    ("starter_18", 8, 250),
+    ("starter_19", 32, 250),
+    ("starter_20", 6, 250),
+    ("starter_21", 6, 275),
+    ("starter_22", 32, 275),
+    ("starter_23", 16, 250),
+    ("starter_24", 1, 300),
+    ("starter_25", 12, 300),
+    ("starter_26", 8, 300),
+    ("starter_27", 12, 325),
+    ("starter_28", 12, 325),
+    ("starter_29", 4, 400),
+    ("starter_30", 1, 425),
+    ("starter_31", 3, 425),
+    ("starter_32", 8, 450),
+    ("starter_33", 16, 450),
+    ("starter_34", 15, 500),
+    ("starter_35", 10, 500),
+    ("starter_36", 24, 600),
 ];
 fn is_daily_quest_kind(kind: &str) -> bool {
     matches!(
@@ -8589,9 +8593,9 @@ fn contract_terms(earned: i64, level: i32) -> (i32, i64) {
     let excess = (earned - 100_000).max(0) as i128;
     let target = (10 + earned as i128 / 5000 + excess * excess / 1_000_000_000).min(2000) as i32;
     let reward = if earned < 10_000 {
-        250
+        500
     } else {
-        250 * (10_000 - i64::from(level) * 1000) / 10_000
+        500 * (10_000 - i64::from(level) * 1000) / 10_000
     };
     (target, reward)
 }
@@ -9025,10 +9029,24 @@ async fn report_economy_task(
 
 // --- Private blocks and mining dimension -----------------------------------
 
-const PRIVATE_BLOCK_PRICES: [i64; 3] = [500, 20_000, 50_000];
-const MINER_PICKAXE_PRICES: [i64; 4] = [150, 1_000, 5_000, 20_000];
-const BREACH_CHARGE_PRICE: i64 = 20_000;
-const RAID_TNT_PRICE: i64 = 5_000;
+const PRIVATE_BLOCK_PRICES: [i64; 3] = [400, 18_000, 55_000];
+const MINER_PICKAXE_PRICES: [i64; 4] = [200, 1_800, 9_500, 45_000];
+const BREACH_CHARGE_PRICE: i64 = 35_000;
+const RAID_TNT_PRICE: i64 = 15_000;
+const fn private_block_reserve(block_index: i32) -> i64 {
+    if block_index <= 1 {
+        0
+    } else {
+        ECONOMY_SERVICE_RESERVE
+    }
+}
+const fn miner_pickaxe_reserve(tier: i32) -> i64 {
+    if tier <= 1 {
+        0
+    } else {
+        ECONOMY_SERVICE_RESERVE
+    }
+}
 const MINE_EXPEDITION_COOLDOWN_SECONDS: i64 = 4 * 3600; // 4 hours
 const MINE_EXPEDITION_DURATION_SECONDS: i64 = 300; // 5 minutes
 
@@ -9070,7 +9088,7 @@ async fn buy_private_block(
     )
     .bind(&body.uuid)
     .bind(price)
-    .bind(ECONOMY_SERVICE_RESERVE)
+    .bind(private_block_reserve(block_index))
     .fetch_optional(&mut *tx)
     .await
     .map_err(market_db)?;
@@ -10643,7 +10661,7 @@ async fn buy_miner_pickaxe(
     )
     .bind(&body.uuid)
     .bind(price)
-    .bind(ECONOMY_SERVICE_RESERVE)
+    .bind(miner_pickaxe_reserve(body.tier))
     .fetch_optional(&mut *tx)
     .await
     .map_err(market_db)?;
@@ -26060,11 +26078,11 @@ mod test {
 
     #[test]
     fn economy_progression_does_not_reset_when_coins_are_spent() {
-        assert_eq!(contract_terms(0, 2), (10, 250));
+        assert_eq!(contract_terms(0, 2), (10, 500));
         assert!(contract_terms(100_000, 0).0 > contract_terms(0, 0).0);
         assert!(contract_terms(200_000, 0).0 > contract_terms(100_000, 0).0);
-        assert_eq!(contract_terms(10_000, -2).1, 300);
-        assert_eq!(contract_terms(10_000, 2).1, 200);
+        assert_eq!(contract_terms(10_000, -2).1, 600);
+        assert_eq!(contract_terms(10_000, 2).1, 400);
         assert_eq!(contract_terms(i64::MAX, 2).0, 2000);
     }
 
@@ -26178,7 +26196,7 @@ mod test {
         let a = body_json(a?).await?;
         let b = body_json(b?).await?;
         assert_eq!(a, b);
-        assert_eq!(a["reward"], 50);
+        assert_eq!(a["reward"], 150);
         assert_eq!(a["xp"], 0);assert_eq!(a["kind"],"starter_wood");
         let day: String = sqlx::query_scalar("SELECT current_date::text")
             .fetch_one(&pool)
@@ -26203,7 +26221,7 @@ mod test {
         );
         assert_eq!(one?.status(), StatusCode::OK);
         assert_eq!(two?.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 150);
+        assert_eq!(coins_of(&pool, &uuid).await?, 250);
         let measured: i32 =
             sqlx::query_scalar("SELECT active_seconds FROM economy_activity WHERE uuid=$1")
                 .bind(&uuid)
@@ -26240,7 +26258,7 @@ mod test {
         );
         assert_eq!(
             coins_of(&pool, &uuid).await?,
-            150,
+            250,
             "new report cannot pay a finished contract again"
         );
         second["id"] = serde_json::json!(test_uuid(&random_ip()));
@@ -26257,7 +26275,7 @@ mod test {
         .bind(&uuid)
         .fetch_one(&pool)
         .await?;
-        assert_eq!(ledger, (150, 2));
+        assert_eq!(ledger, (250, 2));
         assert!(
             sqlx::query("UPDATE coin_ledger SET reason='changed' WHERE uuid=$1")
                 .bind(&uuid)
@@ -26278,7 +26296,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 150);
+        assert_eq!(coins_of(&pool, &uuid).await?, 250);
         sqlx::query("UPDATE economy_budgets SET budget=1000,eligible=1 WHERE day=current_date").execute(&pool).await?;
         sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,1000,false)").bind(&uuid).execute(&pool).await?;
         sqlx::query("UPDATE economy_players SET starter_completed=true WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
@@ -26774,7 +26792,7 @@ mod test {
         .await?;
         assert_eq!(stage1["kind"], "starter_wood");
         assert_eq!(stage1["target"], 16);
-        assert_eq!(stage1["reward"], 50);
+        assert_eq!(stage1["reward"], 150);
         let id1 = stage1["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
@@ -26788,7 +26806,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 150);
+        assert_eq!(coins_of(&pool, &uuid).await?, 250);
 
         // Stage 2: Safe Night
         let stage2 = body_json(
@@ -26804,7 +26822,7 @@ mod test {
         .await?;
         assert_eq!(stage2["kind"], "starter_bed");
         assert_eq!(stage2["target"], 1);
-        assert_eq!(stage2["reward"], 50);
+        assert_eq!(stage2["reward"], 150);
         let id2 = stage2["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
@@ -26818,7 +26836,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 200);
+        assert_eq!(coins_of(&pool, &uuid).await?, 400);
 
         // Stage 3: The Iron Forge
         let starter = body_json(
@@ -26834,7 +26852,7 @@ mod test {
         .await?;
         assert_eq!(starter["kind"], "starter_iron");
         assert_eq!(starter["target"], 10);
-        assert_eq!(starter["reward"], 100);
+        assert_eq!(starter["reward"], 250);
         assert_eq!(starter["iron"], 0);
         assert_eq!(starter["bread"], 0);
         assert_eq!(starter["xp"], 0);
@@ -26855,7 +26873,7 @@ mod test {
         assert_eq!(partial["progress"], 0);
         assert_eq!(partial["secondary_progress"], 10);
         assert_eq!(partial["status"], "active");
-        assert_eq!(coins_of(&pool, &uuid).await?, 200);
+        assert_eq!(coins_of(&pool, &uuid).await?, 400);
         let report = send(id, 0, 0, 0, 10, 0, 0, 0, 0);
         let (a, b) = tokio::join!(
             post_internal(
@@ -26875,7 +26893,7 @@ mod test {
         );
         assert_eq!(a?.status(), StatusCode::OK);
         assert_eq!(b?.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 300);
+        assert_eq!(coins_of(&pool, &uuid).await?, 650);
 
         // Stage 4: Claim Territory (advances to stage 5, starter journey still incomplete)
         let stage4 = body_json(
@@ -26891,7 +26909,7 @@ mod test {
         .await?;
         assert_eq!(stage4["kind"], "starter_private");
         assert_eq!(stage4["target"], 1);
-        assert_eq!(stage4["reward"], 150);
+        assert_eq!(stage4["reward"], 300);
         let id4 = stage4["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
@@ -26905,7 +26923,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 450);
+        assert_eq!(coins_of(&pool, &uuid).await?, 950);
         assert!(
             !sqlx::query_scalar::<_, bool>(
                 "SELECT starter_completed FROM economy_players WHERE uuid=$1"
@@ -26929,7 +26947,7 @@ mod test {
         .await?;
         assert_eq!(stage5["kind"], "starter_05");
         assert_eq!(stage5["target"], 32);
-        assert_eq!(stage5["reward"], 60);
+        assert_eq!(stage5["reward"], 150);
         let id5 = stage5["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
@@ -26943,7 +26961,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 510);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1100);
 
         // Jump to Stage 36 (Grand Miner) and verify completion unlocks daily board
         sqlx::query("UPDATE economy_players SET starter_step=36 WHERE uuid=$1")
@@ -26963,7 +26981,7 @@ mod test {
         .await?;
         assert_eq!(stage36["kind"], "starter_36");
         assert_eq!(stage36["target"], 24);
-        assert_eq!(stage36["reward"], 250);
+        assert_eq!(stage36["reward"], 600);
         let id36 = stage36["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
@@ -26977,7 +26995,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 760);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1700);
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT starter_completed FROM economy_players WHERE uuid=$1"
@@ -27052,7 +27070,7 @@ mod test {
                 "paid"
             );
         }
-        assert_eq!(coins_of(&pool, &uuid).await?, 1260);
+        assert_eq!(coins_of(&pool, &uuid).await?, 2700);
         let overview_resp = post_internal(
             &pool,
             "/internal/economy/quests/overview",
@@ -27068,7 +27086,7 @@ mod test {
         assert_eq!(overview["starter_total"], 36);
         assert_eq!(overview["daily_completed_today"], 2);
         assert_eq!(overview["daily_limit"], 2);
-        assert_eq!(overview["coins"], 1260);
+        assert_eq!(overview["coins"], 2700);
         assert_eq!(overview["mining_target"], 12);
         assert_eq!(overview["lumberjack_target"], 20);
         assert_eq!(overview["smelting_target"], 16);
@@ -27170,7 +27188,7 @@ mod test {
         let view = budget_contract(&pool, &uuid, false).await?;
         assert_eq!(view["status"], "paid");
         assert_eq!(view["progress"], 12);
-        assert_eq!(coins_of(&pool, &uuid).await?, 350);
+        assert_eq!(coins_of(&pool, &uuid).await?, 600);
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
@@ -27192,7 +27210,7 @@ mod test {
         .await?;
         assert_eq!(session["kind"], "starter_wood");
         assert_eq!(session["status"], "active");
-        assert_eq!(session["reward"], 50);
+        assert_eq!(session["reward"], 150);
 
         // Age the starter quest beyond 24 hours; it must not expire.
         sqlx::query(
@@ -27230,12 +27248,12 @@ mod test {
             .await?,
         )
         .await?;
-        assert_eq!(report_resp["coins"], 150);
+        assert_eq!(report_resp["coins"], 250);
         assert_eq!(report_resp["completed"][0]["kind"], "starter_wood");
-        assert_eq!(report_resp["completed"][0]["reward"], 50);
+        assert_eq!(report_resp["completed"][0]["reward"], 150);
         assert_eq!(report_resp["active_contract"]["kind"], "starter_bed");
         assert_eq!(report_resp["active_contract"]["status"], "active");
-        assert_eq!(report_resp["active_contract"]["reward"], 50);
+        assert_eq!(report_resp["active_contract"]["reward"], 150);
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
@@ -27490,7 +27508,7 @@ mod test {
             .execute(&pool)
             .await?;
         let newcomer = budget_contract(&pool, &arrival, true).await?;
-        assert_eq!(newcomer["reward"], 50);
+        assert_eq!(newcomer["reward"], 150);
         assert_eq!(newcomer["iron"], 0);
         assert_eq!(newcomer["kind"], "starter_wood");
         assert_eq!(
@@ -27840,7 +27858,7 @@ mod test {
         let (admin, pool, schema) = isolated_budget_pool().await?;
         let uuid = test_uuid(&random_ip());
         budget_identity(&pool, &uuid).await?;
-        sqlx::query("UPDATE player_stats SET coins=200000 WHERE uuid=$1")
+        sqlx::query("UPDATE player_stats SET coins=400000 WHERE uuid=$1")
             .bind(&uuid)
             .execute(&pool)
             .await?;
@@ -27852,22 +27870,22 @@ mod test {
         assert_eq!(res1.status(), StatusCode::OK);
         let b1 = body_json(res1).await?;
         assert_eq!(b1["block_index"], 1);
-        assert_eq!(b1["price"], 500);
-        assert_eq!(coins_of(&pool, &uuid).await?, 199500);
+        assert_eq!(b1["price"], 400);
+        assert_eq!(coins_of(&pool, &uuid).await?, 399600);
 
         let res2 = post_internal(&pool, "/internal/private/buy", Some(&token), buy1_body.clone(), &ip).await?;
         assert_eq!(res2.status(), StatusCode::OK);
         let b2 = body_json(res2).await?;
         assert_eq!(b2["block_index"], 2);
-        assert_eq!(b2["price"], 20000);
-        assert_eq!(coins_of(&pool, &uuid).await?, 179500);
+        assert_eq!(b2["price"], 18000);
+        assert_eq!(coins_of(&pool, &uuid).await?, 381600);
 
         let res3 = post_internal(&pool, "/internal/private/buy", Some(&token), buy1_body.clone(), &ip).await?;
         assert_eq!(res3.status(), StatusCode::OK);
         let b3 = body_json(res3).await?;
         assert_eq!(b3["block_index"], 3);
-        assert_eq!(b3["price"], 50000);
-        assert_eq!(coins_of(&pool, &uuid).await?, 129500);
+        assert_eq!(b3["price"], 55000);
+        assert_eq!(coins_of(&pool, &uuid).await?, 326600);
 
         let res4 = post_internal(&pool, "/internal/private/buy", Some(&token), buy1_body.clone(), &ip).await?;
         assert_eq!(res4.status(), StatusCode::CONFLICT);
@@ -27932,20 +27950,20 @@ mod test {
         let pick1 = body_json(post_internal(&pool, "/internal/minershop/buy", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro", "tier": 1
         }), &ip).await?).await?;
-        assert_eq!(pick1["price"], 150);
+        assert_eq!(pick1["price"], 200);
         assert_eq!(pick1["tier"], 1);
 
         let pick4 = body_json(post_internal(&pool, "/internal/minershop/buy", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro", "tier": 4
         }), &ip).await?).await?;
-        assert_eq!(pick4["price"], 20000);
+        assert_eq!(pick4["price"], 45000);
 
         let charge_res = post_internal(&pool, "/internal/raid/buy", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro"
         }), &ip).await?;
         assert_eq!(charge_res.status(), StatusCode::OK);
         let charge = body_json(charge_res).await?;
-        assert_eq!(charge["price"], 20000);
+        assert_eq!(charge["price"], 35000);
 
         let tnt_res = post_internal(&pool, "/internal/raid/tnt", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro", "amount": 10
@@ -27953,7 +27971,7 @@ mod test {
         assert_eq!(tnt_res.status(), StatusCode::OK);
         let tnt_json = body_json(tnt_res).await?;
         assert_eq!(tnt_json["amount"], 10);
-        assert_eq!(tnt_json["price"], 50000);
+        assert_eq!(tnt_json["price"], 150000);
         assert_eq!(pick4["tier"], 4);
 
         let status1 = body_json(get_internal(&pool, &format!("/internal/mine/status?uuid={uuid}"), Some(&token), &ip).await?).await?;
@@ -31349,16 +31367,17 @@ mod economy_simulation {
                 }
                 // Modeled sinks for newly added features: Private Territory Cores, Prospector Pickaxes, and Raiding Equipment.
                 if uses_services {
-                    // 1. Private Territory Blocks (Core 1: 500, Core 2: 20k, Core 3: 50k)
+                    // 1. Private Territory Blocks (Core 1: 400 [no reserve], Core 2: 18k, Core 3: 55k)
                     if agents[id].private_blocks < 3 {
                         let pb_index = agents[id].private_blocks;
                         let price = PRIVATE_PRICES[pb_index];
+                        let reserve = private_block_reserve((pb_index + 1) as i32);
                         let ready = match pb_index {
                             0 => agents[id].has_kit || agents[id].contracts_done >= 3,
-                            1 => agents[id].contracts_done >= 10 && agents[id].balance >= SERVICE_RESERVE + price * 3 / 2,
-                            _ => agents[id].contracts_done >= 20 && agents[id].balance >= SERVICE_RESERVE + price * 2,
+                            1 => agents[id].contracts_done >= 10 && agents[id].balance >= reserve + price * 3 / 2,
+                            _ => agents[id].contracts_done >= 20 && agents[id].balance >= reserve + price * 2,
                         };
-                        if ready && agents[id].balance >= SERVICE_RESERVE + price {
+                        if ready && agents[id].balance >= reserve + price {
                             agents[id].balance -= price;
                             agents[id].private_blocks += 1;
                             accounting.services += price;
@@ -31367,12 +31386,13 @@ mod economy_simulation {
                         }
                     }
 
-                    // 2. Prospector Pickaxes (Tier 1: 150, Tier 2: 1k, Tier 3: 5k, Tier 4: 20k)
+                    // 2. Prospector Pickaxes (Tier 1: 200 [no reserve], Tier 2: 1.8k, Tier 3: 9.5k, Tier 4: 45k)
                     if agents[id].pickaxe_tier < 4 {
                         let pick_tier = agents[id].pickaxe_tier;
                         let price = PICKAXE_PRICES[pick_tier];
+                        let reserve = miner_pickaxe_reserve((pick_tier + 1) as i32);
                         let wants_pickaxe = agents[id].kind == 4 || agents[id].has_kit || agents[id].mining_minutes >= 30;
-                        if wants_pickaxe && agents[id].balance >= SERVICE_RESERVE + price {
+                        if wants_pickaxe && agents[id].balance >= reserve + price {
                             agents[id].balance -= price;
                             agents[id].pickaxe_tier += 1;
                             accounting.services += price;

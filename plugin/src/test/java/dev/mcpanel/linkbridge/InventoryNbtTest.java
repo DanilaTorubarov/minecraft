@@ -237,9 +237,12 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.RepairRules.unitPrice("LEATHER_CHESTPLATE") == null, "Unrepairable item has null unit price");
 
         // Private block rules
-        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(0) == 500L, "1st private block price is 500");
-        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(1) == 20000L, "2nd private block price is 20000");
-        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(2) == 50000L, "3rd private block price is 50000");
+        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(0) == 400L, "1st private block price is 400");
+        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(1) == 18000L, "2nd private block price is 18000");
+        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(2) == 55000L, "3rd private block price is 55000");
+        check(LinkBridgePlugin.PrivateRules.requiredReserve(1) == 0L, "1st private block has no reserve requirement");
+        check(LinkBridgePlugin.PrivateRules.requiredReserve(2) == 1000L, "2nd private block requires 1000 reserve");
+        check(LinkBridgePlugin.PrivateRules.requiredReserve(3) == 1000L, "3rd private block requires 1000 reserve");
         check(LinkBridgePlugin.PrivateRules.nextBlockPrice(3) == -1L, "4th private block is rejected");
         check(LinkBridgePlugin.PrivateRules.radiusToSize(16) == 32, "Radius 16 is size 32x32 (2x2 chunks)");
         check(LinkBridgePlugin.PrivateRules.radiusToSize(40) == 80, "Radius 40 is size 80x80 (5x5 chunks)");
@@ -340,10 +343,13 @@ public final class InventoryNbtTest {
         check(pbTest.radius == 240, "3-core Tier 4 reaches 30x30 chunks (radius 240)");
 
         // Prospector pickaxe rules
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(1) == 150L, "Tier 1 pickaxe price is 150");
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(2) == 1000L, "Tier 2 pickaxe price is 1000");
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(3) == 5000L, "Tier 3 pickaxe price is 5000");
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 20000L, "Tier 4 pickaxe price is 20000");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(1) == 200L, "Tier 1 pickaxe price is 200");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(2) == 1800L, "Tier 2 pickaxe price is 1800");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(3) == 9500L, "Tier 3 pickaxe price is 9500");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 45000L, "Tier 4 pickaxe price is 45000");
+        check(LinkBridgePlugin.PickaxeRules.requiredReserve(1) == 0L, "Tier 1 pickaxe has no reserve requirement");
+        check(LinkBridgePlugin.PickaxeRules.requiredReserve(2) == 1000L, "Tier 2 pickaxe requires 1000 reserve");
+        check(LinkBridgePlugin.PickaxeRules.requiredReserve(4) == 1000L, "Tier 4 pickaxe requires 1000 reserve");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(1, 1), "Tier 1 pickaxe can mine Tier 1 ore");
         check(!LinkBridgePlugin.PickaxeRules.canMineTier(1, 2), "Tier 1 pickaxe cannot mine Tier 2 ore");
         check(LinkBridgePlugin.PickaxeRules.canMineTier(3, 2), "Tier 3 pickaxe can mine Tier 2 ore");
@@ -375,8 +381,8 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.RaidRules.BREACH_DURATION_SECONDS == 300L, "Breach lasts 5 minutes");
         check(LinkBridgePlugin.RaidRules.BREACH_RADIUS == 3, "Breach radius is 3 blocks");
         check(LinkBridgePlugin.RaidRules.FUSE_SECONDS == 10, "Fuse is 10 seconds");
-        check(LinkBridgePlugin.RaidRules.CHARGE_PRICE == 20000L, "Breach charge costs 20000 coins");
-        check(LinkBridgePlugin.RaidRules.TNT_PRICE == 5000L, "Raid TNT costs 5000 coins");
+        check(LinkBridgePlugin.RaidRules.CHARGE_PRICE == 35000L, "Breach charge costs 35000 coins");
+        check(LinkBridgePlugin.RaidRules.TNT_PRICE == 15000L, "Raid TNT costs 15000 coins");
 
         // Raid interactable and TNT damage permissions
         // In raid: only chests/barrels/shulkers can be opened, NOT doors or trapdoors
