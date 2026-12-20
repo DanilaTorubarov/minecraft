@@ -125,6 +125,10 @@ services:
       # trusts the proxy instead. In-game passwords live in an auth plugin.
       ONLINE_MODE: "FALSE"
       ENFORCE_SECURE_PROFILE: "false"
+      # Match the live server's local settings: creative mode and whitelist.
+      MODE: "creative"
+      FORCE_GAMEMODE: "true"
+      ENABLE_WHITELIST: "true"
       ENABLE_RCON: "false"
       CREATE_CONSOLE_IN_PIPE: "true"
       # Spawn protection is off until the planned spawn rework. The image maps
