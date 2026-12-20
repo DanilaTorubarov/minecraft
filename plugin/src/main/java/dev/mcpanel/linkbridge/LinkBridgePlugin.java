@@ -3658,6 +3658,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         long baseProg = contract.has("progress") ? contract.get("progress").getAsLong() : 0L;
         long prog = Math.min(target, baseProg + getPendingQuestDelta(uuid, id, kind, false));
         boolean ready = prog >= target;
+        String title = formatQuestDisplayName(kind, en).replace("<", "").replace(">", "");
+        if (title.length() > maxTitleLen) {
+            title = title.substring(0, Math.max(1, maxTitleLen - 1)) + "…";
+        }
         if ("starter_iron".equals(kind)) {
             long baseSec = contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L;
             long sec = Math.min(target, baseSec + getPendingQuestDelta(uuid, id, kind, true));
@@ -3666,10 +3670,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
             }
             return "<color:#bae6fd>" + title + "</color> <color:#475569>·</color> <color:#fde047><bold>" + prog + "/" + target + " · " + sec + "/" + target + "</bold></color>";
-        }
-        String title = formatQuestDisplayName(kind, en).replace("<", "").replace(">", "");
-        if (title.length() > maxTitleLen) {
-            title = title.substring(0, Math.max(1, maxTitleLen - 1)) + "…";
         }
         if (ready) {
             return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
