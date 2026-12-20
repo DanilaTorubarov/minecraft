@@ -161,10 +161,10 @@ test('Minefall pickaxe bounces across the shaft width and hits side walls', () =
 
 test('Minefall simulation matches backend Rust parity vectors', () => {
   const cases = [
-    ['wooden', 1, 'stone', 279, 26, 207, 3, 1, 1],
-    ['stone', 0xdeadbeef, 'stone', 227, 20, 150, 1, 0, 1],
-    ['iron', 2654435761, 'iron', 156, 26, 200, 2, 0, 2],
-    ['diamond', 987654321, 'diamond', 886, 80, 630, 4, 1, 6],
+    ['wooden', 1, 'stone', 387, 25, 198, 3, 1, 2],
+    ['stone', 0xdeadbeef, 'iron', 773, 47, 341, 1, 1, 2],
+    ['iron', 2654435761, 'iron', 156, 29, 200, 2, 0, 3],
+    ['diamond', 987654321, 'diamond', 287, 56, 400, 0, 0, 4],
   ] as const
 
   for (const [startPick, seed, endPick, mult, maxDepth, hits, tnt, wb, arrows] of cases) {

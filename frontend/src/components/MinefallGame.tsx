@@ -754,7 +754,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           for (const ev of events) {
             if (ev.type === 'hit') {
               playSfx('hit')
-              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.022)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.038)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, colorForBlock(ev.block), 3)
@@ -781,7 +781,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             } else if (ev.type === 'tnt') {
               playSfx('tnt')
               shakeRef.current = 12
-              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.055)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.08)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#fb923c', 1, 'ring')
@@ -789,13 +789,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               popupsRef.current.push({ x: px, y: py - 10, vy: -1.3, text: tRef.current('games.minefall.canvas.boom'), color: '#fb923c', life: 0, maxLife: 40 })
             } else if (ev.type === 'wall') {
               playSfx('wall')
-              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.045)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.055)
               const px = SHAFT_LEFT + (ev.x / 1000) * TILE
               const py = SURFACE_Y + (ev.y / 1000) * TILE
               spawnParticles(px, py, '#cbd5e1', 6, 'spark')
             } else if (ev.type === 'slime') {
               playSfx('slime')
-              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.035)
+              pickSpinVelRef.current = minefallCollisionImpulse(pickSpinVelRef.current, sim.vx, 0.055)
               const px = SHAFT_LEFT + (ev.col + 0.5) * TILE
               const py = SURFACE_Y + (ev.row + 0.5) * TILE
               spawnParticles(px, py, '#73e24b', 1, 'ring')
