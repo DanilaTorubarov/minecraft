@@ -273,6 +273,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     /** Player UUID to the epoch millisecond of their last /report send. */
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
+    private boolean spawnProtectionEnabled = false;
 
     @Override
     public void onEnable() {
@@ -566,6 +567,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         inventoryReportSeconds = Math.max(5, getConfig().getInt("inventory-report-seconds", 60));
         reportCooldownMillis = Math.max(0, getConfig().getInt("report-cooldown-seconds", 60)) * 1000L;
         requestTimeout = Duration.ofSeconds(Math.max(1, getConfig().getInt("timeout-seconds", 10)));
+        spawnProtectionEnabled = getConfig().getBoolean("spawn-protection-enabled", false);
     }
 
     @Override
@@ -8141,6 +8143,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private static final int SPAWN_PROTECT_RADIUS = 100;
 
     private boolean isInSpawnZone(org.bukkit.World world, int x, int z) {
+        if (!spawnProtectionEnabled) return false;
         return world != null
                 && world.getEnvironment() == org.bukkit.World.Environment.NORMAL
                 && !world.getName().contains("mine")
