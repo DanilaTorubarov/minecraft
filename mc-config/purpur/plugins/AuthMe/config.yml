@@ -26,6 +26,10 @@
 #                                                   vector on an offline server
 
 settings:
+    # Remember an authenticated player's IP and skip /login on reconnect for 10 minutes.
+    sessions:
+        enabled: true
+        timeout: 10
     # Russian default UI messages; clients with other supported locales still receive theirs if available.
     messagesLanguage: ru
     perPlayerLocale: true
