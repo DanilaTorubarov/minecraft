@@ -51,7 +51,8 @@ async fn main() {
     let intents = GatewayIntents::GUILDS
         | GatewayIntents::GUILD_MEMBERS
         | GatewayIntents::GUILD_MESSAGES
-        | GatewayIntents::GUILD_MODERATION;
+        | GatewayIntents::GUILD_MODERATION
+        | GatewayIntents::DIRECT_MESSAGES;
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
@@ -72,15 +73,25 @@ async fn main() {
             },
             ..Default::default()
         })
-        .setup(move |ctx, ready, framework| {
+        .setup(move |ctx, ready, _framework| {
             Box::pin(async move {
-                info!(bot = %ready.user.name, guild = %guild_id, "Bot connected, registering guild commands");
-                poise::builtins::register_in_guild(
-                    ctx,
-                    &framework.options().commands,
-                    guild_id,
-                )
-                .await?;
+                info!(bot = %ready.user.name, guild = %guild_id, "Bot connected, registering guild and global commands");
+                let guild_commands = vec![
+                    commands::setup_rules(),
+                    commands::setup_tickets(),
+                    commands::setup_status(),
+                    commands::mute(),
+                    commands::kick(),
+                    commands::ban(),
+                    commands::clear(),
+                ];
+                let global_commands = vec![
+                    commands::online(),
+                    commands::stats(),
+                    commands::market(),
+                ];
+                poise::builtins::register_in_guild(ctx, &guild_commands, guild_id).await?;
+                poise::builtins::register_globally(ctx, &global_commands).await?;
 
                 if panel.is_configured() {
                     if let Some(linked_role_id) = config.role_linked_id {

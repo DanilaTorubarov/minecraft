@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Политика конфиденциальности — Oasis Aero &amp; Oasis Aero Bot</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-a: #d8ecff;
+      --bg-b: #f1f7ff;
+      --card: rgba(255, 255, 255, 0.88);
+      --border: rgba(43, 144, 255, 0.25);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0066ff;
+      --accent-soft: rgba(43, 144, 255, 0.1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-a: #091326;
+        --bg-b: #0f172a;
+        --card: rgba(15, 23, 42, 0.88);
+        --border: rgba(56, 189, 248, 0.24);
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --accent-soft: rgba(56, 189, 248, 0.12);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Open Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background: linear-gradient(160deg, var(--bg-a), var(--bg-b));
+      line-height: 1.65;
+      padding: 32px 16px;
+    }
+    .card {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 36px;
+      backdrop-filter: blur(18px);
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.12);
+    }
+    .brand {
+      display: inline-block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.85rem; line-height: 1.25; }
+    .meta { color: var(--muted); font-size: 0.92rem; margin: 0 0 24px; }
+    h2 { margin: 26px 0 8px; font-size: 1.15rem; color: var(--accent); }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    hr { border: 0; border-top: 1px solid var(--border); margin: 28px 0; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .nav { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 28px; font-size: 0.95rem; }
+    @media (max-width: 560px) {
+      .card { padding: 22px 20px; }
+      h1 { font-size: 1.5rem; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="brand">Oasis Aero · Discord Bot</span>
+    <h1>Политика конфиденциальности</h1>
+    <p class="meta">Дата обновления: 21 декабря 2026 г. · Веб-панель: <a href="https://oasisaero.ru">oasisaero.ru</a></p>
+
+    <p>Настоящая политика объясняет, какие данные обрабатывают веб-панель <strong>Oasis Aero</strong> и официальный Discord-бот <strong>Oasis Aero Bot</strong>, для чего они используются и как вы можете их удалить.</p>
+
+    <h2>1. Какие данные Discord мы сохраняем</h2>
+    <p>При добровольной привязке аккаунта через Discord OAuth2 (разрешение <code>identify</code>) сохраняются только:</p>
+    <ul>
+      <li><code>discord_id</code> — числовой идентификатор пользователя Discord;</li>
+      <li><code>discord_username</code> — отображаемое имя в Discord;</li>
+      <li><code>linked_at</code> — дата и время привязки;</li>
+      <li>связь с вашим внутренним <code>user_id</code> на веб-панели Oasis Aero.</li>
+    </ul>
+    <p>Временные <code>state</code>-токены OAuth2 хранятся только в виде SHA-256-хеша и автоматически удаляются после использования или истечения срока действия.</p>
+
+    <h2>2. Чего мы не делаем</h2>
+    <ul>
+      <li>Не запрашиваем и не храним ваш пароль от Discord.</li>
+      <li>Не собираем и не храним переписку из чатов или личных сообщений Discord.</li>
+      <li>Не продаём и не передаём ваши данные третьим лицам или рекламным сетям.</li>
+    </ul>
+
+    <h2>3. Зачем используются данные</h2>
+    <ul>
+      <li>Автоматическая выдача и снятие роли <code>@Linked</code> на сервере Discord.</li>
+      <li>Показ статистики вашего привязанного игрового аккаунта по команде <code>/stats</code>.</li>
+      <li>Отправка личных уведомлений (тревоги приватов, низкий уровень топлива, новые посылки) — для предотвращения повторов хранятся технические ключи дедупликации (очищаются через 14 дней).</li>
+      <li>Ведение журнала безопасности и модерации для администрации сервера.</li>
+    </ul>
+
+    <h2>4. Как удалить данные</h2>
+    <p>Вы можете в любой момент отвязать Discord в личном кабинете на странице <a href="https://oasisaero.ru/cabinet">oasisaero.ru/cabinet</a> (кнопка <strong>«Отвязать Discord»</strong>). Запись в таблице <code>discord_accounts</code> удаляется немедленно, после чего бот снимает роль <code>@Linked</code> и прекращает отправку личных уведомлений.</p>
+    <p>По другим вопросам, связанным с данными, обратитесь к администрации через тикет на сайте или на Discord-сервере Oasis Aero.</p>
+
+    <hr />
+
+    <h2 lang="en">English Summary (Privacy Policy)</h2>
+    <p lang="en">When you voluntarily link your Discord account using OAuth2 (<code>identify</code> scope only), <strong>Oasis Aero</strong> stores only your <code>discord_id</code>, <code>discord_username</code>, link timestamp, and mapping to your panel <code>user_id</code>. OAuth state values are stored hashed and expire automatically. We do not collect Discord passwords, do not archive chat or DM content, and never sell or share data with third parties or advertisers. Data is used solely to sync the <code>@Linked</code> role, serve <code>/stats</code>, send optional game notifications (territory alerts, low fuel, mail parcels), and maintain security/moderation audit logs. Technical notification deduplication keys are purged after 14 days. You can unlink and immediately delete your Discord link record at <a href="https://oasisaero.ru/cabinet">oasisaero.ru/cabinet</a>.</p>
+
+    <nav class="nav" aria-label="Навигация">
+      <a href="/terms.html">Условия использования</a>
+      <a href="/">На главную</a>
+    </nav>
+  </main>
+</body>
+</html>
