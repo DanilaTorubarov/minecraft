@@ -1,18 +1,24 @@
 mod commands;
 mod config;
+mod panel;
 
 use commands::{AERO_BLUE, AERO_GREEN};
 use config::Config;
+use panel::PanelClient;
 use poise::serenity_prelude::{
     self as serenity, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
     ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
     CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
-    EditMessage, EditThread, FullEvent, GatewayIntents, Member, MessageId,
+    EditMessage, EditThread, FullEvent, GatewayIntents, Member, MessageId, RoleId,
 };
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
 use tracing::{error, info, warn};
 
 pub struct Data {
     pub config: Config,
+    pub panel: PanelClient,
 }
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -39,6 +45,7 @@ async fn main() {
 
     let token = config.token.clone();
     let guild_id = config.guild_id;
+    let panel = PanelClient::new(config.panel_url.clone(), config.service_token.clone());
 
     let intents = GatewayIntents::GUILDS
         | GatewayIntents::GUILD_MEMBERS
@@ -54,6 +61,9 @@ async fn main() {
                 commands::kick(),
                 commands::ban(),
                 commands::clear(),
+                commands::online(),
+                commands::stats(),
+                commands::market(),
             ],
             event_handler: |ctx, event, _framework, data| {
                 Box::pin(event_handler(ctx, event, data))
@@ -69,7 +79,20 @@ async fn main() {
                     guild_id,
                 )
                 .await?;
-                Ok(Data { config })
+
+                if let (Some(linked_role_id), true) =
+                    (config.role_linked_id, panel.is_configured())
+                {
+                    let http = Arc::clone(&ctx.http);
+                    let sync_panel = panel.clone();
+                    tokio::spawn(async move {
+                        linked_role_sync_loop(http, guild_id, linked_role_id, sync_panel).await;
+                    });
+                } else {
+                    info!("@Linked role auto-sync disabled (requires DISCORD_ROLE_LINKED_ID and LINK_SERVICE_TOKEN)");
+                }
+
+                Ok(Data { config, panel })
             })
         })
         .build();
@@ -136,6 +159,20 @@ async fn handle_member_join(ctx: &serenity::Context, member: &Member, data: &Dat
     if let Some(guest_role_id) = data.config.role_guest_id {
         if let Err(err) = member.add_role(ctx, guest_role_id).await {
             warn!(error = %err, user = %member.user.id, "Failed to assign @Guest role");
+        }
+    }
+
+    if let (Some(linked_role_id), true) = (data.config.role_linked_id, data.panel.is_configured()) {
+        match data.panel.discord_status(member.user.id.get()).await {
+            Ok(status) if status.linked => {
+                if let Err(err) = member.add_role(ctx, linked_role_id).await {
+                    warn!(error = %err, user = %member.user.id, "Failed to assign @Linked role on join");
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                warn!(error = %err, user = %member.user.id, "Failed to check Discord link status on join");
+            }
         }
     }
 
@@ -597,4 +634,48 @@ async fn handle_ticket_close(
         .await?;
 
     Ok(())
+}
+
+async fn linked_role_sync_loop(
+    http: Arc<serenity::Http>,
+    guild_id: serenity::GuildId,
+    linked_role_id: RoleId,
+    panel: PanelClient,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        let linked_ids: HashSet<u64> = match panel.linked_discord_ids().await {
+            Ok(ids) => ids.into_iter().filter_map(|s| s.parse::<u64>().ok()).collect(),
+            Err(err) => {
+                warn!(error = %err, "Failed to fetch linked Discord IDs for role sync");
+                continue;
+            }
+        };
+
+        let members = match guild_id.members(&http, None, None).await {
+            Ok(m) => m,
+            Err(err) => {
+                warn!(error = %err, guild = %guild_id, "Failed to list guild members for @Linked sync");
+                continue;
+            }
+        };
+
+        for member in members {
+            if member.user.bot {
+                continue;
+            }
+            let should_have = linked_ids.contains(&member.user.id.get());
+            let has_role = member.roles.contains(&linked_role_id);
+            if should_have && !has_role {
+                if let Err(err) = member.add_role(&http, linked_role_id).await {
+                    warn!(error = %err, user = %member.user.id, "Failed to add @Linked role during sync");
+                }
+            } else if !should_have && has_role {
+                if let Err(err) = member.remove_role(&http, linked_role_id).await {
+                    warn!(error = %err, user = %member.user.id, "Failed to remove @Linked role during sync");
+                }
+            }
+        }
+    }
 }

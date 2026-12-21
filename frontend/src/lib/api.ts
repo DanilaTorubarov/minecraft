@@ -292,6 +292,40 @@ export async function unlink(uuid: string): Promise<void> {
   }
 }
 
+export type DiscordAccount = {
+  discord_id: string
+  discord_username: string
+  linked_at: string
+}
+
+export type DiscordLinkStatus = {
+  oauth_enabled: boolean
+  account: DiscordAccount | null
+}
+
+export async function getDiscordLink(): Promise<DiscordLinkStatus> {
+  const response = await send('GET', '/api/discord/link')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as DiscordLinkStatus
+}
+
+export async function startDiscordOAuth(): Promise<{ url: string }> {
+  const response = await send('POST', '/api/discord/oauth/start')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as { url: string }
+}
+
+export async function unlinkDiscord(): Promise<void> {
+  const response = await send('DELETE', '/api/discord/link')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+}
+
 /** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026` / `15 окт. 2026 г.`. */
 export function formatDate(value: string, locale: Locale = getAppLocale()): string {
   const parsed = new Date(value)

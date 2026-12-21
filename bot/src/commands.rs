@@ -327,3 +327,224 @@ pub async fn clear(
 
     Ok(())
 }
+
+pub const AERO_CYAN: u32 = 0x38BDF8;
+
+fn format_playtime(total_seconds: i64) -> String {
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    if hours > 0 {
+        format!("{hours} ч {minutes} мин")
+    } else {
+        format!("{minutes} мин")
+    }
+}
+
+/// Статус сервера Minecraft и список игроков онлайн
+#[poise::command(slash_command)]
+pub async fn online(ctx: Context<'_>) -> Result<(), Error> {
+    let res = match ctx.data().panel.online().await {
+        Ok(r) => r,
+        Err(err) => {
+            warn!(error = %err, "Failed to query online status from panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Не удалось получить статус сервера от веб-панели.")
+                    .ephemeral(true),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    if !res.online {
+        let embed = CreateEmbed::new()
+            .title("🔴 Сервер оффлайн")
+            .color(AERO_DANGER)
+            .description(format!(
+                "Игровой сервер сейчас не отвечает.\n**Версия:** {}",
+                res.server_version
+            ));
+        ctx.send(poise::CreateReply::default().embed(embed)).await?;
+        return Ok(());
+    }
+
+    let tps_line = res
+        .tps
+        .map(|t| format!("{t:.1}"))
+        .unwrap_or_else(|| "—".to_string());
+
+    let players_text = if res.players.is_empty() {
+        "Сейчас никого нет онлайн.".to_string()
+    } else {
+        res.players
+            .iter()
+            .take(25)
+            .map(|p| {
+                let mut extra = Vec::new();
+                if let Some(w) = p.world.as_deref() {
+                    extra.push(w.to_string());
+                }
+                if let Some(ms) = p.ping {
+                    extra.push(format!("{ms} мс"));
+                }
+                if extra.is_empty() {
+                    format!("• **{}**", p.username)
+                } else {
+                    format!("• **{}** ({})", p.username, extra.join(", "))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let embed = CreateEmbed::new()
+        .title(format!("🟢 Сервер онлайн — {} игр.", res.players.len()))
+        .color(AERO_GREEN)
+        .field("Версия", &res.server_version, true)
+        .field("TPS", tps_line, true)
+        .field("Игроки", players_text, false);
+
+    ctx.send(poise::CreateReply::default().embed(embed)).await?;
+    Ok(())
+}
+
+/// Статистика игрока (вашего привязанного аккаунта или по нику)
+#[poise::command(slash_command)]
+pub async fn stats(
+    ctx: Context<'_>,
+    #[description = "Ник игрока Minecraft (оставьте пустым для вашего аккаунта)"] player: Option<
+        String,
+    >,
+) -> Result<(), Error> {
+    let trimmed = player
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = match ctx
+        .data()
+        .panel
+        .stats(
+            if trimmed.is_none() {
+                Some(ctx.author().id.get())
+            } else {
+                None
+            },
+            trimmed,
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            warn!(error = %err, "Failed to query stats from panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Не удалось получить статистику от веб-панели.")
+                    .ephemeral(true),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    if !res.linked || res.accounts.is_empty() {
+        let msg = if let Some(name) = trimmed {
+            format!("Игрок **{name}** не найден в статистике.")
+        } else {
+            "Ваш Discord не привязан к сайту (или к сайту не привязан Minecraft-аккаунт). \
+             Привяжите Discord в личном кабинете на веб-панели или укажите ник: `/stats player:<ник>`."
+                .to_string()
+        };
+        ctx.send(poise::CreateReply::default().content(msg).ephemeral(true))
+            .await?;
+        return Ok(());
+    }
+
+    let mut embed = CreateEmbed::new()
+        .title("📊 Статистика игрока")
+        .color(AERO_BLUE);
+
+    for acc in res.accounts.iter().take(3) {
+        let distance_km = (acc.distance_cm as f64) / 100_000.0;
+        embed = embed.field(
+            format!("👤 {}", acc.username),
+            format!(
+                "⏱ Время в игре: **{}**\n\
+                 🧱 Поставлено / сломано: **{} / {}**\n\
+                 ⚔️ Мобов убито: **{}** · 💀 Смертей: **{}**\n\
+                 🚶 Пройдено: **{distance_km:.2} км** · 🔨 Скрафчено: **{}** · 🏆 Достижений: **{}**",
+                format_playtime(acc.play_seconds),
+                acc.blocks_placed,
+                acc.blocks_broken,
+                acc.mobs_killed,
+                acc.deaths,
+                acc.items_crafted,
+                acc.advancements,
+            ),
+            false,
+        );
+    }
+
+    ctx.send(poise::CreateReply::default().embed(embed)).await?;
+    Ok(())
+}
+
+/// Актуальные лоты маркетплейса
+#[poise::command(slash_command)]
+pub async fn market(ctx: Context<'_>) -> Result<(), Error> {
+    let res = match ctx.data().panel.market().await {
+        Ok(r) => r,
+        Err(err) => {
+            warn!(error = %err, "Failed to query marketplace from panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Не удалось загрузить маркетплейс с веб-панели.")
+                    .ephemeral(true),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    let description = if res.listings.is_empty() {
+        "Активных лотов пока нет.".to_string()
+    } else {
+        res.listings
+            .iter()
+            .map(|item| {
+                let title = item
+                    .display_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or(item.item_key.as_deref())
+                    .unwrap_or("Предмет");
+                let mut prices = Vec::new();
+                if let Some(u) = item.unit_price {
+                    prices.push(format!("{u}/шт"));
+                }
+                if let Some(l) = item.lot_price {
+                    prices.push(format!("{l} за лот"));
+                }
+                let price_str = if prices.is_empty() {
+                    "—".to_string()
+                } else {
+                    prices.join(" · ")
+                };
+                format!(
+                    "• **{title}** ×{} — {} *(продавец: {})*",
+                    item.remaining, price_str, item.seller
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let embed = CreateEmbed::new()
+        .title(format!("🛒 Маркетплейс — {} активных лотов", res.total_active))
+        .color(AERO_CYAN)
+        .description(description);
+
+    ctx.send(poise::CreateReply::default().embed(embed)).await?;
+    Ok(())
+}
