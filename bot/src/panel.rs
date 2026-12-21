@@ -149,6 +149,103 @@ struct NotificationsAckRequest<'a> {
     dedupe_keys: &'a [String],
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ChatMessageDto {
+    #[allow(dead_code)]
+    pub id: i64,
+    pub sender_name: String,
+    pub text: String,
+    #[allow(dead_code)]
+    pub source: String,
+    pub conversation_id: Option<String>,
+    #[allow(dead_code)]
+    pub conversation_kind: Option<String>,
+    pub conversation_title: Option<String>,
+    pub thread_id: Option<String>,
+    pub participant_discord_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatPollResponse {
+    pub messages: Vec<ChatMessageDto>,
+    pub max_id: i64,
+}
+
+#[derive(Serialize)]
+struct ChatAckRequest {
+    last_id: i64,
+}
+
+#[derive(Serialize)]
+struct ChatThreadRequest<'a> {
+    conversation_id: &'a str,
+    thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct ChatSendRequest<'a> {
+    discord_id: &'a str,
+    discord_username: &'a str,
+    discord_message_id: &'a str,
+    text: &'a str,
+    thread_id: Option<&'a str>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CommandOutputResponse {
+    pub output: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ConsoleCommandRequest<'a> {
+    command: &'a str,
+    actor: &'a str,
+}
+
+#[derive(Serialize)]
+struct BroadcastRequest<'a> {
+    message: &'a str,
+    actor: &'a str,
+}
+
+#[derive(Serialize)]
+struct WhitelistRequest<'a> {
+    action: &'a str,
+    username: Option<&'a str>,
+    actor: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportItemDto {
+    pub id: String,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub reporter: String,
+    pub target_username: Option<String>,
+    #[allow(dead_code)]
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportsPendingResponse {
+    pub reports: Vec<ReportItemDto>,
+}
+
+#[derive(Serialize)]
+struct ReportAckRequest<'a> {
+    report_id: &'a str,
+    channel_id: &'a str,
+    message_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct ReportStatusRequest<'a> {
+    report_id: &'a str,
+    status: &'a str,
+    actor: &'a str,
+}
+
 impl PanelClient {
     pub fn new(base_url: String, service_token: Option<String>) -> Self {
         let http = Client::builder()
@@ -308,6 +405,173 @@ impl PanelClient {
         self.post_json(
             format!("{}/internal/discord/notifications/ack", self.base_url),
             &NotificationsAckRequest { dedupe_keys },
+        )
+        .await
+    }
+
+    async fn post_json_resp<B: Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        url: String,
+        body: &B,
+    ) -> Result<T, PanelError> {
+        let token = self
+            .service_token
+            .as_deref()
+            .ok_or(PanelError::NotConfigured)?;
+
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| PanelError::Request(e.to_string()))?;
+
+        match resp.status() {
+            s if s.is_success() => resp
+                .json::<T>()
+                .await
+                .map_err(|e| PanelError::Request(e.to_string())),
+            StatusCode::UNAUTHORIZED => Err(PanelError::Unauthorized),
+            StatusCode::SERVICE_UNAVAILABLE => Err(PanelError::NotConfigured),
+            other => Err(PanelError::Http(other)),
+        }
+    }
+
+    pub async fn poll_chat(&self, limit: i64) -> Result<ChatPollResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/discord/chat/poll?limit={limit}",
+            self.base_url
+        ))
+        .await
+    }
+
+    pub async fn ack_chat(&self, last_id: i64) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/chat/ack", self.base_url),
+            &ChatAckRequest { last_id },
+        )
+        .await
+    }
+
+    pub async fn save_chat_thread(
+        &self,
+        conversation_id: &str,
+        thread_id: &str,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/chat/thread", self.base_url),
+            &ChatThreadRequest {
+                conversation_id,
+                thread_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn send_chat(
+        &self,
+        discord_id: &str,
+        discord_username: &str,
+        discord_message_id: &str,
+        text: &str,
+        thread_id: Option<&str>,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/chat/send", self.base_url),
+            &ChatSendRequest {
+                discord_id,
+                discord_username,
+                discord_message_id,
+                text,
+                thread_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn admin_console(
+        &self,
+        command: &str,
+        actor: &str,
+    ) -> Result<Vec<String>, PanelError> {
+        let res: CommandOutputResponse = self
+            .post_json_resp(
+                format!("{}/internal/discord/admin/console", self.base_url),
+                &ConsoleCommandRequest { command, actor },
+            )
+            .await?;
+        Ok(res.output)
+    }
+
+    pub async fn admin_broadcast(&self, message: &str, actor: &str) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/admin/broadcast", self.base_url),
+            &BroadcastRequest { message, actor },
+        )
+        .await
+    }
+
+    pub async fn admin_whitelist(
+        &self,
+        action: &str,
+        username: Option<&str>,
+        actor: &str,
+    ) -> Result<Vec<String>, PanelError> {
+        let res: CommandOutputResponse = self
+            .post_json_resp(
+                format!("{}/internal/discord/admin/whitelist", self.base_url),
+                &WhitelistRequest {
+                    action,
+                    username,
+                    actor,
+                },
+            )
+            .await?;
+        Ok(res.output)
+    }
+
+    pub async fn pending_reports(&self) -> Result<Vec<ReportItemDto>, PanelError> {
+        let res: ReportsPendingResponse = self
+            .get_json(format!(
+                "{}/internal/discord/reports/pending",
+                self.base_url
+            ))
+            .await?;
+        Ok(res.reports)
+    }
+
+    pub async fn ack_report(
+        &self,
+        report_id: &str,
+        channel_id: &str,
+        message_id: &str,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/reports/ack", self.base_url),
+            &ReportAckRequest {
+                report_id,
+                channel_id,
+                message_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn set_report_status(
+        &self,
+        report_id: &str,
+        status: &str,
+        actor: &str,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/reports/status", self.base_url),
+            &ReportStatusRequest {
+                report_id,
+                status,
+                actor,
+            },
         )
         .await
     }

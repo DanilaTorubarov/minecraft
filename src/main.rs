@@ -105,6 +105,16 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/discord/notifications/pending", get(internal_discord_notifications_pending))
         .route("/internal/discord/notifications/ack", post(internal_discord_notifications_ack))
         .route("/internal/discord/kv/{key}", get(internal_discord_kv_get).post(internal_discord_kv_set))
+        .route("/internal/discord/chat/poll", get(internal_discord_chat_poll))
+        .route("/internal/discord/chat/ack", post(internal_discord_chat_ack))
+        .route("/internal/discord/chat/thread", post(internal_discord_chat_thread))
+        .route("/internal/discord/chat/send", post(internal_discord_chat_send))
+        .route("/internal/discord/admin/console", post(internal_discord_admin_console))
+        .route("/internal/discord/admin/broadcast", post(internal_discord_admin_broadcast))
+        .route("/internal/discord/admin/whitelist", post(internal_discord_admin_whitelist))
+        .route("/internal/discord/reports/pending", get(internal_discord_reports_pending))
+        .route("/internal/discord/reports/ack", post(internal_discord_reports_ack))
+        .route("/internal/discord/reports/status", post(internal_discord_reports_status))
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
@@ -3126,6 +3136,549 @@ async fn internal_discord_notifications_ack(
     let _ = sqlx::query("DELETE FROM discord_dm_sent WHERE sent_at < now() - interval '14 days'")
         .execute(&pool)
         .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Stage 4: Discord chat bridge, DM/group threads, admin commands & reports --
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordChatPollQuery {
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordChatMessage {
+    id: i64,
+    sender_name: String,
+    text: String,
+    source: String,
+    conversation_id: Option<String>,
+    conversation_kind: Option<String>,
+    conversation_title: Option<String>,
+    thread_id: Option<String>,
+    participant_discord_ids: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordChatPollResponse {
+    messages: Vec<InternalDiscordChatMessage>,
+    max_id: i64,
+}
+
+async fn internal_discord_chat_poll(
+    headers: HeaderMap,
+    Query(query): Query<InternalDiscordChatPollQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordChatPollResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM discord_bot_kv WHERE key = 'chat_last_id'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
+        Some(id) => id,
+        None => {
+            let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM chat_messages")
+                .fetch_one(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query(
+                "INSERT INTO discord_bot_kv (key, value, updated_at)
+                 VALUES ('chat_last_id', $1, now())
+                 ON CONFLICT (key) DO NOTHING",
+            )
+            .bind(max_id.to_string())
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(Json(InternalDiscordChatPollResponse {
+                messages: Vec::new(),
+                max_id,
+            }));
+        }
+    };
+
+    let rows = sqlx::query(
+        "SELECT m.id,
+                m.sender_name,
+                m.text,
+                m.source,
+                m.conversation_id::text AS conversation_id,
+                c.kind AS conversation_kind,
+                c.name AS conversation_name,
+                t.thread_id
+         FROM chat_messages m
+         LEFT JOIN chat_conversations c ON c.id = m.conversation_id
+         LEFT JOIN discord_conversation_threads t ON t.conversation_id = m.conversation_id
+         WHERE m.id > $1 AND m.discord_message_id IS NULL
+         ORDER BY m.id ASC
+         LIMIT $2",
+    )
+    .bind(last_id)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut max_id = last_id;
+    let mut messages = Vec::with_capacity(rows.len());
+
+    for r in rows {
+        let id: i64 = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        max_id = max_id.max(id);
+        let sender_name: String = r.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let text: String = r.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let conversation_kind: Option<String> = r.try_get("conversation_kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let thread_id: Option<String> = r.try_get("thread_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let (conversation_title, participant_discord_ids) = if let Some(cid) = conversation_id.as_deref() {
+            let d_ids: Vec<String> = sqlx::query_scalar(
+                "SELECT d.discord_id
+                 FROM chat_participants p
+                 JOIN discord_accounts d ON d.user_id = p.user_id
+                 WHERE p.conversation_id = $1::uuid",
+            )
+            .bind(cid)
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            if d_ids.is_empty() {
+                continue;
+            }
+
+            let title = if let Some(name) = conversation_name.filter(|s| !s.trim().is_empty()) {
+                format!("group-{name}")
+            } else {
+                let names: Vec<String> = sqlx::query_scalar(
+                    "SELECT u.login_displayed
+                     FROM chat_participants p
+                     JOIN users u ON u.id = p.user_id
+                     WHERE p.conversation_id = $1::uuid
+                     ORDER BY u.login_displayed ASC",
+                )
+                .bind(cid)
+                .fetch_all(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                if names.is_empty() {
+                    "dm-chat".to_string()
+                } else {
+                    format!("dm-{}", names.join("-"))
+                }
+            };
+            (Some(title), d_ids)
+        } else {
+            (None, Vec::new())
+        };
+
+        messages.push(InternalDiscordChatMessage {
+            id,
+            sender_name,
+            text,
+            source,
+            conversation_id,
+            conversation_kind,
+            conversation_title,
+            thread_id,
+            participant_discord_ids,
+        });
+    }
+
+    Ok(Json(InternalDiscordChatPollResponse { messages, max_id }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordChatAckRequest {
+    last_id: i64,
+}
+
+async fn internal_discord_chat_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordChatAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.last_id < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO discord_bot_kv (key, value, updated_at)
+         VALUES ('chat_last_id', $1, now())
+         ON CONFLICT (key) DO UPDATE SET
+             value = GREATEST(
+                 CASE WHEN discord_bot_kv.value ~ '^[0-9]+$' THEN discord_bot_kv.value::bigint ELSE 0 END,
+                 EXCLUDED.value::bigint
+             )::text,
+             updated_at = now()",
+    )
+    .bind(body.last_id.to_string())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordChatThreadRequest {
+    conversation_id: String,
+    thread_id: String,
+}
+
+async fn internal_discord_chat_thread(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordChatThreadRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_uuid(&body.conversation_id)
+        || body.thread_id.is_empty()
+        || !body.thread_id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO discord_conversation_threads (conversation_id, thread_id, created_at)
+         VALUES ($1::uuid, $2, now())
+         ON CONFLICT (conversation_id) DO UPDATE SET thread_id = EXCLUDED.thread_id",
+    )
+    .bind(body.conversation_id.trim())
+    .bind(body.thread_id.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordChatSendRequest {
+    discord_id: String,
+    discord_username: String,
+    discord_message_id: String,
+    text: String,
+    thread_id: Option<String>,
+}
+
+async fn internal_discord_chat_send(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordChatSendRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let Some(clean_text) = valid_chat_text(&body.text) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    if body.discord_id.is_empty()
+        || !body.discord_id.bytes().all(|b| b.is_ascii_digit())
+        || body.discord_message_id.is_empty()
+        || !body.discord_message_id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let linked = sqlx::query(
+        "SELECT d.user_id,
+                u.login_displayed,
+                (SELECT ma.username FROM minecraft_accounts ma WHERE ma.user_id = d.user_id ORDER BY ma.linked_at ASC LIMIT 1) AS mc_name,
+                (SELECT ma.uuid FROM minecraft_accounts ma WHERE ma.user_id = d.user_id ORDER BY ma.linked_at ASC LIMIT 1) AS mc_uuid
+         FROM discord_accounts d
+         JOIN users u ON u.id = d.user_id
+         WHERE d.discord_id = $1",
+    )
+    .bind(&body.discord_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (user_id, sender_name, sender_uuid) = match linked {
+        Some(r) => {
+            let uid: i64 = r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let login: String = r.try_get("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mc_name: Option<String> = r.try_get("mc_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            (Some(uid), mc_name.unwrap_or(login), mc_uuid)
+        }
+        None => {
+            let fallback: String = format!("[Discord] {}", body.discord_username.trim())
+                .chars()
+                .take(32)
+                .collect();
+            (None, fallback, None)
+        }
+    };
+
+    if let Some(tid) = body.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let Some(uid) = user_id else {
+            return Err(StatusCode::FORBIDDEN);
+        };
+        let conv_id: Option<String> = sqlx::query_scalar(
+            "SELECT t.conversation_id::text
+             FROM discord_conversation_threads t
+             JOIN chat_participants p ON p.conversation_id = t.conversation_id
+             WHERE t.thread_id = $1 AND p.user_id = $2",
+        )
+        .bind(tid)
+        .bind(uid)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let Some(conv_id) = conv_id else {
+            return Err(StatusCode::FORBIDDEN);
+        };
+
+        sqlx::query(
+            "INSERT INTO chat_messages
+                 (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, discord_message_id)
+             VALUES ($1, $2, $3, $4, 'web', TRUE, $5::uuid, $6)",
+        )
+        .bind(&sender_name)
+        .bind(sender_uuid.as_deref())
+        .bind(uid)
+        .bind(clean_text)
+        .bind(&conv_id)
+        .bind(body.discord_message_id.trim())
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let _ = sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
+            .bind(&conv_id)
+            .execute(&pool)
+            .await;
+
+        return Ok(StatusCode::CREATED);
+    }
+
+    sqlx::query(
+        "INSERT INTO chat_messages
+             (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, discord_message_id)
+         VALUES ($1, $2, $3, $4, 'web', FALSE, NULL, $5)",
+    )
+    .bind(&sender_name)
+    .bind(sender_uuid.as_deref())
+    .bind(user_id)
+    .bind(clean_text)
+    .bind(body.discord_message_id.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(StatusCode::CREATED)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordConsoleRequest {
+    command: String,
+    actor: String,
+}
+
+async fn internal_discord_admin_console(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordConsoleRequest>,
+) -> Result<Json<AdminCommandOutputResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let cmd = body.command.trim();
+    if cmd.is_empty() || cmd.len() > 256 || cmd.contains('\n') || cmd.contains('\r') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let output = run_server_command_and_wait(cmd.to_string()).await?;
+    let detail = format!("actor={} cmd={}", body.actor.trim(), cmd);
+    let _ = audit(&pool, "discord_console_command", None, Some(&detail), Some("discord")).await;
+    Ok(Json(AdminCommandOutputResponse { output }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordBroadcastRequest {
+    message: String,
+    actor: String,
+}
+
+async fn internal_discord_admin_broadcast(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordBroadcastRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let message = body.message.trim();
+    if message.is_empty() || message.len() > 300 || message.contains('\n') || message.contains('\r') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let payload = serde_json::json!([
+        { "text": "[Объявление] ", "color": "aqua", "bold": true },
+        { "text": message, "color": "white" }
+    ]);
+    let _ = queue_server_command(format!("tellraw @a {payload}")).await?;
+    let detail = format!("actor={} msg={}", body.actor.trim(), message);
+    let _ = audit(&pool, "discord_broadcast", None, Some(&detail), Some("discord")).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordWhitelistRequest {
+    action: String,
+    username: Option<String>,
+    actor: String,
+}
+
+async fn internal_discord_admin_whitelist(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordWhitelistRequest>,
+) -> Result<Json<AdminCommandOutputResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let action = body.action.trim();
+    let command = match action {
+        "add" | "remove" => {
+            let username = body.username.as_deref().map(str::trim).unwrap_or("");
+            if !is_minecraft_username(username) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            format!("whitelist {action} {username}")
+        }
+        "list" => "whitelist list".to_string(),
+        "reload" => "whitelist reload".to_string(),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let output = run_server_command_and_wait(command.clone()).await?;
+    let detail = format!("actor={} cmd={}", body.actor.trim(), command);
+    let _ = audit(&pool, "discord_whitelist", None, Some(&detail), Some("discord")).await;
+    Ok(Json(AdminCommandOutputResponse { output }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordReportItem {
+    id: String,
+    kind: String,
+    subject: String,
+    body: String,
+    reporter: String,
+    target_username: Option<String>,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordReportsPendingResponse {
+    reports: Vec<InternalDiscordReportItem>,
+}
+
+async fn internal_discord_reports_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordReportsPendingResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query(
+        "SELECT r.id::text AS id,
+                r.kind,
+                r.subject,
+                r.body,
+                COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
+                r.target_username,
+                r.created_at::text AS created_at
+         FROM reports r
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+         WHERE r.status = 'open'
+           AND r.created_at > now() - interval '7 days'
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_report_cards c WHERE c.report_id = r.id
+           )
+         ORDER BY r.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut reports = Vec::with_capacity(rows.len());
+    for r in rows {
+        reports.push(InternalDiscordReportItem {
+            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordReportsPendingResponse { reports }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordReportAckRequest {
+    report_id: String,
+    channel_id: String,
+    message_id: String,
+}
+
+async fn internal_discord_reports_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordReportAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_uuid(&body.report_id)
+        || !body.channel_id.bytes().all(|b| b.is_ascii_digit())
+        || !body.message_id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO discord_report_cards (report_id, channel_id, message_id, created_at)
+         VALUES ($1::uuid, $2, $3, now())
+         ON CONFLICT (report_id) DO NOTHING",
+    )
+    .bind(body.report_id.trim())
+    .bind(body.channel_id.trim())
+    .bind(body.message_id.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordReportStatusRequest {
+    report_id: String,
+    status: String,
+    actor: String,
+}
+
+async fn internal_discord_reports_status(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordReportStatusRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let status = body.status.trim();
+    if !is_uuid(&body.report_id) || !matches!(status, "reviewed" | "resolved" | "dismissed") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let note = format!("Обновлено в Discord ({})", body.actor.trim());
+    let res = sqlx::query(
+        "UPDATE reports SET status = $2, status_note = $3, updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(body.report_id.trim())
+    .bind(status)
+    .bind(&note)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if res.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let detail = format!("report={} status={} actor={}", body.report_id.trim(), status, body.actor.trim());
+    let _ = audit(&pool, "report_status", None, Some(&detail), Some("discord")).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
