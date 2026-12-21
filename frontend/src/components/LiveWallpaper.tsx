@@ -182,43 +182,88 @@ export default function LiveWallpaper() {
     const canvas: HTMLCanvasElement = canvasNode
     const gl: WebGLRenderingContext = context
 
-    const vertexShader = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
-    const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)
-    if (vertexShader === null || fragmentShader === null) return
+    let vertexShader: WebGLShader | null = null
+    let fragmentShader: WebGLShader | null = null
+    let program: WebGLProgram | null = null
+    let buffer: WebGLBuffer | null = null
+    let texture: WebGLTexture | null = null
+    let resolution: WebGLUniformLocation | null = null
+    let imageResolution: WebGLUniformLocation | null = null
+    let ripplesUniform: WebGLUniformLocation | null = null
+    let pointerUniform: WebGLUniformLocation | null = null
+    let timeUniform: WebGLUniformLocation | null = null
+    let darkUniform: WebGLUniformLocation | null = null
+    let nightUniform: WebGLUniformLocation | null = null
+    let sceneOffset: WebGLUniformLocation | null = null
+    let contextLost = false
 
-    const program = gl.createProgram()
-    const buffer = gl.createBuffer()
-    const texture = gl.createTexture()
-    if (program === null || buffer === null || texture === null) return
+    function cleanupResources() {
+      if (texture !== null) gl.deleteTexture(texture)
+      if (buffer !== null) gl.deleteBuffer(buffer)
+      if (program !== null) gl.deleteProgram(program)
+      if (vertexShader !== null) gl.deleteShader(vertexShader)
+      if (fragmentShader !== null) gl.deleteShader(fragmentShader)
+      texture = null
+      buffer = null
+      program = null
+      vertexShader = null
+      fragmentShader = null
+    }
 
-    gl.attachShader(program, vertexShader)
-    gl.attachShader(program, fragmentShader)
-    gl.linkProgram(program)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return
-    gl.useProgram(program)
+    function initResources(): boolean {
+      vertexShader = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
+      fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)
+      if (vertexShader === null || fragmentShader === null) {
+        cleanupResources()
+        return false
+      }
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW,
-    )
-    const position = gl.getAttribLocation(program, 'a_position')
-    gl.enableVertexAttribArray(position)
-    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
+      program = gl.createProgram()
+      buffer = gl.createBuffer()
+      texture = gl.createTexture()
+      if (program === null || buffer === null || texture === null) {
+        cleanupResources()
+        return false
+      }
 
-    const resolution = gl.getUniformLocation(program, 'u_resolution')
-    const imageResolution = gl.getUniformLocation(program, 'u_image_resolution')
-    const ripplesUniform = gl.getUniformLocation(program, 'u_ripples')
-    const pointerUniform = gl.getUniformLocation(program, 'u_pointer')
-    const timeUniform = gl.getUniformLocation(program, 'u_time')
-    const darkUniform = gl.getUniformLocation(program, 'u_dark')
-    const nightUniform = gl.getUniformLocation(program, 'u_night')
-    const sceneOffset = gl.getUniformLocation(program, 'u_scene_offset')
-    if (
-      resolution === null || imageResolution === null || ripplesUniform === null || pointerUniform === null ||
-      timeUniform === null || darkUniform === null || nightUniform === null || sceneOffset === null
-    ) return
+      gl.attachShader(program, vertexShader)
+      gl.attachShader(program, fragmentShader)
+      gl.linkProgram(program)
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        cleanupResources()
+        return false
+      }
+      gl.useProgram(program)
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+        gl.STATIC_DRAW,
+      )
+      const position = gl.getAttribLocation(program, 'a_position')
+      gl.enableVertexAttribArray(position)
+      gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
+
+      resolution = gl.getUniformLocation(program, 'u_resolution')
+      imageResolution = gl.getUniformLocation(program, 'u_image_resolution')
+      ripplesUniform = gl.getUniformLocation(program, 'u_ripples')
+      pointerUniform = gl.getUniformLocation(program, 'u_pointer')
+      timeUniform = gl.getUniformLocation(program, 'u_time')
+      darkUniform = gl.getUniformLocation(program, 'u_dark')
+      nightUniform = gl.getUniformLocation(program, 'u_night')
+      sceneOffset = gl.getUniformLocation(program, 'u_scene_offset')
+      if (
+        resolution === null || imageResolution === null || ripplesUniform === null || pointerUniform === null ||
+        timeUniform === null || darkUniform === null || nightUniform === null || sceneOffset === null
+      ) {
+        cleanupResources()
+        return false
+      }
+      return true
+    }
+
+    if (!initResources()) return
 
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
     const images = new Map<WallpaperPresetId, HTMLImageElement>()
@@ -308,6 +353,10 @@ export default function LiveWallpaper() {
     }
 
     function render(now: number) {
+      if (contextLost || gl.isContextLost()) {
+        running = false
+        return
+      }
       running = true
       resize()
       syncTexture()
@@ -340,6 +389,7 @@ export default function LiveWallpaper() {
     }
 
     function renderStatic() {
+      if (contextLost || gl.isContextLost()) return
       resize()
       syncTexture()
       if (activeImage === null) return
@@ -358,9 +408,9 @@ export default function LiveWallpaper() {
     }
 
     function start() {
-      if (running || motionPreference.matches || document.visibilityState !== 'visible') return
+      if (running || contextLost || gl.isContextLost() || document.visibilityState !== 'visible') return
       if (!isLoaded(wantedImage())) return
-      if (lowPerformanceEnabled() || isMobileDevice()) {
+      if (motionPreference.matches || lowPerformanceEnabled() || isMobileDevice()) {
         renderStatic()
         return
       }
@@ -382,6 +432,21 @@ export default function LiveWallpaper() {
       syncPlayback()
     }
 
+    function handleContextLost(event: Event) {
+      event.preventDefault()
+      contextLost = true
+      canvas.dataset.ready = 'false'
+      stop()
+    }
+
+    function handleContextRestored() {
+      contextLost = false
+      activeImage = null
+      if (initResources()) {
+        syncPlayback()
+      }
+    }
+
     ensureImage(currentPreset().id)
     if (getWallpaperPreference() === 'auto') {
       ensureImage(isNight() ? 'asadal-stock-18' : 'night-park')
@@ -391,7 +456,10 @@ export default function LiveWallpaper() {
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     const unsubPerf = subscribeLowPerformanceSetting(syncPlayback)
     const unsubWallpaper = subscribeWallpaper(syncPlayback)
+    canvas.addEventListener('webglcontextlost', handleContextLost)
+    canvas.addEventListener('webglcontextrestored', handleContextRestored)
     window.addEventListener('resize', syncPlayback, { passive: true })
+    window.addEventListener('pageshow', syncPlayback, { passive: true })
     window.addEventListener('pointermove', addRipple, { passive: true })
     window.addEventListener('pointerdown', addRipple, { passive: true })
     document.addEventListener('visibilitychange', syncPlayback)
@@ -402,16 +470,15 @@ export default function LiveWallpaper() {
       themeObserver.disconnect()
       unsubPerf()
       unsubWallpaper()
+      canvas.removeEventListener('webglcontextlost', handleContextLost)
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored)
       window.removeEventListener('resize', syncPlayback)
+      window.removeEventListener('pageshow', syncPlayback)
       window.removeEventListener('pointermove', addRipple)
       window.removeEventListener('pointerdown', addRipple)
       document.removeEventListener('visibilitychange', syncPlayback)
       motionPreference.removeEventListener('change', syncPlayback)
-      gl.deleteTexture(texture)
-      gl.deleteBuffer(buffer)
-      gl.deleteProgram(program)
-      gl.deleteShader(vertexShader)
-      gl.deleteShader(fragmentShader)
+      cleanupResources()
     }
   }, [])
 
