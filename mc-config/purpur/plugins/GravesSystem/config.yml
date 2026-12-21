@@ -1,0 +1,72 @@
+blacklisted_worlds:
+- mine_world
+
+grave_expiry_minutes: 30
+
+grave:
+  despawn-after: 24h
+  expire-action: DELETE
+  expiry-warnings:
+  - 5m
+  - 1m
+  max-graves-per-player: 0
+  max-graves-action: DROP
+  compass:
+    enabled: false
+    name: '&eКомпас могилы'
+    lore:
+    - '&7Указывает на ваш сундук:'
+    - '&f{x} {y} {z} &7в мире &f{world}'
+  owner-only: true
+  unlock-after: 0
+  store-xp: true
+  xp-keep-percent: 100
+  respect-curse-of-vanishing: true
+  notify-death-location: true
+  breakable: false
+  explosion-protection: true
+  end-crystal-protection: true
+  fire-protection: true
+  lava-protection: true
+  water-protection: true
+  piston-protection: true
+  wither-protection: true
+  restore-broken-graves: true
+  safe-placement: true
+  safe-placement-radius: 8
+  recover-command: true
+  recovery-box: true
+  database: true
+  log-actions: true
+
+hologram:
+  enabled: true
+  height: 1.2
+  lines:
+  - '&e&lСундук игрока {player}'
+  - '&cПричина смерти: &f{reason}'
+  - '&bИсчезнет через: &e{time}'
+
+update-checker:
+  enabled: false
+  notify-on-join: false
+  check-interval-hours: 6
+  include-prereleases: false
+
+sounds:
+  loot: entity.player.levelup
+
+messages:
+  prefix: ''
+  grave-created: '&7Сундук с вещами создан на &e{x} {y} {z} &7в мире &e{world}&7.'
+  grave-restored: '&aВещи из сундука успешно возвращены!'
+  grave-looted-other: '&aВы забрали вещи из сундука игрока &e{player}&a.'
+  not-your-grave: '&cЭто не ваш сундук!'
+  cannot-break: '&cСундук нельзя сломать! Нажмите ПКМ, чтобы забрать вещи.'
+  cannot-place-fluid: '&cНельзя разливать жидкости рядом с сундуком смерти!'
+  no-permission: '&cУ вас нет прав.'
+  grave-expiry-warning: '&cВаш сундук на &e{x} {y} {z} &c(&e{world}&c) исчезнет через &e{time}&c!'
+  grave-limit-dropped: '&cДостигнут лимит сундуков (&e{max}&c). Самый старый сундук на &e{x} {y} {z} &cудалён, вещи выброшены.'
+  grave-limit-deleted: '&cДостигнут лимит сундуков (&e{max}&c). Самый старый сундук на &e{x} {y} {z} &cудалён.'
+  update-available: ''
+  update-click: ''

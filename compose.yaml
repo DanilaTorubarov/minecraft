@@ -171,6 +171,8 @@ services:
         https://cdn.modrinth.com/data/hXiIvTyT/versions/nY6VN1XH/EssentialsX-2.22.0.jar
         https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar
         https://cdn.modrinth.com/data/EeyAn23L/versions/dUW8LoKR/FancyNpcs-2.13.0.jar
+        https://cdn.modrinth.com/data/5QNgOj66/versions/ieoBW9v7/FancyHolograms-2.13.0.jar
+        https://cdn.modrinth.com/data/Z35SBdyF/versions/bbo1DhVZ/GravesSystem.jar
         https://cdn.modrinth.com/data/ayRaM8J7/versions/m3BBeOb5/VaultUnlocked-2.21.0.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
