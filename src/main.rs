@@ -100,6 +100,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/discord/online", get(internal_discord_online))
         .route("/internal/discord/stats", get(internal_discord_stats))
         .route("/internal/discord/market", get(internal_discord_market))
+        .route("/internal/discord/audit/poll", get(internal_discord_audit_poll))
+        .route("/internal/discord/audit/ack", post(internal_discord_audit_ack))
+        .route("/internal/discord/notifications/pending", get(internal_discord_notifications_pending))
+        .route("/internal/discord/notifications/ack", post(internal_discord_notifications_ack))
+        .route("/internal/discord/kv/{key}", get(internal_discord_kv_get).post(internal_discord_kv_set))
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
@@ -2727,6 +2732,401 @@ async fn internal_discord_market(
         total_active,
         listings,
     }))
+}
+
+fn is_valid_discord_kv_key(key: &str) -> bool {
+    if matches!(key, "status_board_channel_id" | "status_board_message_id") {
+        return true;
+    }
+    if let Some(slug) = key.strip_prefix("audit_thread:") {
+        return !slug.is_empty()
+            && key.len() <= 64
+            && slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    }
+    false
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordKvGetResponse {
+    key: String,
+    value: Option<String>,
+}
+
+async fn internal_discord_kv_get(
+    headers: HeaderMap,
+    Path(key): Path<String>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordKvGetResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_valid_discord_kv_key(&key) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let value: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM discord_bot_kv WHERE key = $1",
+    )
+    .bind(&key)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(InternalDiscordKvGetResponse { key, value }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordKvSetRequest {
+    value: String,
+}
+
+async fn internal_discord_kv_set(
+    headers: HeaderMap,
+    Path(key): Path<String>,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordKvSetRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_valid_discord_kv_key(&key) || body.value.len() > 256 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO discord_bot_kv (key, value, updated_at)
+         VALUES ($1, $2, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(&key)
+    .bind(body.value.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordAuditPollQuery {
+    limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordAuditEvent {
+    id: i64,
+    at: String,
+    event: String,
+    user_id: Option<i64>,
+    user_login: Option<String>,
+    detail: Option<String>,
+    ip: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordAuditPollResponse {
+    events: Vec<InternalDiscordAuditEvent>,
+}
+
+async fn internal_discord_audit_poll(
+    headers: HeaderMap,
+    Query(query): Query<InternalDiscordAuditPollQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordAuditPollResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM discord_bot_kv WHERE key = 'audit_last_id'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
+        Some(id) => id,
+        None => {
+            // First boot: start from current max(id) so historical logs are not flooded.
+            let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_log")
+                .fetch_one(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query(
+                "INSERT INTO discord_bot_kv (key, value, updated_at)
+                 VALUES ('audit_last_id', $1, now())
+                 ON CONFLICT (key) DO NOTHING",
+            )
+            .bind(max_id.to_string())
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(Json(InternalDiscordAuditPollResponse { events: Vec::new() }));
+        }
+    };
+
+    let rows = sqlx::query(
+        "SELECT a.id, a.at::text AS at, a.event, a.user_id, u.login_displayed AS user_login,
+                a.detail, a.ip
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.user_id
+         WHERE a.id > $1
+         ORDER BY a.id ASC
+         LIMIT $2",
+    )
+    .bind(last_id)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut events = Vec::with_capacity(rows.len());
+    for r in rows {
+        events.push(InternalDiscordAuditEvent {
+            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            at: r.try_get("at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            event: r.try_get("event").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            user_id: r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            user_login: r.try_get("user_login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            detail: r.try_get("detail").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            ip: r.try_get("ip").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordAuditPollResponse { events }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordAuditAckRequest {
+    last_id: i64,
+}
+
+async fn internal_discord_audit_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordAuditAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.last_id < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO discord_bot_kv (key, value, updated_at)
+         VALUES ('audit_last_id', $1, now())
+         ON CONFLICT (key) DO UPDATE SET
+             value = GREATEST(
+                 CASE WHEN discord_bot_kv.value ~ '^[0-9]+$' THEN discord_bot_kv.value::bigint ELSE 0 END,
+                 EXCLUDED.value::bigint
+             )::text,
+             updated_at = now()",
+    )
+    .bind(body.last_id.to_string())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordDmNotification {
+    dedupe_key: String,
+    discord_id: String,
+    kind: String,
+    title: String,
+    message: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordNotificationsPendingResponse {
+    notifications: Vec<InternalDiscordDmNotification>,
+}
+
+async fn internal_discord_notifications_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordNotificationsPendingResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let mut notifications = Vec::new();
+
+    // 1. Unread territory alerts (last 24h)
+    let alert_rows = sqlx::query(
+        "SELECT ('alert:' || ta.id::text) AS dedupe_key,
+                d.discord_id,
+                ta.kind,
+                ta.title,
+                ta.message,
+                ta.world,
+                ta.x,
+                ta.y,
+                ta.z
+         FROM territory_alerts ta
+         JOIN minecraft_accounts ma ON ma.uuid = ta.uuid
+         JOIN discord_accounts d ON d.user_id = ma.user_id
+         WHERE ta.read = false
+           AND ta.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s WHERE s.dedupe_key = 'alert:' || ta.id::text
+           )
+         ORDER BY ta.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in alert_rows {
+        let mut msg: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let world: Option<String> = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let x: Option<i32> = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let y: Option<i32> = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let z: Option<i32> = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let (Some(w), Some(cx), Some(cy), Some(cz)) = (world, x, y, z) {
+            msg.push_str(&format!("\n📍 Координаты: `{w}` ({cx}, {cy}, {cz})"));
+        }
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            title: r.try_get("title").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            message: msg,
+        });
+    }
+
+    // 2. Low-fuel private blocks (12h bucket dedupe)
+    let fuel_rows = sqlx::query(
+        "SELECT ('fuel:' || pb.id::text || ':' || floor(extract(epoch from now()) / 43200)::bigint::text) AS dedupe_key,
+                d.discord_id,
+                pb.block_index,
+                pb.world,
+                pb.x,
+                pb.y,
+                pb.z,
+                pb.fuel_seconds
+         FROM private_blocks pb
+         JOIN minecraft_accounts ma ON ma.uuid = pb.uuid
+         JOIN discord_accounts d ON d.user_id = ma.user_id
+         WHERE pb.placed = true
+           AND pb.fuel_seconds > 0
+           AND pb.fuel_seconds <= 7200
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s
+               WHERE s.dedupe_key = 'fuel:' || pb.id::text || ':' || floor(extract(epoch from now()) / 43200)::bigint::text
+           )
+         ORDER BY pb.fuel_seconds ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in fuel_rows {
+        let block_index: i32 = r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let world: String = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let x: i32 = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let y: i32 = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let z: i32 = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mins = (fuel_seconds / 60).max(1);
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "fuel_low".to_string(),
+            title: format!("⛽ Низкий заряд привата #{block_index}"),
+            message: format!(
+                "Осталось топлива примерно на **{mins} мин.**\n📍 `{world}` ({x}, {y}, {z})"
+            ),
+        });
+    }
+
+    // 3. Pending offline mail parcels (last 24h)
+    let parcel_rows = sqlx::query(
+        "SELECT ('parcel:' || mp.id::text) AS dedupe_key,
+                d.discord_id,
+                mp.sender_username,
+                mp.coins,
+                mp.quantity,
+                mp.item->>'display_name' AS display_name,
+                mp.item->>'key' AS item_key,
+                mp.message
+         FROM mail_parcels mp
+         JOIN minecraft_accounts ma ON ma.uuid = mp.recipient_uuid
+         JOIN discord_accounts d ON d.user_id = ma.user_id
+         WHERE mp.status = 'pending'
+           AND mp.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s WHERE s.dedupe_key = 'parcel:' || mp.id::text
+           )
+         ORDER BY mp.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in parcel_rows {
+        let sender: String = r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let coins: i64 = r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let quantity: i32 = r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let display_name: Option<String> = r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let item_key: Option<String> = r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let note: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let mut parts = vec![format!("Отправитель: **{sender}**")];
+        if coins > 0 {
+            parts.push(format!("💰 Монеты: **{coins}**"));
+        }
+        if quantity > 0 {
+            let item_label = display_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(item_key.as_deref())
+                .unwrap_or("Предмет");
+            parts.push(format!("🎁 Предмет: **{item_label}** ×{quantity}"));
+        }
+        if !note.trim().is_empty() {
+            parts.push(format!("💬 «{}»", note.trim()));
+        }
+
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "parcel".to_string(),
+            title: "📦 Новая посылка!".to_string(),
+            message: parts.join("\n"),
+        });
+    }
+
+    notifications.truncate(50);
+    Ok(Json(InternalDiscordNotificationsPendingResponse {
+        notifications,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordNotificationsAckRequest {
+    dedupe_keys: Vec<String>,
+}
+
+async fn internal_discord_notifications_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordNotificationsAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.dedupe_keys.len() > 100 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for key in &body.dedupe_keys {
+        if key.is_empty() || key.len() > 160 {
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO discord_dm_sent (dedupe_key, sent_at)
+             VALUES ($1, now())
+             ON CONFLICT (dedupe_key) DO NOTHING",
+        )
+        .bind(key)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let _ = sqlx::query("DELETE FROM discord_dm_sent WHERE sent_at < now() - interval '14 days'")
+        .execute(&pool)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(serde::Deserialize)]
