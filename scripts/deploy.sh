@@ -76,6 +76,9 @@ docker builder prune -f --keep-storage 2GB || true
 
 # Build before replacing running services. Runtime data stays in mc/ and volumes.
 compose build app
+if grep -Eq '^DISCORD_BOT_TOKEN=.+' .env.docker; then
+  compose --profile bot build bot
+fi
 ./scripts/build-plugin.sh
 compose up -d db app purpur velocity
 # The Caddyfile is a single-file bind mount. Docker pins that mount to the
@@ -86,6 +89,9 @@ compose up -d db app purpur velocity
 compose up -d --no-deps --force-recreate proxy
 # Plugin jars are bind-mounted; Compose does not detect changes to their contents.
 compose restart purpur
+if grep -Eq '^DISCORD_BOT_TOKEN=.+' .env.docker; then
+  compose --profile bot up -d bot
+fi
 compose ps
 if [[ -x ./scripts/smoke-deploy.sh ]]; then
   ./scripts/smoke-deploy.sh "$1"

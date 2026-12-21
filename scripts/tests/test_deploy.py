@@ -126,6 +126,22 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, [])
 
+    def test_deploys_bot_when_token_configured(self):
+        result_without, calls_without = self.deploy()
+        self.assertEqual(result_without.returncode, 0, result_without.stderr)
+        self.assertFalse(any('--profile' in call and 'bot' in call for call in calls_without))
+
+        (self.project / '.env.docker').write_text('TEST_ONLY=1\nDISCORD_BOT_TOKEN=fake-token\n')
+        result, calls = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bot_build = next(
+            i for i, call in enumerate(calls) if call[-4:] == ['--profile', 'bot', 'build', 'bot']
+        )
+        bot_up = next(
+            i for i, call in enumerate(calls) if call[-5:] == ['--profile', 'bot', 'up', '-d', 'bot']
+        )
+        self.assertLess(bot_build, bot_up)
+
 
 if __name__ == '__main__':
     unittest.main()
