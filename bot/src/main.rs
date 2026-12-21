@@ -7,7 +7,7 @@ use poise::serenity_prelude::{
     self as serenity, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
     ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
     CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
-    EditThread, FullEvent, GatewayIntents, Member,
+    EditMessage, EditThread, FullEvent, GatewayIntents, Member, MessageId,
 };
 use tracing::{error, info, warn};
 
@@ -182,12 +182,24 @@ async fn handle_component(
     }
 
     if custom_id == "ticket:close" {
-        return handle_ticket_close(ctx, component, component.channel_id).await;
+        return handle_ticket_close(ctx, component, component.channel_id, None, data).await;
+    }
+
+    if let Some(msg_id_str) = custom_id.strip_prefix("ticket:close_card:") {
+        let review_msg_id = MessageId::new(msg_id_str.parse::<u64>()?);
+        return handle_ticket_close(
+            ctx,
+            component,
+            component.channel_id,
+            Some(review_msg_id),
+            data,
+        )
+        .await;
     }
 
     if let Some(thread_id_str) = custom_id.strip_prefix("ticket:close:") {
         let thread_id = ChannelId::new(thread_id_str.parse::<u64>()?);
-        return handle_ticket_close(ctx, component, thread_id).await;
+        return handle_ticket_close(ctx, component, thread_id, None, data).await;
     }
 
     Ok(())
@@ -292,22 +304,7 @@ async fn handle_ticket_create(
             component.user.id
         ));
 
-    let close_row = vec![CreateActionRow::Buttons(vec![CreateButton::new(
-        "ticket:close",
-    )
-    .label("Закрыть тикет")
-    .style(ButtonStyle::Danger)])];
-
-    thread
-        .id
-        .send_message(
-            ctx,
-            CreateMessage::new()
-                .content(mention)
-                .embed(intro_embed)
-                .components(close_row),
-        )
-        .await?;
+    let mut review_msg_id: Option<MessageId> = None;
 
     if let Some(review_channel_id) = data.config.channel_tickets_review_id {
         let card = CreateEmbed::new()
@@ -327,16 +324,38 @@ async fn handle_ticket_create(
                 .style(ButtonStyle::Danger),
         ])];
 
-        if let Err(err) = review_channel_id
-            .send_message(
-                ctx,
-                CreateMessage::new().embed(card).components(actions),
-            )
+        match review_channel_id
+            .send_message(ctx, CreateMessage::new().embed(card).components(actions))
             .await
         {
-            warn!(error = %err, channel = %review_channel_id, "Failed to post ticket review card");
+            Ok(msg) => review_msg_id = Some(msg.id),
+            Err(err) => {
+                warn!(error = %err, channel = %review_channel_id, "Failed to post ticket review card");
+            }
         }
     }
+
+    let close_custom_id = match review_msg_id {
+        Some(msg_id) => format!("ticket:close_card:{msg_id}"),
+        None => "ticket:close".to_string(),
+    };
+
+    let close_row = vec![CreateActionRow::Buttons(vec![CreateButton::new(
+        close_custom_id,
+    )
+    .label("Закрыть тикет")
+    .style(ButtonStyle::Danger)])];
+
+    thread
+        .id
+        .send_message(
+            ctx,
+            CreateMessage::new()
+                .content(mention)
+                .embed(intro_embed)
+                .components(close_row),
+        )
+        .await?;
 
     component
         .create_response(
@@ -410,11 +429,28 @@ async fn handle_ticket_claim(
     Ok(())
 }
 
+fn closed_review_card_components(thread_id: ChannelId) -> Vec<CreateActionRow> {
+    vec![CreateActionRow::Buttons(vec![
+        CreateButton::new(format!("ticket:claim:{thread_id}"))
+            .label("В работе")
+            .style(ButtonStyle::Secondary)
+            .disabled(true),
+        CreateButton::new(format!("ticket:close:{thread_id}"))
+            .label("Тикет закрыт")
+            .style(ButtonStyle::Secondary)
+            .disabled(true),
+    ])]
+}
+
 async fn handle_ticket_close(
     ctx: &serenity::Context,
     component: &ComponentInteraction,
     thread_id: ChannelId,
+    review_msg_id: Option<MessageId>,
+    data: &Data,
 ) -> Result<(), Error> {
+    let is_review_card = component.data.custom_id.starts_with("ticket:close:");
+
     let is_closed = match thread_id.to_channel(ctx).await?.guild() {
         Some(ch) => ch
             .thread_metadata
@@ -423,20 +459,46 @@ async fn handle_ticket_close(
     };
 
     if is_closed {
-        component
-            .create_response(
-                ctx,
-                CreateInteractionResponse::Message(
-                    CreateInteractionResponseMessage::new()
-                        .content("🔒 Этот тикет уже закрыт.")
-                        .ephemeral(true),
-                ),
-            )
-            .await?;
+        if is_review_card {
+            let has_status = component
+                .message
+                .embeds
+                .first()
+                .is_some_and(|e| e.fields.iter().any(|f| f.name == "Статус"));
+            let mut updated_embed = component
+                .message
+                .embeds
+                .first()
+                .cloned()
+                .map(CreateEmbed::from)
+                .unwrap_or_else(|| CreateEmbed::new().title("Тикет"));
+            if !has_status {
+                updated_embed = updated_embed.field("Статус", "Закрыт", true);
+            }
+            component
+                .create_response(
+                    ctx,
+                    CreateInteractionResponse::UpdateMessage(
+                        CreateInteractionResponseMessage::new()
+                            .embed(updated_embed)
+                            .components(closed_review_card_components(thread_id)),
+                    ),
+                )
+                .await?;
+        } else {
+            component
+                .create_response(
+                    ctx,
+                    CreateInteractionResponse::Message(
+                        CreateInteractionResponseMessage::new()
+                            .content("🔒 Этот тикет уже закрыт.")
+                            .ephemeral(true),
+                    ),
+                )
+                .await?;
+        }
         return Ok(());
     }
-
-    let is_review_card = component.data.custom_id.starts_with("ticket:close:");
 
     let mut updated_embed = component
         .message
@@ -452,16 +514,7 @@ async fn handle_ticket_close(
             format!("Закрыт (<@{}>)", component.user.id),
             true,
         );
-        vec![CreateActionRow::Buttons(vec![
-            CreateButton::new(format!("ticket:claim:{thread_id}"))
-                .label("В работе")
-                .style(ButtonStyle::Secondary)
-                .disabled(true),
-            CreateButton::new(format!("ticket:close:{thread_id}"))
-                .label("Тикет закрыт")
-                .style(ButtonStyle::Secondary)
-                .disabled(true),
-        ])]
+        closed_review_card_components(thread_id)
     } else {
         vec![CreateActionRow::Buttons(vec![
             CreateButton::new("ticket:close")
@@ -481,6 +534,49 @@ async fn handle_ticket_close(
             ),
         )
         .await?;
+
+    if !is_review_card {
+        if let (Some(msg_id), Some(review_ch)) =
+            (review_msg_id, data.config.channel_tickets_review_id)
+        {
+            match review_ch.message(ctx, msg_id).await {
+                Ok(msg) => {
+                    let has_status = msg
+                        .embeds
+                        .first()
+                        .is_some_and(|e| e.fields.iter().any(|f| f.name == "Статус"));
+                    let mut card_embed = msg
+                        .embeds
+                        .first()
+                        .cloned()
+                        .map(CreateEmbed::from)
+                        .unwrap_or_else(|| CreateEmbed::new().title("Тикет"));
+                    if !has_status {
+                        card_embed = card_embed.field(
+                            "Статус",
+                            format!("Закрыт (<@{}>)", component.user.id),
+                            true,
+                        );
+                    }
+                    if let Err(err) = review_ch
+                        .edit_message(
+                            ctx,
+                            msg_id,
+                            EditMessage::new()
+                                .embed(card_embed)
+                                .components(closed_review_card_components(thread_id)),
+                        )
+                        .await
+                    {
+                        warn!(error = %err, channel = %review_ch, message = %msg_id, "Failed to update ticket review card on close");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, channel = %review_ch, message = %msg_id, "Failed to fetch ticket review card on close");
+                }
+            }
+        }
+    }
 
     let _ = thread_id
         .send_message(
