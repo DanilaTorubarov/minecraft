@@ -35,6 +35,7 @@ obfuscation:
     maxY: 320
     worlds:
     - world
+    - minecraft:overworld
     layerObfuscation: false
     hiddenBlocks:
     - tag(minecraft:base_stone_overworld)
@@ -106,6 +107,7 @@ obfuscation:
     maxY: 2031
     worlds:
     - world_nether
+    - minecraft:the_nether
     layerObfuscation: false
     hiddenBlocks:
     - tag(minecraft:base_stone_nether)
@@ -180,6 +182,7 @@ proximity:
     maxY: 2031
     worlds:
     - world
+    - minecraft:overworld
     distance: 24
     frustumCulling:
       enabled: true
@@ -239,6 +242,7 @@ proximity:
     maxY: 2031
     worlds:
     - world_nether
+    - minecraft:the_nether
     distance: 24
     frustumCulling:
       enabled: true

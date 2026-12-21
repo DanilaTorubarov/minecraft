@@ -430,6 +430,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         initializePrivateAndMining();
         setupOverworldBorder();
         buildWinterVillageSpawnIfNeeded();
+        setSpawnToHighestPointIfNeeded();
+        startSpawnWeatherTask();
         disableLocatorBarInAllWorlds();
         enforceOpAllowlist();
         initBlueMapIntegration();
@@ -8151,8 +8153,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && Math.abs(z) <= SPAWN_PROTECT_RADIUS;
     }
 
+    private boolean canBypassSpawnProtection(Player player) {
+        return player != null && player.hasPermission("linkbridge.spawn.bypass");
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBlockBreak(BlockBreakEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) {
+            return;
+        }
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
@@ -8162,6 +8171,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBlockPlace(BlockPlaceEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) {
+            return;
+        }
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
@@ -8171,6 +8183,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBucketEmpty(PlayerBucketEmptyEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) {
+            return;
+        }
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
@@ -8179,6 +8194,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBucketFill(PlayerBucketFillEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) {
+            return;
+        }
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
@@ -8187,10 +8205,107 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBlockIgnite(BlockIgniteEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) {
+            return;
+        }
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnFallDamage(org.bukkit.event.entity.EntityDamageEvent event) {
+        if (event.getCause() != org.bukkit.event.entity.EntityDamageEvent.DamageCause.FALL) {
+            return;
+        }
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        org.bukkit.Location loc = player.getLocation();
+        if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    private final java.util.Set<java.util.UUID> spawnSnowPlayers =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private boolean isInSpawnArea(org.bukkit.World world, int x, int z) {
+        return world != null
+                && world.getEnvironment() == org.bukkit.World.Environment.NORMAL
+                && !world.getName().contains("mine")
+                && Math.abs(x) <= SPAWN_PROTECT_RADIUS
+                && Math.abs(z) <= SPAWN_PROTECT_RADIUS;
+    }
+
+    private void updateSpawnWeather(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        org.bukkit.Location loc = player.getLocation();
+        java.util.UUID id = player.getUniqueId();
+        if (isInSpawnArea(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            if (spawnSnowPlayers.add(id) || player.getPlayerWeather() != org.bukkit.WeatherType.DOWNFALL) {
+                player.setPlayerWeather(org.bukkit.WeatherType.DOWNFALL);
+            }
+        } else if (spawnSnowPlayers.remove(id)) {
+            player.resetPlayerWeather();
+        }
+    }
+
+    private void startSpawnWeatherTask() {
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            for (Player player : getServer().getOnlinePlayers()) {
+                updateSpawnWeather(player);
+            }
+        }, 20L, 20L);
+    }
+
+    @EventHandler
+    public void onSpawnWeatherQuit(PlayerQuitEvent event) {
+        spawnSnowPlayers.remove(event.getPlayer().getUniqueId());
+    }
+
+    private void setSpawnToHighestPointIfNeeded() {
+        getServer().getScheduler().runTaskLater(this, () -> {
+            java.io.File marker = new java.io.File(getDataFolder(), ".spawn_highest_v1");
+            if (marker.exists()) {
+                return;
+            }
+            org.bukkit.World world = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    world = w;
+                    break;
+                }
+            }
+            if (world == null) {
+                return;
+            }
+            int bestX = 0;
+            int bestZ = 0;
+            int bestY = Integer.MIN_VALUE;
+            for (int x = -SPAWN_PROTECT_RADIUS; x <= SPAWN_PROTECT_RADIUS; x++) {
+                for (int z = -SPAWN_PROTECT_RADIUS; z <= SPAWN_PROTECT_RADIUS; z++) {
+                    int y = world.getHighestBlockYAt(x, z);
+                    if (y > bestY) {
+                        bestY = y;
+                        bestX = x;
+                        bestZ = z;
+                    }
+                }
+            }
+            if (bestY > world.getMinHeight()) {
+                world.setSpawnLocation(bestX, bestY + 1, bestZ);
+                getLogger().info("[Spawn] World spawn set to highest point (" + bestX + ", " + (bestY + 1) + ", " + bestZ + ")");
+                try {
+                    getDataFolder().mkdirs();
+                    marker.createNewFile();
+                } catch (java.io.IOException ignored) {
+                }
+            }
+        }, 40L);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
