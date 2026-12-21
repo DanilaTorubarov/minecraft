@@ -1,8 +1,7 @@
 # Paper world overrides for the Nether.
 #
-# Built-in anti-xray is disabled here because Orebfuscator
-# (plugins/Orebfuscator/config.yml) handles Nether chunk obfuscation and
-# proximity hiding.
+# Built-in anti-xray is disabled here because NullSight
+# (config/anti-xray.yml) handles Nether chunk obfuscation.
 
 _version: 31
 anticheat:
