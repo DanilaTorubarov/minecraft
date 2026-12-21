@@ -326,6 +326,46 @@ export async function unlinkDiscord(): Promise<void> {
   }
 }
 
+export type TelegramAccount = {
+  telegram_id: number
+  telegram_username: string
+  linked_at: string
+}
+
+export type TelegramLinkStatus = {
+  bot_username: string | null
+  account: TelegramAccount | null
+}
+
+export type TelegramLinkCode = {
+  code: string
+  expires_in: number
+  deep_link: string | null
+}
+
+export async function getTelegramLink(): Promise<TelegramLinkStatus> {
+  const response = await send('GET', '/api/telegram/link')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as TelegramLinkStatus
+}
+
+export async function startTelegramLink(): Promise<TelegramLinkCode> {
+  const response = await send('POST', '/api/telegram/link/start')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as TelegramLinkCode
+}
+
+export async function unlinkTelegram(): Promise<void> {
+  const response = await send('DELETE', '/api/telegram/link')
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+}
+
 /** `2026-10-15T21:04:11.123456Z` reads as `15 Oct 2026` / `15 окт. 2026 г.`. */
 export function formatDate(value: string, locale: Locale = getAppLocale()): string {
   const parsed = new Date(value)

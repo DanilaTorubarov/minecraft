@@ -194,6 +194,12 @@ services:
     restart: unless-stopped
     env_file: .env.docker
 
+  tg-bot:
+    build: ./tg-bot
+    profiles: ["tg-bot"]
+    restart: unless-stopped
+    env_file: .env.docker
+
 volumes:
   pgdata:
   caddy_data:
