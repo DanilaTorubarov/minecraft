@@ -20660,11 +20660,11 @@ async fn admin_server_world_action(
         return Err(StatusCode::FORBIDDEN);
     }
     let command = match input.action.trim() {
-        "time_day" => "time set day",
-        "time_night" => "time set night",
-        "weather_clear" => "weather clear",
-        "weather_rain" => "weather rain",
-        "weather_thunder" => "weather thunder",
+        "time_day" => "execute in minecraft:overworld run time set day",
+        "time_night" => "execute in minecraft:overworld run time set night",
+        "weather_clear" => "execute in minecraft:overworld run weather clear",
+        "weather_rain" => "execute in minecraft:overworld run weather rain",
+        "weather_thunder" => "execute in minecraft:overworld run weather thunder",
         "save_all" => "save-all",
         _ => return Err(StatusCode::BAD_REQUEST),
     };
