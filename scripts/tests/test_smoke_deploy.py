@@ -67,6 +67,10 @@ class SmokeDeployTests(unittest.TestCase):
         fake_curl.write_text(
             "#!/usr/bin/env python3\n"
             "import os, sys\n"
+            "log = os.environ.get('CURL_ARGS_LOG')\n"
+            "if log:\n"
+            "    with open(log, 'a', encoding='utf-8') as f:\n"
+            "        f.write(' '.join(sys.argv[1:]) + '\\n')\n"
             "url = sys.argv[-1]\n"
             "if url.endswith('/api/me'):\n"
             "    sys.stdout.write(os.environ.get('FAKE_ME_CODE', '401'))\n"
@@ -130,6 +134,16 @@ class SmokeDeployTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('health: starting', result.stderr)
         self.assertIn('Not all required Docker services are healthy/Up', result.stderr)
+
+    def test_public_domain_resolves_to_loopback(self):
+        (self.project / '.env.docker').write_text('SITE_ADDRESS=oasisaero.ru\n')
+        args_log = self.base / 'curl_args.log'
+        result = self.run_smoke(CURL_ARGS_LOG=str(args_log))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        calls = args_log.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(len(calls), 4)
+        for line in calls:
+            self.assertIn('--resolve oasisaero.ru:443:127.0.0.1', line)
 
 
 if __name__ == '__main__':

@@ -41,6 +41,12 @@ fi
 curl_tls_flags=()
 if [[ "$site_url" =~ ^https://(localhost|127\.0\.0\.1)([:/]|$) ]]; then
   curl_tls_flags+=(-k)
+elif [[ "$site_url" =~ ^https://([^/:]+)(:([0-9]+))?(/|$) ]]; then
+  site_host="${BASH_REMATCH[1]}"
+  site_port="${BASH_REMATCH[3]:-443}"
+  # Resolve locally so hairpin NAT / missing loopback on the host does not break post-deploy smoke checks.
+  # TLS certificate verification and SNI still use the real domain name; GitHub Actions checks public access separately.
+  curl_tls_flags+=(--resolve "${site_host}:${site_port}:127.0.0.1")
 fi
 
 # 2. Wait for all core services to report Up / healthy
