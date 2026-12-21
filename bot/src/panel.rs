@@ -1,5 +1,5 @@
 use reqwest::{Client, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -96,6 +96,59 @@ pub struct MarketResponse {
     pub listings: Vec<MarketListing>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct KvGetResponse {
+    #[allow(dead_code)]
+    pub key: String,
+    pub value: Option<String>,
+}
+
+#[derive(Serialize)]
+struct KvSetRequest<'a> {
+    value: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditEvent {
+    pub id: i64,
+    pub at: String,
+    pub event: String,
+    #[allow(dead_code)]
+    pub user_id: Option<i64>,
+    pub user_login: Option<String>,
+    pub detail: Option<String>,
+    pub ip: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditPollResponse {
+    pub events: Vec<AuditEvent>,
+}
+
+#[derive(Serialize)]
+struct AuditAckRequest {
+    last_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PendingDmNotification {
+    pub dedupe_key: String,
+    pub discord_id: String,
+    pub kind: String,
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NotificationsPendingResponse {
+    pub notifications: Vec<PendingDmNotification>,
+}
+
+#[derive(Serialize)]
+struct NotificationsAckRequest<'a> {
+    dedupe_keys: &'a [String],
+}
+
 impl PanelClient {
     pub fn new(base_url: String, service_token: Option<String>) -> Self {
         let http = Client::builder()
@@ -180,5 +233,82 @@ impl PanelClient {
     pub async fn market(&self) -> Result<MarketResponse, PanelError> {
         self.get_json(format!("{}/internal/discord/market", self.base_url))
             .await
+    }
+
+    async fn post_json<B: Serialize>(&self, url: String, body: &B) -> Result<(), PanelError> {
+        let token = self
+            .service_token
+            .as_deref()
+            .ok_or(PanelError::NotConfigured)?;
+
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| PanelError::Request(e.to_string()))?;
+
+        match resp.status() {
+            s if s.is_success() => Ok(()),
+            StatusCode::UNAUTHORIZED => Err(PanelError::Unauthorized),
+            StatusCode::SERVICE_UNAVAILABLE => Err(PanelError::NotConfigured),
+            other => Err(PanelError::Http(other)),
+        }
+    }
+
+    pub async fn get_kv(&self, key: &str) -> Result<Option<String>, PanelError> {
+        let res: KvGetResponse = self
+            .get_json(format!("{}/internal/discord/kv/{key}", self.base_url))
+            .await?;
+        Ok(res.value)
+    }
+
+    pub async fn set_kv(&self, key: &str, value: &str) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/kv/{key}", self.base_url),
+            &KvSetRequest { value },
+        )
+        .await
+    }
+
+    pub async fn poll_audit(&self, limit: i64) -> Result<Vec<AuditEvent>, PanelError> {
+        let res: AuditPollResponse = self
+            .get_json(format!(
+                "{}/internal/discord/audit/poll?limit={limit}",
+                self.base_url
+            ))
+            .await?;
+        Ok(res.events)
+    }
+
+    pub async fn ack_audit(&self, last_id: i64) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/audit/ack", self.base_url),
+            &AuditAckRequest { last_id },
+        )
+        .await
+    }
+
+    pub async fn pending_notifications(&self) -> Result<Vec<PendingDmNotification>, PanelError> {
+        let res: NotificationsPendingResponse = self
+            .get_json(format!(
+                "{}/internal/discord/notifications/pending",
+                self.base_url
+            ))
+            .await?;
+        Ok(res.notifications)
+    }
+
+    pub async fn ack_notifications(&self, dedupe_keys: &[String]) -> Result<(), PanelError> {
+        if dedupe_keys.is_empty() {
+            return Ok(());
+        }
+        self.post_json(
+            format!("{}/internal/discord/notifications/ack", self.base_url),
+            &NotificationsAckRequest { dedupe_keys },
+        )
+        .await
     }
 }

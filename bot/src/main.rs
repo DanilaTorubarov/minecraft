@@ -2,16 +2,17 @@ mod commands;
 mod config;
 mod panel;
 
-use commands::{AERO_BLUE, AERO_GREEN};
+use commands::{AERO_BLUE, AERO_CYAN, AERO_DANGER, AERO_GREEN, AERO_WARN};
 use config::Config;
-use panel::PanelClient;
+use panel::{AuditEvent, PanelClient};
 use poise::serenity_prelude::{
-    self as serenity, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
+    self as serenity, ActivityData, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
     ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
     CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
     EditMessage, EditThread, FullEvent, GatewayIntents, Member, MessageId, RoleId,
+    ShardMessenger, UserId,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
@@ -57,6 +58,7 @@ async fn main() {
             commands: vec![
                 commands::setup_rules(),
                 commands::setup_tickets(),
+                commands::setup_status(),
                 commands::mute(),
                 commands::kick(),
                 commands::ban(),
@@ -80,16 +82,45 @@ async fn main() {
                 )
                 .await?;
 
-                if let (Some(linked_role_id), true) =
-                    (config.role_linked_id, panel.is_configured())
-                {
-                    let http = Arc::clone(&ctx.http);
-                    let sync_panel = panel.clone();
-                    tokio::spawn(async move {
-                        linked_role_sync_loop(http, guild_id, linked_role_id, sync_panel).await;
-                    });
+                if panel.is_configured() {
+                    if let Some(linked_role_id) = config.role_linked_id {
+                        let http = Arc::clone(&ctx.http);
+                        let sync_panel = panel.clone();
+                        tokio::spawn(async move {
+                            linked_role_sync_loop(http, guild_id, linked_role_id, sync_panel).await;
+                        });
+                    } else {
+                        info!("@Linked role auto-sync disabled (DISCORD_ROLE_LINKED_ID unset)");
+                    }
+
+                    {
+                        let http = Arc::clone(&ctx.http);
+                        let shard = ctx.shard.clone();
+                        let status_panel = panel.clone();
+                        tokio::spawn(async move {
+                            status_presence_and_board_loop(http, shard, status_panel).await;
+                        });
+                    }
+
+                    {
+                        let http = Arc::clone(&ctx.http);
+                        let dm_panel = panel.clone();
+                        tokio::spawn(async move {
+                            dm_notifications_loop(http, dm_panel).await;
+                        });
+                    }
+
+                    if let Some(mod_log_channel_id) = config.channel_mod_log_id {
+                        let http = Arc::clone(&ctx.http);
+                        let audit_panel = panel.clone();
+                        tokio::spawn(async move {
+                            audit_log_threads_loop(http, mod_log_channel_id, audit_panel).await;
+                        });
+                    } else {
+                        info!("Audit log mirroring disabled (DISCORD_CHANNEL_MOD_LOG_ID unset)");
+                    }
                 } else {
-                    info!("@Linked role auto-sync disabled (requires DISCORD_ROLE_LINKED_ID and LINK_SERVICE_TOKEN)");
+                    info!("Panel integrations disabled (LINK_SERVICE_TOKEN unset)");
                 }
 
                 Ok(Data { config, panel })
@@ -675,6 +706,295 @@ async fn linked_role_sync_loop(
                 if let Err(err) = member.remove_role(&http, linked_role_id).await {
                     warn!(error = %err, user = %member.user.id, "Failed to remove @Linked role during sync");
                 }
+            }
+        }
+    }
+}
+
+async fn status_presence_and_board_loop(
+    http: Arc<serenity::Http>,
+    shard: ShardMessenger,
+    panel: PanelClient,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        let res = match panel.online().await {
+            Ok(r) => r,
+            Err(err) => {
+                warn!(error = %err, "Failed to fetch server status for presence/board");
+                continue;
+            }
+        };
+
+        let activity_text = if res.online {
+            let tps = res
+                .tps
+                .map(|t| format!(" · TPS {t:.1}"))
+                .unwrap_or_default();
+            format!("Онлайн: {} игр.{tps}", res.players.len())
+        } else {
+            "Сервер оффлайн".to_string()
+        };
+        shard.set_activity(Some(ActivityData::playing(activity_text)));
+
+        let ch_id = panel
+            .get_kv("status_board_channel_id")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(ChannelId::new);
+        let msg_id = panel
+            .get_kv("status_board_message_id")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(MessageId::new);
+
+        if let (Some(channel_id), Some(message_id)) = (ch_id, msg_id) {
+            if let Err(err) = channel_id
+                .edit_message(
+                    &http,
+                    message_id,
+                    EditMessage::new().embed(commands::build_online_embed(&res)),
+                )
+                .await
+            {
+                warn!(error = %err, channel = %channel_id, message = %message_id, "Failed to update status board message");
+            }
+        }
+    }
+}
+
+async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
+    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        interval.tick().await;
+        let items = match panel.pending_notifications().await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll pending DM notifications");
+                continue;
+            }
+        };
+        if items.is_empty() {
+            continue;
+        }
+
+        let mut acked = Vec::with_capacity(items.len());
+        for item in items {
+            let Ok(uid) = item.discord_id.parse::<u64>() else {
+                acked.push(item.dedupe_key);
+                continue;
+            };
+            let user_id = UserId::new(uid);
+            let color = match item.kind.as_str() {
+                "breach" => AERO_DANGER,
+                "fuel_low" => AERO_WARN,
+                "parcel" => AERO_CYAN,
+                _ => AERO_BLUE,
+            };
+            let embed = CreateEmbed::new()
+                .title(item.title)
+                .description(item.message)
+                .color(color);
+
+            let send_result = match user_id.create_dm_channel(&http).await {
+                Ok(dm) => dm
+                    .send_message(&http, CreateMessage::new().embed(embed))
+                    .await
+                    .map(|_| ()),
+                Err(err) => Err(err),
+            };
+
+            match send_result {
+                Ok(()) => acked.push(item.dedupe_key),
+                Err(serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(ref r)))
+                    if matches!(r.error.code, 50007 | 10013) =>
+                {
+                    warn!(user = %uid, code = r.error.code, "User DMs unavailable; skipping notification");
+                    acked.push(item.dedupe_key);
+                }
+                Err(err) => {
+                    warn!(error = %err, user = %uid, "Failed to send Discord DM notification");
+                }
+            }
+        }
+
+        if let Err(err) = panel.ack_notifications(&acked).await {
+            warn!(error = %err, "Failed to acknowledge DM notifications");
+        }
+    }
+}
+
+fn audit_category(event: &str) -> (&'static str, &'static str) {
+    match event {
+        e if e.contains("password")
+            || e.contains("email")
+            || e.contains("session")
+            || e.contains("login")
+            || e.contains("unlock")
+            || e.contains("ban")
+            || e.contains("unban")
+            || e.contains("elevation") =>
+        {
+            ("auth", "🔐・авторизация-и-безопасность")
+        }
+        e if e.contains("link") || e.contains("discord") => {
+            ("links", "🔗・привязки-аккаунтов")
+        }
+        e if e.contains("report")
+            || e.contains("role")
+            || e.contains("moderat")
+            || e.contains("mute")
+            || e.contains("kick") =>
+        {
+            ("moderation", "🛡️・модерация-и-жалобы")
+        }
+        e if e.contains("market")
+            || e.contains("mail")
+            || e.contains("parcel")
+            || e.contains("coin")
+            || e.contains("bank")
+            || e.contains("economy") =>
+        {
+            ("economy", "💰・экономика-и-маркет")
+        }
+        e if e.contains("console")
+            || e.contains("server")
+            || e.contains("whitelist")
+            || e.contains("maintenance")
+            || e.contains("world")
+            || e.contains("broadcast") =>
+        {
+            ("server", "⚙️・сервер-и-консоль")
+        }
+        _ => ("other", "📋・прочие-логи"),
+    }
+}
+
+fn format_audit_plain_text(ev: &AuditEvent) -> String {
+    let time = ev
+        .at
+        .split(' ')
+        .nth(1)
+        .or_else(|| ev.at.split('T').nth(1))
+        .and_then(|t| t.get(..8))
+        .unwrap_or(&ev.at);
+
+    let mut parts = vec![format!("`{time}` **{}**", ev.event)];
+    if let Some(login) = ev.user_login.as_deref().filter(|s| !s.is_empty()) {
+        parts.push(format!("user: `{login}`"));
+    }
+    if let Some(detail) = ev.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let clean = detail.replace('\n', " ");
+        parts.push(clean);
+    }
+    if let Some(ip) = ev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(format!("ip: `{ip}`"));
+    }
+
+    let joined = parts.join(" · ");
+    if joined.chars().count() > 1900 {
+        let mut s: String = joined.chars().take(1897).collect();
+        s.push('…');
+        s
+    } else {
+        joined
+    }
+}
+
+async fn resolve_audit_thread(
+    http: &serenity::Http,
+    log_channel_id: ChannelId,
+    panel: &PanelClient,
+    cache: &mut HashMap<&'static str, ChannelId>,
+    slug: &'static str,
+    thread_name: &'static str,
+) -> Option<ChannelId> {
+    if let Some(&id) = cache.get(slug) {
+        return Some(id);
+    }
+    let kv_key = format!("audit_thread:{slug}");
+    if let Ok(Some(raw)) = panel.get_kv(&kv_key).await {
+        if let Ok(id_num) = raw.parse::<u64>() {
+            let tid = ChannelId::new(id_num);
+            if tid.to_channel(http).await.is_ok() {
+                cache.insert(slug, tid);
+                return Some(tid);
+            }
+        }
+    }
+    match log_channel_id
+        .create_thread(
+            http,
+            CreateThread::new(thread_name).kind(ChannelType::PublicThread),
+        )
+        .await
+    {
+        Ok(thread) => {
+            let _ = panel.set_kv(&kv_key, &thread.id.to_string()).await;
+            cache.insert(slug, thread.id);
+            Some(thread.id)
+        }
+        Err(err) => {
+            warn!(error = %err, slug = slug, channel = %log_channel_id, "Failed to create audit log thread");
+            None
+        }
+    }
+}
+
+async fn audit_log_threads_loop(
+    http: Arc<serenity::Http>,
+    log_channel_id: ChannelId,
+    panel: PanelClient,
+) {
+    let mut cache: HashMap<&'static str, ChannelId> = HashMap::new();
+    let mut interval = tokio::time::interval(Duration::from_secs(20));
+
+    loop {
+        interval.tick().await;
+        let events = match panel.poll_audit(50).await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll audit log from panel");
+                continue;
+            }
+        };
+        if events.is_empty() {
+            continue;
+        }
+
+        let mut max_acked_id = 0i64;
+        for ev in events {
+            let (slug, thread_name) = audit_category(&ev.event);
+            let Some(thread_id) =
+                resolve_audit_thread(&http, log_channel_id, &panel, &mut cache, slug, thread_name)
+                    .await
+            else {
+                break;
+            };
+            let line = format_audit_plain_text(&ev);
+            match thread_id
+                .send_message(&http, CreateMessage::new().content(line))
+                .await
+            {
+                Ok(_) => {
+                    max_acked_id = max_acked_id.max(ev.id);
+                }
+                Err(err) => {
+                    warn!(error = %err, thread = %thread_id, event_id = ev.id, "Failed to post audit event to thread");
+                    cache.remove(slug);
+                    break;
+                }
+            }
+        }
+
+        if max_acked_id > 0 {
+            if let Err(err) = panel.ack_audit(max_acked_id).await {
+                warn!(error = %err, last_id = max_acked_id, "Failed to acknowledge audit log cursor");
             }
         }
     }

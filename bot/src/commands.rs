@@ -340,33 +340,16 @@ fn format_playtime(total_seconds: i64) -> String {
     }
 }
 
-/// Статус сервера Minecraft и список игроков онлайн
-#[poise::command(slash_command)]
-pub async fn online(ctx: Context<'_>) -> Result<(), Error> {
-    let res = match ctx.data().panel.online().await {
-        Ok(r) => r,
-        Err(err) => {
-            warn!(error = %err, "Failed to query online status from panel");
-            ctx.send(
-                poise::CreateReply::default()
-                    .content("⚠️ Не удалось получить статус сервера от веб-панели.")
-                    .ephemeral(true),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-
+pub fn build_online_embed(res: &crate::panel::OnlineResponse) -> CreateEmbed {
     if !res.online {
-        let embed = CreateEmbed::new()
+        return CreateEmbed::new()
             .title("🔴 Сервер оффлайн")
             .color(AERO_DANGER)
             .description(format!(
                 "Игровой сервер сейчас не отвечает.\n**Версия:** {}",
                 res.server_version
-            ));
-        ctx.send(poise::CreateReply::default().embed(embed)).await?;
-        return Ok(());
+            ))
+            .timestamp(Timestamp::now());
     }
 
     let tps_line = res
@@ -398,14 +381,84 @@ pub async fn online(ctx: Context<'_>) -> Result<(), Error> {
             .join("\n")
     };
 
-    let embed = CreateEmbed::new()
+    CreateEmbed::new()
         .title(format!("🟢 Сервер онлайн — {} игр.", res.players.len()))
         .color(AERO_GREEN)
         .field("Версия", &res.server_version, true)
         .field("TPS", tps_line, true)
-        .field("Игроки", players_text, false);
+        .field("Игроки", players_text, false)
+        .timestamp(Timestamp::now())
+}
 
-    ctx.send(poise::CreateReply::default().embed(embed)).await?;
+/// Статус сервера Minecraft и список игроков онлайн
+#[poise::command(slash_command)]
+pub async fn online(ctx: Context<'_>) -> Result<(), Error> {
+    let res = match ctx.data().panel.online().await {
+        Ok(r) => r,
+        Err(err) => {
+            warn!(error = %err, "Failed to query online status from panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Не удалось получить статус сервера от веб-панели.")
+                    .ephemeral(true),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    ctx.send(poise::CreateReply::default().embed(build_online_embed(&res)))
+        .await?;
+    Ok(())
+}
+
+/// Опубликовать автообновляемое табло статуса сервера
+#[poise::command(
+    slash_command,
+    rename = "setup-status",
+    guild_only,
+    required_permissions = "ADMINISTRATOR",
+    default_member_permissions = "ADMINISTRATOR"
+)]
+pub async fn setup_status(ctx: Context<'_>) -> Result<(), Error> {
+    let res = match ctx.data().panel.online().await {
+        Ok(r) => r,
+        Err(err) => {
+            warn!(error = %err, "Failed to query online status for status board");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Не удалось получить статус сервера от веб-панели.")
+                    .ephemeral(true),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    let msg = ctx
+        .channel_id()
+        .send_message(
+            ctx.serenity_context(),
+            CreateMessage::new().embed(build_online_embed(&res)),
+        )
+        .await?;
+
+    ctx.data()
+        .panel
+        .set_kv("status_board_channel_id", &ctx.channel_id().to_string())
+        .await?;
+    ctx.data()
+        .panel
+        .set_kv("status_board_message_id", &msg.id.to_string())
+        .await?;
+
+    ctx.send(
+        poise::CreateReply::default()
+            .content("✅ Табло статуса создано и будет обновляться автоматически каждую минуту.")
+            .ephemeral(true),
+    )
+    .await?;
+
     Ok(())
 }
 
