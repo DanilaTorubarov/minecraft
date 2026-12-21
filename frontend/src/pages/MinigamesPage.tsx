@@ -111,7 +111,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
     <div className="game-library">
       <section className="game-library-entry"><img src={chestIcon} alt="" /><div><h2>{t('games.chest.title')}</h2><p>{t('games.chest.cardDesc')}</p><p className="muted">{t('games.chest.rtpLine', { rtp: formatReturn(rules.chest.rtp_x10000) })}</p><button className="btn btn-primary" onClick={() => setGame('chest')}>{t('games.chest.playBtn')}</button></div></section>
       <section className="game-library-entry"><img src={minesIcon} alt="" /><div><h2>{t('games.mines.title')}</h2><p>{t('games.mines.cardDesc')}</p><p className="muted">{t('games.mines.metaLine', { min: rules.mines.min_safe })}</p><button className="btn btn-primary" onClick={() => setGame('mines')}>{t('games.mines.playBtn')}</button></div></section>
-      <section className="game-library-entry"><img src={minefallIcon} alt="" className="pixelated" /><div><h2>{t('games.minefall.title')}</h2><p>{t('games.minefall.cardDesc')}</p><p className="muted">{t('games.minefall.metaLine', { rtp: formatReturn(rules.minefall?.rtp_x10000 ?? 9400) })}</p><button className="btn btn-primary" onClick={() => setGame('minefall')}>{t('games.minefall.playBtn')}</button></div></section>
+      <section className="game-library-entry"><img src={minefallIcon} alt="" /><div><h2>{t('games.minefall.title')}</h2><p>{t('games.minefall.cardDesc')}</p><p className="muted">{t('games.minefall.metaLine', { rtp: formatReturn(rules.minefall?.rtp_x10000 ?? 9400) })}</p><button className="btn btn-primary" onClick={() => setGame('minefall')}>{t('games.minefall.playBtn')}</button></div></section>
     </div>
     {!isDemo && stats && (
       <section className="section" style={{ marginTop: '24px' }}>

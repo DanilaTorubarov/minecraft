@@ -31,7 +31,7 @@ Catalog: https://frutigeraeroarchive.org/icons
 | vista-accessibility.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_accessibility.ico |
 | game-lucky-chest.png | https://icons.iconarchive.com/icons/iconarchive/seaside/256/Treasure-Chest-icon.png |
 | game-minesweeper.png | https://icons.iconarchive.com/icons/everaldo/crystal-clear/128/App-core-bomb-icon.png |
-| game-minefall.png | Sourced Minecraft Diamond Pickaxe texture, integer 16x upscale (256x256) |
+| game-minefall.png | https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Pick/3D/pick_3d.png (Microsoft Fluent UI Emoji 3D, MIT, 256×256) |
 | coin.png | https://icons.iconarchive.com/icons/hopstarter/soft-scraps/256/Coin-icon.png |
 | oxygen-settings.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/categories/preferences-system.png (KDE Oxygen Icons, LGPL-3.0) |
 | oxygen-profile.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/preferences-desktop-user.png (KDE Oxygen Icons, LGPL-3.0) |
