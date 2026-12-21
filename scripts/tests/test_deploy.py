@@ -142,6 +142,18 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         )
         self.assertLess(bot_build, bot_up)
 
+    def test_deploys_tg_bot_when_token_configured(self):
+        (self.project / '.env.docker').write_text('TEST_ONLY=1\nTELEGRAM_BOT_TOKEN=fake-tg-token\n')
+        result, calls = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tg_build = next(
+            i for i, call in enumerate(calls) if call[-4:] == ['--profile', 'tg-bot', 'build', 'tg-bot']
+        )
+        tg_up = next(
+            i for i, call in enumerate(calls) if call[-5:] == ['--profile', 'tg-bot', 'up', '-d', 'tg-bot']
+        )
+        self.assertLess(tg_build, tg_up)
+
 
 if __name__ == '__main__':
     unittest.main()

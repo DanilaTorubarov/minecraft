@@ -161,6 +161,16 @@ export const account: LocaleDict = {
     'cabinet.discordNoticeConflict': 'That Discord account is already linked to another panel account.',
     'cabinet.discordNoticeError': 'Could not link Discord account. Please try again.',
     'cabinet.discordActionError': 'Discord action failed. Please try again.',
+    'cabinet.telegramTitle': 'Telegram',
+    'cabinet.telegramLinkedDesc': 'Connected as {name}. You will receive private alerts, parcels, and web DMs in Telegram.',
+    'cabinet.telegramUnlinkedDesc': 'Generate a one-time code and send /link <code> to our Telegram bot to link your account.',
+    'cabinet.telegramCreateCode': 'Create Telegram code',
+    'cabinet.telegramCreatingCode': 'Creating…',
+    'cabinet.telegramOpenBot': 'Open bot in Telegram',
+    'cabinet.telegramCodeHint': 'Send {command} to the bot (expires in 5 minutes).',
+    'cabinet.telegramUnlink': 'Disconnect Telegram',
+    'cabinet.telegramUnlinking': 'Disconnecting…',
+    'cabinet.telegramActionError': 'Telegram action failed. Please try again.',
 
     // BankTransferCard
     'bank.depositSuccess': 'Deposited {amount} coins to your Web Bank! Pocket: {pocket}, Bank: {bank}',
@@ -398,6 +408,16 @@ export const account: LocaleDict = {
     'cabinet.discordNoticeConflict': 'Этот аккаунт Discord уже привязан к другому аккаунту сайта.',
     'cabinet.discordNoticeError': 'Не удалось привязать Discord. Попробуйте снова.',
     'cabinet.discordActionError': 'Не удалось выполнить действие с Discord. Попробуйте снова.',
+    'cabinet.telegramTitle': 'Telegram',
+    'cabinet.telegramLinkedDesc': 'Привязан как {name}. В Telegram приходят тревоги приватов, посылки и ЛС с сайта.',
+    'cabinet.telegramUnlinkedDesc': 'Создайте одноразовый код и отправьте боту в Telegram команду /link <код>.',
+    'cabinet.telegramCreateCode': 'Создать код для Telegram',
+    'cabinet.telegramCreatingCode': 'Создание…',
+    'cabinet.telegramOpenBot': 'Открыть бота в Telegram',
+    'cabinet.telegramCodeHint': 'Отправьте боту {command} (действует 5 минут).',
+    'cabinet.telegramUnlink': 'Отвязать Telegram',
+    'cabinet.telegramUnlinking': 'Отвязка…',
+    'cabinet.telegramActionError': 'Не удалось выполнить действие с Telegram. Попробуйте снова.',
 
     // BankTransferCard
     'bank.depositSuccess': 'Зачислено {amount} монет в Веб-банк! В кармане: {pocket}, в банке: {bank}',

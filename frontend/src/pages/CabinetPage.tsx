@@ -7,15 +7,20 @@ import {
   formatCountdown,
   formatDate,
   getDiscordLink,
+  getTelegramLink,
   listLinks,
   sharedMessage,
   startDiscordOAuth,
   startLink,
+  startTelegramLink,
   unlink,
   unlinkDiscord,
+  unlinkTelegram,
   type DiscordLinkStatus,
   type LinkCode,
   type LinkedAccount,
+  type TelegramLinkCode,
+  type TelegramLinkStatus,
 } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { invalidateServerData } from '../lib/serverData'
@@ -60,6 +65,10 @@ function CabinetPage() {
     return null
   })
   const [discordBusy, setDiscordBusy] = useState(false)
+  const [telegram, setTelegram] = useState<TelegramLinkStatus | null>(null)
+  const [telegramCode, setTelegramCode] = useState<TelegramLinkCode | null>(null)
+  const [telegramError, setTelegramError] = useState('')
+  const [telegramBusy, setTelegramBusy] = useState(false)
   const accountsBeforeCode = useRef(new Set<string>())
 
   function messageFor(problem: unknown, fallback: string): string {
@@ -95,6 +104,46 @@ function CabinetPage() {
     })()
     return () => { active = false }
   }, [refreshVersion])
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const status = await getTelegramLink()
+        if (active) setTelegram(status)
+      } catch {
+        // Keep Telegram section hidden/neutral if unavailable.
+      }
+    })()
+    return () => { active = false }
+  }, [refreshVersion])
+
+  async function issueTelegramCode() {
+    setTelegramBusy(true)
+    setTelegramError('')
+    try {
+      const issued = await startTelegramLink()
+      setTelegramCode(issued)
+    } catch (problem) {
+      setTelegramError(messageFor(problem, t('cabinet.telegramActionError')))
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+
+  async function disconnectTelegram() {
+    setTelegramBusy(true)
+    setTelegramError('')
+    try {
+      await unlinkTelegram()
+      setTelegramCode(null)
+      setTelegram((prev) => (prev ? { ...prev, account: null } : prev))
+    } catch (problem) {
+      setTelegramError(messageFor(problem, t('cabinet.telegramActionError')))
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
 
   async function connectDiscord() {
     setDiscordBusy(true)
@@ -493,6 +542,80 @@ function CabinetPage() {
                   </>
                 ) : (
                   <p className="lede">{t('cabinet.discordUnavailable')}</p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {telegram !== null && (
+            <section className="section">
+              <div className="section-head">
+                <h2>{t('cabinet.telegramTitle')}</h2>
+              </div>
+              <div className="panel">
+                {telegramError !== '' && (
+                  <p className="note" data-tone="error" role="alert">
+                    {telegramError}
+                  </p>
+                )}
+                {telegram.account !== null ? (
+                  <>
+                    <p className="lede">
+                      {t('cabinet.telegramLinkedDesc', { name: telegram.account.telegram_username })}
+                    </p>
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-danger"
+                        onClick={disconnectTelegram}
+                        disabled={telegramBusy}
+                      >
+                        {telegramBusy ? t('cabinet.telegramUnlinking') : t('cabinet.telegramUnlink')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="lede">{t('cabinet.telegramUnlinkedDesc')}</p>
+                    {telegramCode !== null ? (
+                      <>
+                        <p className="lede">
+                          {t('cabinet.telegramCodeHint', { command: `/link ${telegramCode.code}` })}
+                        </p>
+                        <div className="btn-row">
+                          {telegramCode.deep_link !== null && (
+                            <a
+                              className="btn btn-primary"
+                              href={telegramCode.deep_link}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {t('cabinet.telegramOpenBot')}
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={issueTelegramCode}
+                            disabled={telegramBusy}
+                          >
+                            {telegramBusy ? t('cabinet.telegramCreatingCode') : t('cabinet.telegramCreateCode')}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={issueTelegramCode}
+                          disabled={telegramBusy}
+                        >
+                          {telegramBusy ? t('cabinet.telegramCreatingCode') : t('cabinet.telegramCreateCode')}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </section>

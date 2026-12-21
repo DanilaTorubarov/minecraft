@@ -79,6 +79,9 @@ compose build app
 if grep -Eq '^DISCORD_BOT_TOKEN=.+' .env.docker; then
   compose --profile bot build bot
 fi
+if grep -Eq '^TELEGRAM_BOT_TOKEN=.+' .env.docker; then
+  compose --profile tg-bot build tg-bot
+fi
 ./scripts/build-plugin.sh
 compose up -d db app purpur velocity
 # The Caddyfile is a single-file bind mount. Docker pins that mount to the
@@ -91,6 +94,9 @@ compose up -d --no-deps --force-recreate proxy
 compose restart purpur
 if grep -Eq '^DISCORD_BOT_TOKEN=.+' .env.docker; then
   compose --profile bot up -d bot
+fi
+if grep -Eq '^TELEGRAM_BOT_TOKEN=.+' .env.docker; then
+  compose --profile tg-bot up -d tg-bot
 fi
 compose ps
 if [[ -x ./scripts/smoke-deploy.sh ]]; then

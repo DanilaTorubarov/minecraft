@@ -115,6 +115,19 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/discord/reports/pending", get(internal_discord_reports_pending))
         .route("/internal/discord/reports/ack", post(internal_discord_reports_ack))
         .route("/internal/discord/reports/status", post(internal_discord_reports_status))
+        .route("/api/telegram/link", get(get_telegram_link).delete(unlink_telegram))
+        .route("/api/telegram/link/start", post(start_telegram_link))
+        .route("/internal/telegram/link/claim", post(internal_telegram_link_claim))
+        .route("/internal/telegram/stats", get(internal_telegram_stats))
+        .route("/internal/telegram/notifications/pending", get(internal_telegram_notifications_pending))
+        .route("/internal/telegram/notifications/ack", post(internal_telegram_notifications_ack))
+        .route("/internal/telegram/audit/poll", get(internal_telegram_audit_poll))
+        .route("/internal/telegram/audit/ack", post(internal_telegram_audit_ack))
+        .route("/internal/telegram/chat/poll", get(internal_telegram_chat_poll))
+        .route("/internal/telegram/chat/ack", post(internal_telegram_chat_ack))
+        .route("/internal/telegram/chat/send", post(internal_telegram_chat_send))
+        .route("/internal/telegram/reports/pending", get(internal_telegram_reports_pending))
+        .route("/internal/telegram/reports/ack", post(internal_telegram_reports_ack))
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
@@ -3679,6 +3692,967 @@ async fn internal_discord_reports_status(
     }
     let detail = format!("report={} status={} actor={}", body.report_id.trim(), status, body.actor.trim());
     let _ = audit(&pool, "report_status", None, Some(&detail), Some("discord")).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Telegram linking & internal bot API --------------------------------------
+
+fn telegram_bot_username() -> Option<String> {
+    std::env::var("TELEGRAM_BOT_USERNAME")
+        .ok()
+        .map(|s| s.trim().trim_start_matches('@').to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(serde::Serialize)]
+struct TelegramAccountView {
+    telegram_id: i64,
+    telegram_username: String,
+    linked_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct TelegramLinkResponse {
+    bot_username: Option<String>,
+    account: Option<TelegramAccountView>,
+}
+
+async fn get_telegram_link(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<TelegramLinkResponse>, StatusCode> {
+    let bot_username = telegram_bot_username();
+    let row = sqlx::query(
+        "SELECT telegram_id, telegram_username, linked_at::text AS linked_at
+         FROM telegram_accounts
+         WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let account = match row {
+        Some(r) => Some(TelegramAccountView {
+            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_username: r
+                .try_get("telegram_username")
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            linked_at: r.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        }),
+        None => None,
+    };
+
+    Ok(Json(TelegramLinkResponse {
+        bot_username,
+        account,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct TelegramLinkStartResponse {
+    code: String,
+    expires_in: i64,
+    deep_link: Option<String>,
+}
+
+async fn start_telegram_link(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<TelegramLinkStartResponse>, StatusCode> {
+    let code = new_link_code()?;
+    let code_hash = hash_token(&code);
+    let expires_in: i64 = 300;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("DELETE FROM telegram_link_codes WHERE user_id = $1 AND used_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query(
+        "INSERT INTO telegram_link_codes (code_hash, user_id, expires_at)
+         VALUES ($1, $2, now() + make_interval(secs => $3))",
+    )
+    .bind(&code_hash)
+    .bind(user_id)
+    .bind(expires_in as f64)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let deep_link = telegram_bot_username()
+        .map(|u| format!("https://t.me/{u}?start={code}"));
+
+    Ok(Json(TelegramLinkStartResponse {
+        code,
+        expires_in,
+        deep_link,
+    }))
+}
+
+async fn unlink_telegram(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<StatusCode, StatusCode> {
+    sqlx::query("DELETE FROM telegram_accounts WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "telegram_unlink", Some(user_id), None, None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramClaimRequest {
+    code: String,
+    telegram_id: i64,
+    telegram_username: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramClaimResponse {
+    login: String,
+}
+
+async fn internal_telegram_link_claim(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalTelegramClaimRequest>,
+) -> Result<Json<InternalTelegramClaimResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let normalized = body.code.trim().to_ascii_uppercase();
+    if normalized.is_empty() || normalized.len() > 16 || body.telegram_id <= 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let code_hash = hash_token(&normalized);
+    let display_name: String = body
+        .telegram_username
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "SELECT user_id FROM telegram_link_codes
+         WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+         FOR UPDATE",
+    )
+    .bind(&code_hash)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(row) = row else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let existing_owner: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(body.telegram_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Some(owner_id) = existing_owner {
+        if owner_id != user_id {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+
+    let upsert = sqlx::query(
+        "INSERT INTO telegram_accounts (user_id, telegram_id, telegram_username, linked_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (user_id) DO UPDATE
+             SET telegram_id = EXCLUDED.telegram_id,
+                 telegram_username = EXCLUDED.telegram_username,
+                 linked_at = now()",
+    )
+    .bind(user_id)
+    .bind(body.telegram_id)
+    .bind(&display_name)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(err) = upsert {
+        if err.as_database_error().is_some_and(|db| db.is_unique_violation()) {
+            return Err(StatusCode::CONFLICT);
+        }
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    sqlx::query("UPDATE telegram_link_codes SET used_at = now() WHERE code_hash = $1")
+        .bind(&code_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let login: String = sqlx::query_scalar("SELECT login_displayed FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let detail = format!("telegram_id={}", body.telegram_id);
+    let _ = audit(&pool, "telegram_link", Some(user_id), Some(&detail), Some("telegram")).await;
+
+    Ok(Json(InternalTelegramClaimResponse { login }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramStatsQuery {
+    telegram_id: Option<i64>,
+    username: Option<String>,
+}
+
+async fn internal_telegram_stats(
+    headers: HeaderMap,
+    Query(query): Query<InternalTelegramStatsQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordStatsResponse>, StatusCode> {
+    require_service_token(&headers)?;
+
+    let username = query
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(name) = username {
+        let rows = sqlx::query(
+            "SELECT username, play_seconds, blocks_placed, blocks_broken,
+                    mobs_killed, deaths, distance_cm, items_crafted, advancements
+             FROM player_stats
+             WHERE LOWER(username) = LOWER($1)
+             ORDER BY last_seen_at DESC
+             LIMIT 3",
+        )
+        .bind(name)
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let mut accounts = Vec::with_capacity(rows.len());
+        for r in rows {
+            accounts.push(InternalDiscordStatsAccount {
+                username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            });
+        }
+        return Ok(Json(InternalDiscordStatsResponse {
+            linked: !accounts.is_empty(),
+            accounts,
+        }));
+    }
+
+    let Some(tg_id) = query.telegram_id else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(tg_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(user_id) = user_id else {
+        return Ok(Json(InternalDiscordStatsResponse {
+            linked: false,
+            accounts: Vec::new(),
+        }));
+    };
+
+    let rows = sqlx::query(
+        "SELECT ma.username,
+                COALESCE(ps.play_seconds, 0) AS play_seconds,
+                COALESCE(ps.blocks_placed, 0) AS blocks_placed,
+                COALESCE(ps.blocks_broken, 0) AS blocks_broken,
+                COALESCE(ps.mobs_killed, 0) AS mobs_killed,
+                COALESCE(ps.deaths, 0) AS deaths,
+                COALESCE(ps.distance_cm, 0) AS distance_cm,
+                COALESCE(ps.items_crafted, 0) AS items_crafted,
+                COALESCE(ps.advancements, 0) AS advancements
+         FROM minecraft_accounts ma
+         LEFT JOIN player_stats ps ON ps.uuid = ma.uuid
+         WHERE ma.user_id = $1
+         ORDER BY ma.linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut accounts = Vec::with_capacity(rows.len());
+    for r in rows {
+        accounts.push(InternalDiscordStatsAccount {
+            username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordStatsResponse {
+        linked: true,
+        accounts,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramNotification {
+    dedupe_key: String,
+    telegram_id: i64,
+    kind: String,
+    title: String,
+    message: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramNotificationsPendingResponse {
+    notifications: Vec<InternalTelegramNotification>,
+}
+
+async fn internal_telegram_notifications_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalTelegramNotificationsPendingResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let mut notifications = Vec::new();
+
+    let alert_rows = sqlx::query(
+        "SELECT ('alert:' || ta.id::text) AS dedupe_key,
+                t.telegram_id,
+                ta.kind,
+                ta.title,
+                ta.message,
+                ta.world,
+                ta.x,
+                ta.y,
+                ta.z
+         FROM territory_alerts ta
+         JOIN minecraft_accounts ma ON ma.uuid = ta.uuid
+         JOIN telegram_accounts t ON t.user_id = ma.user_id
+         WHERE ta.read = false
+           AND ta.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_dm_sent s WHERE s.dedupe_key = 'alert:' || ta.id::text
+           )
+         ORDER BY ta.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in alert_rows {
+        let mut msg: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let world: Option<String> = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let x: Option<i32> = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let y: Option<i32> = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let z: Option<i32> = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let (Some(w), Some(cx), Some(cy), Some(cz)) = (world, x, y, z) {
+            msg.push_str(&format!("\n📍 Координаты: {w} ({cx}, {cy}, {cz})"));
+        }
+        notifications.push(InternalTelegramNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            title: r.try_get("title").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            message: msg,
+        });
+    }
+
+    let fuel_rows = sqlx::query(
+        "SELECT ('fuel:' || pb.id::text || ':' || floor(extract(epoch from now()) / 43200)::bigint::text) AS dedupe_key,
+                t.telegram_id,
+                pb.block_index,
+                pb.world,
+                pb.x,
+                pb.y,
+                pb.z,
+                pb.fuel_seconds
+         FROM private_blocks pb
+         JOIN minecraft_accounts ma ON ma.uuid = pb.uuid
+         JOIN telegram_accounts t ON t.user_id = ma.user_id
+         WHERE pb.placed = true
+           AND pb.fuel_seconds > 0
+           AND pb.fuel_seconds <= 7200
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_dm_sent s
+               WHERE s.dedupe_key = 'fuel:' || pb.id::text || ':' || floor(extract(epoch from now()) / 43200)::bigint::text
+           )
+         ORDER BY pb.fuel_seconds ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in fuel_rows {
+        let block_index: i32 = r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let world: String = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let x: i32 = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let y: i32 = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let z: i32 = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mins = (fuel_seconds / 60).max(1);
+        notifications.push(InternalTelegramNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "fuel_low".to_string(),
+            title: format!("⛽ Низкий заряд привата #{block_index}"),
+            message: format!("Осталось топлива примерно на {mins} мин.\n📍 {world} ({x}, {y}, {z})"),
+        });
+    }
+
+    let parcel_rows = sqlx::query(
+        "SELECT ('parcel:' || mp.id::text) AS dedupe_key,
+                t.telegram_id,
+                mp.sender_username,
+                mp.coins,
+                mp.quantity,
+                mp.item->>'display_name' AS display_name,
+                mp.item->>'key' AS item_key,
+                mp.message
+         FROM mail_parcels mp
+         JOIN minecraft_accounts ma ON ma.uuid = mp.recipient_uuid
+         JOIN telegram_accounts t ON t.user_id = ma.user_id
+         WHERE mp.status = 'pending'
+           AND mp.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_dm_sent s WHERE s.dedupe_key = 'parcel:' || mp.id::text
+           )
+         ORDER BY mp.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in parcel_rows {
+        let sender: String = r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let coins: i64 = r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let quantity: i32 = r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let display_name: Option<String> = r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let item_key: Option<String> = r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let note: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let mut parts = vec![format!("Отправитель: {sender}")];
+        if coins > 0 {
+            parts.push(format!("💰 Монеты: {coins}"));
+        }
+        if quantity > 0 {
+            let item_label = display_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(item_key.as_deref())
+                .unwrap_or("Предмет");
+            parts.push(format!("🎁 Предмет: {item_label} ×{quantity}"));
+        }
+        if !note.trim().is_empty() {
+            parts.push(format!("💬 «{}»", note.trim()));
+        }
+
+        notifications.push(InternalTelegramNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "parcel".to_string(),
+            title: "📦 Новая посылка!".to_string(),
+            message: parts.join("\n"),
+        });
+    }
+
+    notifications.truncate(50);
+    Ok(Json(InternalTelegramNotificationsPendingResponse {
+        notifications,
+    }))
+}
+
+async fn internal_telegram_notifications_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordNotificationsAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.dedupe_keys.len() > 100 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for key in &body.dedupe_keys {
+        if key.is_empty() || key.len() > 160 {
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO telegram_dm_sent (dedupe_key, sent_at)
+             VALUES ($1, now())
+             ON CONFLICT (dedupe_key) DO NOTHING",
+        )
+        .bind(key)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let _ = sqlx::query("DELETE FROM telegram_dm_sent WHERE sent_at < now() - interval '14 days'")
+        .execute(&pool)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn internal_telegram_audit_poll(
+    headers: HeaderMap,
+    Query(query): Query<InternalDiscordAuditPollQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordAuditPollResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM telegram_bot_kv WHERE key = 'audit_last_id'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
+        Some(id) => id,
+        None => {
+            let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_log")
+                .fetch_one(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query(
+                "INSERT INTO telegram_bot_kv (key, value, updated_at)
+                 VALUES ('audit_last_id', $1, now())
+                 ON CONFLICT (key) DO NOTHING",
+            )
+            .bind(max_id.to_string())
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(Json(InternalDiscordAuditPollResponse { events: Vec::new() }));
+        }
+    };
+
+    let rows = sqlx::query(
+        "SELECT a.id, a.at::text AS at, a.event, a.user_id, u.login_displayed AS user_login,
+                a.detail, a.ip
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.user_id
+         WHERE a.id > $1
+         ORDER BY a.id ASC
+         LIMIT $2",
+    )
+    .bind(last_id)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut events = Vec::with_capacity(rows.len());
+    for r in rows {
+        events.push(InternalDiscordAuditEvent {
+            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            at: r.try_get("at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            event: r.try_get("event").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            user_id: r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            user_login: r.try_get("user_login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            detail: r.try_get("detail").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            ip: r.try_get("ip").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordAuditPollResponse { events }))
+}
+
+async fn internal_telegram_audit_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordAuditAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.last_id < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO telegram_bot_kv (key, value, updated_at)
+         VALUES ('audit_last_id', $1, now())
+         ON CONFLICT (key) DO UPDATE SET
+             value = GREATEST(
+                 CASE WHEN telegram_bot_kv.value ~ '^[0-9]+$' THEN telegram_bot_kv.value::bigint ELSE 0 END,
+                 EXCLUDED.value::bigint
+             )::text,
+             updated_at = now()",
+    )
+    .bind(body.last_id.to_string())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramChatMessage {
+    id: i64,
+    sender_name: String,
+    text: String,
+    conversation_id: Option<String>,
+    conversation_title: Option<String>,
+    participant_telegram_ids: Vec<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramChatPollResponse {
+    messages: Vec<InternalTelegramChatMessage>,
+    max_id: i64,
+}
+
+async fn internal_telegram_chat_poll(
+    headers: HeaderMap,
+    Query(query): Query<InternalDiscordChatPollQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalTelegramChatPollResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM telegram_bot_kv WHERE key = 'chat_last_id'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
+        Some(id) => id,
+        None => {
+            let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM chat_messages")
+                .fetch_one(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query(
+                "INSERT INTO telegram_bot_kv (key, value, updated_at)
+                 VALUES ('chat_last_id', $1, now())
+                 ON CONFLICT (key) DO NOTHING",
+            )
+            .bind(max_id.to_string())
+            .execute(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Ok(Json(InternalTelegramChatPollResponse {
+                messages: Vec::new(),
+                max_id,
+            }));
+        }
+    };
+
+    let rows = sqlx::query(
+        "SELECT m.id, m.sender_name, m.text, m.conversation_id::text AS conversation_id, c.name AS conversation_name
+         FROM chat_messages m
+         LEFT JOIN chat_conversations c ON c.id = m.conversation_id
+         WHERE m.id > $1 AND m.telegram_message_id IS NULL
+         ORDER BY m.id ASC
+         LIMIT $2",
+    )
+    .bind(last_id)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut max_id = last_id;
+    let mut messages = Vec::with_capacity(rows.len());
+
+    for r in rows {
+        let id: i64 = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        max_id = max_id.max(id);
+        let sender_name: String = r.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let text: String = r.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let (conversation_title, participant_telegram_ids) = if let Some(cid) = conversation_id.as_deref() {
+            let tg_ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT t.telegram_id
+                 FROM chat_participants p
+                 JOIN telegram_accounts t ON t.user_id = p.user_id
+                 WHERE p.conversation_id = $1::uuid",
+            )
+            .bind(cid)
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if tg_ids.is_empty() {
+                continue;
+            }
+            let title = if let Some(name) = conversation_name.filter(|s| !s.trim().is_empty()) {
+                name
+            } else {
+                let names: Vec<String> = sqlx::query_scalar(
+                    "SELECT u.login_displayed
+                     FROM chat_participants p
+                     JOIN users u ON u.id = p.user_id
+                     WHERE p.conversation_id = $1::uuid
+                     ORDER BY u.login_displayed ASC",
+                )
+                .bind(cid)
+                .fetch_all(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                if names.is_empty() {
+                    "ЛС".to_string()
+                } else {
+                    names.join(", ")
+                }
+            };
+            (Some(title), tg_ids)
+        } else {
+            (None, Vec::new())
+        };
+
+        messages.push(InternalTelegramChatMessage {
+            id,
+            sender_name,
+            text,
+            conversation_id,
+            conversation_title,
+            participant_telegram_ids,
+        });
+    }
+
+    Ok(Json(InternalTelegramChatPollResponse { messages, max_id }))
+}
+
+async fn internal_telegram_chat_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordChatAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.last_id < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO telegram_bot_kv (key, value, updated_at)
+         VALUES ('chat_last_id', $1, now())
+         ON CONFLICT (key) DO UPDATE SET
+             value = GREATEST(
+                 CASE WHEN telegram_bot_kv.value ~ '^[0-9]+$' THEN telegram_bot_kv.value::bigint ELSE 0 END,
+                 EXCLUDED.value::bigint
+             )::text,
+             updated_at = now()",
+    )
+    .bind(body.last_id.to_string())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramChatSendRequest {
+    telegram_id: i64,
+    telegram_username: String,
+    telegram_message_id: String,
+    text: String,
+    conversation_id: Option<String>,
+}
+
+async fn internal_telegram_chat_send(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalTelegramChatSendRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let Some(clean_text) = valid_chat_text(&body.text) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    if body.telegram_id <= 0 || body.telegram_message_id.trim().is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let linked = sqlx::query(
+        "SELECT t.user_id,
+                u.login_displayed,
+                (SELECT ma.username FROM minecraft_accounts ma WHERE ma.user_id = t.user_id ORDER BY ma.linked_at ASC LIMIT 1) AS mc_name,
+                (SELECT ma.uuid FROM minecraft_accounts ma WHERE ma.user_id = t.user_id ORDER BY ma.linked_at ASC LIMIT 1) AS mc_uuid
+         FROM telegram_accounts t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.telegram_id = $1",
+    )
+    .bind(body.telegram_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let (user_id, sender_name, sender_uuid) = match linked {
+        Some(r) => {
+            let uid: i64 = r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let login: String = r.try_get("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mc_name: Option<String> = r.try_get("mc_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            (Some(uid), mc_name.unwrap_or(login), mc_uuid)
+        }
+        None => {
+            let fallback: String = format!("[TG] {}", body.telegram_username.trim())
+                .chars()
+                .take(32)
+                .collect();
+            (None, fallback, None)
+        }
+    };
+
+    if let Some(cid) = body.conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_uuid(cid) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let Some(uid) = user_id else {
+            return Err(StatusCode::FORBIDDEN);
+        };
+        let member: Option<i64> = sqlx::query_scalar(
+            "SELECT user_id FROM chat_participants WHERE conversation_id = $1::uuid AND user_id = $2",
+        )
+        .bind(cid)
+        .bind(uid)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if member.is_none() {
+            return Err(StatusCode::FORBIDDEN);
+        }
+
+        sqlx::query(
+            "INSERT INTO chat_messages
+                 (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, telegram_message_id)
+             VALUES ($1, $2, $3, $4, 'web', TRUE, $5::uuid, $6)",
+        )
+        .bind(&sender_name)
+        .bind(sender_uuid.as_deref())
+        .bind(uid)
+        .bind(clean_text)
+        .bind(cid)
+        .bind(body.telegram_message_id.trim())
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let _ = sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
+            .bind(cid)
+            .execute(&pool)
+            .await;
+
+        return Ok(StatusCode::CREATED);
+    }
+
+    sqlx::query(
+        "INSERT INTO chat_messages
+             (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, telegram_message_id)
+         VALUES ($1, $2, $3, $4, 'web', FALSE, NULL, $5)",
+    )
+    .bind(&sender_name)
+    .bind(sender_uuid.as_deref())
+    .bind(user_id)
+    .bind(clean_text)
+    .bind(body.telegram_message_id.trim())
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(StatusCode::CREATED)
+}
+
+async fn internal_telegram_reports_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordReportsPendingResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query(
+        "SELECT r.id::text AS id,
+                r.kind,
+                r.subject,
+                r.body,
+                COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
+                r.target_username,
+                r.created_at::text AS created_at
+         FROM reports r
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+         WHERE r.status = 'open'
+           AND r.created_at > now() - interval '7 days'
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_report_cards c WHERE c.report_id = r.id
+           )
+         ORDER BY r.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut reports = Vec::with_capacity(rows.len());
+    for r in rows {
+        reports.push(InternalDiscordReportItem {
+            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordReportsPendingResponse { reports }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramReportAckRequest {
+    report_id: String,
+    chat_id: i64,
+    message_id: i64,
+}
+
+async fn internal_telegram_reports_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalTelegramReportAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_uuid(&body.report_id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "INSERT INTO telegram_report_cards (report_id, chat_id, message_id, created_at)
+         VALUES ($1::uuid, $2, $3, now())
+         ON CONFLICT (report_id) DO NOTHING",
+    )
+    .bind(body.report_id.trim())
+    .bind(body.chat_id)
+    .bind(body.message_id)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
