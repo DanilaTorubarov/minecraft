@@ -415,6 +415,73 @@ async fn handle_ticket_close(
     component: &ComponentInteraction,
     thread_id: ChannelId,
 ) -> Result<(), Error> {
+    let is_closed = match thread_id.to_channel(ctx).await?.guild() {
+        Some(ch) => ch
+            .thread_metadata
+            .is_some_and(|meta| meta.archived || meta.locked),
+        None => false,
+    };
+
+    if is_closed {
+        component
+            .create_response(
+                ctx,
+                CreateInteractionResponse::Message(
+                    CreateInteractionResponseMessage::new()
+                        .content("🔒 Этот тикет уже закрыт.")
+                        .ephemeral(true),
+                ),
+            )
+            .await?;
+        return Ok(());
+    }
+
+    let is_review_card = component.data.custom_id.starts_with("ticket:close:");
+
+    let mut updated_embed = component
+        .message
+        .embeds
+        .first()
+        .cloned()
+        .map(CreateEmbed::from)
+        .unwrap_or_else(|| CreateEmbed::new().title("Тикет"));
+
+    let actions = if is_review_card {
+        updated_embed = updated_embed.field(
+            "Статус",
+            format!("Закрыт (<@{}>)", component.user.id),
+            true,
+        );
+        vec![CreateActionRow::Buttons(vec![
+            CreateButton::new(format!("ticket:claim:{thread_id}"))
+                .label("В работе")
+                .style(ButtonStyle::Secondary)
+                .disabled(true),
+            CreateButton::new(format!("ticket:close:{thread_id}"))
+                .label("Тикет закрыт")
+                .style(ButtonStyle::Secondary)
+                .disabled(true),
+        ])]
+    } else {
+        vec![CreateActionRow::Buttons(vec![
+            CreateButton::new("ticket:close")
+                .label("Тикет закрыт")
+                .style(ButtonStyle::Secondary)
+                .disabled(true),
+        ])]
+    };
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::UpdateMessage(
+                CreateInteractionResponseMessage::new()
+                    .embed(updated_embed)
+                    .components(actions),
+            ),
+        )
+        .await?;
+
     let _ = thread_id
         .send_message(
             ctx,
@@ -431,17 +498,6 @@ async fn handle_ticket_close(
 
     thread_id
         .edit_thread(ctx, EditThread::new().archived(true).locked(true))
-        .await?;
-
-    component
-        .create_response(
-            ctx,
-            CreateInteractionResponse::Message(
-                CreateInteractionResponseMessage::new()
-                    .content(format!("🔒 Тикет <#{thread_id}> закрыт и заархивирован."))
-                    .ephemeral(true),
-            ),
-        )
         .await?;
 
     Ok(())
