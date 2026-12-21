@@ -73,7 +73,7 @@ pub struct TgUpdate {
     pub callback_query: Option<TgCallbackQuery>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct InlineButton {
     pub text: String,
     pub callback_data: String,
