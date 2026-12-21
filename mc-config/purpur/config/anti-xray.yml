@@ -1,0 +1,183 @@
+# Anti-xray - every setting for it, NullSight's engine and Paper's, in this one file.
+# Change it in game with /null config xray (applies at once, no restart), or here and /null reload.
+# (Paper's own anticheat.anti-xray section is gone from Paper's config on Null: it lives here now.)
+#
+# Bypass: nullsight.antixray.bypass (given on purpose; operators and "*" don't have it).
+
+enabled: true
+# Which anti-xray runs:
+# nullsight: NullSight's, per player, on the packets (the settings below). Hides
+#   caves, bases and ores out of sight; works on any server.
+# paper: Paper's own engine (the "paper" settings at the end). Lighter on the
+#   CPU, but it only swaps the listed blocks for stone or fake ores where they
+#   touch no air: x-ray still sees caves, bases and ores in cave walls. Needs
+#   the Null server (on others NullSight's engine runs instead). The per
+#   dimension modes below still apply: off turns it off there.
+engine: nullsight
+# Every block a player could not possibly see is sent to that player as
+# the plain block of its layer (stone, deepslate below y 0, netherrack,
+# end stone): caves, bases, structures, ores and chests turn into solid
+# rock for x-ray, freecam and cave/stash finders. Blocks become real a few
+# blocks before they can come into view (also while mining into a cave),
+# so a legit player never sees it happen. Anyone with
+# nullsight.antixray.bypass - given on purpose, not just by being an
+# operator - is sent the real world.
+#
+# The open sky is always real, and the big open space a player is in (an
+# underground spawn, a huge hall). Caves joined to the surface are not:
+# only the sky depth into them is real from the chunk, the rest only once
+# it is in sight (from the surface too: down a shaft, into a sinkhole or a
+# cliff's cave mouth). A huge cave coming into view at once is sent nearest first, a
+# few sections a tick, so the client never freezes. Bedrock players get
+# their chunks as they are.
+#
+# Switching it on applies to chunks sent from then on. Switching it off
+# (or giving a player the bypass) sends everything still hidden for real
+# at once, and so does stopping the server or the plugin.
+#
+# Per dimension: auto, buried, full, ores, off.
+# buried (default): sealed caves and rooms - see-through space with no way in
+#   from the open sky (or from where the player is) - are sent as rock, with
+#   everything in them; so are ores and held builds (see hold-player-blocks)
+#   with no open side (a sealed room's walls don't count as open). Caves and
+#   rooms that open to the sky stay as they are. Nothing hidden can ever be on
+#   screen, nothing is worked out per tick; when a sealed space gets a way in
+#   (dug into, the player inside it), all of it shows.
+# full: everything that can't be seen becomes rock, caves and bases
+#   included. Hides far more, but it works out what each player can see
+#   every few ticks (tens of ms per player) and in big caves the far side
+#   can show as rock for a moment. The settings below sky-depth ... are
+#   for full.
+# auto: full while the server keeps up, buried while it lags (TPS under 18.5
+#   for 10 s; full again after 60 s at 19.6+). Nothing is sent again on a
+#   switch (no lag spike): to buried, the chunks players have are gone over
+#   by its rules where they are, a few a tick; to full, new chunks get it.
+# ores: only the ores-mode-blocks below, when they can't be seen. off: nothing.
+overworld: auto
+nether: auto
+end: buried
+# How far into cave mouths, overhangs and underwater caves is real from
+# the open sky before anyone looks in. 2 to 16.
+sky-depth: 6
+# Blocks around everything visible that are real too - the safety margin
+# that keeps mining seamless. 1 to 4.
+halo: 2
+# How far around the player caves are looked at (16 to 60 blocks). Of the
+# caves connected to the player, what is within 5 blocks along them, what
+# the player can see and the whole of each big cave the player is in or
+# near are real - not the rest of the cave system. Less: cheaper, but the
+# far walls of big caves come in later (rock where the cave is, briefly).
+reveal-radius: 60
+# Always real around the player's eyes, connected or not. More makes the
+# client rebuild chunks all the time in tunnels. 0 to 8.
+near-radius: 1
+# Chance (0 to 0.2) of a hidden block being sent as a random ore instead,
+# so x-ray shows ores that aren't there. 0 sends plain rock.
+fake-ores: 0.04
+# What "ores" mode hides. "*_ore" is every ore.
+ores-mode-blocks:
+- '*_ore'
+- ancient_debris
+- spawner
+- chest
+- trapped_chest
+- barrel
+- ender_chest
+- budding_amethyst
+- raw_iron_block
+- raw_gold_block
+- raw_copper_block
+- tnt
+# Worlds (by folder name) where nothing is hidden at all.
+disabled-worlds:
+- mine_world
+# Players (by UUID) staff exempted from the anti-xray in the GUI (/null >
+# Anti-Xray exemptions): they are sent the real world, the same as
+# nullsight.antixray.bypass. Nobody can exempt themselves in the GUI.
+exempt-players: []
+# How often moving players are re-checked, in ticks. Higher is cheaper,
+# lower reveals sooner. 1 to 20.
+interval-ticks: 2
+# Full mode, fast-moving players (flying, riding): a player still on the path the
+# last re-check already looked ahead along is not re-checked for every block
+# moved, only once well along it or off it. About a third fewer re-checks and
+# anti-xray CPU (100 players, 5 cores: 17.6-19.6 TPS -> 19.4-20.7), but a
+# cave wall seen only for a moment can stay stone a little longer. false: the
+# most exact.
+flood-along-path: false
+# Threads of its own the anti-xray re-checks what players can see on, off
+# the server's main and network threads. When they're busy, players are
+# re-checked a little less often; the server itself doesn't wait for them.
+# 0 (auto): every CPU core on machines with more than 5, else half of them
+# rounded up (3 on 5 cores). Takes effect after a restart.
+threads: 0
+# Light in hidden blocks is sent as 0 (what the solid block the client is
+# shown there has in vanilla), so a hidden lava lake, torch-lit base or
+# glow lichen cave leaves no trace in the light data. Everything visible
+# keeps its real light; revealed blocks are relit by the client itself.
+mask-light: true
+# Ores (the ores-mode-blocks list) under the ground show once they are in
+# the player's sight, like the cave around them. Where a cave is real
+# without anyone looking at it (a cave joined to the surface, the cave
+# mouths of a fresh chunk) its ores stay the rock of the wall until they
+# are in sight or the player is within this many blocks. 0 = off (those
+# ores are sent with the cave), else 7 to 32.
+hold-distance: 8
+# The same for everything under the ground that isn't part of a natural
+# cave: portals, rails, torches, chests, beds, planks, glass, any build.
+# See-through ones (torches, portals, rails) are sent as air meanwhile.
+hold-player-blocks: true
+# Ores and held builds (the two above) with no open side - nothing
+# see-through on any of their six sides - stay the rock of the wall,
+# however close or in sight the wall is: x-ray sees no ore one block
+# behind a tunnel wall. Digging a block next to one shows it the moment
+# the dig starts.
+hide-buried: true
+# Paper's engine (engine: paper). The same settings Paper had in
+# config/paper-world-defaults.yml (anticheat.anti-xray), for every world.
+paper:
+  # 1: hidden blocks touching no air become stone/deepslate/netherrack/end stone.
+  # 2: every block that could hide something is sent as a random hidden block
+  #    (x-ray sees ores everywhere). 3: like 2, one random block per layer
+  #    (cheaper for the client than 2).
+  engine-mode: 2
+  # Blocks above this y are never changed (a multiple of 16).
+  max-block-height: 180
+  # Blocks this far around a changed block are sent real (0 to 2).
+  update-radius: 2
+  # Lava counts as hiding blocks too (more is hidden around lava lakes).
+  lava-obscures: false
+  # Players with paper.antixray.bypass are sent the real world.
+  use-permission: false
+  # Mode 1: the blocks hidden. Modes 2/3: the fake blocks sent.
+  hidden-blocks:
+  - copper_ore
+  - deepslate_copper_ore
+  - raw_copper_block
+  - coal_ore
+  - deepslate_coal_ore
+  - diamond_ore
+  - deepslate_diamond_ore
+  - emerald_ore
+  - deepslate_emerald_ore
+  - gold_ore
+  - deepslate_gold_ore
+  - raw_gold_block
+  - iron_ore
+  - deepslate_iron_ore
+  - raw_iron_block
+  - lapis_ore
+  - deepslate_lapis_ore
+  - redstone_ore
+  - deepslate_redstone_ore
+  - amethyst_block
+  - budding_amethyst
+  - chest
+  - trapped_chest
+  - ender_chest
+  - spawner
+  - tnt
+  # Modes 2/3: the blocks that are swapped for fakes.
+  replacement-blocks:
+  - stone
+  - deepslate

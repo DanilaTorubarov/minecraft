@@ -4,9 +4,10 @@
 _version: 31
 anticheat:
   anti-xray:
-    # Built-in Paper anti-xray (mode 2) is enabled because Orebfuscator 5.6.2
-    # corrupts level_chunk_with_light packets on Purpur 26.4.1.
-    enabled: true
+    # Disabled because NullSight's Anti-Xray engine (config/anti-xray.yml)
+    # handles chunk obfuscation. Leaving both enabled causes Paper's fake
+    # ores to confuse NullSight's line-of-sight visibility tracking.
+    enabled: false
     engine-mode: 2
     # Obfuscate all underground and mountain layers up to Y=180 to cover
     # high mountain emerald, coal, and iron seams.
