@@ -743,7 +743,7 @@ async fn status_presence_and_board_loop(
                 .tps
                 .map(|t| format!(" · TPS {t:.1}"))
                 .unwrap_or_default();
-            format!("Онлайн: {} игр.{tps}", res.players.len())
+            format!("Онлайн: {} игроков{tps}", res.players.len())
         } else {
             "Сервер оффлайн".to_string()
         };

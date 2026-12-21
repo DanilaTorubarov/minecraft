@@ -340,14 +340,47 @@ fn format_playtime(total_seconds: i64) -> String {
     }
 }
 
+fn clean_server_version(raw: &str) -> String {
+    if let Some(start) = raw.find("(MC:") {
+        let after = &raw[start + 4..];
+        if let Some(end) = after.find(')') {
+            let ver = after[..end].trim();
+            if !ver.is_empty() {
+                return ver.to_string();
+            }
+        }
+    }
+
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(idx) = rest.to_ascii_lowercase().find("purpur") {
+        cleaned.push_str(&rest[..idx]);
+        rest = &rest[idx + 6..];
+    }
+    cleaned.push_str(rest);
+
+    let trimmed = cleaned
+        .trim_matches(|c: char| c.is_whitespace() || c == '-' || c == ':')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if trimmed.is_empty() {
+        "Minecraft".to_string()
+    } else {
+        trimmed
+    }
+}
+
 pub fn build_online_embed(res: &crate::panel::OnlineResponse) -> CreateEmbed {
+    let version = clean_server_version(&res.server_version);
+
     if !res.online {
         return CreateEmbed::new()
             .title("🔴 Сервер оффлайн")
             .color(AERO_DANGER)
             .description(format!(
-                "Игровой сервер сейчас не отвечает.\n**Версия:** {}",
-                res.server_version
+                "Игровой сервер сейчас не отвечает.\n**Версия:** {version}"
             ))
             .timestamp(Timestamp::now());
     }
@@ -382,9 +415,9 @@ pub fn build_online_embed(res: &crate::panel::OnlineResponse) -> CreateEmbed {
     };
 
     CreateEmbed::new()
-        .title(format!("🟢 Сервер онлайн — {} игр.", res.players.len()))
+        .title(format!("🟢 Сервер онлайн — {} игроков", res.players.len()))
         .color(AERO_GREEN)
-        .field("Версия", &res.server_version, true)
+        .field("Версия", version, true)
         .field("TPS", tps_line, true)
         .field("Игроки", players_text, false)
         .timestamp(Timestamp::now())
