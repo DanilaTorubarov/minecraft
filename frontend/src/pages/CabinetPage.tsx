@@ -6,10 +6,14 @@ import {
   ApiError,
   formatCountdown,
   formatDate,
+  getDiscordLink,
   listLinks,
   sharedMessage,
+  startDiscordOAuth,
   startLink,
   unlink,
+  unlinkDiscord,
+  type DiscordLinkStatus,
   type LinkCode,
   type LinkedAccount,
 } from '../lib/api'
@@ -47,6 +51,15 @@ function CabinetPage() {
   const [copyFailed, setCopyFailed] = useState(false)
   const [linking, setLinking] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
+  const [discord, setDiscord] = useState<DiscordLinkStatus | null>(null)
+  const [discordNotice, setDiscordNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(() => {
+    const status = new URLSearchParams(window.location.search).get('discord')
+    if (status === 'linked') return { tone: 'success', text: t('cabinet.discordNoticeLinked') }
+    if (status === 'conflict') return { tone: 'error', text: t('cabinet.discordNoticeConflict') }
+    if (status === 'error') return { tone: 'error', text: t('cabinet.discordNoticeError') }
+    return null
+  })
+  const [discordBusy, setDiscordBusy] = useState(false)
   const accountsBeforeCode = useRef(new Set<string>())
 
   function messageFor(problem: unknown, fallback: string): string {
@@ -57,6 +70,61 @@ function CabinetPage() {
       }
     }
     return fallback
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const status = params.get('discord')
+    if (status !== null) {
+      if (status === 'linked') playSound('done')
+      params.delete('discord')
+      const next = params.toString()
+      window.history.replaceState(null, '', next ? `${window.location.pathname}?${next}` : window.location.pathname)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const status = await getDiscordLink()
+        if (active) setDiscord(status)
+      } catch {
+        // Keep Discord section hidden/neutral if unavailable.
+      }
+    })()
+    return () => { active = false }
+  }, [refreshVersion])
+
+  async function connectDiscord() {
+    setDiscordBusy(true)
+    setDiscordNotice(null)
+    try {
+      const { url } = await startDiscordOAuth()
+      window.location.assign(url)
+    } catch (problem) {
+      setDiscordNotice({
+        tone: 'error',
+        text: messageFor(problem, t('cabinet.discordActionError')),
+      })
+      setDiscordBusy(false)
+    }
+  }
+
+  async function disconnectDiscord() {
+    setDiscordBusy(true)
+    setDiscordNotice(null)
+    try {
+      await unlinkDiscord()
+      setDiscord((prev) => (prev ? { ...prev, account: null } : prev))
+    } catch (problem) {
+      setDiscordNotice({
+        tone: 'error',
+        text: messageFor(problem, t('cabinet.discordActionError')),
+      })
+    } finally {
+      setDiscordBusy(false)
+    }
   }
 
   useEffect(() => {
@@ -379,6 +447,54 @@ function CabinetPage() {
                 accounts={stats?.accounts ?? []}
                 bankCoins={stats?.bank_coins ?? user.bank_coins ?? 0}
               />
+            </section>
+          )}
+
+          {discord !== null && (
+            <section className="section">
+              <div className="section-head">
+                <h2>{t('cabinet.discordTitle')}</h2>
+              </div>
+              <div className="panel">
+                {discordNotice !== null && (
+                  <p className="note" data-tone={discordNotice.tone === 'error' ? 'error' : undefined} role={discordNotice.tone === 'error' ? 'alert' : 'status'}>
+                    {discordNotice.text}
+                  </p>
+                )}
+                {discord.account !== null ? (
+                  <>
+                    <p className="lede">
+                      {t('cabinet.discordLinkedDesc', { name: discord.account.discord_username })}
+                    </p>
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-danger"
+                        onClick={disconnectDiscord}
+                        disabled={discordBusy}
+                      >
+                        {discordBusy ? t('cabinet.discordUnlinking') : t('cabinet.discordUnlink')}
+                      </button>
+                    </div>
+                  </>
+                ) : discord.oauth_enabled ? (
+                  <>
+                    <p className="lede">{t('cabinet.discordUnlinkedDesc')}</p>
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={connectDiscord}
+                        disabled={discordBusy}
+                      >
+                        {discordBusy ? t('cabinet.discordConnecting') : t('cabinet.discordConnect')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="lede">{t('cabinet.discordUnavailable')}</p>
+                )}
+              </div>
             </section>
           )}
 

@@ -7,12 +7,13 @@ pub struct Config {
     pub guild_id: GuildId,
     pub role_guest_id: Option<RoleId>,
     pub role_player_id: RoleId,
-    #[allow(dead_code)] // Reserved for Stage 2 (Discord OAuth2 linking).
     pub role_linked_id: Option<RoleId>,
     pub role_moderator_id: Option<RoleId>,
     pub channel_welcome_id: Option<ChannelId>,
     pub channel_tickets_review_id: Option<ChannelId>,
     pub channel_mod_log_id: Option<ChannelId>,
+    pub panel_url: String,
+    pub service_token: Option<String>,
 }
 
 impl Config {
@@ -32,8 +33,20 @@ impl Config {
             channel_tickets_review_id: optional_u64("DISCORD_CHANNEL_TICKETS_REVIEW_ID")?
                 .map(ChannelId::new),
             channel_mod_log_id: optional_u64("DISCORD_CHANNEL_MOD_LOG_ID")?.map(ChannelId::new),
+            panel_url: optional_str("PANEL_INTERNAL_URL")
+                .unwrap_or_else(|| "http://app:8080".to_string())
+                .trim_end_matches('/')
+                .to_string(),
+            service_token: optional_str("LINK_SERVICE_TOKEN"),
         })
     }
+}
+
+fn optional_str(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn required_str(name: &str) -> Result<String, String> {

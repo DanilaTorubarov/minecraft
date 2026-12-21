@@ -92,6 +92,14 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/link", get(list_links))
         .route("/api/link/start", post(start_link))
         .route("/api/link/{uuid}", delete(unlink_account))
+        .route("/api/discord/link", get(get_discord_link).delete(unlink_discord))
+        .route("/api/discord/oauth/start", post(start_discord_oauth))
+        .route("/api/discord/oauth/callback", get(discord_oauth_callback))
+        .route("/internal/discord/linked", get(internal_discord_linked))
+        .route("/internal/discord/status/{discord_id}", get(internal_discord_status))
+        .route("/internal/discord/online", get(internal_discord_online))
+        .route("/internal/discord/stats", get(internal_discord_stats))
+        .route("/internal/discord/market", get(internal_discord_market))
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
@@ -2090,6 +2098,635 @@ async fn audit(
         .bind(ip)
         .execute(pool).await?;
     Ok(())
+}
+
+// --- Discord OAuth2 linking & internal bot API --------------------------------
+
+const DISCORD_OAUTH_STATE_TTL_SECONDS: i64 = 600;
+
+fn discord_oauth_config() -> Option<(String, String, String)> {
+    let client_id = std::env::var("DISCORD_OAUTH_CLIENT_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())?;
+    let client_secret = std::env::var("DISCORD_OAUTH_CLIENT_SECRET")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())?;
+    let redirect_uri = std::env::var("DISCORD_OAUTH_REDIRECT_URI")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let base = std::env::var("PUBLIC_SITE_URL")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "https://localhost".to_owned());
+            format!("{}/api/discord/oauth/callback", base.trim_end_matches('/'))
+        });
+    Some((client_id, client_secret, redirect_uri))
+}
+
+#[derive(serde::Serialize)]
+struct DiscordAccountView {
+    discord_id: String,
+    discord_username: String,
+    linked_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct DiscordLinkResponse {
+    oauth_enabled: bool,
+    account: Option<DiscordAccountView>,
+}
+
+async fn get_discord_link(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<DiscordLinkResponse>, StatusCode> {
+    let oauth_enabled = discord_oauth_config().is_some();
+    let row = sqlx::query(
+        "SELECT discord_id, discord_username, linked_at::text AS linked_at
+         FROM discord_accounts
+         WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let account = match row {
+        Some(r) => Some(DiscordAccountView {
+            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_username: r
+                .try_get("discord_username")
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            linked_at: r.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        }),
+        None => None,
+    };
+
+    Ok(Json(DiscordLinkResponse {
+        oauth_enabled,
+        account,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct DiscordOAuthStartResponse {
+    url: String,
+}
+
+async fn start_discord_oauth(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<DiscordOAuthStartResponse>, StatusCode> {
+    let (client_id, _client_secret, redirect_uri) =
+        discord_oauth_config().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+
+    let state = new_session_token()?;
+    let state_hash = hash_token(&state);
+
+    let _ = sqlx::query("DELETE FROM discord_oauth_states WHERE expires_at <= now()")
+        .execute(&pool)
+        .await;
+
+    sqlx::query(
+        "INSERT INTO discord_oauth_states (state_hash, user_id, expires_at)
+         VALUES ($1, $2, now() + make_interval(secs => $3))",
+    )
+    .bind(&state_hash)
+    .bind(user_id)
+    .bind(DISCORD_OAUTH_STATE_TTL_SECONDS as f64)
+    .execute(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let url = reqwest::Url::parse_with_params(
+        "https://discord.com/oauth2/authorize",
+        &[
+            ("client_id", client_id.as_str()),
+            ("response_type", "code"),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("scope", "identify"),
+            ("state", state.as_str()),
+        ],
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .to_string();
+
+    Ok(Json(DiscordOAuthStartResponse { url }))
+}
+
+#[derive(serde::Deserialize)]
+struct DiscordOAuthCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct DiscordTokenResponse {
+    access_token: String,
+}
+
+#[derive(serde::Deserialize)]
+struct DiscordMeResponse {
+    id: String,
+    username: String,
+    global_name: Option<String>,
+}
+
+async fn discord_oauth_callback(
+    Query(query): Query<DiscordOAuthCallbackQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> axum::response::Redirect {
+    use axum::response::Redirect;
+
+    if query.error.is_some() {
+        return Redirect::to("/cabinet?discord=error");
+    }
+    let (Some(code), Some(state)) = (
+        query.code.filter(|s| !s.trim().is_empty()),
+        query.state.filter(|s| !s.trim().is_empty()),
+    ) else {
+        return Redirect::to("/cabinet?discord=error");
+    };
+    let Some((client_id, client_secret, redirect_uri)) = discord_oauth_config() else {
+        return Redirect::to("/cabinet?discord=error");
+    };
+
+    let state_hash = hash_token(&state);
+    let state_row = sqlx::query(
+        "DELETE FROM discord_oauth_states
+         WHERE state_hash = $1 AND expires_at > now()
+         RETURNING user_id",
+    )
+    .bind(&state_hash)
+    .fetch_optional(&pool)
+    .await;
+
+    let user_id: i64 = match state_row {
+        Ok(Some(row)) => match row.try_get("user_id") {
+            Ok(id) => id,
+            Err(_) => return Redirect::to("/cabinet?discord=error"),
+        },
+        _ => return Redirect::to("/cabinet?discord=error"),
+    };
+
+    let http = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return Redirect::to("/cabinet?discord=error"),
+    };
+
+    let token_res = http
+        .post("https://discord.com/api/v10/oauth2/token")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+        ])
+        .send()
+        .await;
+
+    let token_body: DiscordTokenResponse = match token_res {
+        Ok(resp) if resp.status().is_success() => match resp.json().await {
+            Ok(b) => b,
+            Err(_) => return Redirect::to("/cabinet?discord=error"),
+        },
+        _ => return Redirect::to("/cabinet?discord=error"),
+    };
+
+    let me_res = http
+        .get("https://discord.com/api/v10/users/@me")
+        .bearer_auth(&token_body.access_token)
+        .send()
+        .await;
+
+    let me: DiscordMeResponse = match me_res {
+        Ok(resp) if resp.status().is_success() => match resp.json().await {
+            Ok(b) => b,
+            Err(_) => return Redirect::to("/cabinet?discord=error"),
+        },
+        _ => return Redirect::to("/cabinet?discord=error"),
+    };
+
+    if me.id.is_empty() || !me.id.bytes().all(|b| b.is_ascii_digit()) {
+        return Redirect::to("/cabinet?discord=error");
+    }
+
+    let display_username = me
+        .global_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(me.username.trim())
+        .chars()
+        .take(64)
+        .collect::<String>();
+
+    let existing = sqlx::query(
+        "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
+    )
+    .bind(&me.id)
+    .fetch_optional(&pool)
+    .await;
+
+    if let Ok(Some(row)) = existing {
+        if let Ok(owner_id) = row.try_get::<i64, _>("user_id") {
+            if owner_id != user_id {
+                return Redirect::to("/cabinet?discord=conflict");
+            }
+        }
+    }
+
+    let upsert = sqlx::query(
+        "INSERT INTO discord_accounts (user_id, discord_id, discord_username, linked_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (user_id) DO UPDATE
+             SET discord_id = EXCLUDED.discord_id,
+                 discord_username = EXCLUDED.discord_username,
+                 linked_at = now()",
+    )
+    .bind(user_id)
+    .bind(&me.id)
+    .bind(&display_username)
+    .execute(&pool)
+    .await;
+
+    match upsert {
+        Ok(_) => {
+            let _ = audit(&pool, "discord_link", Some(user_id), Some(&me.id), None).await;
+            Redirect::to("/cabinet?discord=linked")
+        }
+        Err(sqlx::Error::Database(db)) if db.is_unique_violation() => {
+            Redirect::to("/cabinet?discord=conflict")
+        }
+        Err(_) => Redirect::to("/cabinet?discord=error"),
+    }
+}
+
+async fn unlink_discord(
+    SessionUser { user_id }: SessionUser,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<StatusCode, StatusCode> {
+    sqlx::query("DELETE FROM discord_accounts WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "discord_unlink", Some(user_id), None, None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordLinkedResponse {
+    discord_ids: Vec<String>,
+}
+
+async fn internal_discord_linked(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordLinkedResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query("SELECT discord_id FROM discord_accounts")
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut discord_ids = Vec::with_capacity(rows.len());
+    for row in rows {
+        discord_ids.push(
+            row.try_get("discord_id")
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        );
+    }
+    Ok(Json(InternalDiscordLinkedResponse { discord_ids }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordMcAccount {
+    uuid: String,
+    username: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordStatusResponse {
+    linked: bool,
+    discord_username: Option<String>,
+    login: Option<String>,
+    minecraft_accounts: Vec<InternalDiscordMcAccount>,
+}
+
+async fn internal_discord_status(
+    headers: HeaderMap,
+    Path(discord_id): Path<String>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordStatusResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    if discord_id.is_empty() || discord_id.len() > 32 || !discord_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let row = sqlx::query(
+        "SELECT d.user_id, d.discord_username, u.login_displayed
+         FROM discord_accounts d
+         JOIN users u ON u.id = d.user_id
+         WHERE d.discord_id = $1",
+    )
+    .bind(&discord_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(row) = row else {
+        return Ok(Json(InternalDiscordStatusResponse {
+            linked: false,
+            discord_username: None,
+            login: None,
+            minecraft_accounts: Vec::new(),
+        }));
+    };
+
+    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let discord_username: String = row
+        .try_get("discord_username")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let login: String = row
+        .try_get("login_displayed")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mc_rows = sqlx::query(
+        "SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut minecraft_accounts = Vec::with_capacity(mc_rows.len());
+    for mc in mc_rows {
+        minecraft_accounts.push(InternalDiscordMcAccount {
+            uuid: mc.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            username: mc.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordStatusResponse {
+        linked: true,
+        discord_username: Some(discord_username),
+        login: Some(login),
+        minecraft_accounts,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordOnlinePlayer {
+    username: String,
+    world: Option<String>,
+    ping: Option<i32>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordOnlineResponse {
+    online: bool,
+    server_version: String,
+    tps: Option<f64>,
+    players: Vec<InternalDiscordOnlinePlayer>,
+}
+
+async fn internal_discord_online(
+    headers: HeaderMap,
+) -> Result<Json<InternalDiscordOnlineResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let state = GLOBAL_ADMIN_STATE.read().await;
+    if state.is_live() {
+        let players = state
+            .online_players
+            .iter()
+            .map(|p| InternalDiscordOnlinePlayer {
+                username: p.username.clone(),
+                world: p.world.clone(),
+                ping: p.ping,
+            })
+            .collect();
+        Ok(Json(InternalDiscordOnlineResponse {
+            online: true,
+            server_version: state.server_version.clone(),
+            tps: Some(state.tps[0]),
+            players,
+        }))
+    } else {
+        Ok(Json(InternalDiscordOnlineResponse {
+            online: false,
+            server_version: state.server_version.clone(),
+            tps: None,
+            players: Vec::new(),
+        }))
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordStatsQuery {
+    discord_id: Option<String>,
+    username: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordStatsAccount {
+    username: String,
+    play_seconds: i64,
+    blocks_placed: i64,
+    blocks_broken: i64,
+    mobs_killed: i64,
+    deaths: i64,
+    distance_cm: i64,
+    items_crafted: i64,
+    advancements: i64,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordStatsResponse {
+    linked: bool,
+    accounts: Vec<InternalDiscordStatsAccount>,
+}
+
+async fn internal_discord_stats(
+    headers: HeaderMap,
+    Query(query): Query<InternalDiscordStatsQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordStatsResponse>, StatusCode> {
+    require_service_token(&headers)?;
+
+    let username = query
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(name) = username {
+        let rows = sqlx::query(
+            "SELECT username, play_seconds, blocks_placed, blocks_broken,
+                    mobs_killed, deaths, distance_cm, items_crafted, advancements
+             FROM player_stats
+             WHERE LOWER(username) = LOWER($1)
+             ORDER BY last_seen_at DESC
+             LIMIT 3",
+        )
+        .bind(name)
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let mut accounts = Vec::with_capacity(rows.len());
+        for r in rows {
+            accounts.push(InternalDiscordStatsAccount {
+                username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            });
+        }
+        return Ok(Json(InternalDiscordStatsResponse {
+            linked: !accounts.is_empty(),
+            accounts,
+        }));
+    }
+
+    let Some(discord_id) = query
+        .discord_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+
+    let linked_exists: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
+    )
+    .bind(discord_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(user_id) = linked_exists else {
+        return Ok(Json(InternalDiscordStatsResponse {
+            linked: false,
+            accounts: Vec::new(),
+        }));
+    };
+
+    let rows = sqlx::query(
+        "SELECT ma.username,
+                COALESCE(ps.play_seconds, 0) AS play_seconds,
+                COALESCE(ps.blocks_placed, 0) AS blocks_placed,
+                COALESCE(ps.blocks_broken, 0) AS blocks_broken,
+                COALESCE(ps.mobs_killed, 0) AS mobs_killed,
+                COALESCE(ps.deaths, 0) AS deaths,
+                COALESCE(ps.distance_cm, 0) AS distance_cm,
+                COALESCE(ps.items_crafted, 0) AS items_crafted,
+                COALESCE(ps.advancements, 0) AS advancements
+         FROM minecraft_accounts ma
+         LEFT JOIN player_stats ps ON ps.uuid = ma.uuid
+         WHERE ma.user_id = $1
+         ORDER BY ma.linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut accounts = Vec::with_capacity(rows.len());
+    for r in rows {
+        accounts.push(InternalDiscordStatsAccount {
+            username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordStatsResponse {
+        linked: true,
+        accounts,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordMarketListing {
+    id: String,
+    seller: String,
+    item_key: Option<String>,
+    display_name: Option<String>,
+    remaining: i32,
+    unit_price: Option<i64>,
+    lot_price: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordMarketResponse {
+    total_active: i64,
+    listings: Vec<InternalDiscordMarketListing>,
+}
+
+async fn internal_discord_market(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalDiscordMarketResponse>, StatusCode> {
+    require_service_token(&headers)?;
+
+    let total_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM market_listings WHERE status = 'active' AND remaining > 0",
+    )
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let rows = sqlx::query(
+        "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
+                remaining, unit_price, lot_price
+         FROM market_listings
+         WHERE status = 'active' AND remaining > 0
+         ORDER BY created_at DESC
+         LIMIT 10",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut listings = Vec::with_capacity(rows.len());
+    for r in rows {
+        listings.push(InternalDiscordMarketListing {
+            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            seller: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            item_key: r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            display_name: r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            remaining: r.try_get("remaining").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            unit_price: r.try_get("unit_price").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            lot_price: r.try_get("lot_price").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordMarketResponse {
+        total_active,
+        listings,
+    }))
 }
 
 #[derive(serde::Deserialize)]
