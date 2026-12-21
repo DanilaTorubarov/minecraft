@@ -174,7 +174,6 @@ services:
         https://cdn.modrinth.com/data/5QNgOj66/versions/ieoBW9v7/FancyHolograms-2.13.0.jar
         https://cdn.modrinth.com/data/Z35SBdyF/versions/bbo1DhVZ/GravesSystem.jar
         https://cdn.modrinth.com/data/ayRaM8J7/versions/m3BBeOb5/VaultUnlocked-2.21.0.jar
-        https://cdn.modrinth.com/data/Rq3xJ3nk/versions/Ad2kLZlk/NullSight-1.0.0.jar
         https://cdn.modrinth.com/data/O3VQnhG2/versions/Iv7993pf/MinerTrack-2.1.2.0%2Bbukkit.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}

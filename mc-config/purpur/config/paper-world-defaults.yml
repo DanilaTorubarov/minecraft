@@ -4,9 +4,8 @@
 _version: 31
 anticheat:
   anti-xray:
-    # Disabled because NullSight's Anti-Xray engine (config/anti-xray.yml)
-    # handles chunk obfuscation. Leaving both enabled causes Paper's fake
-    # ores to confuse NullSight's line-of-sight visibility tracking.
+    # Disabled (NullSight 1.0.0 removed due to Purpur 26.4.1 chunk packet
+    # palette corruption). MinerTrack handles behavioral anti-xray detection.
     enabled: false
     engine-mode: 2
     # Obfuscate all underground and mountain layers up to Y=180 to cover
