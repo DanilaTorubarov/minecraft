@@ -9,17 +9,19 @@ use poise::serenity_prelude::{
     self as serenity, ActivityData, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
     ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
     CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
-    EditMessage, EditThread, FullEvent, GatewayIntents, Member, MessageId, RoleId,
-    ShardMessenger, UserId,
+    EditMessage, EditThread, FullEvent, GatewayIntents, Member, Message, MessageId, Permissions,
+    RoleId, ShardMessenger, UserId,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 pub struct Data {
     pub config: Config,
     pub panel: PanelClient,
+    pub dm_threads: Arc<RwLock<HashSet<ChannelId>>>,
 }
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -47,12 +49,14 @@ async fn main() {
     let token = config.token.clone();
     let guild_id = config.guild_id;
     let panel = PanelClient::new(config.panel_url.clone(), config.service_token.clone());
+    let dm_threads: Arc<RwLock<HashSet<ChannelId>>> = Arc::new(RwLock::new(HashSet::new()));
 
     let intents = GatewayIntents::GUILDS
         | GatewayIntents::GUILD_MEMBERS
         | GatewayIntents::GUILD_MESSAGES
         | GatewayIntents::GUILD_MODERATION
-        | GatewayIntents::DIRECT_MESSAGES;
+        | GatewayIntents::DIRECT_MESSAGES
+        | GatewayIntents::MESSAGE_CONTENT;
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
@@ -64,6 +68,9 @@ async fn main() {
                 commands::kick(),
                 commands::ban(),
                 commands::clear(),
+                commands::console(),
+                commands::broadcast(),
+                commands::whitelist(),
                 commands::online(),
                 commands::stats(),
                 commands::market(),
@@ -84,6 +91,9 @@ async fn main() {
                     commands::kick(),
                     commands::ban(),
                     commands::clear(),
+                    commands::console(),
+                    commands::broadcast(),
+                    commands::whitelist(),
                 ];
                 let global_commands = vec![
                     commands::online(),
@@ -130,11 +140,35 @@ async fn main() {
                     } else {
                         info!("Audit log mirroring disabled (DISCORD_CHANNEL_MOD_LOG_ID unset)");
                     }
+
+                    if let Some(chat_bridge_channel_id) = config.channel_chat_bridge_id {
+                        let http = Arc::clone(&ctx.http);
+                        let chat_panel = panel.clone();
+                        let threads_ref = Arc::clone(&dm_threads);
+                        tokio::spawn(async move {
+                            chat_bridge_loop(http, chat_bridge_channel_id, chat_panel, threads_ref)
+                                .await;
+                        });
+                    } else {
+                        info!("Chat bridge disabled (DISCORD_CHANNEL_CHAT_BRIDGE_ID unset)");
+                    }
+
+                    if let Some(review_channel_id) = config.channel_tickets_review_id {
+                        let http = Arc::clone(&ctx.http);
+                        let reports_panel = panel.clone();
+                        tokio::spawn(async move {
+                            reports_bridge_loop(http, review_channel_id, reports_panel).await;
+                        });
+                    }
                 } else {
                     info!("Panel integrations disabled (LINK_SERVICE_TOKEN unset)");
                 }
 
-                Ok(Data { config, panel })
+                Ok(Data {
+                    config,
+                    panel,
+                    dm_threads,
+                })
             })
         })
         .build();
@@ -164,6 +198,9 @@ async fn event_handler(
     match event {
         FullEvent::GuildMemberAddition { new_member } => {
             handle_member_join(ctx, new_member, data).await;
+        }
+        FullEvent::Message { new_message } => {
+            handle_chat_message(ctx, new_message, data).await;
         }
         FullEvent::InteractionCreate { interaction } => {
             if let Some(component) = interaction.as_message_component() {
@@ -279,6 +316,12 @@ async fn handle_component(
     if let Some(thread_id_str) = custom_id.strip_prefix("ticket:close:") {
         let thread_id = ChannelId::new(thread_id_str.parse::<u64>()?);
         return handle_ticket_close(ctx, component, thread_id, None, data).await;
+    }
+
+    if let Some(rest) = custom_id.strip_prefix("report:status:") {
+        if let Some((report_id, status)) = rest.split_once(':') {
+            return handle_report_status(ctx, component, report_id, status, data).await;
+        }
     }
 
     Ok(())
@@ -743,7 +786,7 @@ async fn status_presence_and_board_loop(
                 .tps
                 .map(|t| format!(" · TPS {t:.1}"))
                 .unwrap_or_default();
-            format!("Онлайн: {} игр.{tps}", res.players.len())
+            format!("Онлайн: {} игроков{tps}", res.players.len())
         } else {
             "Сервер оффлайн".to_string()
         };
@@ -1009,4 +1052,323 @@ async fn audit_log_threads_loop(
             }
         }
     }
+}
+
+// --- Stage 4: Chat bridge, private DM/group threads, and reports -------------
+
+async fn handle_chat_message(ctx: &serenity::Context, msg: &Message, data: &Data) {
+    if msg.author.bot || !data.panel.is_configured() {
+        return;
+    }
+    let Some(bridge_channel_id) = data.config.channel_chat_bridge_id else {
+        return;
+    };
+    if msg.guild_id != Some(data.config.guild_id) {
+        return;
+    }
+    let content = msg.content.trim();
+    if content.is_empty() {
+        return;
+    }
+
+    if msg.channel_id == bridge_channel_id {
+        if let Err(err) = data
+            .panel
+            .send_chat(
+                &msg.author.id.to_string(),
+                &msg.author.name,
+                &msg.id.to_string(),
+                content,
+                None,
+            )
+            .await
+        {
+            warn!(error = %err, user = %msg.author.id, "Failed to relay global Discord chat message");
+        }
+        return;
+    }
+
+    let mut is_dm_thread = data.dm_threads.read().await.contains(&msg.channel_id);
+    if !is_dm_thread {
+        let parent_matches = ctx
+            .cache
+            .guild(data.config.guild_id)
+            .and_then(|g| {
+                g.threads
+                    .iter()
+                    .find(|t| t.id == msg.channel_id)
+                    .map(|t| t.parent_id == Some(bridge_channel_id))
+            })
+            .unwrap_or(false);
+        if parent_matches {
+            data.dm_threads.write().await.insert(msg.channel_id);
+            is_dm_thread = true;
+        }
+    }
+
+    if is_dm_thread {
+        if let Err(err) = data
+            .panel
+            .send_chat(
+                &msg.author.id.to_string(),
+                &msg.author.name,
+                &msg.id.to_string(),
+                content,
+                Some(&msg.channel_id.to_string()),
+            )
+            .await
+        {
+            warn!(error = %err, user = %msg.author.id, thread = %msg.channel_id, "Failed to relay DM thread message");
+        }
+    }
+}
+
+async fn chat_bridge_loop(
+    http: Arc<serenity::Http>,
+    bridge_channel_id: ChannelId,
+    panel: PanelClient,
+    dm_threads: Arc<RwLock<HashSet<ChannelId>>>,
+) {
+    let mut thread_cache: HashMap<String, ChannelId> = HashMap::new();
+    let mut interval = tokio::time::interval(Duration::from_secs(3));
+
+    loop {
+        interval.tick().await;
+        let res = match panel.poll_chat(50).await {
+            Ok(r) => r,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll chat messages from panel");
+                continue;
+            }
+        };
+        if res.messages.is_empty() {
+            if res.max_id > 0 {
+                let _ = panel.ack_chat(res.max_id).await;
+            }
+            continue;
+        }
+
+        for msg in res.messages {
+            let text_line = format!("**{}:** {}", msg.sender_name, msg.text);
+            let safe_line = if text_line.chars().count() > 1950 {
+                let mut s: String = text_line.chars().take(1947).collect();
+                s.push('…');
+                s
+            } else {
+                text_line
+            };
+
+            let target_channel = if let Some(conv_id) = msg.conversation_id.as_deref() {
+                let existing = thread_cache
+                    .get(conv_id)
+                    .copied()
+                    .or_else(|| {
+                        msg.thread_id
+                            .as_deref()
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .map(ChannelId::new)
+                    });
+
+                let tid = match existing {
+                    Some(id) => {
+                        thread_cache.insert(conv_id.to_string(), id);
+                        dm_threads.write().await.insert(id);
+                        id
+                    }
+                    None => {
+                        let raw_title = msg
+                            .conversation_title
+                            .as_deref()
+                            .unwrap_or("dm-chat");
+                        let title: String = raw_title.chars().take(90).collect();
+                        match bridge_channel_id
+                            .create_thread(
+                                &http,
+                                CreateThread::new(title)
+                                    .kind(ChannelType::PrivateThread)
+                                    .invitable(false),
+                            )
+                            .await
+                        {
+                            Ok(thread) => {
+                                let _ = panel
+                                    .save_chat_thread(conv_id, &thread.id.to_string())
+                                    .await;
+                                thread_cache.insert(conv_id.to_string(), thread.id);
+                                dm_threads.write().await.insert(thread.id);
+                                thread.id
+                            }
+                            Err(err) => {
+                                warn!(error = %err, conv = conv_id, "Failed to create private DM/group thread");
+                                continue;
+                            }
+                        }
+                    }
+                };
+
+                for did_str in &msg.participant_discord_ids {
+                    if let Ok(uid) = did_str.parse::<u64>() {
+                        let _ = tid.add_thread_member(&http, UserId::new(uid)).await;
+                    }
+                }
+                tid
+            } else {
+                bridge_channel_id
+            };
+
+            if let Err(err) = target_channel
+                .send_message(&http, CreateMessage::new().content(safe_line))
+                .await
+            {
+                warn!(error = %err, channel = %target_channel, "Failed to relay chat message to Discord");
+                if msg.conversation_id.is_some() {
+                    if let Some(conv_id) = msg.conversation_id.as_deref() {
+                        thread_cache.remove(conv_id);
+                    }
+                }
+            }
+        }
+
+        if let Err(err) = panel.ack_chat(res.max_id).await {
+            warn!(error = %err, last_id = res.max_id, "Failed to acknowledge chat bridge cursor");
+        }
+    }
+}
+
+fn report_action_rows(report_id: &str, current_status: &str) -> Vec<CreateActionRow> {
+    let closed = matches!(current_status, "resolved" | "dismissed");
+    vec![CreateActionRow::Buttons(vec![
+        CreateButton::new(format!("report:status:{report_id}:reviewed"))
+            .label("Взять в работу")
+            .style(ButtonStyle::Primary)
+            .disabled(closed || current_status == "reviewed"),
+        CreateButton::new(format!("report:status:{report_id}:resolved"))
+            .label("Решено")
+            .style(ButtonStyle::Success)
+            .disabled(closed),
+        CreateButton::new(format!("report:status:{report_id}:dismissed"))
+            .label("Отклонить")
+            .style(ButtonStyle::Danger)
+            .disabled(closed),
+    ])]
+}
+
+async fn reports_bridge_loop(
+    http: Arc<serenity::Http>,
+    review_channel_id: ChannelId,
+    panel: PanelClient,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(20));
+
+    loop {
+        interval.tick().await;
+        let reports = match panel.pending_reports().await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll pending reports from panel");
+                continue;
+            }
+        };
+
+        for r in reports {
+            let kind_label = match r.kind.as_str() {
+                "player" => "Жалоба на игрока",
+                "bug" => "Баг-репорт",
+                _ => "Обращение",
+            };
+            let mut desc = format!("**От:** {}\n", r.reporter);
+            if let Some(target) = r.target_username.as_deref() {
+                desc.push_str(&format!("**На кого:** {target}\n"));
+            }
+            let body_trim: String = r.body.chars().take(1500).collect();
+            desc.push_str(&format!("\n{body_trim}"));
+
+            let embed = CreateEmbed::new()
+                .title(format!("🚨 {kind_label}: {}", r.subject))
+                .color(AERO_WARN)
+                .description(desc);
+
+            match review_channel_id
+                .send_message(
+                    &http,
+                    CreateMessage::new()
+                        .embed(embed)
+                        .components(report_action_rows(&r.id, "open")),
+                )
+                .await
+            {
+                Ok(msg) => {
+                    if let Err(err) = panel
+                        .ack_report(
+                            &r.id,
+                            &review_channel_id.to_string(),
+                            &msg.id.to_string(),
+                        )
+                        .await
+                    {
+                        warn!(error = %err, report_id = %r.id, "Failed to ack report card");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, report_id = %r.id, "Failed to post report card");
+                }
+            }
+        }
+    }
+}
+
+async fn handle_report_status(
+    ctx: &serenity::Context,
+    component: &ComponentInteraction,
+    report_id: &str,
+    status: &str,
+    data: &Data,
+) -> Result<(), Error> {
+    let perms = component
+        .member
+        .as_ref()
+        .and_then(|m| m.permissions)
+        .unwrap_or(Permissions::empty());
+    if !perms.contains(Permissions::MODERATE_MEMBERS)
+        && !perms.contains(Permissions::ADMINISTRATOR)
+    {
+        return Err("Недостаточно прав для обработки жалоб.".into());
+    }
+
+    data.panel
+        .set_report_status(report_id, status, &component.user.name)
+        .await?;
+
+    let (status_label, color) = match status {
+        "reviewed" => ("В работе", AERO_BLUE),
+        "resolved" => ("Решено", AERO_GREEN),
+        "dismissed" => ("Отклонено", AERO_DANGER),
+        _ => ("Обновлено", AERO_BLUE),
+    };
+
+    let mut updated_embed = component
+        .message
+        .embeds
+        .first()
+        .cloned()
+        .map(CreateEmbed::from)
+        .unwrap_or_else(|| CreateEmbed::new().title("Жалоба"));
+    updated_embed = updated_embed.color(color).field(
+        "Статус",
+        format!("{status_label} (<@{}>)", component.user.id),
+        true,
+    );
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::UpdateMessage(
+                CreateInteractionResponseMessage::new()
+                    .embed(updated_embed)
+                    .components(report_action_rows(report_id, status)),
+            ),
+        )
+        .await?;
+
+    Ok(())
 }

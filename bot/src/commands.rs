@@ -340,14 +340,47 @@ fn format_playtime(total_seconds: i64) -> String {
     }
 }
 
+fn clean_server_version(raw: &str) -> String {
+    if let Some(start) = raw.find("(MC:") {
+        let after = &raw[start + 4..];
+        if let Some(end) = after.find(')') {
+            let ver = after[..end].trim();
+            if !ver.is_empty() {
+                return ver.to_string();
+            }
+        }
+    }
+
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(idx) = rest.to_ascii_lowercase().find("purpur") {
+        cleaned.push_str(&rest[..idx]);
+        rest = &rest[idx + 6..];
+    }
+    cleaned.push_str(rest);
+
+    let trimmed = cleaned
+        .trim_matches(|c: char| c.is_whitespace() || c == '-' || c == ':')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if trimmed.is_empty() {
+        "Minecraft".to_string()
+    } else {
+        trimmed
+    }
+}
+
 pub fn build_online_embed(res: &crate::panel::OnlineResponse) -> CreateEmbed {
+    let version = clean_server_version(&res.server_version);
+
     if !res.online {
         return CreateEmbed::new()
             .title("🔴 Сервер оффлайн")
             .color(AERO_DANGER)
             .description(format!(
-                "Игровой сервер сейчас не отвечает.\n**Версия:** {}",
-                res.server_version
+                "Игровой сервер сейчас не отвечает.\n**Версия:** {version}"
             ))
             .timestamp(Timestamp::now());
     }
@@ -382,9 +415,9 @@ pub fn build_online_embed(res: &crate::panel::OnlineResponse) -> CreateEmbed {
     };
 
     CreateEmbed::new()
-        .title(format!("🟢 Сервер онлайн — {} игр.", res.players.len()))
+        .title(format!("🟢 Сервер онлайн — {} игроков", res.players.len()))
         .color(AERO_GREEN)
-        .field("Версия", &res.server_version, true)
+        .field("Версия", version, true)
         .field("TPS", tps_line, true)
         .field("Игроки", players_text, false)
         .timestamp(Timestamp::now())
@@ -599,5 +632,151 @@ pub async fn market(ctx: Context<'_>) -> Result<(), Error> {
         .description(description);
 
     ctx.send(poise::CreateReply::default().embed(embed)).await?;
+    Ok(())
+}
+
+fn format_console_output(lines: &[String]) -> String {
+    if lines.is_empty() {
+        return "*(Команда отправлена, ответ пуст или сервер ещё отвечает.)*".to_string();
+    }
+    let joined = lines.join("\n");
+    let truncated = if joined.chars().count() > 1700 {
+        let mut s: String = joined.chars().take(1697).collect();
+        s.push('…');
+        s
+    } else {
+        joined
+    };
+    format!("```\n{truncated}\n```")
+}
+
+/// Выполнить команду в консоли игрового сервера (только Owner)
+#[poise::command(
+    slash_command,
+    guild_only,
+    required_permissions = "ADMINISTRATOR",
+    default_member_permissions = "ADMINISTRATOR"
+)]
+pub async fn console(
+    ctx: Context<'_>,
+    #[description = "Команда консоли без /"] command: String,
+) -> Result<(), Error> {
+    ctx.defer_ephemeral().await?;
+    let actor = ctx.author().name.clone();
+    match ctx.data().panel.admin_console(&command, &actor).await {
+        Ok(output) => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚙️ **/{command}**\n{}", format_console_output(&output)))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to execute console command via panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚠️ Ошибка выполнения команды: {err}"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Отправить объявление всем игрокам на сервере (только Owner)
+#[poise::command(
+    slash_command,
+    guild_only,
+    required_permissions = "ADMINISTRATOR",
+    default_member_permissions = "ADMINISTRATOR"
+)]
+pub async fn broadcast(
+    ctx: Context<'_>,
+    #[description = "Текст объявления"] message: String,
+) -> Result<(), Error> {
+    let actor = ctx.author().name.clone();
+    match ctx.data().panel.admin_broadcast(&message, &actor).await {
+        Ok(()) => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("📢 Объявление отправлено на сервер: **{message}**"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to send broadcast via panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚠️ Не удалось отправить объявление: {err}"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(poise::ChoiceParameter)]
+pub enum WhitelistAction {
+    #[name = "add"]
+    Add,
+    #[name = "remove"]
+    Remove,
+    #[name = "list"]
+    List,
+    #[name = "reload"]
+    Reload,
+}
+
+/// Управление белым списком сервера (только Owner)
+#[poise::command(
+    slash_command,
+    guild_only,
+    required_permissions = "ADMINISTRATOR",
+    default_member_permissions = "ADMINISTRATOR"
+)]
+pub async fn whitelist(
+    ctx: Context<'_>,
+    #[description = "Действие (add / remove / list / reload)"] action: WhitelistAction,
+    #[description = "Ник игрока (для add / remove)"] player: Option<String>,
+) -> Result<(), Error> {
+    ctx.defer_ephemeral().await?;
+    let action_str = match action {
+        WhitelistAction::Add => "add",
+        WhitelistAction::Remove => "remove",
+        WhitelistAction::List => "list",
+        WhitelistAction::Reload => "reload",
+    };
+    let actor = ctx.author().name.clone();
+    match ctx
+        .data()
+        .panel
+        .admin_whitelist(action_str, player.as_deref(), &actor)
+        .await
+    {
+        Ok(output) => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!(
+                        "📋 **whitelist {action_str}**\n{}",
+                        format_console_output(&output)
+                    ))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to execute whitelist command via panel");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚠️ Не удалось обновить whitelist: {err}"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+    }
     Ok(())
 }
