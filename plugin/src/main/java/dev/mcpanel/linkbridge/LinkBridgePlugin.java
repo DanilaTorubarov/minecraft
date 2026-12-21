@@ -431,6 +431,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         setupOverworldBorder();
         buildWinterVillageSpawnIfNeeded();
         setSpawnToHighestPointIfNeeded();
+        startSpawnWeatherTask();
         disableLocatorBarInAllWorlds();
         enforceOpAllowlist();
         initBlueMapIntegration();
@@ -8225,6 +8226,45 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
             event.setCancelled(true);
         }
+    }
+
+    private final java.util.Set<java.util.UUID> spawnSnowPlayers =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private boolean isInSpawnArea(org.bukkit.World world, int x, int z) {
+        return world != null
+                && world.getEnvironment() == org.bukkit.World.Environment.NORMAL
+                && !world.getName().contains("mine")
+                && Math.abs(x) <= SPAWN_PROTECT_RADIUS
+                && Math.abs(z) <= SPAWN_PROTECT_RADIUS;
+    }
+
+    private void updateSpawnWeather(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        org.bukkit.Location loc = player.getLocation();
+        java.util.UUID id = player.getUniqueId();
+        if (isInSpawnArea(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            if (spawnSnowPlayers.add(id) || player.getPlayerWeather() != org.bukkit.WeatherType.DOWNFALL) {
+                player.setPlayerWeather(org.bukkit.WeatherType.DOWNFALL);
+            }
+        } else if (spawnSnowPlayers.remove(id)) {
+            player.resetPlayerWeather();
+        }
+    }
+
+    private void startSpawnWeatherTask() {
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            for (Player player : getServer().getOnlinePlayers()) {
+                updateSpawnWeather(player);
+            }
+        }, 20L, 20L);
+    }
+
+    @EventHandler
+    public void onSpawnWeatherQuit(PlayerQuitEvent event) {
+        spawnSnowPlayers.remove(event.getPlayer().getUniqueId());
     }
 
     private void setSpawnToHighestPointIfNeeded() {
