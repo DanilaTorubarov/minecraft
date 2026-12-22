@@ -300,8 +300,12 @@ function ChatThread({
         ) : (
           messages.map((message) => {
             const isGame = message.source === 'game'
+            const isDiscord = message.source === 'discord'
+            const isTelegram = message.source === 'telegram'
             const isMine =
               !isGame &&
+              !isDiscord &&
+              !isTelegram &&
               userId !== null &&
               displayPlayerName(message.sender_name).toLowerCase() === displayPlayerName(senderName).toLowerCase()
             return (
@@ -329,8 +333,16 @@ function ChatThread({
                     ) : (
                       <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
                     )}
-                    <span className="aero-badge" data-tone={isGame ? 'ok' : 'info'}>
-                      {isGame ? t('chat.badgeMinecraft') : isRealm ? t('chat.badgeWeb') : t('chat.badgePrivate')}
+                    <span className="aero-badge" data-tone={isGame ? 'ok' : isDiscord ? 'accent' : 'info'}>
+                      {isGame
+                        ? t('chat.badgeMinecraft')
+                        : isDiscord
+                          ? t('chat.badgeDiscord')
+                          : isTelegram
+                            ? t('chat.badgeTelegram')
+                            : isRealm
+                              ? t('chat.badgeWeb')
+                              : t('chat.badgePrivate')}
                     </span>
                     <span className="chat-bubble-time">{formatTime(message.created_at, locale)}</span>
                   </div>

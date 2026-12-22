@@ -1045,7 +1045,7 @@ export type ChatMessage = {
   sender_name: string
   sender_uuid: string | null
   text: string
-  source: 'game' | 'web' | 'system'
+  source: 'game' | 'web' | 'system' | 'discord' | 'telegram'
   created_at: string
 }
 

@@ -1149,7 +1149,18 @@ async fn chat_bridge_loop(
         }
 
         for msg in res.messages {
-            let text_line = format!("**{}:** {}", msg.sender_name, msg.text);
+            let source_tag = if msg.conversation_id.is_none() {
+                match msg.source.as_str() {
+                    "game" => "[Игра] ",
+                    "web" => "[Сайт] ",
+                    "telegram" => "[TG] ",
+                    "system" => "[Система] ",
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            let text_line = format!("{source_tag}**{}:** {}", msg.sender_name, msg.text);
             let safe_line = if text_line.chars().count() > 1950 {
                 let mut s: String = text_line.chars().take(1947).collect();
                 s.push('…');

@@ -3451,7 +3451,7 @@ async fn internal_discord_chat_send(
         sqlx::query(
             "INSERT INTO chat_messages
                  (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, discord_message_id)
-             VALUES ($1, $2, $3, $4, 'web', TRUE, $5::uuid, $6)",
+             VALUES ($1, $2, $3, $4, 'discord', TRUE, $5::uuid, $6)",
         )
         .bind(&sender_name)
         .bind(sender_uuid.as_deref())
@@ -3474,7 +3474,7 @@ async fn internal_discord_chat_send(
     sqlx::query(
         "INSERT INTO chat_messages
              (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, discord_message_id)
-         VALUES ($1, $2, $3, $4, 'web', FALSE, NULL, $5)",
+         VALUES ($1, $2, $3, $4, 'discord', FALSE, NULL, $5)",
     )
     .bind(&sender_name)
     .bind(sender_uuid.as_deref())
@@ -4319,6 +4319,7 @@ struct InternalTelegramChatMessage {
     id: i64,
     sender_name: String,
     text: String,
+    source: String,
     conversation_id: Option<String>,
     conversation_title: Option<String>,
     participant_telegram_ids: Vec<i64>,
@@ -4369,7 +4370,7 @@ async fn internal_telegram_chat_poll(
     };
 
     let rows = sqlx::query(
-        "SELECT m.id, m.sender_name, m.text, m.conversation_id::text AS conversation_id, c.name AS conversation_name
+        "SELECT m.id, m.sender_name, m.text, m.source, m.conversation_id::text AS conversation_id, c.name AS conversation_name
          FROM chat_messages m
          LEFT JOIN chat_conversations c ON c.id = m.conversation_id
          WHERE m.id > $1 AND m.telegram_message_id IS NULL
@@ -4390,6 +4391,7 @@ async fn internal_telegram_chat_poll(
         max_id = max_id.max(id);
         let sender_name: String = r.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let text: String = r.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -4436,6 +4438,7 @@ async fn internal_telegram_chat_poll(
             id,
             sender_name,
             text,
+            source,
             conversation_id,
             conversation_title,
             participant_telegram_ids,
@@ -4546,7 +4549,7 @@ async fn internal_telegram_chat_send(
         sqlx::query(
             "INSERT INTO chat_messages
                  (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, telegram_message_id)
-             VALUES ($1, $2, $3, $4, 'web', TRUE, $5::uuid, $6)",
+             VALUES ($1, $2, $3, $4, 'telegram', TRUE, $5::uuid, $6)",
         )
         .bind(&sender_name)
         .bind(sender_uuid.as_deref())
@@ -4569,7 +4572,7 @@ async fn internal_telegram_chat_send(
     sqlx::query(
         "INSERT INTO chat_messages
              (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id, telegram_message_id)
-         VALUES ($1, $2, $3, $4, 'web', FALSE, NULL, $5)",
+         VALUES ($1, $2, $3, $4, 'telegram', FALSE, NULL, $5)",
     )
     .bind(&sender_name)
     .bind(sender_uuid.as_deref())
@@ -17968,6 +17971,7 @@ struct InternalOutgoingChatMessage {
     id: i64,
     sender_name: String,
     text: String,
+    source: String,
 }
 
 #[derive(serde::Serialize)]
@@ -17976,6 +17980,7 @@ struct InternalOutgoingDm {
     sender_name: String,
     recipient_uuids: Vec<String>,
     text: String,
+    source: String,
 }
 
 async fn get_chat_messages(
@@ -18248,12 +18253,12 @@ async fn sync_chat_messages(
         }
     }
 
-    // Fetch up to 50 pending web messages to broadcast in-game
+    // Fetch up to 50 pending web/Discord/Telegram messages to broadcast in-game
     let rows = sqlx::query(
-        "SELECT id, sender_name, text
+        "SELECT id, sender_name, text, source
          FROM chat_messages
          WHERE conversation_id IS NULL
-           AND source = 'web'
+           AND source IN ('web', 'discord', 'telegram')
            AND broadcasted_in_game = FALSE
          ORDER BY id ASC
          LIMIT 50
@@ -18270,12 +18275,14 @@ async fn sync_chat_messages(
         let id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let sender_name: String = row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let text: String = row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let source: String = row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
         ids_to_mark.push(id);
         outgoing.push(InternalOutgoingChatMessage {
             id,
             sender_name,
             text,
+            source,
         });
     }
 
@@ -18298,12 +18305,12 @@ async fn sync_chat_messages(
     let mut outgoing_dms = Vec::new();
     if !online.is_empty() {
         let dm_rows = sqlx::query(
-            "SELECT m.id, m.sender_name, m.text, p.user_id AS recipient_user_id
+            "SELECT m.id, m.sender_name, m.text, m.source, p.user_id AS recipient_user_id
              FROM chat_messages m
              JOIN chat_conversations c ON c.id = m.conversation_id
              JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id <> m.user_id
              WHERE c.kind = 'dm'
-               AND m.source = 'web'
+               AND m.source IN ('web', 'discord', 'telegram')
                AND m.broadcasted_in_game = FALSE
                AND EXISTS (
                    SELECT 1 FROM minecraft_accounts ma
@@ -18346,6 +18353,7 @@ async fn sync_chat_messages(
                 let id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 let sender_name: String = row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 let text: String = row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let source: String = row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 let uid: i64 = row.try_get("recipient_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 if let Some(recips) = uuids_by_user.get(&uid) {
                     if !recips.is_empty() {
@@ -18354,6 +18362,7 @@ async fn sync_chat_messages(
                             sender_name,
                             recipient_uuids: recips.clone(),
                             text,
+                            source,
                         });
                     }
                 }
