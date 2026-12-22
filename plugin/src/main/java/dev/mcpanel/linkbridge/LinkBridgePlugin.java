@@ -9063,12 +9063,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private org.bukkit.entity.TextDisplay createHoloEntity(org.bukkit.World world, LocalizedHoloSpec spec, String mini) {
         org.bukkit.Location loc = new org.bukkit.Location(world, spec.x(), spec.y(), spec.z(), spec.yaw(), spec.pitch());
+        loc.getChunk().load(true);
         return world.spawn(loc, org.bukkit.entity.TextDisplay.class, td -> {
             td.text(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(mini));
             td.setBillboard(spec.billboard());
             td.setAlignment(org.bukkit.entity.TextDisplay.TextAlignment.CENTER);
             td.setShadowed(spec.shadow());
             td.setSeeThrough(false);
+            td.setLineWidth(400);
+            td.setViewRange(2.0f);
             td.setBackgroundColor(org.bukkit.Color.fromARGB(0, 0, 0, 0));
             td.setPersistent(false);
             td.setShadowRadius(0f);
@@ -9099,6 +9102,38 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             getLogger().info("[Holograms] Spawned " + SPAWN_HOLO_SPECS.size() + " per-player RU/EN holograms.");
         }, 60L);
+
+        // Keep per-player hologram entities alive if spawn chunks unload/reload.
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            if (ruHolograms.size() != SPAWN_HOLO_SPECS.size()) return;
+            org.bukkit.World overworld = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    overworld = w;
+                    break;
+                }
+            }
+            if (overworld == null) return;
+            boolean respawned = false;
+            for (int i = 0; i < SPAWN_HOLO_SPECS.size(); i++) {
+                LocalizedHoloSpec spec = SPAWN_HOLO_SPECS.get(i);
+                org.bukkit.entity.TextDisplay ru = ruHolograms.get(i);
+                org.bukkit.entity.TextDisplay en = enHolograms.get(i);
+                if (ru == null || !ru.isValid()) {
+                    ruHolograms.set(i, createHoloEntity(overworld, spec, spec.ruMini()));
+                    respawned = true;
+                }
+                if (en == null || !en.isValid()) {
+                    enHolograms.set(i, createHoloEntity(overworld, spec, spec.enMini()));
+                    respawned = true;
+                }
+            }
+            if (respawned) {
+                for (Player p : getServer().getOnlinePlayers()) {
+                    refreshLocalizedHologramsForPlayer(p);
+                }
+            }
+        }, 120L, 100L);
     }
 
     private void refreshLocalizedHologramsForPlayer(Player player) {
