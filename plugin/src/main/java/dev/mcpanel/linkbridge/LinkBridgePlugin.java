@@ -8721,6 +8721,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = false)
+    public void onCasinoBlockInteract(org.bukkit.event.player.PlayerInteractEvent event) {
+        if (event.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK
+                || event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND
+                || event.getClickedBlock() == null) {
+            return;
+        }
+        org.bukkit.block.Block b = event.getClickedBlock();
+        org.bukkit.World w = b.getWorld();
+        if (w.getEnvironment() != org.bukkit.World.Environment.NORMAL || w.getName().contains("mine")) {
+            return;
+        }
+        int x = b.getX();
+        int y = b.getY();
+        int z = b.getZ();
+        if ((x == 7 && y >= 157 && y <= 159 && (z == -38 || z == -36))) {
+            event.setCancelled(true);
+            event.getPlayer().performCommand("slot");
+        } else if (x >= 3 && x <= 4 && y >= 157 && y <= 158 && z >= -43 && z <= -40) {
+            event.setCancelled(true);
+            event.getPlayer().performCommand("roullete");
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnMobSpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
         org.bukkit.Location loc = event.getLocation();
