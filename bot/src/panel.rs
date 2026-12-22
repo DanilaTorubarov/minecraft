@@ -234,6 +234,18 @@ pub struct ReportItemDto {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ReportCommentDto {
+    #[allow(dead_code)]
+    pub id: i64,
+    pub author_role: String,
+    pub author_name: String,
+    pub source: String,
+    pub body: String,
+    #[allow(dead_code)]
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ReportCardUpdateDto {
     pub report_id: String,
     pub channel_id: String,
@@ -248,6 +260,10 @@ pub struct ReportCardUpdateDto {
     pub status: String,
     #[serde(default)]
     pub status_note: Option<String>,
+    #[serde(default)]
+    pub latest_comment_id: i64,
+    #[serde(default)]
+    pub comments: Vec<ReportCommentDto>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,6 +280,17 @@ struct ReportAckRequest<'a> {
     message_id: &'a str,
     status: &'a str,
     status_note: Option<&'a str>,
+    last_comment_id: i64,
+}
+
+#[derive(Serialize)]
+struct ReportReplyRequest<'a> {
+    report_id: &'a str,
+    author_role: &'a str,
+    author_name: &'a str,
+    source: &'a str,
+    body: &'a str,
+    discord_id: &'a str,
 }
 
 #[derive(Serialize)]
@@ -606,6 +633,7 @@ impl PanelClient {
         message_id: &str,
         status: &str,
         status_note: Option<&str>,
+        last_comment_id: i64,
     ) -> Result<(), PanelError> {
         self.post_json(
             format!("{}/internal/discord/reports/ack", self.base_url),
@@ -615,6 +643,30 @@ impl PanelClient {
                 message_id,
                 status,
                 status_note,
+                last_comment_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn reply_report(
+        &self,
+        report_id: &str,
+        author_role: &str,
+        author_name: &str,
+        body: &str,
+        discord_id: u64,
+    ) -> Result<ReportCommentDto, PanelError> {
+        let id_str = discord_id.to_string();
+        self.post_json_resp(
+            format!("{}/internal/reports/reply", self.base_url),
+            &ReportReplyRequest {
+                report_id,
+                author_role,
+                author_name,
+                source: "discord",
+                body,
+                discord_id: &id_str,
             },
         )
         .await

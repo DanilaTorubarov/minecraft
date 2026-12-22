@@ -1333,6 +1333,15 @@ export async function deleteNotification(id: string): Promise<void> {
 
 // --- Player & Bug Reports ----------------------------------------------------
 
+export type ReportComment = {
+  id: number
+  author_role: 'reporter' | 'staff'
+  author_name: string
+  source: 'web' | 'game' | 'discord' | 'telegram'
+  body: string
+  created_at: string
+}
+
 export type Report = {
   id: string
   kind: 'bug' | 'player' | 'other'
@@ -1344,6 +1353,7 @@ export type Report = {
   source?: 'web' | 'game' | 'discord' | 'telegram'
   created_at: string
   updated_at: string
+  comments?: ReportComment[]
 }
 
 export type AdminReport = Report & {
@@ -1389,6 +1399,18 @@ export async function setAdminReportStatus(
 ): Promise<void> {
   const response = await send('POST', `/api/admin/reports/${encodeURIComponent(id)}/status`, input)
   if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function replyToMyReport(id: string, body: string): Promise<ReportComment> {
+  const response = await send('POST', `/api/reports/${encodeURIComponent(id)}/reply`, { body })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ReportComment
+}
+
+export async function replyToAdminReport(id: string, body: string): Promise<ReportComment> {
+  const response = await send('POST', `/api/admin/reports/${encodeURIComponent(id)}/reply`, { body })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ReportComment
 }
 
 // --- Admin Security & Audit -------------------------------------------------

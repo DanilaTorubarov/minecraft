@@ -81,8 +81,8 @@ commands:
         aliases: [ebank, webbank]
         permission: linkbridge.bank
     report:
-        description: Report a bug, a player, or anything else to the operators, or list your reports.
-        usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list
+        description: Report a bug, a player, or anything else to the operators, list your reports, or reply.
+        usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list, /report reply <text>
         permission: linkbridge.report
     scoreboard:
         description: Toggle the Frutiger Aero HUD sidebar scoreboard on or off.

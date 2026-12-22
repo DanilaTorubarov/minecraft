@@ -234,6 +234,8 @@ pub struct DmNotification {
     pub kind: String,
     pub title: String,
     pub message: String,
+    #[serde(default)]
+    pub report_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,6 +276,18 @@ pub struct ReportItemDto {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ReportCommentDto {
+    #[allow(dead_code)]
+    pub id: i64,
+    pub author_role: String,
+    pub author_name: String,
+    pub source: String,
+    pub body: String,
+    #[allow(dead_code)]
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ReportCardUpdateDto {
     pub report_id: String,
     pub chat_id: i64,
@@ -288,6 +302,15 @@ pub struct ReportCardUpdateDto {
     pub status: String,
     #[serde(default)]
     pub status_note: Option<String>,
+    #[serde(default)]
+    pub latest_comment_id: i64,
+    #[serde(default)]
+    pub comments: Vec<ReportCommentDto>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReportByMessageResponse {
+    report_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -556,6 +579,7 @@ impl PanelClient {
         message_id: i64,
         status: &str,
         status_note: Option<&str>,
+        last_comment_id: i64,
     ) -> Result<(), PanelError> {
         self.post_empty(
             format!("{}/internal/telegram/reports/ack", self.base_url),
@@ -565,6 +589,43 @@ impl PanelClient {
                 "message_id": message_id,
                 "status": status,
                 "status_note": status_note,
+                "last_comment_id": last_comment_id,
+            }),
+        )
+        .await
+    }
+
+    pub async fn report_by_message(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Option<String>, PanelError> {
+        let res: ReportByMessageResponse = self
+            .get_json(format!(
+                "{}/internal/telegram/reports/by-message?chat_id={chat_id}&message_id={message_id}",
+                self.base_url
+            ))
+            .await?;
+        Ok(res.report_id)
+    }
+
+    pub async fn reply_report(
+        &self,
+        report_id: &str,
+        author_role: &str,
+        author_name: &str,
+        body: &str,
+        telegram_id: i64,
+    ) -> Result<ReportCommentDto, PanelError> {
+        self.post_json(
+            format!("{}/internal/reports/reply", self.base_url),
+            &serde_json::json!({
+                "report_id": report_id,
+                "author_role": author_role,
+                "author_name": author_name,
+                "source": "telegram",
+                "body": body,
+                "telegram_id": telegram_id,
             }),
         )
         .await

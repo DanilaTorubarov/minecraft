@@ -6,11 +6,12 @@ use commands::{AERO_BLUE, AERO_CYAN, AERO_DANGER, AERO_GREEN, AERO_WARN};
 use config::Config;
 use panel::{AuditEvent, PanelClient};
 use poise::serenity_prelude::{
-    self as serenity, ActivityData, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
-    ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed, CreateEmbedFooter,
-    CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
-    EditMessage, EditThread, FullEvent, GatewayIntents, Member, Message, MessageId, Permissions,
-    RoleId, ShardMessenger, UserId,
+    self as serenity, ActionRowComponent, ActivityData, ButtonStyle, ChannelId, ChannelType,
+    ComponentInteraction, ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
+    CreateEmbedFooter, CreateInputText, CreateInteractionResponse,
+    CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateThread, EditMessage,
+    EditThread, FullEvent, GatewayIntents, InputTextStyle, Member, Message, MessageId,
+    ModalInteraction, Permissions, RoleId, ShardMessenger, UserId,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -236,6 +237,25 @@ async fn event_handler(
                         )
                         .await;
                 }
+            } else if let Some(modal) = interaction.as_modal_submit() {
+                if let Err(err) = handle_modal(ctx, modal, data).await {
+                    warn!(
+                        error = %err,
+                        custom_id = %modal.data.custom_id,
+                        user = %modal.user.id,
+                        "Modal interaction failed"
+                    );
+                    let _ = modal
+                        .create_response(
+                            ctx,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new()
+                                    .content(format!("Не удалось отправить ответ: {err}"))
+                                    .ephemeral(true),
+                            ),
+                        )
+                        .await;
+                }
             }
         }
         _ => {}
@@ -336,6 +356,36 @@ async fn handle_component(
         if let Some((report_id, status)) = rest.split_once(':') {
             return handle_report_status(ctx, component, report_id, status, data).await;
         }
+    }
+
+    if let Some(report_id) = custom_id.strip_prefix("report:reply:") {
+        let perms = component
+            .member
+            .as_ref()
+            .and_then(|m| m.permissions)
+            .unwrap_or(Permissions::empty());
+        if !perms.contains(Permissions::MODERATE_MEMBERS)
+            && !perms.contains(Permissions::ADMINISTRATOR)
+        {
+            return Err("Недостаточно прав для ответа на жалобу.".into());
+        }
+        let input = CreateInputText::new(
+            InputTextStyle::Paragraph,
+            "Ответ игроку",
+            "body",
+        )
+        .placeholder("Напишите ответ — он уйдёт на сайт, в Telegram и в игру...")
+        .required(true)
+        .max_length(2000);
+        let modal = CreateModal::new(
+            format!("report:reply_modal:{report_id}"),
+            "Ответ по репорту",
+        )
+        .components(vec![CreateActionRow::InputText(input)]);
+        component
+            .create_response(ctx, CreateInteractionResponse::Modal(modal))
+            .await?;
+        return Ok(());
     }
 
     Ok(())
@@ -1278,6 +1328,56 @@ fn report_status_meta(status: &str) -> (&'static str, u32) {
     }
 }
 
+async fn handle_modal(
+    ctx: &serenity::Context,
+    modal: &ModalInteraction,
+    data: &Data,
+) -> Result<(), Error> {
+    let custom_id = modal.data.custom_id.as_str();
+    let Some(report_id) = custom_id.strip_prefix("report:reply_modal:") else {
+        return Ok(());
+    };
+    let perms = modal
+        .member
+        .as_ref()
+        .and_then(|m| m.permissions)
+        .unwrap_or(Permissions::empty());
+    if !perms.contains(Permissions::MODERATE_MEMBERS)
+        && !perms.contains(Permissions::ADMINISTRATOR)
+    {
+        return Err("Недостаточно прав для ответа на жалобу.".into());
+    }
+    let mut body = String::new();
+    for row in &modal.data.components {
+        for comp in &row.components {
+            if let ActionRowComponent::InputText(input) = comp {
+                if input.custom_id == "body" {
+                    if let Some(val) = input.value.as_deref() {
+                        body = val.trim().to_string();
+                    }
+                }
+            }
+        }
+    }
+    if body.is_empty() {
+        return Err("Ответ не может быть пустым.".into());
+    }
+    data.panel
+        .reply_report(report_id, "staff", &modal.user.name, &body, modal.user.id.get())
+        .await?;
+    modal
+        .create_response(
+            ctx,
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new()
+                    .content("✅ Ответ отправлен — он синхронизируется с сайтом, Telegram и игрой.")
+                    .ephemeral(true),
+            ),
+        )
+        .await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_report_embed(
     kind: &str,
@@ -1288,6 +1388,7 @@ fn build_report_embed(
     source: &str,
     status: &str,
     status_note: Option<&str>,
+    comments: &[panel::ReportCommentDto],
 ) -> CreateEmbed {
     let kind_label = match kind {
         "player" => "Жалоба на игрока",
@@ -1310,9 +1411,27 @@ fn build_report_embed(
         .color(color)
         .description(desc)
         .field("Статус", status_label, true);
-    if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
-        let note_trim: String = note.chars().take(300).collect();
-        embed = embed.field("Комментарий", note_trim, false);
+    if comments.is_empty() {
+        if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
+            let note_trim: String = note.chars().take(300).collect();
+            embed = embed.field("Комментарий", note_trim, false);
+        }
+    } else {
+        let lines: Vec<String> = comments
+            .iter()
+            .map(|c| {
+                let icon = if c.author_role == "staff" { "🛡" } else { "👤" };
+                let snippet: String = c.body.chars().take(180).collect();
+                format!(
+                    "{icon} **{}** ({}): {}",
+                    c.author_name,
+                    report_source_label(&c.source),
+                    snippet
+                )
+            })
+            .collect();
+        let joined: String = lines.join("\n").chars().take(1000).collect();
+        embed = embed.field("💬 Переписка", joined, false);
     }
     embed
 }
@@ -1332,6 +1451,9 @@ fn report_action_rows(report_id: &str, current_status: &str) -> Vec<CreateAction
             .label("Отклонить")
             .style(ButtonStyle::Danger)
             .disabled(closed),
+        CreateButton::new(format!("report:reply:{report_id}"))
+            .label("💬 Ответить")
+            .style(ButtonStyle::Secondary),
     ])]
 }
 
@@ -1372,6 +1494,7 @@ async fn reports_bridge_loop(
                 source,
                 status,
                 r.status_note.as_deref(),
+                &[],
             );
 
             match review_channel_id
@@ -1391,6 +1514,7 @@ async fn reports_bridge_loop(
                             &msg.id.to_string(),
                             status,
                             r.status_note.as_deref(),
+                            0,
                         )
                         .await
                     {
@@ -1422,6 +1546,7 @@ async fn reports_bridge_loop(
                 source,
                 &u.status,
                 u.status_note.as_deref(),
+                &u.comments,
             );
             match ChannelId::new(ch_id)
                 .edit_message(
@@ -1441,6 +1566,7 @@ async fn reports_bridge_loop(
                             &u.message_id,
                             &u.status,
                             u.status_note.as_deref(),
+                            u.latest_comment_id,
                         )
                         .await
                     {
@@ -1459,6 +1585,7 @@ async fn reports_bridge_loop(
                                 &u.message_id,
                                 &u.status,
                                 u.status_note.as_deref(),
+                                u.latest_comment_id,
                             )
                             .await;
                     }
@@ -1499,6 +1626,7 @@ async fn handle_report_status(
             &component.message.id.to_string(),
             status,
             Some(&note),
+            0,
         )
         .await;
 

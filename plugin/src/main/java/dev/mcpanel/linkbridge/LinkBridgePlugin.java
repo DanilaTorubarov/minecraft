@@ -273,6 +273,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String reportsMineUrl = "";
     private String reportNotifPendingUrl = "";
     private String reportNotifAckUrl = "";
+    private String reportsReplyUrl = "";
     /** Player UUID to the epoch millisecond of their last /report send. */
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
@@ -355,7 +356,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
                 if (args.length != 1) return List.of();
                 String prefix = args[0].toLowerCase(Locale.ROOT);
-                return List.of("bug", "player", "other", "list").stream().filter(value -> value.startsWith(prefix)).toList();
+                return List.of("bug", "player", "other", "list", "reply").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
         if (getCommand("casino") != null) {
@@ -583,6 +584,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         reportsMineUrl = base + "/internal/reports/mine";
         reportNotifPendingUrl = base + "/internal/reports/notifications/pending";
         reportNotifAckUrl = base + "/internal/reports/notifications/ack";
+        reportsReplyUrl = base + "/internal/reports/reply";
 
         String panel = getConfig().getString("panel-url", "");
         panelUrl = panel == null ? "" : panel.trim();
@@ -984,8 +986,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (args.length == 0) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list, /report reply <текст>",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list, /report reply <text>"));
             return;
         }
 
@@ -994,10 +996,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             reportListCommand(player);
             return;
         }
+        if (kind.equals("reply")) {
+            String replyText = args.length >= 2
+                ? String.join(" ", java.util.Arrays.asList(args).subList(1, args.length)).trim()
+                : "";
+            reportReplyCommand(player, replyText);
+            return;
+        }
         if (!List.of("bug", "player", "other").contains(kind)) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list, /report reply <текст>",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list, /report reply <text>"));
             return;
         }
 
@@ -1181,6 +1190,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             var obj = elem.getAsJsonObject();
             String key = obj.has("dedupe_key") && !obj.get("dedupe_key").isJsonNull()
                 ? obj.get("dedupe_key").getAsString() : "";
+            String kind = obj.has("kind") && !obj.get("kind").isJsonNull()
+                ? obj.get("kind").getAsString() : "status";
             String uuidStr = obj.has("uuid") && !obj.get("uuid").isJsonNull()
                 ? obj.get("uuid").getAsString() : "";
             String subject = obj.has("subject") && !obj.get("subject").isJsonNull()
@@ -1189,6 +1200,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 ? obj.get("status").getAsString() : "";
             String note = obj.has("status_note") && !obj.get("status_note").isJsonNull()
                 ? obj.get("status_note").getAsString() : "";
+            String authorName = obj.has("author_name") && !obj.get("author_name").isJsonNull()
+                ? obj.get("author_name").getAsString() : "";
+            String body = obj.has("body") && !obj.get("body").isJsonNull()
+                ? obj.get("body").getAsString() : "";
             if (key.isBlank() || uuidStr.isBlank()) continue;
             UUID targetUuid;
             try {
@@ -1204,11 +1219,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getServer().getScheduler().runTask(this, () -> {
                 if (!target.isOnline() || !isAuthenticated(target)) return;
                 boolean en = isEnglish(target);
-                String stLabel = formatReportStatusLabel(status, en);
-                String suffix = note.isBlank() ? "" : " §7— " + note;
-                target.sendMessage(en
-                    ? REPORT_PREFIX + "Report \"" + subject + "\": " + stLabel + suffix
-                    : "§b[Репорты] §fРепорт «" + subject + "»: " + stLabel + suffix);
+                if ("reply".equals(kind)) {
+                    target.sendMessage(en
+                        ? REPORT_PREFIX + "Reply on \"" + subject + "\" from §b" + authorName + "§f: " + body
+                        : "§b[Репорты] §fОтвет по «" + subject + "» от §b" + authorName + "§f: " + body);
+                    target.sendMessage(en
+                        ? "§7Reply in game with §f/report reply <text>"
+                        : "§7Ответить можно командой §f/report reply <текст>");
+                } else {
+                    String stLabel = formatReportStatusLabel(status, en);
+                    String suffix = note.isBlank() ? "" : " §7— " + note;
+                    target.sendMessage(en
+                        ? REPORT_PREFIX + "Report \"" + subject + "\": " + stLabel + suffix
+                        : "§b[Репорты] §fРепорт «" + subject + "»: " + stLabel + suffix);
+                }
                 target.playSound(target.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 0.7f, 1.3f);
             });
         }
@@ -1217,6 +1241,54 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             ackBody.add("dedupe_keys", ackKeys);
             post(reportNotifAckUrl, ackBody.toString(), requestTimeout);
         }
+    }
+
+    private void reportReplyCommand(Player player, String text) {
+        if (text.isEmpty()) {
+            player.sendMessage(tr(player,
+                "§e[Репорты] Использование: /report reply <текст>",
+                REPORT_PREFIX + "Usage: /report reply <text>"));
+            return;
+        }
+        if (reportsReplyUrl.isBlank() || serviceToken.isBlank() || serviceToken.contains("${")) {
+            player.sendMessage(tr(player,
+                "§c[Репорты] Репорты не настроены на этом сервере.",
+                REPORT_PREFIX + "Reports are not configured on this server."));
+            return;
+        }
+        var payload = new com.google.gson.JsonObject();
+        payload.addProperty("report_id", "latest");
+        payload.addProperty("author_role", "reporter");
+        payload.addProperty("author_name", player.getName());
+        payload.addProperty("source", "game");
+        payload.addProperty("body", text.length() > 2000 ? text.substring(0, 2000) : text);
+        payload.addProperty("uuid", player.getUniqueId().toString().toLowerCase(Locale.ROOT));
+        String json = payload.toString();
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = post(reportsReplyUrl, json, requestTimeout);
+            int code = response == null ? -1 : response.statusCode();
+            if (!isEnabled()) return;
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline() || !isAuthenticated(player)) return;
+                if (code == 201 || code == 200) {
+                    player.sendMessage(tr(player,
+                        "§a[Репорты] Ваш ответ добавлен к последнему открытому репорту.",
+                        REPORT_PREFIX + "Your reply was added to your latest open report."));
+                } else if (code == 404) {
+                    player.sendMessage(tr(player,
+                        "§e[Репорты] У вас нет открытых репортов для ответа.",
+                        REPORT_PREFIX + "You have no open reports to reply to."));
+                } else if (code == 409) {
+                    player.sendMessage(tr(player,
+                        "§e[Репорты] Репорт уже закрыт для ответов.",
+                        REPORT_PREFIX + "That report is closed for replies."));
+                } else {
+                    player.sendMessage(tr(player,
+                        "§c[Репорты] Не удалось отправить ответ.",
+                        REPORT_PREFIX + "Could not send your reply."));
+                }
+            });
+        });
     }
 
     private void respondReport(Player player, int status) {
