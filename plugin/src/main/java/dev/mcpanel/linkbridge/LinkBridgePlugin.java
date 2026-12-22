@@ -8995,6 +8995,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 || event.getClickedBlock() == null) {
             return;
         }
+        Player player = event.getPlayer();
+        if (player.isSneaking() && canBypassSpawnProtection(player)) {
+            return;
+        }
         org.bukkit.block.Block b = event.getClickedBlock();
         org.bukkit.World w = b.getWorld();
         if (w.getEnvironment() != org.bukkit.World.Environment.NORMAL || w.getName().contains("mine")) {
@@ -9003,12 +9007,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         int x = b.getX();
         int y = b.getY();
         int z = b.getZ();
-        if ((x == 7 && y >= 157 && y <= 159 && (z == -38 || z == -36))) {
+        if (x == 7 && y >= 157 && y <= 159 && (z == -38 || z == -36)) {
             event.setCancelled(true);
-            event.getPlayer().performCommand("slot");
+            player.performCommand("casino roulette");
         } else if (x >= 3 && x <= 4 && y >= 157 && y <= 158 && z >= -43 && z <= -40) {
             event.setCancelled(true);
-            event.getPlayer().performCommand("roullete");
+            player.performCommand("casino mines");
         }
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
