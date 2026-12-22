@@ -31,6 +31,7 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 - **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
 - **Unified reports & bots**: Reports are synced across Web, Minecraft (`/report`), Discord (`bot/`), and Telegram (`tg-bot/`).
 - **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`).
+- **BlueMap privacy**: Player markers are completely disabled (`live-player-markers: false`, all game modes hidden, `player-render-limit: 0`, `skin-download: false`).
 
 ## Saved project state
 
