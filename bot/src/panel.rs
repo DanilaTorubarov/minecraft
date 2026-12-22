@@ -223,13 +223,38 @@ pub struct ReportItemDto {
     pub body: String,
     pub reporter: String,
     pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
     #[allow(dead_code)]
     pub created_at: String,
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ReportCardUpdateDto {
+    pub report_id: String,
+    pub channel_id: String,
+    pub message_id: String,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub reporter: String,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ReportsPendingResponse {
     pub reports: Vec<ReportItemDto>,
+    #[serde(default)]
+    pub updates: Vec<ReportCardUpdateDto>,
 }
 
 #[derive(Serialize)]
@@ -237,6 +262,8 @@ struct ReportAckRequest<'a> {
     report_id: &'a str,
     channel_id: &'a str,
     message_id: &'a str,
+    status: &'a str,
+    status_note: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -244,6 +271,38 @@ struct ReportStatusRequest<'a> {
     report_id: &'a str,
     status: &'a str,
     actor: &'a str,
+    source: &'a str,
+}
+
+#[derive(Serialize)]
+struct CreateReportRequest<'a> {
+    discord_id: &'a str,
+    discord_username: &'a str,
+    kind: &'a str,
+    subject: &'a str,
+    body: &'a str,
+    target_username: Option<&'a str>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateReportResponse {
+    pub id: String,
+    #[allow(dead_code)]
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MyReportDto {
+    #[allow(dead_code)]
+    pub id: String,
+    pub kind: String,
+    pub subject: String,
+    pub status: String,
+    pub status_note: Option<String>,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub created_at: String,
 }
 
 impl PanelClient {
@@ -532,14 +591,12 @@ impl PanelClient {
         Ok(res.output)
     }
 
-    pub async fn pending_reports(&self) -> Result<Vec<ReportItemDto>, PanelError> {
-        let res: ReportsPendingResponse = self
-            .get_json(format!(
-                "{}/internal/discord/reports/pending",
-                self.base_url
-            ))
-            .await?;
-        Ok(res.reports)
+    pub async fn pending_reports(&self) -> Result<ReportsPendingResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/discord/reports/pending",
+            self.base_url
+        ))
+        .await
     }
 
     pub async fn ack_report(
@@ -547,6 +604,8 @@ impl PanelClient {
         report_id: &str,
         channel_id: &str,
         message_id: &str,
+        status: &str,
+        status_note: Option<&str>,
     ) -> Result<(), PanelError> {
         self.post_json(
             format!("{}/internal/discord/reports/ack", self.base_url),
@@ -554,6 +613,8 @@ impl PanelClient {
                 report_id,
                 channel_id,
                 message_id,
+                status,
+                status_note,
             },
         )
         .await
@@ -571,8 +632,41 @@ impl PanelClient {
                 report_id,
                 status,
                 actor,
+                source: "discord",
             },
         )
+        .await
+    }
+
+    pub async fn create_report(
+        &self,
+        discord_id: u64,
+        discord_username: &str,
+        kind: &str,
+        subject: &str,
+        body: &str,
+        target_username: Option<&str>,
+    ) -> Result<CreateReportResponse, PanelError> {
+        let id_str = discord_id.to_string();
+        self.post_json_resp(
+            format!("{}/internal/discord/reports/create", self.base_url),
+            &CreateReportRequest {
+                discord_id: &id_str,
+                discord_username,
+                kind,
+                subject,
+                body,
+                target_username,
+            },
+        )
+        .await
+    }
+
+    pub async fn my_reports(&self, discord_id: u64) -> Result<Vec<MyReportDto>, PanelError> {
+        self.get_json(format!(
+            "{}/internal/discord/reports/mine?discord_id={discord_id}",
+            self.base_url
+        ))
         .await
     }
 }

@@ -1341,6 +1341,7 @@ export type Report = {
   status: 'open' | 'reviewed' | 'resolved' | 'dismissed'
   status_note: string | null
   target_username: string | null
+  source?: 'web' | 'game' | 'discord' | 'telegram'
   created_at: string
   updated_at: string
 }
