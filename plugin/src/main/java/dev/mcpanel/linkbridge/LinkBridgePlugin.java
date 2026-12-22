@@ -8718,6 +8718,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnMobSpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
+        org.bukkit.Location loc = event.getLocation();
+        if (!isInSpawnArea(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            return;
+        }
+        org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason = event.getSpawnReason();
+        if (reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM
+                || reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.COMMAND
+                || reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.SPAWNER_EGG
+                || reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.BUCKET) {
+            return;
+        }
+        event.setCancelled(true);
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onSpawnKeepInventory(org.bukkit.event.entity.PlayerDeathEvent event) {
         Player player = event.getEntity();
