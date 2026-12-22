@@ -42,7 +42,7 @@
   - `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`
   - `ENABLE_WHITELIST=true` (в `paper-global.yml` выставлено `proxies.velocity.online-mode: false` для работы оффлайн `/whitelist add`)
 - **Анти-Xray**: встроенный в Paper на `26.4.1` не работает, поэтому используется пропатченный **`Orebfuscator-5.6.2-26.4.1.jar`** (`ProtocolLib` build 776) + **`MinerTrack 2.1.2.0`** (для `overworld` и `the_nether`; `mine_world` и `the_end` без обфускации).
-- **Персонал и карта**: группы LuckPerms `admin` и `moder` (авто-ваниш при входе, `moder` в Spectator). В BlueMap включён `hide-vanished: true` и скрыты режимы `"creative"`/`"spectator"`.
+- **Персонал и карта**: группы LuckPerms `admin` и `moder` (авто-ваниш при входе, `moder` в Spectator). В BlueMap отображение всех игроков полностью отключено (`live-player-markers: false`, все режимы игры скрыты, `player-render-limit: 0`, `skin-download: false`).
 - **Античит и защита**: **GrimAC** (Bedrock-игроки через Floodgate исключены из ложных срабатываний), **Sonar AntiBot** на Velocity, **AuthMe `6.1.0-Paper`**.
 
 ### Плагин LinkBridge `1.18.0`

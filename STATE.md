@@ -22,7 +22,7 @@
   - Fixed `/mail` (`/internal/mail/pending` returns `parcels` array; safe JSON parsing in `LinkBridge`). Disabled conflicting Essentials commands (`mail`, `spawn`, `home`, `balance`, `bal`, `help`).
 - **Staff & BlueMap**:
   - LuckPerms `admin` and `moder` groups (auto-vanish on join via `allow-silent-join-quit: true`, Spectator for `moder`).
-  - BlueMap configured with `hide-vanished: true` and hidden `"creative"`/`"spectator"` game modes.
+  - BlueMap completely disables all player markers (`live-player-markers: false`, all game modes hidden, `player-render-limit: 0`, `skin-download: false`).
 - **Discord & Telegram bots (`migrations/0054`–`0059`)**:
   - Account linking, realm chat bridges, notifications, audit polling, `tg-bot` `/stats` + balance/privates/clan/mail/market search, and unified reports synced across Web, Game, Discord, and Telegram.
 - **Backups & Dec 25 18:30 Golden Release Snapshot**:
