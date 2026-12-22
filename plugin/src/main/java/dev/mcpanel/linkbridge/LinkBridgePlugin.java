@@ -11048,8 +11048,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             var resp = post(internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
             if (resp != null && resp.statusCode() == 200) {
                 try {
-                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
-                    int count = arr.size();
+                    var root = com.google.gson.JsonParser.parseString(resp.body());
+                    int count;
+                    if (root.isJsonArray()) {
+                        count = root.getAsJsonArray().size();
+                    } else {
+                        var obj = root.getAsJsonObject();
+                        count = obj.has("count") && !obj.get("count").isJsonNull()
+                            ? obj.get("count").getAsInt()
+                            : (obj.has("parcels") && obj.get("parcels").isJsonArray() ? obj.getAsJsonArray("parcels").size() : 0);
+                    }
                     Integer prev = lastKnownPendingMailCount.put(uuid, count);
                     if (count > 0 && (prev == null || count > prev)) {
                         getServer().getScheduler().runTask(this, () -> {
@@ -11073,7 +11081,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     return;
                 }
                 try {
-                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
+                    var root = com.google.gson.JsonParser.parseString(resp.body());
+                    com.google.gson.JsonArray arr;
+                    if (root.isJsonArray()) {
+                        arr = root.getAsJsonArray();
+                    } else if (root.isJsonObject() && root.getAsJsonObject().has("parcels") && root.getAsJsonObject().get("parcels").isJsonArray()) {
+                        arr = root.getAsJsonObject().getAsJsonArray("parcels");
+                    } else {
+                        arr = new com.google.gson.JsonArray();
+                    }
                     lastKnownPendingMailCount.put(uuid, arr.size());
                     if (arr.isEmpty()) {
                         player.sendMessage(tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending parcels."));

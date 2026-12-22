@@ -19089,10 +19089,20 @@ struct InternalMailPendingRequest {
 }
 
 #[derive(serde::Serialize)]
+struct InternalMailParcelItem {
+    id: String,
+    sender_username: String,
+    message: Option<String>,
+    quantity: i32,
+    coins: i64,
+}
+
+#[derive(serde::Serialize)]
 struct InternalMailPendingResponse {
     has_pending: bool,
     count: usize,
     senders: Vec<String>,
+    parcels: Vec<InternalMailParcelItem>,
 }
 
 #[derive(serde::Deserialize)]
@@ -19965,7 +19975,7 @@ async fn internal_mail_pending(
     }
 
     let rows = sqlx::query(
-        "SELECT sender_username FROM mail_parcels WHERE recipient_uuid = $1 AND status = 'pending' ORDER BY created_at ASC",
+        "SELECT id::text AS id, sender_username, message, quantity, coins FROM mail_parcels WHERE recipient_uuid = $1 AND status = 'pending' ORDER BY created_at ASC",
     )
     .bind(&uuid)
     .fetch_all(&pool)
@@ -19973,13 +19983,26 @@ async fn internal_mail_pending(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let count = rows.len();
-    let senders: Vec<String> = rows.into_iter().map(|r| r.get("sender_username")).collect();
+    let mut senders = Vec::with_capacity(count);
+    let mut parcels = Vec::with_capacity(count);
+    for r in rows {
+        let sender_username: String = r.get("sender_username");
+        senders.push(sender_username.clone());
+        parcels.push(InternalMailParcelItem {
+            id: r.get("id"),
+            sender_username,
+            message: r.get("message"),
+            quantity: r.get("quantity"),
+            coins: r.get("coins"),
+        });
+    }
     let has_pending = count > 0;
 
     Ok(Json(InternalMailPendingResponse {
         has_pending,
         count,
         senders,
+        parcels,
     }))
 }
 
