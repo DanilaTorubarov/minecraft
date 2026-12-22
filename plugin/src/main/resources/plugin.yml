@@ -118,6 +118,11 @@ commands:
         description: Inspect another player's inventory or ender chest (read-only).
         usage: /inspect <player> [inv|ec]
         permission: linkbridge.inspect
+    casino:
+        description: Open Roulette (Lucky Chest) or Minesweeper inside the spawn casino zone.
+        usage: /casino [roulette|mines]
+        aliases: [roulette, mines, minesweeper, рулетка, сапер, казино]
+        permission: linkbridge.casino
 permissions:
     linkbridge.mail:
         description: Open and claim parcels from /mail after authentication.
@@ -181,4 +186,7 @@ permissions:
         default: true
     linkbridge.rtp:
         description: Use /rtp and /rtp far to randomly teleport.
+        default: true
+    linkbridge.casino:
+        description: Play Roulette and Minesweeper in the spawn casino area after authentication.
         default: true

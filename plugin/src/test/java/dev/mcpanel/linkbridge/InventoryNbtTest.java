@@ -752,6 +752,14 @@ public final class InventoryNbtTest {
         capTest.addFuel(1, 7200L);
         check(capTest.tier1Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, "addFuel clamps at 72h cap");
 
+        check(LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", 7, 156, -57), "Casino corner (7,156,-57) is inside");
+        check(LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", -7, 162, -35), "Casino corner (-7,162,-35) is inside");
+        check(LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", 0, 159, -46), "Casino center is inside");
+        check(!LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", -8, 156, -57), "X=-8 is outside casino zone");
+        check(!LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", 7, 155, -57), "Y=155 is outside casino zone");
+        check(!LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", 0, 160, -34), "Z=-34 is outside casino zone");
+        check(!LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world_nether", 0, 159, -46), "Nether is outside casino zone");
+
         RaidRestoreTest.runChecks();
 
         System.out.println("Inventory NBT regression checks passed");
