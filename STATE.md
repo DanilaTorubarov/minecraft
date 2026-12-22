@@ -1,4 +1,38 @@
-# Project checkpoint — 2026-12-10
+# Project checkpoint — 2026-12-22
+
+## Pre-release checkpoint & golden Dec 25 snapshot — 2026-12-22
+
+- **Codebase & stack**:
+  - Branch `main` synced across local, GitHub (`origin/main`), and production (`cyclicoff@46.138.249.160:~/minecraft`) at commit `593eb3e`; all obsolete feature branches deleted.
+  - Database & API: `migrations/0001_users.sql` – `0059_unified_reports.sql` (68 Postgres tables), 233 Axum routes in `src/main.rs`, 21 React pages in `frontend/src/pages/`.
+  - Companion bots: `bot/` (Discord) and `tg-bot/` (Telegram) running alongside `proxy`, `app`, `db`, `velocity`, and `purpur`.
+  - Game server: Purpur `26.4.1` on Java 25 with `LinkBridge 1.18.0`.
+- **Anti-Xray on Purpur `26.4.1`**:
+  - Built-in Paper Anti-Xray does not work on `26.4.1`; `NullSight 1.0.0` broke chunk packets and `NeoAntiXray 5.0` was behavioral only.
+  - Installed patched **`Orebfuscator-5.6.2-26.4.1.jar`** (`Chunk.skipBiomePalettedContainer()` updated for `26.4.1` 4096-entry / ≤8-bit biome containers) + **`ProtocolLib` (build 776)** + **`MinerTrack 2.1.2.0`**. Verified in-game against X-ray resource packs.
+- **Spawn, PvP, RTP, Casino & per-player RU/EN holograms (`LinkBridge 1.18.0`)**:
+  - 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`.
+  - `keepInventory` and `keepLevel` inside spawn (no `GravesSystem` death chests on spawn), natural mob spawning disabled (armor stands allowed), 30s PvP combat border knockback.
+  - Spawn PvP Arena enabled at `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
+  - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.
+  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` with private/structure avoidance (first 5 attempts), shared cooldowns (`1h` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
+  - In-game `/casino [roulette|mines]` + right-click triggers on spawn slots (`7 157..159 -38`, `7 157..159 -36`) and roulette table (`3..4 157..158 -43..-40`) with `Shift + RMB` admin bypass.
+  - 12 per-player RU/EN `TextDisplay` spawn holograms synced with `/lang` (chunk pre-load + 5s auto-respawn); 5 bilingual `FancyNpcs`.
+  - Fixed offline `/whitelist add` (`proxies.velocity.online-mode: false` in `paper-global.yml` to match Velocity).
+  - Fixed `/mail` (`/internal/mail/pending` returns `parcels` array; safe JSON parsing in `LinkBridge`). Disabled conflicting Essentials commands (`mail`, `spawn`, `home`, `balance`, `bal`, `help`).
+- **Staff & BlueMap**:
+  - LuckPerms `admin` and `moder` groups (auto-vanish on join via `allow-silent-join-quit: true`, Spectator for `moder`).
+  - BlueMap configured with `hide-vanished: true` and hidden `"creative"`/`"spectator"` game modes.
+- **Discord & Telegram bots (`migrations/0054`–`0059`)**:
+  - Account linking, realm chat bridges, notifications, audit polling, `tg-bot` `/stats` + balance/privates/clan/mail/market search, and unified reports synced across Web, Game, Discord, and Telegram.
+- **Backups & Dec 25 18:30 Golden Release Snapshot**:
+  - Backups migrated from SSD to HDD `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, `212G` free; `/dev/sdc` has hardware I/O errors), symlinked at `/home/cyclicoff/backups`.
+  - Survival defaults fixed in `compose.yaml` & `server.properties`: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `ENABLE_WHITELIST=true`.
+  - Clean wipe performed and test-restored: `world/level.dat` (`Time = 0`, `GameType = 0`), player data/advancements/stats/Essentials userdata/`GravesSystem/graves.db`/`AuthMe/authme.db` wiped, LuckPerms user assignments deleted (3 users, 5 nodes; `admin`/`moder` groups kept), Postgres truncated (all 61 gameplay/chat/stats/economy/ledger/clan/private/mail/link/audit tables) except `users` (7), `sessions` (70), `_sqlx_migrations`, `economy_policy`, `item_icons`, `custom_roles`, `server_maintenance`.
+  - Golden snapshot saved at `/mnt/hdd250_back-1/release-25dec/` (`db-clean.dump`, `world/`, `luckperms-h2-v2.mv.db`) and `restic` snapshot `036144c4` (`--tag release-clean-25dec`).
+- **Code review notes (non-blocking)**:
+  - `plugin/src/main/resources/plugin.yml` contains duplicate `mail:` command and `linkbridge.mail:` permission definitions (harmless in SnakeYAML; deduplicate on next plugin edit).
+  - `CoreProtect-CE-25.0` disables itself on Purpur `26.4.1` until upstream supports `26.4.1`.
 
 ## Full RU/EN Localization (`feat/full-ru-localization`) — 2026-12-10
 

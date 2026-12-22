@@ -1,24 +1,36 @@
-# Rust, React, and PostgreSQL with Docker
+# Oasis Aero — Minecraft Server, Web Panel & Bots
 
-A web panel for a Minecraft server: an account system with server-side sessions and account linking, plus the game stack itself.
+**Language / Язык:** **English** | [Русский](README.ru.md)
 
-The `proxy` container runs Caddy and terminates HTTPS — it is the only web service exposed to the outside (ports 80 and 443). The `app` container runs the Rust server on port 8080 and serves the built React frontend; it is reachable only through the proxy. The `db` container runs PostgreSQL 18. PostgreSQL data is stored in the `pgdata` Docker volume, separately from the PostgreSQL installation on your Mac. The `velocity` and `purpur` containers run the Minecraft proxy and backend (see [Minecraft server](#minecraft-server)), with **AuthMe** doing in-game authentication and the **LinkBridge** plugin (source in `plugin/`) bridging `/website` to the panel.
+A full-stack Minecraft server platform: a Rust (Axum) + React 19 + PostgreSQL 18 web panel behind Caddy TLS, a Velocity + Purpur `26.4.1` (Java 25) game stack with **AuthMe** and **LinkBridge `1.18.0`**, plus companion **Discord** (`bot/`) and **Telegram** (`tg-bot/`) bots.
+
+The `proxy` container runs Caddy and terminates HTTPS — it is the only web service exposed to the outside (ports 80 and 443). The `app` container runs the Rust server on port 8080 (`233` routes, `migrations/0001`–`0059`, `68` PostgreSQL tables) and serves the built React frontend (`21` pages); it is reachable only through the proxy. The `db` container runs PostgreSQL 18 (data stored in the `pgdata` Docker volume). The `velocity` and `purpur` containers run the Minecraft proxy and backend (see [Minecraft server](#minecraft-server)).
 
 ## What is in this repository
 
 | Path | What it is |
 | --- | --- |
-| `src/main.rs` | The entire Rust API — authentication, security, linking, statistics, coins, minigames, and skin uploads |
-| `migrations/` | The SQL schema, applied by sqlx automatically on startup |
-| `frontend/` | The React 19 + Vite app — `/register`, `/login`, and the `/cabinet` account page, plus the desktop's Account, Statistics, Minigames and Settings windows |
+| `src/main.rs` | The entire Rust API (`233` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, reports, minigames, admin, Discord/Telegram internal APIs |
+| `migrations/` | SQL schema (`0001_users.sql` – `0059_unified_reports.sql`), applied automatically by sqlx on startup |
+| `frontend/` | React 19 + Vite 8 desktop UI (`21` pages) — Aero Light/Dark themes, RU/EN localization, Account, Stats, Inventory, Skin, Marketplace, Privates, Clans, Chat, Mail, Reports, Minigames (`Lucky Chest`, `Minesweeper`, `Minefall`), Map, Guide, Admin |
+| `bot/` | Companion Discord bot (account linking, realm chat bridge, notifications, audit polling, unified reports) |
+| `tg-bot/` | Companion Telegram bot (account linking, `/stats`, balance, privates, clan, mail, market search, chat bridge, unified reports) |
 | `Dockerfile` | Multi-stage build: npm build → cargo build → slim runtime image |
-| `compose.yaml` | The whole stack — `proxy`, `app`, `db`, `velocity`, `purpur`, and a `tests` profile |
-| `Caddyfile` | TLS termination, security headers, and the `/internal/*` block |
-| `mc-config/` | Minecraft config templates, committed — mirrors the server directory 1:1 |
-| `plugin/` | The LinkBridge Java plugin source, built by `./scripts/build-plugin.sh` |
-| `scripts/` | `mc-init.sh` (first-run setup), `build-plugin.sh`, `export.sh` (move to another host) |
+| `compose.yaml` | The whole stack — `proxy`, `app`, `db`, `velocity`, `purpur`, optional `bot`/`tg-bot` profiles, and `tests` profile |
+| `Caddyfile` | TLS termination, security headers, BlueMap `/map/*` route, and the `/internal/*` block |
+| `mc-config/` | Committed Minecraft config templates — mirrors the server directory 1:1 |
+| `plugin/` | **LinkBridge `1.18.0`** Java plugin source, built by `./scripts/build-plugin.sh` |
+| `scripts/` | `mc-init.sh`, `build-plugin.sh`, `deploy.sh`, `auto-backup.sh`, `export.sh`, `simulate-economy.sh`, `trust-localhost.sh`, `gen-minecraft-names.mjs` |
 
 `mc/` (the Minecraft world, plugins, secrets and player accounts), `target/`, `frontend/dist/`, `.plugin-build/` and `plugin/build/` are all generated locally and never committed.
+
+## Current highlights (2026-12-22)
+
+- **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
+- **Anti-Xray**: Patched `Orebfuscator-5.6.2-26.4.1.jar` (`ProtocolLib` build 776) + `MinerTrack 2.1.2.0` (built-in Paper anti-xray does not work on `26.4.1`).
+- **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
+- **Unified reports & bots**: Reports are synced across Web, Minecraft (`/report`), Discord (`bot/`), and Telegram (`tg-bot/`).
+- **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`).
 
 ## Saved project state
 
@@ -569,17 +581,14 @@ Multi-layered protection secures both the web panel and the Minecraft network ag
    - **Caddy**: HTTP timeouts (`read_body 10s`, `read_header 5s`, `write 15s`, `idle 120s`) mitigate Slowloris / slow HTTP attacks. Request bodies are capped at 10MB to block buffer exhaustion attacks. Automated scanner user-agents (sqlmap, nikto, masscan, zgrab, etc.) are immediately rejected with 403 Forbidden.
    - **Axum**: An in-memory sliding-window burst limiter on `/api/*` (`rate_limit_global_api`) enforces a 25 req/sec ceiling per IP, returning 429 Too Many Requests immediately without taxing PostgreSQL.
 
-### Anti-Xray (Engine Mode 1 Ore Hiding)
+### Anti-Xray (Orebfuscator 5.6.2 patched for Purpur 26.4.1)
 
-Purpur's native Paper-based asynchronous Anti-Xray engine is configured with **Engine Mode 1** (`mc-config/purpur/config/paper-world-defaults.yml`).
-- **Engine Mode 1 (Ore Hiding)**: Unexposed ores underground and in mountains are disguised as stone / deepslate in chunk packets sent to clients. X-ray texture packs, cheat client ESP, and Freecam see ordinary solid rock with no visible ores until blocks are legitimately mined or exposed.
-- **No visual artifacts or packet bloat**: Mode 1 does not generate fake ore blocks or artificial horizontal ore sheets (unlike Mode 3 layer obfuscation), produces minimal chunk packet overhead, and eliminates client desync or freeze issues on Bedrock (Geyser).
-- **Dynamic Unveiling**: When a block is legitimately mined or exposed to air or transparent blocks, the server sends the authentic block state within a 2-block radius (`update-radius: 2`).
-- **Per-world overrides**: The overworld uses the defaults up to `max-block-height: 180`; `the_nether` (`max-block-height: 128`) hides ancient debris and nether ores behind netherrack; **`mine_world` and `the_end` turn Anti-Xray off**. The files live at `mc-config/purpur/world/dimensions/minecraft/<dim>/paper-world.yml`. The mining dimension remains off so players can prospect for fuel-crystal veins naturally.
-- **Protected blocks**: Diamonds, ancient debris, emeralds, gold, iron, copper, lapis, redstone, coal (and deepslate variants), raw ore blocks, amethyst, and valuable containers (chests, trapped chests, ender chests, mob spawners, TNT).
-- **Height bounds**: `max-block-height: 180` covers diamond layers (down to Y=-64) all the way through high mountain emerald, coal, and iron peaks above spawn (spawn is ~Y=123). The nether uses 128.
-- **Zero TPS degradation**: Obfuscation runs asynchronously off the server thread during chunk packet serialization, maintaining 20.0 TPS even during heavy exploration.
-- **Spawn protection**: currently **disabled** (`SPAWN_PROTECTION: "0"` in Compose, `spawn-protection=0`). Vanilla spawn protection stays off until the planned spawn rework. When it is re-enabled, non-operators cannot break blocks near the world spawn and Bedrock clients can predict those breaks and briefly show ghost blocks; that behaviour is vanilla, not anti-xray.
+Built-in Paper Anti-Xray does not work on Purpur `26.4.1`. The server runs a patched **`Orebfuscator-5.6.2-26.4.1.jar`** (updated for `26.4.1` 4096-entry biome sections) together with **`ProtocolLib` (build 776)** and **`MinerTrack 2.1.2.0`**, installed in `mc/purpur/plugins/`.
+
+- Enabled for `minecraft:overworld` and `minecraft:the_nether`.
+- Disabled in `mine_world` (mining expeditions) and `the_end`.
+- Verified in-game against X-ray resource packs.
+- **Vanilla spawn protection**: disabled (`SPAWN_PROTECTION: "0"`, `spawn-protection=0`); **LinkBridge** enforces the 200×200 spawn protection.
 
 That file is **partial** — AuthMe fills in every other key from its own defaults, so it stays small and survives AuthMe upgrades.
 

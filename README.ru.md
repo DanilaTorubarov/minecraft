@@ -1,0 +1,118 @@
+# Oasis Aero — Minecraft-сервер, веб-панель и боты
+
+**Язык / Language:** [English](README.md) | **Русский**
+
+Полноценная платформа для Minecraft-сервера: веб-панель на **Rust (Axum) + React 19 + PostgreSQL 18** за прокси **Caddy (TLS)**, игровой стек **Velocity + Purpur `26.4.1` (Java 25)** с плагинами **AuthMe** и **LinkBridge `1.18.0`**, а также боты **Discord** (`bot/`) и **Telegram** (`tg-bot/`).
+
+Контейнер `proxy` (Caddy) завершает HTTPS и является единственным публичным веб-сервисом (порты `80`/`443`). Контейнер `app` запускает Rust API (`233` маршрута, `migrations/0001`–`0059`, `68` таблиц PostgreSQL) и отдаёт собранный React-фронтенд (`21` страница). База данных `db` работает на PostgreSQL 18 (том `pgdata`).
+
+## Структура репозитория
+
+| Путь | Описание |
+| --- | --- |
+| `src/main.rs` | Весь Rust API (`233` маршрута) — авторизация, безопасность, привязки, статистика, инвентарь, скины, экономика, маркетплейс, приваты, кланы, чаты, почта, репорты, миниигры, админка, внутренние API ботов |
+| `migrations/` | SQL-схема (`0001_users.sql` – `0059_unified_reports.sql`), применяется sqlx автоматически при старте |
+| `frontend/` | React 19 + Vite 8 (`21` страница) — темы Aero Light/Dark, локализация RU/EN, Кабинет, Статистика, Инвентарь, Скин, Маркетплейс, Приваты, Кланы, Чаты, Почта, Репорты, Миниигры (`Lucky Chest`, `Minesweeper`, `Minefall`), Карта, Гайд, Админка |
+| `bot/` | Discord-бот (привязка аккаунта, мост чата, уведомления, аудит, единые репорты) |
+| `tg-bot/` | Telegram-бот (привязка, `/stats`, баланс, приваты, клан, почта, поиск по маркетплейсу, мост чата, единые репорты) |
+| `Dockerfile` | Мультистейдж-сборка: npm build → cargo build → минимальный runtime-образ |
+| `compose.yaml` | Весь стек — `proxy`, `app`, `db`, `velocity`, `purpur`, профили `bot`/`tg-bot` и `tests` |
+| `Caddyfile` | TLS, заголовки безопасности, проксирование карты BlueMap (`/map/*`), блокировка `/internal/*` |
+| `mc-config/` | Шаблоны конфигов Minecraft (зеркалируются 1:1 в директорию сервера) |
+| `plugin/` | Исходники Java-плагина **LinkBridge `1.18.0`**, сборка через `./scripts/build-plugin.sh` |
+| `scripts/` | `mc-init.sh`, `build-plugin.sh`, `deploy.sh`, `auto-backup.sh`, `export.sh`, `simulate-economy.sh`, `trust-localhost.sh`, `gen-minecraft-names.mjs` |
+
+`mc/` (мир, плагины, секреты и данные игроков), `target/`, `frontend/dist/`, `.plugin-build/` и `plugin/build/` не коммитятся.
+
+## Связанная документация
+
+- [STATE.md](STATE.md) — актуальный срез состояния проекта, проверок и деплоя.
+- [AGENTS.md](AGENTS.md) — инженерные правила, архитектура, инварианты и известные ловушки.
+- [DESIGN.md](DESIGN.md) и [PRODUCT.md](PRODUCT.md) — дизайн-система и продуктовые ограничения.
+- [ECONOMY.md](ECONOMY.md) — экономическая модель, аудит и симуляция.
+- [DEPLOYMENT.md](DEPLOYMENT.md) — CI/CD и деплой на Ubuntu.
+- [EMAIL.md](EMAIL.md) — настройка SMTP и писем подтверждения/сброса пароля.
+
+## Ключевые особенности (актуально на 2026-12-22)
+
+### Игровой сервер (Purpur `26.4.1`, Java 25)
+- **Настройки выживания (`compose.yaml` и `server.properties`)**:
+  - `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`
+  - `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`
+  - `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`
+  - `ENABLE_WHITELIST=true` (в `paper-global.yml` выставлено `proxies.velocity.online-mode: false` для работы оффлайн `/whitelist add`)
+- **Анти-Xray**: встроенный в Paper на `26.4.1` не работает, поэтому используется пропатченный **`Orebfuscator-5.6.2-26.4.1.jar`** (`ProtocolLib` build 776) + **`MinerTrack 2.1.2.0`** (для `overworld` и `the_nether`; `mine_world` и `the_end` без обфускации).
+- **Персонал и карта**: группы LuckPerms `admin` и `moder` (авто-ваниш при входе, `moder` в Spectator). В BlueMap включён `hide-vanished: true` и скрыты режимы `"creative"`/`"spectator"`.
+- **Античит и защита**: **GrimAC** (Bedrock-игроки через Floodgate исключены из ложных срабатываний), **Sonar AntiBot** на Velocity, **AuthMe `6.1.0-Paper`**.
+
+### Плагин LinkBridge `1.18.0`
+- **Спавн (200×200)**: защита от ломания/строек (`linkbridge.spawn.bypass`), отключение урона от падения, постоянный снег для игроков на спавне, `respawn_radius 0` на `(0, 194, 0)`, `keepInventory` и `keepLevel` (сундуки смерти `GravesSystem` не спавнятся), отключён естественный спавн мобов (стойки для брони разрешены), отталкивание на границе спавна в 30-секундном PvP-бою.
+- **PvP-арена на спавне**: `(-62, 150, -46) → (-14, 170, -14)` с уведомлениями о входе/выходе в чат.
+- **Портал Шрека**: зона `(-24, 157, -3) → (-19, 158, 3)` с красно-зелёными частицами и телепортом `/rtp far`.
+- **Телепорты**: `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` — избегают приватов и построек, общий кулдаун (`1ч` для RTP, `1м` для spawn/bed), `5с` ожидания на месте и блокировка в PvP-бою (30с).
+- **Казино в игре**: `/casino [roulette|mines]` на спавне + ПКМ по игровым автоматам (`7 157..159 -38`, `7 157..159 -36`) и столу рулетки (`3..4 157..158 -43..-40`); для админов работает обход `Shift + ПКМ`.
+- **Двуязычные голограммы и NPC**: 12 персональных `TextDisplay`-голограмм RU/EN (переключаются мгновенно по `/lang ru|en`, авто-респавн каждые 5с с предзагрузкой чанков) + 5 двуязычных `FancyNpcs`.
+- **Экономика и соцфункции**: `/balance`, `/sell`, `/market` (`/ah`), `/quests`, `/ps` (`/home`), `/mine`, `/minershop`, `/raid`, `/mail`, `/clan`, `/bank`, `/report`, `/scoreboard` (`/sb`), `/tell`/`/reply`, `/help`, `/lang`, `/inspect`.
+
+### Веб-панель и боты
+- **Локализация**: полная поддержка RU/EN (по умолчанию русский), синхронизация языка между сайтом, почтой и игрой (`migrations/0043_user_locale.sql`).
+- **Миниигры**: **Lucky Chest**, **Minesweeper** и **Minefall** (с общим балансом монет сервера).
+- **Единые репорты (`migrations/0059_unified_reports.sql`)**: синхронизированы между сайтом, игрой (`/report`), Discord-ботом (`bot/`) и Telegram-ботом (`tg-bot/`).
+
+## Быстрый старт
+
+1. Войдите в Docker Hardened Images (для продакшн-стека):
+   ```sh
+   docker login dhi.io
+   ```
+2. Скопируйте файл переменных окружения и задайте свои пароли:
+   ```sh
+   cp -n .env.docker.example .env.docker
+   ```
+3. Сгенерируйте секреты Minecraft (`VELOCITY_SECRET`, `LINK_SERVICE_TOKEN`):
+   ```sh
+   ./scripts/mc-init.sh
+   ```
+4. Запустите стек:
+   ```sh
+   docker compose --env-file .env.docker up --build -d
+   docker compose --env-file .env.docker ps
+   ```
+5. Только веб-панель (без Minecraft):
+   ```sh
+   docker compose --env-file .env.docker up --build -d app proxy
+   ```
+6. На macOS для доверия локальному сертификату Caddy:
+   ```sh
+   ./scripts/trust-localhost.sh
+   ```
+
+## Бекапы и эталонный снимок запуска
+
+- Боевые бекапы на сервере `46.138.249.160` хранятся на HDD `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, симлинк `/home/cyclicoff/backups`).
+- Чистый эталонный снимок для запуска **25 декабря в 18:30**: `/mnt/hdd250_back-1/release-25dec/` (`db-clean.dump`, `world/`, `luckperms-h2-v2.mv.db`), а также `restic`-снимок `036144c4` с тегом `release-clean-25dec`.
+
+## Повседневные команды
+
+```sh
+# Тесты бэкенда (профиль tests)
+docker compose --env-file .env.docker run --rm tests
+
+# Быстрая проверка компиляции Rust (без БД)
+cargo check --tests
+
+# Сборка плагина LinkBridge (устанавливает jar в mc/purpur/plugins/)
+./scripts/build-plugin.sh
+
+# Логи и консоль Purpur (всегда с -u 1000)
+docker logs -f --tail 100 minecraft-purpur-1
+docker exec -u 1000 minecraft-purpur-1 mc-send-to-console "list"
+
+# Подключение к PostgreSQL
+docker compose --env-file .env.docker exec db psql -U postgres -d project_db
+
+# Остановить контейнеры (НЕ используйте -v — удалит том БД!)
+docker compose --env-file .env.docker down
+```
+
+Полный справочник по HTTPS, rate limiting, линковке аккаунтов, экономике, симуляции и переносу сервера находится в английской версии: [README.md](README.md).
