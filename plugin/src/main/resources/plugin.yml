@@ -50,6 +50,10 @@ commands:
         description: Teleport to your bed or respawn anchor location.
         usage: /bed
         permission: linkbridge.bed
+    rtp:
+        description: Randomly teleport inside (/rtp) or outside (/rtp far) the rendered map area.
+        usage: /rtp [far]
+        permission: linkbridge.rtp
     mine:
         description: Enter the 5-minute mining expedition cave dimension or check cooldown.
         usage: /mine [enter|time|leave|shop]
@@ -174,4 +178,7 @@ permissions:
         default: true
     linkbridge.bed:
         description: Use /bed to teleport to your respawn point (bed/anchor).
+        default: true
+    linkbridge.rtp:
+        description: Use /rtp and /rtp far to randomly teleport.
         default: true
