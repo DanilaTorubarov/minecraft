@@ -8489,47 +8489,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }, 40L, 4L);
     }
 
-    private static final long COMBAT_TAG_MILLIS = 15_000L;
     private final java.util.Map<java.util.UUID, Long> rtpCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, Long> spawnBedCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<java.util.UUID, Long> combatTagUntil =
-            new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, org.bukkit.scheduler.BukkitTask> activeWarmups =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPvpCombatTag(EntityDamageByEntityEvent event) {
-        if (!(event.getEntity() instanceof Player victim)) {
-            return;
-        }
-        Player attacker = null;
-        if (event.getDamager() instanceof Player p) {
-            attacker = p;
-        } else if (event.getDamager() instanceof org.bukkit.entity.Projectile proj
-                && proj.getShooter() instanceof Player p) {
-            attacker = p;
-        }
-        if (attacker != null && !attacker.getUniqueId().equals(victim.getUniqueId())) {
-            long until = System.currentTimeMillis() + COMBAT_TAG_MILLIS;
-            combatTagUntil.put(victim.getUniqueId(), until);
-            combatTagUntil.put(attacker.getUniqueId(), until);
-        }
-    }
-
-    private long remainingCombatSeconds(java.util.UUID id) {
-        Long until = combatTagUntil.get(id);
-        if (until == null) return 0;
-        long diff = until - System.currentTimeMillis();
-        return diff > 0 ? (diff + 999L) / 1000L : 0;
-    }
-
     private boolean checkCombatAndCooldown(Player player, java.util.Map<java.util.UUID, Long> map, long defaultMs, String label) {
         java.util.UUID id = player.getUniqueId();
-        long combatLeft = remainingCombatSeconds(id);
-        if (combatLeft > 0) {
-            player.sendMessage("§c[Телепорт] §7Нельзя телепортироваться в бою! Подождите §f" + combatLeft + " сек.");
+        if (isInPvpCombat(player)) {
+            player.sendMessage("§c[Телепорт] §7Нельзя телепортироваться в режиме PvP!");
             return false;
         }
         Long until = map.get(id);
@@ -8563,7 +8533,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 activeWarmups.remove(id);
                 return;
             }
-            if (remainingCombatSeconds(id) > 0) {
+            if (isInPvpCombat(player)) {
                 player.sendMessage("§c[Телепорт] §7Отменено: вы вступили в бой!");
                 if (holder[0] != null) holder[0].cancel();
                 activeWarmups.remove(id);
