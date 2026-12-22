@@ -591,6 +591,40 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
 
+        if (command.getName().equalsIgnoreCase("spawn")) {
+            org.bukkit.World overworld = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    overworld = w;
+                    break;
+                }
+            }
+            if (overworld == null) {
+                player.sendMessage(tr(player, "§c[Спавн] Мир спавна не найден.", "§c[Spawn] Spawn world not found."));
+                return true;
+            }
+            org.bukkit.Location spawn = overworld.getSpawnLocation().clone();
+            spawn.setX(spawn.getBlockX() + 0.5);
+            spawn.setZ(spawn.getBlockZ() + 0.5);
+            player.teleport(spawn);
+            player.playSound(spawn, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
+            player.sendMessage(tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("bed")) {
+            org.bukkit.Location respawn = player.getRespawnLocation();
+            if (respawn == null || respawn.getWorld() == null) {
+                player.sendMessage(tr(player,
+                    "§e[Кровать] §7У вас не установлена точка возрождения (поспите в кровати или зарядите якорь).",
+                    "§e[Bed] §7You have no respawn point set (sleep in a bed or charge a respawn anchor)."));
+                return true;
+            }
+            org.bukkit.Location target = respawn.clone();
+            player.teleport(target);
+            player.playSound(target, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
+            player.sendMessage(tr(player, "§a[Кровать] §7Вы телепортированы к точке возрождения.", "§a[Bed] §7Teleported to your respawn point."));
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("help")) {
             helpCommand(player, args);
             return true;
