@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../lib/auth-context'
-import { getMyReports, submitReport, type Report } from '../lib/api'
+import { getMyReports, replyToMyReport, submitReport, type Report } from '../lib/api'
 import { formatDateTime, type Locale } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
 import {
@@ -46,6 +46,9 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
   const [reports, setReports] = useState<Report[] | null>(null)
   const [listError, setListError] = useState('')
   const [listAttempt, setListAttempt] = useState(0)
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+  const [replyingId, setReplyingId] = useState<string | null>(null)
+  const [replyNotice, setReplyNotice] = useState('')
 
   useEffect(() => {
     if (!user) return
@@ -102,6 +105,32 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       }
     },
     [kind, subject, body, target, user, locale, t],
+  )
+
+  const sendReply = useCallback(
+    async (reportId: string) => {
+      const text = (replyDrafts[reportId] ?? '').trim()
+      if (!text) return
+      setReplyingId(reportId)
+      setReplyNotice('')
+      setListError('')
+      try {
+        await replyToMyReport(reportId, text)
+        setReplyDrafts((prev) => ({ ...prev, [reportId]: '' }))
+        setReplyNotice(t('reports.replySent'))
+        setListAttempt((value) => value + 1)
+      } catch (error) {
+        const status = (error as { status?: number })?.status ?? 0
+        if (status === 409) {
+          setListError(t('reports.replyClosed'))
+        } else {
+          setListError(t('reports.errReply'))
+        }
+      } finally {
+        setReplyingId(null)
+      }
+    },
+    [replyDrafts, t],
   )
 
   if (!user) {
@@ -246,14 +275,60 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
                       <summary className="btn btn-quiet">{t('reports.whatYouWrote')}</summary>
                       <p className="aero-item-body" style={{ marginTop: 6 }}>{report.body}</p>
                     </details>
-                    {report.status_note && (
+                    {report.status_note && (!report.comments || report.comments.length === 0) && (
                       <p className="aero-item-meta" style={{ marginTop: 6 }}>{t('reports.operatorsNote', { note: report.status_note })}</p>
+                    )}
+                    {report.comments && report.comments.length > 0 && (
+                      <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)', display: 'grid', gap: 6 }}>
+                        <strong style={{ fontSize: 12 }}>{t('reports.repliesTitle')}</strong>
+                        {report.comments.map((c) => (
+                          <div key={c.id} style={{ fontSize: 12.5, padding: '6px 8px', borderRadius: 6, background: 'var(--surface-glass, rgba(255,255,255,0.45))' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 2 }}>
+                              <span className="aero-badge" data-tone={c.author_role === 'staff' ? 'ok' : 'info'}>
+                                {c.author_role === 'staff' ? t('reports.replyRoleStaff') : t('reports.replyRoleYou')}
+                              </span>
+                              <strong>{c.author_name}</strong>
+                              <span className="aero-badge" data-tone={c.source === 'game' ? 'ok' : c.source === 'discord' ? 'accent' : 'info'}>
+                                {reportSourceLabel(c.source, locale)}
+                              </span>
+                              <span className="muted" style={{ fontSize: 11 }}>{formatDateTime(locale, c.created_at)}</span>
+                            </div>
+                            <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {(report.status === 'open' || report.status === 'reviewed') && (
+                      <form
+                        style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void sendReply(report.id)
+                        }}
+                      >
+                        <input
+                          type="text"
+                          maxLength={2000}
+                          placeholder={t('reports.replyPlaceholder')}
+                          value={replyDrafts[report.id] ?? ''}
+                          onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [report.id]: e.target.value }))}
+                          style={{ flex: '1 1 200px' }}
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-secondary btn-sm"
+                          disabled={replyingId === report.id || !(replyDrafts[report.id] ?? '').trim()}
+                        >
+                          {replyingId === report.id ? t('reports.replySending') : t('reports.replySend')}
+                        </button>
+                      </form>
                     )}
                   </div>
                 </li>
               ))}
             </ul>
           )}
+          {replyNotice && <p className="note" data-tone="success" role="status">{replyNotice}</p>}
           {listError && <p className="note" data-tone="error" role="alert">{listError}</p>}
         </section>
       </main>

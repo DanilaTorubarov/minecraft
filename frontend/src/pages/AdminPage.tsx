@@ -19,6 +19,7 @@ import {
   getAdminPlayerInventory,
   getAdminReports,
   getAdminTransactions,
+  replyToAdminReport,
   setAdminReportStatus,
   type AdminAccount,
   type AdminConsoleHistoryEntry,
@@ -430,11 +431,33 @@ export default function AdminPage({ visible }: Props) {
         status,
         note: note ? note : undefined,
       })
+      if (note) {
+        setReportNotes((prev) => ({ ...prev, [reportId]: '' }))
+      }
       playSound('done')
       setSuccessMessage(t('admin.ok.reportUpdated', { status: reportStatusLabel(status, locale) }))
       await reloadReports(reportsFilter)
     } catch {
       setError(t('admin.err.reportUpdate'))
+    } finally {
+      setUpdatingReportId(null)
+    }
+  }
+
+  const handleReplyReport = async (reportId: string) => {
+    const text = reportNotes[reportId]?.trim()
+    if (!text) return
+    setUpdatingReportId(reportId)
+    setError('')
+    setSuccessMessage('')
+    try {
+      await replyToAdminReport(reportId, text)
+      setReportNotes((prev) => ({ ...prev, [reportId]: '' }))
+      playSound('done')
+      setSuccessMessage(t('admin.ok.reportReplied'))
+      await reloadReports(reportsFilter)
+    } catch {
+      setError(t('admin.err.reportReply'))
     } finally {
       setUpdatingReportId(null)
     }
@@ -1916,21 +1939,55 @@ export default function AdminPage({ visible }: Props) {
                       </div>
                     </div>
                     <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>{rep.body}</p>
+                    {rep.comments && rep.comments.length > 0 && (
+                      <div style={{ display: 'grid', gap: 6, paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                        <strong style={{ fontSize: 12 }}>{t('admin.reports.repliesTitle')}</strong>
+                        {rep.comments.map((c) => (
+                          <div key={c.id} style={{ fontSize: 12.5, padding: '6px 8px', borderRadius: 6, background: 'var(--surface-glass, rgba(255,255,255,0.45))' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 2 }}>
+                              <span className="aero-badge" data-tone={c.author_role === 'staff' ? 'ok' : 'info'}>
+                                {c.author_role === 'staff' ? t('admin.reports.roleStaff') : t('admin.reports.roleReporter')}
+                              </span>
+                              <strong>{displayPlayerName(c.author_name)}</strong>
+                              <span className="aero-badge" data-tone={c.source === 'game' ? 'ok' : c.source === 'discord' ? 'accent' : 'info'}>
+                                {reportSourceLabel(c.source, locale)}
+                              </span>
+                              <span className="muted" style={{ fontSize: 11 }}>{formatDateTime(locale, c.created_at)}</span>
+                            </div>
+                            <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
                       <input
                         type="text"
-                        maxLength={500}
+                        maxLength={2000}
                         placeholder={t('admin.reports.notePlaceholder')}
                         value={noteVal}
                         onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && noteVal.trim()) {
+                            e.preventDefault()
+                            void handleReplyReport(rep.id)
+                          }
+                        }}
                         style={{ flex: '1 1 220px' }}
                       />
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={busyThis || !noteVal.trim()}
+                        onClick={() => void handleReplyReport(rep.id)}
+                      >
+                        {t('admin.reports.replyBtn')}
+                      </button>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {(['reviewed', 'resolved', 'dismissed', 'open'] as const).map((nextStatus) => (
                           <button
                             key={nextStatus}
                             type="button"
-                            className={`btn btn-sm ${nextStatus === 'resolved' ? 'btn-primary' : 'btn-secondary'}`}
+                            className="btn btn-sm btn-secondary"
                             disabled={busyThis || rep.status === nextStatus}
                             onClick={() => void handleUpdateReportStatus(rep.id, nextStatus)}
                           >

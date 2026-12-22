@@ -28,6 +28,9 @@ enum PendingInput {
         target: Option<String>,
         subject: String,
     },
+    ReportReply {
+        report_id: String,
+    },
     AdminBroadcast,
     AdminConsole,
     AdminWhitelistAdd,
@@ -132,6 +135,8 @@ struct AppState {
     dm_reply_map: RwLock<HashMap<(i64, i64), String>>,
     // Owner DM message_id -> player telegram_id for replying to support tickets.
     ticket_reply_map: RwLock<HashMap<(i64, i64), i64>>,
+    // (chat_id, message_id) -> (report_id, is_staff) for replying to report cards/notifications.
+    report_reply_map: RwLock<HashMap<(i64, i64), (String, bool)>>,
     // Per-user step state for lower ReplyKeyboard prompts in DM.
     pending_input: RwLock<HashMap<i64, PendingInput>>,
     // Discovered group chat_id if TELEGRAM_GROUP_CHAT_ID is unset.
@@ -197,6 +202,7 @@ async fn main() {
         bot_username,
         dm_reply_map: RwLock::new(HashMap::new()),
         ticket_reply_map: RwLock::new(HashMap::new()),
+        report_reply_map: RwLock::new(HashMap::new()),
         pending_input: RwLock::new(HashMap::new()),
         runtime_group_id: RwLock::new(initial_group),
     });
@@ -614,6 +620,17 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
                     )
                     .await;
                 }
+                PendingInput::ReportReply { report_id } => {
+                    send_report_reply_from_tg(
+                        &state,
+                        msg.chat.id,
+                        from,
+                        &report_id,
+                        true,
+                        text,
+                    )
+                    .await;
+                }
                 PendingInput::AdminBroadcast => handle_broadcast(&state, &msg, from.id, text).await,
                 PendingInput::AdminConsole => handle_console(&state, &msg, from.id, text).await,
                 PendingInput::AdminWhitelistAdd => {
@@ -669,6 +686,42 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
                     .send_message(msg.chat.id, "✅ Ответ отправлен игроку.", None)
                     .await;
                 return;
+            }
+            let cached_report = state.report_reply_map.read().await.get(&key).cloned();
+            if let Some((report_id, as_staff)) = cached_report {
+                send_report_reply_from_tg(
+                    &state,
+                    msg.chat.id,
+                    from,
+                    &report_id,
+                    as_staff && is_owner,
+                    text,
+                )
+                .await;
+                return;
+            }
+            if is_owner {
+                if let Ok(Some(report_id)) = state
+                    .panel
+                    .report_by_message(msg.chat.id, reply.message_id)
+                    .await
+                {
+                    state
+                        .report_reply_map
+                        .write()
+                        .await
+                        .insert(key, (report_id.clone(), true));
+                    send_report_reply_from_tg(
+                        &state,
+                        msg.chat.id,
+                        from,
+                        &report_id,
+                        true,
+                        text,
+                    )
+                    .await;
+                    return;
+                }
             }
         }
         return;
@@ -1936,25 +1989,74 @@ async fn handle_mod_ban(state: &AppState, msg: &TgMessage, actor_id: i64) {
 }
 
 fn report_buttons(report_id: &str, status: &str) -> Option<Vec<Vec<InlineButton>>> {
-    if matches!(status, "resolved" | "dismissed") {
-        return None;
-    }
-    let mut row = Vec::new();
-    if status != "reviewed" {
-        row.push(InlineButton {
-            text: "В работу".to_string(),
-            callback_data: format!("report:{report_id}:reviewed"),
+    let mut rows = Vec::new();
+    if !matches!(status, "resolved" | "dismissed") {
+        let mut status_row = Vec::new();
+        if status != "reviewed" {
+            status_row.push(InlineButton {
+                text: "В работу".to_string(),
+                callback_data: format!("report:{report_id}:reviewed"),
+            });
+        }
+        status_row.push(InlineButton {
+            text: "Решено".to_string(),
+            callback_data: format!("report:{report_id}:resolved"),
         });
+        status_row.push(InlineButton {
+            text: "Отклонить".to_string(),
+            callback_data: format!("report:{report_id}:dismissed"),
+        });
+        rows.push(status_row);
     }
-    row.push(InlineButton {
-        text: "Решено".to_string(),
-        callback_data: format!("report:{report_id}:resolved"),
-    });
-    row.push(InlineButton {
-        text: "Отклонить".to_string(),
-        callback_data: format!("report:{report_id}:dismissed"),
-    });
-    Some(vec![row])
+    rows.push(vec![InlineButton {
+        text: "💬 Ответить".to_string(),
+        callback_data: format!("report:reply:{report_id}"),
+    }]);
+    Some(rows)
+}
+
+async fn send_report_reply_from_tg(
+    state: &AppState,
+    chat_id: i64,
+    from: &tg::TgUser,
+    report_id: &str,
+    as_staff: bool,
+    body: &str,
+) {
+    let role = if as_staff { "staff" } else { "reporter" };
+    match state
+        .panel
+        .reply_report(report_id, role, &from.display_name(), body, from.id)
+        .await
+    {
+        Ok(_) => {
+            let notice = if as_staff {
+                "✅ Ответ отправлен — он синхронизируется с сайтом, Discord и игрой."
+            } else {
+                "✅ Ваш ответ добавлен к репорту."
+            };
+            let _ = state.tg.send_message(chat_id, notice, None).await;
+        }
+        Err(PanelError::Conflict) => {
+            let _ = state
+                .tg
+                .send_message(chat_id, "🔒 Этот репорт уже закрыт для ответов.", None)
+                .await;
+        }
+        Err(PanelError::Http(code)) if code.as_u16() == 400 => {
+            let _ = state
+                .tg
+                .send_message(chat_id, "⚠️ Ответ должен быть от 1 до 2000 символов.", None)
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, report_id = %report_id, "Failed to send report reply from TG");
+            let _ = state
+                .tg
+                .send_message(chat_id, "⚠️ Не удалось отправить ответ по репорту.", None)
+                .await;
+        }
+    }
 }
 
 async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
@@ -1987,6 +2089,30 @@ async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
         return;
     }
 
+    if let Some(report_id) = data.strip_prefix("report:reply:") {
+        state.pending_input.write().await.insert(
+            cb.from.id,
+            PendingInput::ReportReply {
+                report_id: report_id.to_string(),
+            },
+        );
+        if let Some(m) = cb.message.as_ref() {
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    m.chat.id,
+                    "💬 Напишите ваш ответ игроку по этому репорту (или нажмите «Отмена»):",
+                    cancel_keyboard(),
+                )
+                .await;
+        }
+        let _ = state
+            .tg
+            .answer_callback(&cb.id, Some("Введите текст ответа"))
+            .await;
+        return;
+    }
+
     if let Some(rest) = data.strip_prefix("report:") {
         if let Some((report_id, status)) = rest.split_once(':') {
             let actor = format!("tg:{}", cb.from.display_name());
@@ -1997,7 +2123,7 @@ async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
                     if let Some(m) = cb.message.as_ref() {
                         let _ = state
                             .panel
-                            .ack_report(report_id, m.chat.id, m.message_id, status, Some(&note))
+                            .ack_report(report_id, m.chat.id, m.message_id, status, Some(&note), 0)
                             .await;
                         let raw_base = m.text.as_deref().unwrap_or("Жалоба");
                         let base = raw_base
@@ -2026,7 +2152,7 @@ async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
 }
 
 async fn dm_notifications_loop(state: Arc<AppState>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    let mut interval = tokio::time::interval(Duration::from_secs(15));
     loop {
         interval.tick().await;
         let items = match state.panel.pending_notifications().await {
@@ -2045,15 +2171,29 @@ async fn dm_notifications_loop(state: Arc<AppState>) {
                 "breach" => "🚨",
                 "fuel_low" => "⛽",
                 "parcel" => "📦",
+                "report_reply" => "💬",
+                "report_status" => "🚨",
                 _ => "🔔",
             };
-            let html = format!(
+            let mut html = format!(
                 "{icon} <b>{}</b>\n{}",
                 escape_html(&item.title),
                 escape_html(&item.message)
             );
+            if item.report_id.is_some() {
+                html.push_str("\n\n<i>Ответьте (Reply) на это сообщение, чтобы написать ответ по репорту.</i>");
+            }
             match state.tg.send_message(item.telegram_id, &html, None).await {
-                Ok(_) => acked.push(item.dedupe_key),
+                Ok(sent) => {
+                    if let Some(rid) = item.report_id {
+                        state
+                            .report_reply_map
+                            .write()
+                            .await
+                            .insert((item.telegram_id, sent.message_id), (rid, false));
+                    }
+                    acked.push(item.dedupe_key);
+                }
                 Err(err) if err.contains("blocked") || err.contains("chat not found") => {
                     warn!(user = item.telegram_id, error = %err, "TG user unavailable; skipping notification");
                     acked.push(item.dedupe_key);
@@ -2095,6 +2235,7 @@ fn format_report_card_html(
     source: &str,
     status: &str,
     status_note: Option<&str>,
+    comments: &[panel::ReportCommentDto],
 ) -> String {
     let kind_label = match kind {
         "player" => "Жалоба на игрока",
@@ -2110,15 +2251,34 @@ fn format_report_card_html(
     if let Some(target) = target_username {
         text.push_str(&format!("<b>На кого:</b> {}\n", escape_html(target)));
     }
-    let body_trim: String = body.chars().take(1500).collect();
+    let body_trim: String = body.chars().take(1200).collect();
     text.push_str(&format!(
         "\n{}\n\n<b>Статус:</b> {}",
         escape_html(&body_trim),
         report_status_label(status)
     ));
-    if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
-        text.push_str(&format!("\n💬 {}", escape_html(note)));
+    if comments.is_empty() {
+        if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
+            text.push_str(&format!("\n💬 {}", escape_html(note)));
+        }
+    } else {
+        text.push_str("\n\n<b>💬 Переписка:</b>\n<blockquote>");
+        for (idx, c) in comments.iter().enumerate() {
+            if idx > 0 {
+                text.push('\n');
+            }
+            let role_icon = if c.author_role == "staff" { "🛡" } else { "👤" };
+            let snippet: String = c.body.chars().take(300).collect();
+            text.push_str(&format!(
+                "{role_icon} <b>{}</b> ({}): {}",
+                escape_html(&c.author_name),
+                report_source_label(&c.source),
+                escape_html(&snippet)
+            ));
+        }
+        text.push_str("</blockquote>");
     }
+    text.push_str("\n\n<i>Нажмите «💬 Ответить» или ответьте (Reply) на это сообщение.</i>");
     text
 }
 
@@ -2156,6 +2316,7 @@ async fn reports_loop(state: Arc<AppState>) {
                 source,
                 status,
                 r.status_note.as_deref(),
+                &[],
             );
 
             for &owner_id in &state.config.owner_ids {
@@ -2164,6 +2325,11 @@ async fn reports_loop(state: Arc<AppState>) {
                     .send_message(owner_id, &text, report_buttons(&r.id, status))
                     .await
                 {
+                    state
+                        .report_reply_map
+                        .write()
+                        .await
+                        .insert((owner_id, sent.message_id), (r.id.clone(), true));
                     let _ = state
                         .panel
                         .ack_report(
@@ -2172,6 +2338,7 @@ async fn reports_loop(state: Arc<AppState>) {
                             sent.message_id,
                             status,
                             r.status_note.as_deref(),
+                            0,
                         )
                         .await;
                     break;
@@ -2193,7 +2360,13 @@ async fn reports_loop(state: Arc<AppState>) {
                 source,
                 &u.status,
                 u.status_note.as_deref(),
+                &u.comments,
             );
+            state
+                .report_reply_map
+                .write()
+                .await
+                .insert((u.chat_id, u.message_id), (u.report_id.clone(), true));
             match state
                 .tg
                 .edit_message_text(
@@ -2213,6 +2386,7 @@ async fn reports_loop(state: Arc<AppState>) {
                             u.message_id,
                             &u.status,
                             u.status_note.as_deref(),
+                            u.latest_comment_id,
                         )
                         .await;
                 }
@@ -2230,6 +2404,7 @@ async fn reports_loop(state: Arc<AppState>) {
                                 u.message_id,
                                 &u.status,
                                 u.status_note.as_deref(),
+                                u.latest_comment_id,
                             )
                             .await;
                     }
