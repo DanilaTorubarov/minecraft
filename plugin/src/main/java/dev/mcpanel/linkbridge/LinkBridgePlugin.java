@@ -8727,6 +8727,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!isInSpawnArea(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
             return;
         }
+        if (event.getEntityType() == org.bukkit.entity.EntityType.ARMOR_STAND) {
+            return;
+        }
         org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason = event.getSpawnReason();
         if (reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM
                 || reason == org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.COMMAND
