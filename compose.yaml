@@ -125,9 +125,12 @@ services:
       # trusts the proxy instead. In-game passwords live in an auth plugin.
       ONLINE_MODE: "FALSE"
       ENFORCE_SECURE_PROFILE: "false"
-      # Match the live server's local settings: creative mode and whitelist.
-      MODE: "creative"
-      FORCE_GAMEMODE: "true"
+      # Match the live server's local settings: survival mode and whitelist.
+      MODE: "survival"
+      FORCE_GAMEMODE: "false"
+      DIFFICULTY: "hard"
+      MAX_PLAYERS: "100"
+      ALLOW_FLIGHT: "true"
       ENABLE_WHITELIST: "true"
       ENABLE_RCON: "false"
       CREATE_CONSOLE_IN_PIPE: "true"
@@ -137,7 +140,7 @@ services:
       MEMORY: ${MC_MEMORY:-16G}
       USE_AIKAR_FLAGS: "false"
       JVM_XX_OPTS: "-XX:+UseZGC -XX:+AlwaysPreTouch -XX:+UseStringDeduplication"
-      VIEW_DISTANCE: "32"
+      VIEW_DISTANCE: "16"
       SIMULATION_DISTANCE: "6"
       SYNC_CHUNK_WRITES: "false"
       NETWORK_COMPRESSION_THRESHOLD: "-1"
