@@ -46,6 +46,8 @@ import MapPage from '../pages/MapPage'
 import ClanPage from '../pages/ClanPage'
 import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
+import NewsPage from '../pages/NewsPage'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
 import TroutWindow from './TroutWindow'
@@ -110,6 +112,7 @@ const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   clan: 0,
   leaderboards: 0,
   reports: 0,
+  news: 0,
   player: 0,
   profile: 0,
   guide: 0,
@@ -161,6 +164,7 @@ function Shell() {
   const clanOpen = isWindowOpen(openWindows, 'clan')
   const leaderboardsOpen = isWindowOpen(openWindows, 'leaderboards')
   const reportsOpen = isWindowOpen(openWindows, 'reports')
+  const newsOpen = isWindowOpen(openWindows, 'news')
   const playerOpen = isWindowOpen(openWindows, 'player')
   const profileOpen = isWindowOpen(openWindows, 'profile')
   const guideOpen = isWindowOpen(openWindows, 'guide')
@@ -327,6 +331,7 @@ function Shell() {
   const clanDock = useRef<HTMLButtonElement>(null)
   const leaderboardsDock = useRef<HTMLButtonElement>(null)
   const reportsDock = useRef<HTMLButtonElement>(null)
+  const newsDock = useRef<HTMLButtonElement>(null)
   const profileDock = useRef<HTMLButtonElement>(null)
   const guideDock = useRef<HTMLButtonElement>(null)
   const musicDock = useRef<HTMLButtonElement>(null)
@@ -377,6 +382,7 @@ function Shell() {
   function openClan() { openWindow('clan') }
   function openLeaderboards() { openWindow('leaderboards') }
   function openReports() { openWindow('reports') }
+  function openNews() { openWindow('news') }
   function openGuide() { openWindow('guide') }
   function openTrout() { openWindow('trout') }
   function openMusic() { openWindow('music') }
@@ -390,6 +396,7 @@ function Shell() {
   function hideClan() { hideWindow('clan', clanDock) }
   function hideLeaderboards() { hideWindow('leaderboards', leaderboardsDock) }
   function hideReports() { hideWindow('reports', reportsDock) }
+  function hideNews() { hideWindow('news', newsDock) }
   function hideGuide() { hideWindow('guide', guideDock) }
   function hideTrout() { hideWindow('trout') }
   function hideMusic() { hideWindow('music', musicDock) }
@@ -630,6 +637,14 @@ function Shell() {
       isOpen: reportsOpen,
       windowId: 'reports-window',
       action: openReports,
+    },
+    {
+      id: 'news',
+      title: t('app.news'),
+      icon: <img src={stickyNotesIcon} alt="" />,
+      isOpen: newsOpen,
+      windowId: 'news-window',
+      action: openNews,
     },
     {
       id: 'map',
@@ -1357,6 +1372,9 @@ function Shell() {
         <DesktopWindow id="reports-window" title={t('app.reports')} icon={warningIcon} kind="reports" open={reportsOpen} activation={activations.reports} active={active === 'reports'} zIndex={10 + Math.max(0, openWindows.indexOf('reports'))} onFocus={() => focusWindow('reports')} onClose={hideReports} onMinimize={hideReports}>
           <ReportsPage key={user?.id ?? 'guest'} onOpenAccount={() => { if (user === null) navigate('/login', { replace: true }); openAccount() }} initialPlayerTarget={reportPlayerLaunch} />
         </DesktopWindow>
+        <DesktopWindow id="news-window" title={t('app.news')} icon={stickyNotesIcon} kind="news" open={newsOpen} activation={activations.news} active={active === 'news'} zIndex={10 + Math.max(0, openWindows.indexOf('news'))} onFocus={() => focusWindow('news')} onClose={hideNews} onMinimize={hideNews}>
+          <NewsPage />
+        </DesktopWindow>
         <DesktopWindow id="map-window" title={t('app.mapWindow')} icon={globeIcon} kind="map" open={mapOpen} activation={activations.map} active={active === 'map'} zIndex={10 + Math.max(0, openWindows.indexOf('map'))} onFocus={() => focusWindow('map')} onClose={hideMap} onMinimize={hideMap}>
           <MapPage visible={mapOpen} focusTarget={mapFocusTarget} />
         </DesktopWindow>
@@ -1431,6 +1449,7 @@ function Shell() {
         <button ref={marketDock} className="dock-app" data-ui-sound={marketOpen ? active === 'market' ? 'close' : 'click' : 'open'} onClick={marketOpen && active === 'market' ? hideMarket : openMarket} aria-controls="marketplace-window" aria-expanded={marketOpen} data-open={marketOpen}><img src={marketplaceIcon} alt="" /><span>{t('app.market')}</span></button>
         <button ref={chatDock} className="dock-app" data-ui-sound={chatOpen ? active === 'chat' ? 'close' : 'click' : 'open'} onClick={chatOpen && active === 'chat' ? hideChat : openChat} aria-controls="chat-window" aria-expanded={chatOpen} data-open={chatOpen} title={unreadChatBadge ? `${unreadChatCount}` : t('app.chat')}><img src={messengerIcon} alt="" />{unreadChatBadge && <em className="dock-badge">{unreadChatBadge}</em>}<span>{t('app.chat')}</span></button>
         <button ref={reportsDock} className="dock-app" data-ui-sound={reportsOpen ? active === 'reports' ? 'close' : 'click' : 'open'} onClick={reportsOpen && active === 'reports' ? hideReports : openReports} aria-controls="reports-window" aria-expanded={reportsOpen} data-open={reportsOpen}><img src={warningIcon} alt="" /><span>{t('app.reports')}</span></button>
+        <button ref={newsDock} className="dock-app" data-ui-sound={newsOpen ? active === 'news' ? 'close' : 'click' : 'open'} onClick={newsOpen && active === 'news' ? hideNews : openNews} aria-controls="news-window" aria-expanded={newsOpen} data-open={newsOpen}><img src={stickyNotesIcon} alt="" /><span>{t('app.news')}</span></button>
         <button ref={mapDock} className="dock-app" data-ui-sound={mapOpen ? active === 'map' ? 'close' : 'click' : 'open'} onClick={mapOpen && active === 'map' ? hideMap : openMap} aria-controls="map-window" aria-expanded={mapOpen} data-open={mapOpen}><img src={globeIcon} alt="" /><span>{t('app.map')}</span></button>
         <button ref={clanDock} className="dock-app" data-ui-sound={clanOpen ? active === 'clan' ? 'close' : 'click' : 'open'} onClick={clanOpen && active === 'clan' ? hideClan : openClan} aria-controls="clan-window" aria-expanded={clanOpen} data-open={clanOpen}><img src={netcenterIcon} alt="" /><span>{t('app.clan')}</span></button>
         {(user?.is_admin || user?.is_moderator) && (

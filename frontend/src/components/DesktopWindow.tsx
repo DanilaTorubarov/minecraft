@@ -26,6 +26,7 @@ const FOOTER: Record<WindowKind, [string, string]> = {
   clan: ['Clans & Factions', 'Alliances, treasury & joint private defense'],
   leaderboards: ['Leaderboard Tables', 'Top server player rankings & statistics'],
   reports: ['Player & Bug Reports', '/report in game, this window on the web'],
+  news: ['Oasis Aero News', 'Synced with Discord & Telegram channel'],
   profile: ['Player Profile', 'Stats, presence & direct actions'],
   guide: ['Server Guide', 'Interactive newcomer onboarding & commands'],
   trout: ['Secret Aquarium', 'Frutiger Aero Trout'],
