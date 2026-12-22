@@ -8297,8 +8297,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }, 20L, 20L);
     }
 
-    private static final double SHREK_MIN_X = -23.0;
-    private static final double SHREK_MAX_X = -16.0;
+    private static final double SHREK_MIN_X = -24.0;
+    private static final double SHREK_MAX_X = -18.0;
     private static final double SHREK_MIN_Y = 156.5;
     private static final double SHREK_MAX_Y = 159.5;
     private static final double SHREK_MIN_Z = -3.0;
@@ -8322,6 +8322,46 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && z >= SHREK_MIN_Z && z <= SHREK_MAX_Z;
     }
 
+    private void teleportRandomFar(Player player, org.bukkit.World world, int attemptsLeft) {
+        if (!player.isOnline() || attemptsLeft <= 0) {
+            if (player.isOnline()) {
+                player.sendMessage("§c[RTP] Не удалось найти безопасное место, попробуйте ещё раз.");
+            }
+            return;
+        }
+        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
+        double angle = rng.nextDouble() * Math.PI * 2.0;
+        double dist = 1500.0 + rng.nextDouble() * 3000.0; // 1500..4500 blocks (inside ±5000 border)
+        int tx = (int) Math.round(Math.cos(angle) * dist);
+        int tz = (int) Math.round(Math.sin(angle) * dist);
+        int cx = tx >> 4;
+        int cz = tz >> 4;
+
+        world.getChunkAtAsync(cx, cz, true).thenAccept(chunk ->
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                int hy = world.getHighestBlockYAt(tx, tz);
+                org.bukkit.block.Block ground = world.getBlockAt(tx, hy, tz);
+                org.bukkit.Material mat = ground.getType();
+                if (hy <= world.getMinHeight() + 2
+                        || mat.isAir()
+                        || ground.isLiquid()
+                        || mat == org.bukkit.Material.MAGMA_BLOCK
+                        || mat == org.bukkit.Material.CACTUS
+                        || mat == org.bukkit.Material.POWDER_SNOW) {
+                    teleportRandomFar(player, world, attemptsLeft - 1);
+                    return;
+                }
+                org.bukkit.Location dest = new org.bukkit.Location(world, tx + 0.5, hy + 1.0, tz + 0.5, player.getLocation().getYaw(), player.getLocation().getPitch());
+                player.teleport(dest);
+                player.playSound(dest, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+                player.sendMessage("§a[RTP] §7Вы телепортированы на §f" + tx + " " + (hy + 1) + " " + tz);
+            })
+        );
+    }
+
     private void startShrekMouthPortalTask() {
         final org.bukkit.Particle.DustOptions redDust =
                 new org.bukkit.Particle.DustOptions(org.bukkit.Color.fromRGB(220, 38, 38), 1.4f);
@@ -8343,7 +8383,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long now = System.currentTimeMillis();
             for (Player player : overworld.getPlayers()) {
                 org.bukkit.Location loc = player.getLocation();
-                double dx = loc.getX() - (-20.0);
+                double dx = loc.getX() - (-21.0);
                 double dy = loc.getY() - 157.5;
                 double dz = loc.getZ() - 0.0;
                 if (dx * dx + dy * dy + dz * dz <= 48.0 * 48.0) {
@@ -8355,22 +8395,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         shrekPortalCooldowns.put(player.getUniqueId(), now + 4000L);
                         player.playSound(loc, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.7f);
                         player.addPotionEffect(new org.bukkit.potion.PotionEffect(
-                                org.bukkit.potion.PotionEffectType.BLINDNESS, 15, 0, false, false, false));
-                        player.sendTitle("§a§lШРЕК ПРОГЛОТИЛ!", "§cТелепортация на RTP Far...", 5, 25, 10);
-                        player.performCommand("rtp far");
+                                org.bukkit.potion.PotionEffectType.BLINDNESS, 20, 0, false, false, false));
+                        player.sendTitle("§a§lШРЕК ПРОГЛОТИЛ!", "§cТелепортация в дальние земли...", 5, 25, 10);
+                        teleportRandomFar(player, overworld, 8);
                     }
                 }
             }
             if (anyoneNear) {
                 java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
                 for (int i = 0; i < 6; i++) {
-                    double px = -23.0 + rng.nextDouble() * 7.0;
+                    double px = -24.0 + rng.nextDouble() * 6.0;
                     double py = 157.0 + rng.nextDouble() * 2.0;
                     double pz = -3.0 + rng.nextDouble() * 7.0;
                     overworld.spawnParticle(org.bukkit.Particle.DUST, px, py, pz, 1, 0.15, 0.15, 0.15, 0.0, redDust);
                     overworld.spawnParticle(org.bukkit.Particle.DUST, px, py, pz, 1, 0.15, 0.15, 0.15, 0.0, greenDust);
                 }
-                overworld.spawnParticle(org.bukkit.Particle.HAPPY_VILLAGER, -19.5, 158.0, 0.5, 3, 2.5, 0.8, 2.5, 0.0);
+                overworld.spawnParticle(org.bukkit.Particle.HAPPY_VILLAGER, -21.0, 158.0, 0.5, 3, 2.5, 0.8, 2.5, 0.0);
             }
         }, 40L, 4L);
     }
