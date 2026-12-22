@@ -166,6 +166,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/minigames/mines/reveal", post(reveal_mines))
         .route("/api/minigames/mines/cashout", post(cash_out_mines))
         .route("/api/minigames/minefall/play", post(play_minefall))
+        .route("/internal/minigames/state", post(internal_minigame_state))
+        .route("/internal/minigames/chest/spin", post(internal_spin_lucky_chest))
+        .route("/internal/minigames/mines/start", post(internal_start_mines))
+        .route("/internal/minigames/mines/reveal", post(internal_reveal_mines))
+        .route("/internal/minigames/mines/cashout", post(internal_cash_out_mines))
         .route("/api/players/search", get(search_players))
         .route("/api/players/{identifier}/profile", get(get_player_profile))
         .route("/api/players/{uuid}/skin", get(player_skin).post(upload_player_skin)
@@ -11405,6 +11410,169 @@ async fn minigame_state(
         active: Some(mines_view(&round, &state, balance)),
         minefall_miss_streak,
     }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinigameStateRequest {
+    uuid: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalMinigameStateView {
+    balance: i64,
+    economy_level: i32,
+    min_bet: i64,
+    active_mines: Option<MinesRoundView>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalChestSpinRequest {
+    uuid: String,
+    bet: i64,
+    client_id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesStartRequest {
+    uuid: String,
+    bet: i64,
+    mines: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesRevealRequest {
+    uuid: String,
+    round_id: String,
+    cell: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesCashoutRequest {
+    uuid: String,
+    round_id: String,
+}
+
+async fn resolve_minigame_user_by_uuid(
+    pool: &sqlx::PgPool,
+    raw_uuid: &str,
+) -> Result<(String, i64), StatusCode> {
+    let uuid = raw_uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    match user_id {
+        Some(uid) => Ok((uuid, uid)),
+        None => Err(StatusCode::NOT_FOUND),
+    }
+}
+
+async fn internal_minigame_state(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinigameStateRequest>,
+) -> Result<Json<InternalMinigameStateView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    expire_stale_rounds(&pool, user_id).await?;
+    let policy = economy_policy(&pool).await?;
+    let balance = user_bank_balance(&pool, user_id).await?;
+    let active_mines = match active_mines_round(&pool, user_id).await? {
+        Some(round) => {
+            let state = round.mines_state()?;
+            Some(mines_view(&round, &state, balance))
+        }
+        None => None,
+    };
+    Ok(Json(InternalMinigameStateView {
+        balance,
+        economy_level: policy.level,
+        min_bet: MINIGAME_MIN_BET,
+        active_mines,
+    }))
+}
+
+async fn internal_spin_lucky_chest(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalChestSpinRequest>,
+) -> Result<Json<ChestSpinView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    let policy = economy_policy(&pool).await?;
+    spin_lucky_chest(
+        State(pool),
+        SessionUser { user_id },
+        Json(ChestSpinRequest {
+            uuid,
+            bet: input.bet,
+            client_id: input.client_id,
+            economy_level: policy.level,
+        }),
+    )
+    .await
+}
+
+async fn internal_start_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesStartRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    let policy = economy_policy(&pool).await?;
+    start_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesStartRequest {
+            uuid,
+            bet: input.bet,
+            mines: input.mines,
+            economy_level: policy.level,
+        }),
+    )
+    .await
+}
+
+async fn internal_reveal_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesRevealRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    reveal_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesRevealRequest {
+            round_id: input.round_id,
+            cell: input.cell,
+        }),
+    )
+    .await
+}
+
+async fn internal_cash_out_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesCashoutRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    cash_out_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesCashoutRequest {
+            round_id: input.round_id,
+        }),
+    )
+    .await
 }
 
 // --- Economy: money history is enforced by the database coin_change trigger. ---
