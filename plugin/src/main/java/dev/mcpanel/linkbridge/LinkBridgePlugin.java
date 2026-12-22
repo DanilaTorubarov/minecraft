@@ -8348,8 +8348,24 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && z >= SHREK_MIN_Z && z <= SHREK_MAX_Z;
     }
 
+    private static boolean isNaturalSurfaceBlock(org.bukkit.Material mat) {
+        return switch (mat) {
+            case GRASS_BLOCK, DIRT, COARSE_DIRT, PODZOL, ROOTED_DIRT, MYCELIUM,
+                 SAND, RED_SAND, GRAVEL, SNOW, SNOW_BLOCK, POWDER_SNOW,
+                 STONE, DEEPSLATE, GRANITE, DIORITE, ANDESITE, TUFF, CALCITE,
+                 CLAY, MUD, TERRACOTTA, WHITE_TERRACOTTA, ORANGE_TERRACOTTA,
+                 YELLOW_TERRACOTTA, BROWN_TERRACOTTA, RED_TERRACOTTA,
+                 LIGHT_GRAY_TERRACOTTA, MOSS_BLOCK, ICE, PACKED_ICE, BLUE_ICE -> true;
+            default -> mat.name().endsWith("_LEAVES");
+        };
+    }
+
     private void teleportRandom(Player player, org.bukkit.World world, double minDist, double maxDist, int attemptsLeft) {
-        if (!player.isOnline() || attemptsLeft <= 0) {
+        teleportRandom(player, world, minDist, maxDist, 0, Math.max(10, attemptsLeft));
+    }
+
+    private void teleportRandom(Player player, org.bukkit.World world, double minDist, double maxDist, int attempt, int maxAttempts) {
+        if (!player.isOnline() || attempt >= maxAttempts) {
             if (player.isOnline()) {
                 player.sendMessage("§c[RTP] Не удалось найти безопасное место, попробуйте ещё раз.");
             }
@@ -8377,10 +8393,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         || mat == org.bukkit.Material.MAGMA_BLOCK
                         || mat == org.bukkit.Material.CACTUS
                         || mat == org.bukkit.Material.POWDER_SNOW) {
-                    teleportRandom(player, world, minDist, maxDist, attemptsLeft - 1);
+                    teleportRandom(player, world, minDist, maxDist, attempt + 1, maxAttempts);
                     return;
                 }
-                org.bukkit.Location dest = new org.bukkit.Location(world, tx + 0.5, hy + 1.0, tz + 0.5, player.getLocation().getYaw(), player.getLocation().getPitch());
+                org.bukkit.Location dest = new org.bukkit.Location(
+                    world, tx + 0.5, hy + 1.0, tz + 0.5,
+                    player.getLocation().getYaw(), player.getLocation().getPitch());
+                boolean inPrivate = getProtectingBlock(dest) != null;
+                if (inPrivate && attempt < 5) {
+                    // First 5 attempts strictly avoid private territories.
+                    teleportRandom(player, world, minDist, maxDist, attempt + 1, maxAttempts);
+                    return;
+                }
+                if (inPrivate && !isNaturalSurfaceBlock(mat)) {
+                    // Even after 5 attempts, never drop onto a player-built roof/floor/building.
+                    teleportRandom(player, world, minDist, maxDist, attempt + 1, maxAttempts);
+                    return;
+                }
                 player.teleport(dest);
                 player.playSound(dest, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
                 player.sendMessage("§a[RTP] §7Вы телепортированы на §f" + tx + " " + (hy + 1) + " " + tz);
