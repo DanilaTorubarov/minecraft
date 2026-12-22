@@ -14,6 +14,7 @@ use tracing::{error, info, warn};
 #[derive(Clone)]
 enum PendingInput {
     StatsByNick,
+    MarketSearch,
     LinkCode,
     TicketText,
     ReportKindPick,
@@ -43,9 +44,14 @@ const BTN_CANCEL: &str = "❌ Отмена";
 
 const BTN_ONLINE: &str = "🟢 Онлайн";
 const BTN_MARKET: &str = "🛒 Маркет";
+const BTN_MARKET_SEARCH: &str = "🔍 Поиск на маркете";
+const BTN_PRIVATES: &str = "🏡 Мои приваты";
 const BTN_MY_STATS: &str = "📊 Моя статистика";
 const BTN_NICK_STATS: &str = "🔎 Стата по нику";
+const BTN_CLAN: &str = "🛡️ Мой клан";
+const BTN_MAIL: &str = "📦 Почта";
 
+const BTN_BALANCE: &str = "💰 Баланс и банк";
 const BTN_LINK: &str = "🔗 Привязать аккаунт";
 const BTN_WEBSITE: &str = "🌐 Веб-панель";
 
@@ -76,13 +82,18 @@ fn main_menu_keyboard(is_owner: bool) -> Vec<&'static [&'static str]> {
 fn game_menu_keyboard() -> &'static [&'static [&'static str]] {
     &[
         &[BTN_ONLINE, BTN_MARKET],
+        &[BTN_MARKET_SEARCH, BTN_PRIVATES],
         &[BTN_MY_STATS, BTN_NICK_STATS],
+        &[BTN_CLAN, BTN_MAIL],
         &[BTN_BACK],
     ]
 }
 
 fn account_menu_keyboard() -> &'static [&'static [&'static str]] {
-    &[&[BTN_LINK, BTN_WEBSITE], &[BTN_BACK]]
+    &[
+        &[BTN_BALANCE, BTN_LINK],
+        &[BTN_WEBSITE, BTN_BACK],
+    ]
 }
 
 fn support_menu_keyboard() -> &'static [&'static [&'static str]] {
@@ -161,8 +172,12 @@ async fn main() {
         BotCommandSpec { command: "start", description: "Запуск и помощь" },
         BotCommandSpec { command: "link", description: "Привязать аккаунт Oasis Aero" },
         BotCommandSpec { command: "online", description: "Статус сервера и онлайн" },
-        BotCommandSpec { command: "stats", description: "Статистика игрока" },
-        BotCommandSpec { command: "market", description: "Активные лоты маркетплейса" },
+        BotCommandSpec { command: "stats", description: "Полная статистика игрока" },
+        BotCommandSpec { command: "balance", description: "Баланс и веб-банк" },
+        BotCommandSpec { command: "privates", description: "Мои приваты и топливо" },
+        BotCommandSpec { command: "clan", description: "Информация о клане" },
+        BotCommandSpec { command: "mail", description: "Входящие посылки" },
+        BotCommandSpec { command: "market", description: "Маркетплейс и поиск" },
         BotCommandSpec { command: "report", description: "Отправить репорт (единая система)" },
         BotCommandSpec { command: "myreports", description: "Мои репорты и их статусы" },
         BotCommandSpec { command: "ticket", description: "Написать в поддержку" },
@@ -249,6 +264,27 @@ fn clean_server_version(raw: &str) -> String {
     } else {
         trimmed
     }
+}
+
+fn format_num(n: i64) -> String {
+    let neg = n < 0;
+    let s = n.abs().to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3 + 1);
+    if neg {
+        out.push('-');
+    }
+    let len = s.len();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn format_hearts(hundredths: i64) -> String {
+    format!("{:.1}", (hundredths as f64) / 100.0)
 }
 
 fn format_playtime(total_seconds: i64) -> String {
@@ -363,7 +399,11 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
             "link" => handle_link(&state, &msg, from, args).await,
             "online" => handle_online(&state, &msg.chat.id).await,
             "stats" => handle_stats(&state, &msg, from.id, args).await,
-            "market" => handle_market(&state, &msg.chat.id).await,
+            "balance" | "bal" => handle_balance(&state, &msg, from.id).await,
+            "privates" | "ps" => handle_privates(&state, &msg, from.id).await,
+            "clan" => handle_clan(&state, &msg, from.id).await,
+            "mail" => handle_mail(&state, &msg, from.id).await,
+            "market" => handle_market(&state, &msg.chat.id, args).await,
             "report" => handle_report_command(&state, &msg, from, args).await,
             "myreports" => handle_my_reports(&state, &msg, from.id).await,
             "ticket" => handle_ticket(&state, &msg, from, args).await,
@@ -403,6 +443,7 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
             let menu = main_menu_keyboard(is_owner);
             match pending {
                 PendingInput::StatsByNick => handle_stats(&state, &msg, from.id, text).await,
+                PendingInput::MarketSearch => handle_market(&state, &msg.chat.id, text).await,
                 PendingInput::LinkCode => handle_link(&state, &msg, from, text).await,
                 PendingInput::TicketText => handle_ticket(&state, &msg, from, text).await,
                 PendingInput::ReportKindPick => {
@@ -706,7 +747,39 @@ async fn handle_menu_button(
             true
         }
         BTN_MARKET => {
-            handle_market(state, &msg.chat.id).await;
+            handle_market(state, &msg.chat.id, "").await;
+            true
+        }
+        BTN_MARKET_SEARCH => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::MarketSearch);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🔍 Введите название предмета или ник продавца для поиска на маркете:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_PRIVATES => {
+            handle_privates(state, msg, from.id).await;
+            true
+        }
+        BTN_CLAN => {
+            handle_clan(state, msg, from.id).await;
+            true
+        }
+        BTN_MAIL => {
+            handle_mail(state, msg, from.id).await;
+            true
+        }
+        BTN_BALANCE => {
+            handle_balance(state, msg, from.id).await;
             true
         }
         BTN_MY_STATS => {
@@ -871,8 +944,12 @@ async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
          <b>Команды игроков:</b>\n\
          /link <code>КОД</code> — привязать аккаунт сайта\n\
          /online — статус сервера, версия, TPS и игроки\n\
-         /stats [ник] — статистика игрока\n\
-         /market — актуальные лоты маркетплейса\n\
+         /stats [ник] — полная статистика игрока\n\
+         /balance — баланс монет и веб-банк\n\
+         /privates — мои приваты, координаты и топливо\n\
+         /clan — информация о клане\n\
+         /mail — входящие посылки\n\
+         /market [поиск] — лоты маркетплейса и поиск\n\
          /report bug|other текст — отправить репорт\n\
          /report player ник текст — жалоба на игрока\n\
          /myreports — мои репорты и их статусы\n\
@@ -985,24 +1062,99 @@ async fn handle_stats(state: &AppState, msg: &TgMessage, user_id: i64, args: &st
     };
     match res {
         Ok(data) if data.linked && !data.accounts.is_empty() => {
-            let mut out = String::from("📊 <b>Статистика игрока</b>\n");
-            for acc in data.accounts.iter().take(3) {
+            let mut out = String::new();
+            for (idx, acc) in data.accounts.iter().take(2).enumerate() {
+                if idx > 0 {
+                    out.push_str("\n\n");
+                }
                 let km = (acc.distance_cm as f64) / 100_000.0;
+                let clan_line = match (acc.clan_tag.as_deref(), acc.clan_name.as_deref()) {
+                    (Some(tag), Some(name)) => {
+                        format!(" · <code>[{}]</code> {}", escape_html(tag), escape_html(name))
+                    }
+                    _ => String::new(),
+                };
                 out.push_str(&format!(
-                    "\n👤 <b>{}</b>\n\
-                     ⏱ Время: <b>{}</b>\n\
-                     🧱 Поставлено / сломано: <b>{} / {}</b>\n\
-                     ⚔️ Мобов: <b>{}</b> · 💀 Смертей: <b>{}</b>\n\
-                     🚶 Пройдено: <b>{km:.2} км</b> · 🔨 Скрафчено: <b>{}</b> · 🏆 Достижений: <b>{}</b>\n",
-                    escape_html(&acc.username),
-                    format_playtime(acc.play_seconds),
-                    acc.blocks_placed,
-                    acc.blocks_broken,
-                    acc.mobs_killed,
-                    acc.deaths,
-                    acc.items_crafted,
-                    acc.advancements,
+                    "📊 <b>Статистика — {}</b>{clan_line}\n",
+                    escape_html(&acc.username)
                 ));
+                let bank_part = data
+                    .bank_coins
+                    .map(|b| format!(" · Банк: <b>{}</b>", format_num(b)))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "<blockquote>\
+                     <b>⏱ Активность</b>\n\
+                     В игре: <b>{}</b> · Входов: <b>{}</b>\n\
+                     Монеты: <b>{}</b>{bank_part}\n\
+                     Достижения: <b>{}</b>\
+                     </blockquote>\n",
+                    format_playtime(acc.play_seconds),
+                    format_num(acc.logins),
+                    format_num(acc.coins),
+                    format_num(acc.advancements),
+                ));
+                out.push_str(&format!(
+                    "<blockquote>\
+                     <b>⚔️ Бой и выживание</b>\n\
+                     Мобов убито: <b>{}</b> · Смертей: <b>{}</b>\n\
+                     Урон: <b>{}</b> ❤️ нанесено / <b>{}</b> ❤️ получено\n\
+                     Рейдов выиграно: <b>{}</b> · Снов: <b>{}</b>\
+                     </blockquote>\n",
+                    format_num(acc.mobs_killed),
+                    format_num(acc.deaths),
+                    format_hearts(acc.damage_dealt),
+                    format_hearts(acc.damage_taken),
+                    format_num(acc.raids_won),
+                    format_num(acc.times_slept),
+                ));
+                out.push_str(&format!(
+                    "<blockquote>\
+                     <b>⛏ Добыча и путь</b>\n\
+                     Блоков: <b>{}</b> поставлено / <b>{}</b> сломано\n\
+                     Руд: <b>{}</b> · Брёвен: <b>{}</b>\n\
+                     Путь: <b>{km:.2} км</b> · Прыжков: <b>{}</b>\
+                     </blockquote>\n",
+                    format_num(acc.blocks_placed),
+                    format_num(acc.blocks_broken),
+                    format_num(acc.ores_mined),
+                    format_num(acc.logs_chopped),
+                    format_num(acc.jumps),
+                ));
+                out.push_str(&format!(
+                    "<blockquote>\
+                     <b>🛠 Ремесло и хозяйство</b>\n\
+                     Скрафчено: <b>{}</b> · Переплавлено: <b>{}</b> · Зачарено: <b>{}</b>\n\
+                     Подобрано: <b>{}</b> · Сломано инстр.: <b>{}</b>\n\
+                     Торговля с жителями: <b>{}</b>\n\
+                     Рыба: <b>{}</b> · Урожай: <b>{}</b> · Животных: <b>{}</b> · Еды: <b>{}</b>\
+                     </blockquote>",
+                    format_num(acc.items_crafted),
+                    format_num(acc.items_smelted),
+                    format_num(acc.items_enchanted),
+                    format_num(acc.items_picked_up),
+                    format_num(acc.tools_broken),
+                    format_num(acc.villager_trades),
+                    format_num(acc.fish_caught),
+                    format_num(acc.crops_harvested),
+                    format_num(acc.animals_bred),
+                    format_num(acc.food_eaten),
+                ));
+                let first: String = acc
+                    .first_seen_at
+                    .as_deref()
+                    .map(|s| s.chars().take(10).collect())
+                    .unwrap_or_default();
+                let last: String = acc
+                    .last_seen_at
+                    .as_deref()
+                    .map(|s| s.chars().take(10).collect())
+                    .unwrap_or_default();
+                if !first.is_empty() || !last.is_empty() {
+                    out.push_str(&format!(
+                        "\n<i>Первый вход: {first} · Последний: {last}</i>"
+                    ));
+                }
             }
             let _ = state.tg.send_message(msg.chat.id, &out, None).await;
         }
@@ -1024,12 +1176,285 @@ async fn handle_stats(state: &AppState, msg: &TgMessage, user_id: i64, args: &st
     }
 }
 
-async fn handle_market(state: &AppState, chat_id: &i64) {
-    match state.panel.market().await {
+async fn handle_balance(state: &AppState, msg: &TgMessage, user_id: i64) {
+    match state.panel.wallet(user_id).await {
+        Ok(res) if res.linked => {
+            let pocket_total: i64 = res.accounts.iter().map(|a| a.coins).sum();
+            let grand_total = pocket_total.saturating_add(res.bank_coins);
+            let mut out = format!(
+                "💰 <b>Баланс и веб-банк</b>\n\n\
+                 🏦 Веб-банк: <b>{}</b> монет\n",
+                format_num(res.bank_coins)
+            );
+            if res.accounts.is_empty() {
+                out.push_str("🎮 Привязанных игровых аккаунтов пока нет.\n");
+            } else {
+                out.push_str("\n<b>В игре:</b>\n");
+                for acc in &res.accounts {
+                    out.push_str(&format!(
+                        "• {} — <b>{}</b> монет\n",
+                        escape_html(&acc.username),
+                        format_num(acc.coins)
+                    ));
+                }
+            }
+            out.push_str(&format!("\n💎 Всего: <b>{}</b> монет", format_num(grand_total)));
+            let _ = state.tg.send_message(msg.chat.id, &out, None).await;
+        }
+        Ok(_) => {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "Ваш Telegram не привязан к сайту. Используйте <code>/link КОД</code>.",
+                    None,
+                )
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to fetch wallet");
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "⚠️ Не удалось загрузить баланс.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_privates(state: &AppState, msg: &TgMessage, user_id: i64) {
+    match state.panel.wallet(user_id).await {
+        Ok(res) if res.linked => {
+            if res.privates.is_empty() {
+                let _ = state
+                    .tg
+                    .send_message(
+                        msg.chat.id,
+                        "🏡 У вас пока нет приватов. Купить блок привата можно в игре через <code>/ps buy</code>.",
+                        None,
+                    )
+                    .await;
+                return;
+            }
+            let mut out = String::from("🏡 <b>Мои приваты</b>\n");
+            for pb in &res.privates {
+                let size = pb.radius * 2 + 1;
+                let state_str = if pb.placed {
+                    let low_warn = if pb.fuel_seconds > 0 && pb.fuel_seconds <= 7200 {
+                        " ⚠️"
+                    } else if pb.fuel_seconds == 0 {
+                        " 🪫"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Установлен · <code>{} ({}, {}, {})</code>\nЗона: <b>{size}×{size}</b> · Уровень: <b>T{}</b> · Топливо: <b>{}</b>{low_warn}",
+                        escape_html(&pb.world),
+                        pb.x,
+                        pb.y,
+                        pb.z,
+                        pb.fuel_tier,
+                        format_playtime(pb.fuel_seconds)
+                    )
+                } else {
+                    format!("В инвентаре (не установлен)\nЗона: <b>{size}×{size}</b> · Уровень: <b>T{}</b>", pb.fuel_tier)
+                };
+                let members_line = if pb.members.is_empty() {
+                    String::new()
+                } else {
+                    let names: Vec<String> = pb.members.iter().map(|m| escape_html(m)).collect();
+                    format!("\nУчастники: {}", names.join(", "))
+                };
+                out.push_str(&format!(
+                    "\n<blockquote><b>Приват #{}</b> ({})\n{state_str}{members_line}</blockquote>",
+                    pb.block_index,
+                    escape_html(&pb.owner)
+                ));
+            }
+            let _ = state.tg.send_message(msg.chat.id, &out, None).await;
+        }
+        Ok(_) => {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "Ваш Telegram не привязан к сайту. Используйте <code>/link КОД</code>.",
+                    None,
+                )
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to fetch privates");
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "⚠️ Не удалось загрузить приваты.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_clan(state: &AppState, msg: &TgMessage, user_id: i64) {
+    match state.panel.clan(user_id).await {
+        Ok(res) if res.linked => {
+            let Some(clan) = res.clan else {
+                let _ = state
+                    .tg
+                    .send_message(
+                        msg.chat.id,
+                        "🛡 Вы пока не состоите в клане. Создать или вступить можно в игре (<code>/clan</code>) или на сайте.",
+                        None,
+                    )
+                    .await;
+                return;
+            };
+            let my_role = match clan.my_role.as_str() {
+                "leader" => "👑 Лидер",
+                "officer" => "⭐ Офицер",
+                _ => "Участник",
+            };
+            let mut out = format!(
+                "🛡 <b>[{}] {}</b>\n",
+                escape_html(&clan.tag),
+                escape_html(&clan.name)
+            );
+            if !clan.description.trim().is_empty() {
+                out.push_str(&format!("<i>{}</i>\n", escape_html(clan.description.trim())));
+            }
+            out.push_str(&format!(
+                "\n👑 Лидер: <b>{}</b>\n\
+                 🎭 Ваша роль: <b>{my_role}</b>\n\
+                 🏦 Казна: <b>{}</b> монет\n",
+                escape_html(&clan.leader_username),
+                format_num(clan.coins)
+            ));
+            if !clan.relations.is_empty() {
+                out.push_str("\n<b>Дипломатия:</b>\n");
+                for rel in &clan.relations {
+                    let badge = match rel.status.as_str() {
+                        "ally" => "🤝 Союз",
+                        "war" => "⚔️ Война",
+                        _ => "🕊 Перемирие",
+                    };
+                    out.push_str(&format!(
+                        "{badge}: <code>[{}]</code> {}\n",
+                        escape_html(&rel.other_tag),
+                        escape_html(&rel.other_name)
+                    ));
+                }
+            }
+            if !clan.members.is_empty() {
+                out.push_str(&format!("\n<b>Участники ({}):</b>\n", clan.members.len()));
+                let items: Vec<String> = clan
+                    .members
+                    .iter()
+                    .map(|m| {
+                        let icon = match m.role.as_str() {
+                            "leader" => "👑",
+                            "officer" => "⭐",
+                            _ => "•",
+                        };
+                        format!("{icon} {}", escape_html(&m.username))
+                    })
+                    .collect();
+                out.push_str(&items.join("\n"));
+            }
+            let _ = state.tg.send_message(msg.chat.id, &out, None).await;
+        }
+        Ok(_) => {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "Ваш Telegram не привязан к сайту. Используйте <code>/link КОД</code>.",
+                    None,
+                )
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to fetch clan");
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "⚠️ Не удалось загрузить информацию о клане.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_mail(state: &AppState, msg: &TgMessage, user_id: i64) {
+    match state.panel.mail(user_id).await {
+        Ok(res) if res.linked => {
+            if res.parcels.is_empty() {
+                let _ = state
+                    .tg
+                    .send_message(msg.chat.id, "📦 Входящих посылок нет.", None)
+                    .await;
+                return;
+            }
+            let mut out = format!("📦 <b>Входящая почта ({})</b>\n", res.parcels.len());
+            for p in &res.parcels {
+                let mut contents = Vec::new();
+                if p.coins > 0 {
+                    contents.push(format!("💰 {} монет", format_num(p.coins)));
+                }
+                if p.quantity > 0 {
+                    let name = p.item_name.as_deref().unwrap_or("Предмет");
+                    contents.push(format!("🎁 {} ×{}", escape_html(name), p.quantity));
+                }
+                let date_part: String = p.created_at.chars().take(16).collect();
+                let msg_part = if p.message.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("\n💬 «{}»", escape_html(p.message.trim()))
+                };
+                out.push_str(&format!(
+                    "\n<blockquote><b>От:</b> {} → {}\n{}\n<i>{date_part}</i>{msg_part}</blockquote>",
+                    escape_html(&p.sender_username),
+                    escape_html(&p.recipient_username),
+                    contents.join(" · ")
+                ));
+            }
+            out.push_str("\n\n<i>Забрать посылки можно в игре командой <code>/mail</code>.</i>");
+            let _ = state.tg.send_message(msg.chat.id, &out, None).await;
+        }
+        Ok(_) => {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "Ваш Telegram не привязан к сайту. Используйте <code>/link КОД</code>.",
+                    None,
+                )
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to fetch mail");
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "⚠️ Не удалось загрузить почту.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_market(state: &AppState, chat_id: &i64, args: &str) {
+    let query = args.trim();
+    let q_opt = (!query.is_empty()).then_some(query);
+    match state.panel.market(q_opt).await {
         Ok(res) => {
-            let mut out = format!("🛒 <b>Маркетплейс — {} активных лотов</b>\n", res.total_active);
+            let mut out = if let Some(q) = q_opt {
+                format!(
+                    "🛒 <b>Поиск «{}» — найдено {}</b>\n",
+                    escape_html(q),
+                    res.total_active
+                )
+            } else {
+                format!("🛒 <b>Маркетплейс — {} активных лотов</b>\n", res.total_active)
+            };
             if res.listings.is_empty() {
-                out.push_str("\nАктивных лотов пока нет.");
+                out.push_str(if q_opt.is_some() {
+                    "\nПо вашему запросу ничего не найдено."
+                } else {
+                    "\nАктивных лотов пока нет."
+                });
             } else {
                 out.push('\n');
                 for item in &res.listings {
@@ -1041,10 +1466,10 @@ async fn handle_market(state: &AppState, chat_id: &i64) {
                         .unwrap_or("Предмет");
                     let mut prices = Vec::new();
                     if let Some(u) = item.unit_price {
-                        prices.push(format!("{u}/шт"));
+                        prices.push(format!("{} /шт", format_num(u)));
                     }
                     if let Some(l) = item.lot_price {
-                        prices.push(format!("{l} за лот"));
+                        prices.push(format!("{} за лот", format_num(l)));
                     }
                     let price_str = if prices.is_empty() {
                         "—".to_string()
