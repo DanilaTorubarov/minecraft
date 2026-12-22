@@ -2139,3 +2139,56 @@ export async function getTroutLeaderboard(): Promise<TroutLeaderboardEntry[]> {
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }
+
+// --- News Feed --------------------------------------------------------------
+
+export type NewsCategory = 'announcement' | 'update' | 'event' | 'maintenance'
+
+export type NewsPost = {
+  id: string
+  title: string
+  body: string
+  category: NewsCategory
+  image_url: string | null
+  pinned: boolean
+  author_name: string
+  created_at: string
+  updated_at: string
+  discord_published: boolean
+  telegram_published: boolean
+}
+
+export type NewsPostInput = {
+  title: string
+  body: string
+  category: NewsCategory
+  image_url?: string
+  pinned?: boolean
+}
+
+export async function getNewsPosts(category?: string, limit?: number): Promise<NewsPost[]> {
+  const params = new URLSearchParams()
+  if (category && category !== 'all') params.set('category', category)
+  if (limit) params.set('limit', String(limit))
+  const qs = params.toString()
+  const response = await send('GET', `/api/news${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as NewsPost[]
+}
+
+export async function createAdminNewsPost(input: NewsPostInput): Promise<NewsPost> {
+  const response = await send('POST', '/api/admin/news', input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as NewsPost
+}
+
+export async function updateAdminNewsPost(id: string, input: NewsPostInput): Promise<NewsPost> {
+  const response = await send('PUT', `/api/admin/news/${encodeURIComponent(id)}`, input)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as NewsPost
+}
+
+export async function deleteAdminNewsPost(id: string): Promise<void> {
+  const response = await send('DELETE', `/api/admin/news/${encodeURIComponent(id)}`)
+  if (!response.ok) throw new ApiError(response.status)
+}

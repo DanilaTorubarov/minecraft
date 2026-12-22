@@ -210,6 +210,13 @@ async fn main() {
 
         let s = Arc::clone(&state);
         tokio::spawn(async move { chat_bridge_loop(s).await });
+
+        if state.config.news_channel_id.is_some() {
+            let s = Arc::clone(&state);
+            tokio::spawn(async move { news_channel_loop(s).await });
+        } else {
+            info!("TG news channel syndication disabled (TELEGRAM_NEWS_CHANNEL_ID unset)");
+        }
     } else {
         info!("Panel integrations disabled (LINK_SERVICE_TOKEN unset)");
     }
@@ -2289,5 +2296,269 @@ async fn chat_bridge_loop(state: Arc<AppState>) {
         }
 
         let _ = state.panel.ack_chat(res.max_id).await;
+    }
+}
+
+fn is_safe_http_url(url: &str) -> bool {
+    let t = url.trim();
+    (t.starts_with("https://") || t.starts_with("http://"))
+        && !t.chars().any(|c| c.is_whitespace() || c == '<' || c == '>' || c == '"')
+}
+
+fn markdown_inline_to_tg_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    let bytes = input.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let rest = &input[i..];
+
+        if rest.starts_with('`') {
+            if let Some(rel_end) = rest[1..].find('`') {
+                if rel_end > 0 {
+                    out.push_str("<code>");
+                    out.push_str(&escape_html(&rest[1..1 + rel_end]));
+                    out.push_str("</code>");
+                    i += 1 + rel_end + 1;
+                    continue;
+                }
+            }
+        }
+
+        if rest.starts_with('[') {
+            if let Some(cb) = rest[1..].find(']') {
+                let after_cb = &rest[1 + cb + 1..];
+                if after_cb.starts_with('(') {
+                    if let Some(cp) = after_cb[1..].find(')') {
+                        let label = &rest[1..1 + cb];
+                        let href = after_cb[1..1 + cp].trim();
+                        if !label.is_empty() && is_safe_http_url(href) {
+                            out.push_str(&format!(
+                                "<a href=\"{}\">{}</a>",
+                                escape_html(href),
+                                escape_html(label)
+                            ));
+                            i += 1 + cb + 1 + 1 + cp + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let markers = [
+            ("**", "<b>", "</b>"),
+            ("__", "<u>", "</u>"),
+            ("~~", "<s>", "</s>"),
+            ("||", "<tg-spoiler>", "</tg-spoiler>"),
+            ("*", "<i>", "</i>"),
+        ];
+        let mut matched = false;
+        for (marker, open_tag, close_tag) in markers {
+            if let Some(after) = rest.strip_prefix(marker) {
+                if !after.is_empty() && !after.starts_with(' ') {
+                    if let Some(end_pos) = after.find(marker) {
+                        if end_pos > 0 && !after[..end_pos].ends_with(' ') {
+                            out.push_str(open_tag);
+                            out.push_str(&markdown_inline_to_tg_html(&after[..end_pos]));
+                            out.push_str(close_tag);
+                            i += marker.len() + end_pos + marker.len();
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if matched {
+            continue;
+        }
+
+        let ch = rest.chars().next().unwrap();
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn markdown_to_tg_html(md: &str) -> String {
+    let normalized = md.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty() {
+            out.push(String::new());
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            let mut code_lines = Vec::new();
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with("```") {
+                code_lines.push(escape_html(lines[i]));
+                i += 1;
+            }
+            if i < lines.len() && lines[i].trim().starts_with("```") {
+                i += 1;
+            }
+            out.push(format!("<pre>{}</pre>", code_lines.join("\n")));
+            continue;
+        }
+        if trimmed.chars().count() >= 3
+            && (trimmed.chars().all(|c| c == '-')
+                || trimmed.chars().all(|c| c == '*')
+                || trimmed.chars().all(|c| c == '_'))
+        {
+            out.push("──────────".to_string());
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+        {
+            out.push(format!("<b>{}</b>", markdown_inline_to_tg_html(rest.trim())));
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with('>') {
+            let mut q_lines = Vec::new();
+            while i < lines.len() && lines[i].trim().starts_with('>') {
+                let inner = lines[i].trim().trim_start_matches('>').trim_start();
+                q_lines.push(markdown_inline_to_tg_html(inner));
+                i += 1;
+            }
+            out.push(format!("<blockquote>{}</blockquote>", q_lines.join("\n")));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            out.push(format!("• {}", markdown_inline_to_tg_html(rest)));
+            i += 1;
+            continue;
+        }
+        out.push(markdown_inline_to_tg_html(lines[i]));
+        i += 1;
+    }
+
+    out.join("\n")
+}
+
+async fn news_channel_loop(state: Arc<AppState>) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        // Strictly use the dedicated Telegram news channel (ТГК); never fall back to group_chat_id.
+        let Some(channel_id) = state.config.news_channel_id.clone() else {
+            continue;
+        };
+        let posts = match state.panel.pending_news().await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll pending news for TG channel");
+                continue;
+            }
+        };
+
+        for post in posts {
+            let cat_label = match post.category.as_str() {
+                "update" => "✨ Обновление",
+                "event" => "🎉 Событие",
+                "maintenance" => "🛠️ Тех. работы",
+                _ => "📢 Объявление",
+            };
+            let pin_prefix = if post.pinned { "📌 " } else { "" };
+            let header = format!(
+                "{pin_prefix}<b>{}</b>\n<i>{cat_label} · {}</i>\n\n",
+                escape_html(&post.title),
+                escape_html(&post.author_name)
+            );
+            let rendered_body = markdown_to_tg_html(&post.body);
+            let footer = "\n\n🌐 <a href=\"https://oasisaero.ru\">oasisaero.ru</a>";
+            let full_html = format!("{header}{rendered_body}{footer}");
+
+            let existing = post
+                .telegram_chat_id
+                .as_deref()
+                .filter(|c| *c == channel_id)
+                .zip(post.telegram_message_id);
+
+            let has_image = post.image_url.as_deref().filter(|s| is_safe_http_url(s));
+            let use_photo = has_image.is_some() && full_html.chars().count() <= 950;
+
+            if let Some((chat_id, msg_id)) = existing {
+                let res = if use_photo {
+                    state
+                        .tg
+                        .edit_channel_caption(chat_id, msg_id, &full_html)
+                        .await
+                } else {
+                    let safe_text = if full_html.chars().count() > 3950 {
+                        let clipped: String = post.body.chars().take(2500).collect();
+                        format!("{header}{}…{footer}", escape_html(&clipped))
+                    } else {
+                        full_html.clone()
+                    };
+                    state
+                        .tg
+                        .edit_channel_message(chat_id, msg_id, &safe_text)
+                        .await
+                };
+                match res {
+                    Ok(()) => {
+                        let _ = state.panel.ack_news(&post.id, chat_id, msg_id).await;
+                        continue;
+                    }
+                    Err(err) if err.contains("message is not modified") => {
+                        let _ = state.panel.ack_news(&post.id, chat_id, msg_id).await;
+                        continue;
+                    }
+                    Err(err) => {
+                        warn!(error = %err, post_id = %post.id, "Failed to edit TGK news message; sending fresh");
+                    }
+                }
+            }
+
+            let send_res = if use_photo {
+                state
+                    .tg
+                    .send_channel_photo(&channel_id, has_image.unwrap(), &full_html)
+                    .await
+            } else {
+                let safe_text = if full_html.chars().count() > 3950 {
+                    let clipped: String = post.body.chars().take(2500).collect();
+                    format!("{header}{}…{footer}", escape_html(&clipped))
+                } else {
+                    full_html.clone()
+                };
+                state.tg.send_channel_message(&channel_id, &safe_text).await
+            };
+
+            match send_res {
+                Ok(sent) => {
+                    if let Err(err) = state
+                        .panel
+                        .ack_news(&post.id, &channel_id, sent.message_id)
+                        .await
+                    {
+                        warn!(error = %err, post_id = %post.id, "Failed to ack TGK news post");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, post_id = %post.id, channel = %channel_id, "Failed to publish news to TGK");
+                }
+            }
+        }
     }
 }

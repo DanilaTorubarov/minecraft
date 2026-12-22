@@ -6,6 +6,8 @@ pub struct Config {
     pub token: String,
     pub owner_ids: HashSet<i64>,
     pub group_chat_id: Option<i64>,
+    /// Dedicated Telegram news channel (ТГК, @username or -100...). Never falls back to group_chat_id.
+    pub news_channel_id: Option<String>,
     pub panel_url: String,
     pub service_token: Option<String>,
 }
@@ -38,6 +40,11 @@ impl Config {
             })
             .transpose()?;
 
+        let news_channel_id = env::var("TELEGRAM_NEWS_CHANNEL_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         let panel_url = env::var("PANEL_INTERNAL_URL")
             .ok()
             .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -53,6 +60,7 @@ impl Config {
             token,
             owner_ids,
             group_chat_id,
+            news_channel_id,
             panel_url,
             service_token,
         })

@@ -223,6 +223,76 @@ impl TgClient {
         Ok(())
     }
 
+    fn channel_chat_id_value(raw: &str) -> Value {
+        if let Ok(num) = raw.trim().parse::<i64>() {
+            json!(num)
+        } else {
+            json!(raw.trim())
+        }
+    }
+
+    pub async fn send_channel_message(
+        &self,
+        chat_id: &str,
+        html_text: &str,
+    ) -> Result<TgMessage, String> {
+        let body = json!({
+            "chat_id": Self::channel_chat_id_value(chat_id),
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": false
+        });
+        self.call("sendMessage", &body).await
+    }
+
+    pub async fn edit_channel_message(
+        &self,
+        chat_id: &str,
+        message_id: i64,
+        html_text: &str,
+    ) -> Result<(), String> {
+        let body = json!({
+            "chat_id": Self::channel_chat_id_value(chat_id),
+            "message_id": message_id,
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": false
+        });
+        let _: Value = self.call("editMessageText", &body).await?;
+        Ok(())
+    }
+
+    pub async fn send_channel_photo(
+        &self,
+        chat_id: &str,
+        photo_url: &str,
+        html_caption: &str,
+    ) -> Result<TgMessage, String> {
+        let body = json!({
+            "chat_id": Self::channel_chat_id_value(chat_id),
+            "photo": photo_url,
+            "caption": html_caption,
+            "parse_mode": "HTML"
+        });
+        self.call("sendPhoto", &body).await
+    }
+
+    pub async fn edit_channel_caption(
+        &self,
+        chat_id: &str,
+        message_id: i64,
+        html_caption: &str,
+    ) -> Result<(), String> {
+        let body = json!({
+            "chat_id": Self::channel_chat_id_value(chat_id),
+            "message_id": message_id,
+            "caption": html_caption,
+            "parse_mode": "HTML"
+        });
+        let _: Value = self.call("editMessageCaption", &body).await?;
+        Ok(())
+    }
+
     pub async fn restrict_member(
         &self,
         chat_id: i64,

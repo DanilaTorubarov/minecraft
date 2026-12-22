@@ -655,4 +655,48 @@ impl PanelClient {
             .await?;
         Ok(res.output)
     }
+
+    pub async fn pending_news(&self) -> Result<Vec<NewsSyncItemDto>, PanelError> {
+        let res: NewsPendingResponse = self
+            .get_json(format!("{}/internal/telegram/news/pending", self.base_url))
+            .await?;
+        Ok(res.posts)
+    }
+
+    pub async fn ack_news(
+        &self,
+        post_id: &str,
+        chat_id: &str,
+        message_id: i64,
+    ) -> Result<(), PanelError> {
+        self.post_empty(
+            format!("{}/internal/telegram/news/ack", self.base_url),
+            &serde_json::json!({
+                "post_id": post_id,
+                "chat_id": chat_id,
+                "message_id": message_id,
+            }),
+        )
+        .await
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewsSyncItemDto {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub category: String,
+    pub image_url: Option<String>,
+    pub pinned: bool,
+    pub author_name: String,
+    #[allow(dead_code)]
+    pub created_at: String,
+    pub telegram_chat_id: Option<String>,
+    pub telegram_message_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewsPendingResponse {
+    posts: Vec<NewsSyncItemDto>,
 }

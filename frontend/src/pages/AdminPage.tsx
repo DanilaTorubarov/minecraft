@@ -35,7 +35,9 @@ import ItemBubble from '../components/ItemBubble'
 import AdminSecurityTab from '../components/AdminSecurityTab'
 import AdminMarketMailTab from '../components/AdminMarketMailTab'
 import AdminRolesTab from '../components/AdminRolesTab'
+import AdminNewsTab from '../components/AdminNewsTab'
 import AdminServerControlTab from '../components/AdminServerControlTab'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
 import {
@@ -77,7 +79,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'inventories' | 'security' | 'market' | 'server' | 'roles' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'news' | 'inventories' | 'security' | 'market' | 'server' | 'roles' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -977,6 +979,7 @@ export default function AdminPage({ visible }: Props) {
                 { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
                 { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
                 { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
+                { id: 'news', label: t('admin.tab.news'), icon: stickyNotesIcon },
               ] as const)
             : ([
                 { id: 'metrics', label: t('admin.tab.metrics'), icon: perfCenterIcon },
@@ -984,6 +987,7 @@ export default function AdminPage({ visible }: Props) {
                 { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
                 { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
                 { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
+                { id: 'news', label: t('admin.tab.news'), icon: stickyNotesIcon },
                 { id: 'inventories', label: t('admin.tab.inventories'), icon: bookIcon },
                 { id: 'security', label: t('admin.tab.security'), icon: firewallOnIcon },
                 { id: 'market', label: t('admin.tab.market'), icon: marketplaceIcon },
@@ -2412,6 +2416,10 @@ export default function AdminPage({ visible }: Props) {
           onError={setError}
           onSuccess={setSuccessMessage}
         />
+      )}
+
+      {activeTab === 'news' && (
+        <AdminNewsTab visible={visible && activeTab === 'news'} />
       )}
 
       {activeTab === 'roles' && isAdmin && (

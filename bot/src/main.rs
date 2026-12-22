@@ -7,7 +7,7 @@ use config::Config;
 use panel::{AuditEvent, PanelClient};
 use poise::serenity_prelude::{
     self as serenity, ActivityData, ButtonStyle, ChannelId, ChannelType, ComponentInteraction,
-    ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
+    ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed, CreateEmbedFooter,
     CreateInteractionResponse, CreateInteractionResponseMessage, CreateMessage, CreateThread,
     EditMessage, EditThread, FullEvent, GatewayIntents, Member, Message, MessageId, Permissions,
     RoleId, ShardMessenger, UserId,
@@ -163,6 +163,16 @@ async fn main() {
                         tokio::spawn(async move {
                             reports_bridge_loop(http, review_channel_id, reports_panel).await;
                         });
+                    }
+
+                    if let Some(news_channel_id) = config.channel_news_id {
+                        let http = Arc::clone(&ctx.http);
+                        let news_panel = panel.clone();
+                        tokio::spawn(async move {
+                            news_bridge_loop(http, news_channel_id, news_panel).await;
+                        });
+                    } else {
+                        info!("News syndication disabled (DISCORD_CHANNEL_NEWS_ID unset)");
                     }
                 } else {
                     info!("Panel integrations disabled (LINK_SERVICE_TOKEN unset)");
@@ -1524,4 +1534,96 @@ async fn handle_report_status(
         .await?;
 
     Ok(())
+}
+
+async fn news_bridge_loop(
+    http: Arc<serenity::Http>,
+    news_channel_id: ChannelId,
+    panel: PanelClient,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        let posts = match panel.pending_news().await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll pending news from panel");
+                continue;
+            }
+        };
+
+        for post in posts {
+            let (cat_label, color) = match post.category.as_str() {
+                "update" => ("✨ Обновление", AERO_GREEN),
+                "event" => ("🎉 Событие", AERO_CYAN),
+                "maintenance" => ("🛠️ Тех. работы", AERO_WARN),
+                _ => ("📢 Объявление", AERO_BLUE),
+            };
+            let pin_prefix = if post.pinned { "📌 " } else { "" };
+            let title = format!("{pin_prefix}{}", post.title);
+            let body_trim: String = post.body.chars().take(3900).collect();
+            let mut embed = CreateEmbed::new()
+                .title(title)
+                .description(format!("**{cat_label}**\n\n{body_trim}"))
+                .color(color)
+                .footer(CreateEmbedFooter::new(format!(
+                    "Автор: {} · oasisaero.ru",
+                    post.author_name
+                )));
+            if let Some(url) = post.image_url.as_deref().filter(|s| !s.is_empty()) {
+                embed = embed.image(url);
+            }
+
+            let existing = post
+                .discord_channel_id
+                .as_deref()
+                .and_then(|c| c.parse::<u64>().ok())
+                .zip(
+                    post.discord_message_id
+                        .as_deref()
+                        .and_then(|m| m.parse::<u64>().ok()),
+                );
+
+            if let Some((ch_id, msg_id)) = existing {
+                match ChannelId::new(ch_id)
+                    .edit_message(&http, MessageId::new(msg_id), EditMessage::new().embed(embed.clone()))
+                    .await
+                {
+                    Ok(_) => {
+                        if let Err(err) = panel
+                            .ack_news(&post.id, &ch_id.to_string(), &msg_id.to_string())
+                            .await
+                        {
+                            warn!(error = %err, post_id = %post.id, "Failed to ack edited Discord news");
+                        }
+                        continue;
+                    }
+                    Err(err) => {
+                        warn!(error = %err, post_id = %post.id, "Failed to edit Discord news message; sending fresh");
+                    }
+                }
+            }
+
+            match news_channel_id
+                .send_message(&http, CreateMessage::new().embed(embed))
+                .await
+            {
+                Ok(msg) => {
+                    if let Err(err) = panel
+                        .ack_news(
+                            &post.id,
+                            &news_channel_id.to_string(),
+                            &msg.id.to_string(),
+                        )
+                        .await
+                    {
+                        warn!(error = %err, post_id = %post.id, "Failed to ack Discord news post");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, post_id = %post.id, "Failed to publish Discord news post");
+                }
+            }
+        }
+    }
 }

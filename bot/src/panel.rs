@@ -669,4 +669,55 @@ impl PanelClient {
         ))
         .await
     }
+
+    pub async fn pending_news(&self) -> Result<Vec<NewsSyncItemDto>, PanelError> {
+        let res: NewsPendingResponse = self
+            .get_json(format!("{}/internal/discord/news/pending", self.base_url))
+            .await?;
+        Ok(res.posts)
+    }
+
+    pub async fn ack_news(
+        &self,
+        post_id: &str,
+        channel_id: &str,
+        message_id: &str,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/discord/news/ack", self.base_url),
+            &NewsAckRequest {
+                post_id,
+                channel_id,
+                message_id,
+            },
+        )
+        .await
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewsSyncItemDto {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub category: String,
+    pub image_url: Option<String>,
+    pub pinned: bool,
+    pub author_name: String,
+    #[allow(dead_code)]
+    pub created_at: String,
+    pub discord_channel_id: Option<String>,
+    pub discord_message_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewsPendingResponse {
+    posts: Vec<NewsSyncItemDto>,
+}
+
+#[derive(Serialize)]
+struct NewsAckRequest<'a> {
+    post_id: &'a str,
+    channel_id: &'a str,
+    message_id: &'a str,
 }

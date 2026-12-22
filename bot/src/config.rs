@@ -13,6 +13,7 @@ pub struct Config {
     pub channel_tickets_review_id: Option<ChannelId>,
     pub channel_mod_log_id: Option<ChannelId>,
     pub channel_chat_bridge_id: Option<ChannelId>,
+    pub channel_news_id: Option<ChannelId>,
     pub panel_url: String,
     pub service_token: Option<String>,
 }
@@ -36,6 +37,7 @@ impl Config {
             channel_mod_log_id: optional_u64("DISCORD_CHANNEL_MOD_LOG_ID")?.map(ChannelId::new),
             channel_chat_bridge_id: optional_u64("DISCORD_CHANNEL_CHAT_BRIDGE_ID")?
                 .map(ChannelId::new),
+            channel_news_id: optional_u64("DISCORD_CHANNEL_NEWS_ID")?.map(ChannelId::new),
             panel_url: optional_str("PANEL_INTERNAL_URL")
                 .unwrap_or_else(|| "http://app:8080".to_string())
                 .trim_end_matches('/')

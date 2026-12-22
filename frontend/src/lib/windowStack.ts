@@ -10,6 +10,7 @@ export type DesktopWindowId =
   | 'clan'
   | 'leaderboards'
   | 'reports'
+  | 'news'
   | 'player'
   | 'profile'
   | 'guide'

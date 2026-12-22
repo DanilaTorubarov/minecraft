@@ -14,6 +14,7 @@ const VALID_TARGET_WINDOWS: ReadonlySet<string> = new Set<DesktopWindowId>([
   'clan',
   'leaderboards',
   'reports',
+  'news',
   'player',
   'profile',
   'guide',
