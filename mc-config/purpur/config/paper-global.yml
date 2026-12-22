@@ -12,9 +12,10 @@ proxies:
     # Trust Velocity's modern-forwarding login. The backend publishes no port, so
     # only the proxy can reach it — that is what makes this safe.
     enabled: true
-    # Must match the proxy's online-mode. Velocity is offline, but the backend
-    # still uses the proxy's forwarded identity rather than doing its own auth.
-    online-mode: true
+    # Must match the proxy's online-mode (velocity.toml has online-mode = false).
+    # Keeping this true made /whitelist add query Mojang's API instead of
+    # computing offline UUIDs, failing with "That player does not exist".
+    online-mode: false
     secret: '${CFG_VELOCITY_SECRET}'
 misc:
   lag-compensate-block-breaking: true
