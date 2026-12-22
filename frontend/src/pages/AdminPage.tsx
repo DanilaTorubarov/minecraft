@@ -50,7 +50,7 @@ import {
 import { formatEconomyReason } from '../lib/marketplace'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
-import { reportKindLabel, reportStatusLabel } from '../lib/reports'
+import { reportKindLabel, reportSourceLabel, reportStatusLabel } from '../lib/reports'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
@@ -1885,6 +1885,20 @@ export default function AdminPage({ visible }: Props) {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <span className="aero-badge" data-tone={badgeTone}>{reportStatusLabel(rep.status, locale)}</span>
                           <span className="aero-badge" data-tone="info">{reportKindLabel(rep.kind, locale)}</span>
+                          {rep.source && (
+                            <span
+                              className="aero-badge"
+                              data-tone={
+                                rep.source === 'game'
+                                  ? 'ok'
+                                  : rep.source === 'discord'
+                                    ? 'accent'
+                                    : 'info'
+                              }
+                            >
+                              {reportSourceLabel(rep.source, locale)}
+                            </span>
+                          )}
                           <strong style={{ fontSize: 14 }}>{rep.subject}</strong>
                         </div>
                         <span className="muted" style={{ fontSize: 12 }}>

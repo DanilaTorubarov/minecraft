@@ -270,6 +270,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private Duration requestTimeout = Duration.ofSeconds(10);
     private long lastTickAt = 0;
     private String reportsUrl = "";
+    private String reportsMineUrl = "";
+    private String reportNotifPendingUrl = "";
+    private String reportNotifAckUrl = "";
     /** Player UUID to the epoch millisecond of their last /report send. */
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
@@ -346,7 +349,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
                 if (args.length != 1) return List.of();
                 String prefix = args[0].toLowerCase(Locale.ROOT);
-                return List.of("bug", "player", "other").stream().filter(value -> value.startsWith(prefix)).toList();
+                return List.of("bug", "player", "other", "list").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
         if (getCommand("scoreboard") != null) {
@@ -454,6 +457,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
+        getServer().getScheduler()
+            .runTaskTimerAsynchronously(this, this::pollReportNotifications, 300L, 300L);
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
@@ -558,6 +563,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         bankStatusUrl = base + "/internal/bank/status";
         bankActionUrl = base + "/internal/bank/action";
         reportsUrl = base + "/internal/reports";
+        reportsMineUrl = base + "/internal/reports/mine";
+        reportNotifPendingUrl = base + "/internal/reports/notifications/pending";
+        reportNotifAckUrl = base + "/internal/reports/notifications/ack";
 
         String panel = getConfig().getString("panel-url", "");
         panelUrl = panel == null ? "" : panel.trim();
@@ -948,16 +956,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (args.length == 0) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
             return;
         }
 
         String kind = args[0].toLowerCase(Locale.ROOT);
+        if (kind.equals("list")) {
+            reportListCommand(player);
+            return;
+        }
         if (!List.of("bug", "player", "other").contains(kind)) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
             return;
         }
 
@@ -1019,6 +1031,164 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 // The plugin is shutting down; the player keeps the "sending" line.
             }
         });
+    }
+
+    private String formatReportStatusLabel(String status, boolean en) {
+        return switch (status == null ? "" : status) {
+            case "reviewed" -> en ? "§9Reviewed" : "§9В работе";
+            case "resolved" -> en ? "§aResolved" : "§aРешён";
+            case "dismissed" -> en ? "§cDismissed" : "§cОтклонён";
+            default -> en ? "§eOpen" : "§eОткрыт";
+        };
+    }
+
+    private String formatReportSourceLabel(String source, boolean en) {
+        return switch (source == null ? "" : source) {
+            case "game" -> en ? "Game" : "Игра";
+            case "discord" -> "Discord";
+            case "telegram" -> "Telegram";
+            default -> en ? "Web" : "Сайт";
+        };
+    }
+
+    private void reportListCommand(Player player) {
+        if (reportsMineUrl.isBlank() || serviceToken.isBlank() || serviceToken.contains("${")) {
+            player.sendMessage(tr(player,
+                "§c[Репорты] Репорты не настроены на этом сервере.",
+                REPORT_PREFIX + "Reports are not configured on this server."));
+            return;
+        }
+        String uuidText = player.getUniqueId().toString().toLowerCase(Locale.ROOT);
+        String url = reportsMineUrl + "?uuid=" + java.net.URLEncoder.encode(uuidText, java.nio.charset.StandardCharsets.UTF_8);
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = get(url, requestTimeout);
+            if (!isEnabled()) return;
+            if (response == null || response.statusCode() != 200 || response.body() == null) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!player.isOnline() || !isAuthenticated(player)) return;
+                    player.sendMessage(tr(player,
+                        "§c[Репорты] Не удалось загрузить список репортов.",
+                        REPORT_PREFIX + "Could not load your reports."));
+                });
+                return;
+            }
+            com.google.gson.JsonArray arr;
+            try {
+                var parsed = com.google.gson.JsonParser.parseString(response.body());
+                arr = parsed.isJsonArray() ? parsed.getAsJsonArray() : new com.google.gson.JsonArray();
+            } catch (Exception e) {
+                return;
+            }
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline() || !isAuthenticated(player)) return;
+                boolean en = isEnglish(player);
+                if (arr.isEmpty()) {
+                    player.sendMessage(tr(player,
+                        "§7[Репорты] У вас пока нет отправленных репортов.",
+                        REPORT_PREFIX + "You have not submitted any reports yet."));
+                    return;
+                }
+                player.sendMessage(tr(player,
+                    "§b§l[Репорты] §fВаши последние обращения:",
+                    REPORT_PREFIX + "Your recent reports:"));
+                for (var elem : arr) {
+                    if (!elem.isJsonObject()) continue;
+                    var obj = elem.getAsJsonObject();
+                    String subj = obj.has("subject") && !obj.get("subject").isJsonNull()
+                        ? obj.get("subject").getAsString() : "";
+                    String st = obj.has("status") && !obj.get("status").isJsonNull()
+                        ? obj.get("status").getAsString() : "open";
+                    String src = obj.has("source") && !obj.get("source").isJsonNull()
+                        ? obj.get("source").getAsString() : "web";
+                    String note = obj.has("status_note") && !obj.get("status_note").isJsonNull()
+                        ? obj.get("status_note").getAsString() : "";
+                    String line = "§8• §f" + subj + " §7[" + formatReportStatusLabel(st, en) + "§7 · " + formatReportSourceLabel(src, en) + "]";
+                    player.sendMessage(line);
+                    if (!note.isBlank()) {
+                        player.sendMessage("  §7💬 " + note);
+                    }
+                }
+            });
+        });
+    }
+
+    private void pollReportNotifications() {
+        if (!isEnabled() || reportNotifPendingUrl.isBlank() || reportNotifAckUrl.isBlank()
+                || serviceToken.isBlank() || serviceToken.contains("${")) {
+            return;
+        }
+        var online = getServer().getOnlinePlayers();
+        if (online.isEmpty()) {
+            return;
+        }
+        List<String> uuids = new java.util.ArrayList<>();
+        for (Player p : online) {
+            if (isAuthenticated(p)) {
+                uuids.add(p.getUniqueId().toString().toLowerCase(Locale.ROOT));
+            }
+        }
+        if (uuids.isEmpty()) {
+            return;
+        }
+        String joined = String.join(",", uuids);
+        String url = reportNotifPendingUrl + "?uuids=" + java.net.URLEncoder.encode(joined, java.nio.charset.StandardCharsets.UTF_8);
+        HttpResponse<String> response = get(url, requestTimeout);
+        if (response == null || response.statusCode() != 200 || response.body() == null) {
+            return;
+        }
+        com.google.gson.JsonArray items;
+        try {
+            var root = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            items = root.has("notifications") && root.get("notifications").isJsonArray()
+                ? root.getAsJsonArray("notifications") : new com.google.gson.JsonArray();
+        } catch (Exception e) {
+            return;
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        var ackKeys = new com.google.gson.JsonArray();
+        for (var elem : items) {
+            if (!elem.isJsonObject()) continue;
+            var obj = elem.getAsJsonObject();
+            String key = obj.has("dedupe_key") && !obj.get("dedupe_key").isJsonNull()
+                ? obj.get("dedupe_key").getAsString() : "";
+            String uuidStr = obj.has("uuid") && !obj.get("uuid").isJsonNull()
+                ? obj.get("uuid").getAsString() : "";
+            String subject = obj.has("subject") && !obj.get("subject").isJsonNull()
+                ? obj.get("subject").getAsString() : "";
+            String status = obj.has("status") && !obj.get("status").isJsonNull()
+                ? obj.get("status").getAsString() : "";
+            String note = obj.has("status_note") && !obj.get("status_note").isJsonNull()
+                ? obj.get("status_note").getAsString() : "";
+            if (key.isBlank() || uuidStr.isBlank()) continue;
+            UUID targetUuid;
+            try {
+                targetUuid = UUID.fromString(uuidStr);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            Player target = getServer().getPlayer(targetUuid);
+            if (target == null || !target.isOnline() || !isAuthenticated(target)) {
+                continue;
+            }
+            ackKeys.add(key);
+            getServer().getScheduler().runTask(this, () -> {
+                if (!target.isOnline() || !isAuthenticated(target)) return;
+                boolean en = isEnglish(target);
+                String stLabel = formatReportStatusLabel(status, en);
+                String suffix = note.isBlank() ? "" : " §7— " + note;
+                target.sendMessage(en
+                    ? REPORT_PREFIX + "Report \"" + subject + "\": " + stLabel + suffix
+                    : "§b[Репорты] §fРепорт «" + subject + "»: " + stLabel + suffix);
+                target.playSound(target.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 0.7f, 1.3f);
+            });
+        }
+        if (!ackKeys.isEmpty()) {
+            var ackBody = new com.google.gson.JsonObject();
+            ackBody.add("dedupe_keys", ackKeys);
+            post(reportNotifAckUrl, ackBody.toString(), requestTimeout);
+        }
     }
 
     private void respondReport(Player player, int status) {

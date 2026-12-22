@@ -11,11 +11,22 @@ use tg::{BotCommandSpec, InlineButton, TgCallbackQuery, TgClient, TgMessage, esc
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum PendingInput {
     StatsByNick,
     LinkCode,
     TicketText,
+    ReportKindPick,
+    ReportTarget,
+    ReportSubject {
+        kind: &'static str,
+        target: Option<String>,
+    },
+    ReportBody {
+        kind: &'static str,
+        target: Option<String>,
+        subject: String,
+    },
     AdminBroadcast,
     AdminConsole,
     AdminWhitelistAdd,
@@ -39,6 +50,11 @@ const BTN_LINK: &str = "🔗 Привязать аккаунт";
 const BTN_WEBSITE: &str = "🌐 Веб-панель";
 
 const BTN_CREATE_TICKET: &str = "📝 Создать тикет";
+const BTN_SUBMIT_REPORT: &str = "🚨 Подать репорт";
+const BTN_MY_REPORTS: &str = "📋 Мои репорты";
+const BTN_REP_BUG: &str = "🐞 Баг";
+const BTN_REP_PLAYER: &str = "🚫 На игрока";
+const BTN_REP_OTHER: &str = "💬 Другое";
 
 const BTN_ADM_BROADCAST: &str = "📢 Объявление";
 const BTN_ADM_CONSOLE: &str = "⚙️ Консоль";
@@ -70,7 +86,18 @@ fn account_menu_keyboard() -> &'static [&'static [&'static str]] {
 }
 
 fn support_menu_keyboard() -> &'static [&'static [&'static str]] {
-    &[&[BTN_CREATE_TICKET], &[BTN_BACK]]
+    &[
+        &[BTN_SUBMIT_REPORT, BTN_MY_REPORTS],
+        &[BTN_CREATE_TICKET],
+        &[BTN_BACK],
+    ]
+}
+
+fn report_kind_keyboard() -> &'static [&'static [&'static str]] {
+    &[
+        &[BTN_REP_BUG, BTN_REP_PLAYER],
+        &[BTN_REP_OTHER, BTN_CANCEL],
+    ]
 }
 
 fn admin_menu_keyboard() -> &'static [&'static [&'static str]] {
@@ -136,6 +163,8 @@ async fn main() {
         BotCommandSpec { command: "online", description: "Статус сервера и онлайн" },
         BotCommandSpec { command: "stats", description: "Статистика игрока" },
         BotCommandSpec { command: "market", description: "Активные лоты маркетплейса" },
+        BotCommandSpec { command: "report", description: "Отправить репорт (единая система)" },
+        BotCommandSpec { command: "myreports", description: "Мои репорты и их статусы" },
         BotCommandSpec { command: "ticket", description: "Написать в поддержку" },
         BotCommandSpec { command: "help", description: "Список всех команд" },
     ];
@@ -335,6 +364,8 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
             "online" => handle_online(&state, &msg.chat.id).await,
             "stats" => handle_stats(&state, &msg, from.id, args).await,
             "market" => handle_market(&state, &msg.chat.id).await,
+            "report" => handle_report_command(&state, &msg, from, args).await,
+            "myreports" => handle_my_reports(&state, &msg, from.id).await,
             "ticket" => handle_ticket(&state, &msg, from, args).await,
             "console" => handle_console(&state, &msg, from.id, args).await,
             "broadcast" => handle_broadcast(&state, &msg, from.id, args).await,
@@ -374,6 +405,167 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
                 PendingInput::StatsByNick => handle_stats(&state, &msg, from.id, text).await,
                 PendingInput::LinkCode => handle_link(&state, &msg, from, text).await,
                 PendingInput::TicketText => handle_ticket(&state, &msg, from, text).await,
+                PendingInput::ReportKindPick => {
+                    match text {
+                        BTN_REP_BUG => {
+                            state.pending_input.write().await.insert(
+                                from.id,
+                                PendingInput::ReportSubject {
+                                    kind: "bug",
+                                    target: None,
+                                },
+                            );
+                            let _ = state
+                                .tg
+                                .send_message_with_reply_keyboard(
+                                    msg.chat.id,
+                                    "📝 Введите краткую тему баг-репорта (до 120 символов):",
+                                    cancel_keyboard(),
+                                )
+                                .await;
+                        }
+                        BTN_REP_OTHER => {
+                            state.pending_input.write().await.insert(
+                                from.id,
+                                PendingInput::ReportSubject {
+                                    kind: "other",
+                                    target: None,
+                                },
+                            );
+                            let _ = state
+                                .tg
+                                .send_message_with_reply_keyboard(
+                                    msg.chat.id,
+                                    "📝 Введите краткую тему обращения (до 120 символов):",
+                                    cancel_keyboard(),
+                                )
+                                .await;
+                        }
+                        BTN_REP_PLAYER => {
+                            state
+                                .pending_input
+                                .write()
+                                .await
+                                .insert(from.id, PendingInput::ReportTarget);
+                            let _ = state
+                                .tg
+                                .send_message_with_reply_keyboard(
+                                    msg.chat.id,
+                                    "🚫 Введите ник игрока Minecraft, на которого жалуетесь:",
+                                    cancel_keyboard(),
+                                )
+                                .await;
+                        }
+                        _ => {
+                            state
+                                .pending_input
+                                .write()
+                                .await
+                                .insert(from.id, PendingInput::ReportKindPick);
+                            let _ = state
+                                .tg
+                                .send_message_with_reply_keyboard(
+                                    msg.chat.id,
+                                    "Выберите тип репорта кнопкой ниже:",
+                                    report_kind_keyboard(),
+                                )
+                                .await;
+                        }
+                    }
+                    return;
+                }
+                PendingInput::ReportTarget => {
+                    let nick = text.trim();
+                    let valid = nick.len() >= 3
+                        && nick.len() <= 20
+                        && nick
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+                    if !valid {
+                        state
+                            .pending_input
+                            .write()
+                            .await
+                            .insert(from.id, PendingInput::ReportTarget);
+                        let _ = state
+                            .tg
+                            .send_message_with_reply_keyboard(
+                                msg.chat.id,
+                                "⚠️ Некорректный ник (3–20 символов латиницей/цифрами/<code>_</code>/<code>.</code>). Попробуйте снова:",
+                                cancel_keyboard(),
+                            )
+                            .await;
+                        return;
+                    }
+                    state.pending_input.write().await.insert(
+                        from.id,
+                        PendingInput::ReportSubject {
+                            kind: "player",
+                            target: Some(nick.to_string()),
+                        },
+                    );
+                    let _ = state
+                        .tg
+                        .send_message_with_reply_keyboard(
+                            msg.chat.id,
+                            "📝 Введите краткую тему жалобы (до 120 символов):",
+                            cancel_keyboard(),
+                        )
+                        .await;
+                    return;
+                }
+                PendingInput::ReportSubject { kind, target } => {
+                    let subject = text.trim();
+                    if subject.is_empty() || subject.chars().count() > 120 {
+                        state
+                            .pending_input
+                            .write()
+                            .await
+                            .insert(from.id, PendingInput::ReportSubject { kind, target });
+                        let _ = state
+                            .tg
+                            .send_message_with_reply_keyboard(
+                                msg.chat.id,
+                                "⚠️ Тема должна быть от 1 до 120 символов. Попробуйте снова:",
+                                cancel_keyboard(),
+                            )
+                            .await;
+                        return;
+                    }
+                    state.pending_input.write().await.insert(
+                        from.id,
+                        PendingInput::ReportBody {
+                            kind,
+                            target,
+                            subject: subject.to_string(),
+                        },
+                    );
+                    let _ = state
+                        .tg
+                        .send_message_with_reply_keyboard(
+                            msg.chat.id,
+                            "📄 Опишите ситуацию подробно (до 4000 символов):",
+                            cancel_keyboard(),
+                        )
+                        .await;
+                    return;
+                }
+                PendingInput::ReportBody {
+                    kind,
+                    target,
+                    subject,
+                } => {
+                    submit_report_from_tg(
+                        &state,
+                        msg.chat.id,
+                        from,
+                        kind,
+                        &subject,
+                        text,
+                        target.as_deref(),
+                    )
+                    .await;
+                }
                 PendingInput::AdminBroadcast => handle_broadcast(&state, &msg, from.id, text).await,
                 PendingInput::AdminConsole => handle_console(&state, &msg, from.id, text).await,
                 PendingInput::AdminWhitelistAdd => {
@@ -580,6 +772,26 @@ async fn handle_menu_button(
                 .await;
             true
         }
+        BTN_SUBMIT_REPORT => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::ReportKindPick);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🚨 <b>Подать репорт</b>\nВыберите тип обращения:",
+                    report_kind_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_MY_REPORTS => {
+            handle_my_reports(state, msg, from.id).await;
+            true
+        }
         BTN_ADM_BROADCAST if is_owner => {
             state
                 .pending_input
@@ -661,6 +873,9 @@ async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
          /online — статус сервера, версия, TPS и игроки\n\
          /stats [ник] — статистика игрока\n\
          /market — актуальные лоты маркетплейса\n\
+         /report bug|other текст — отправить репорт\n\
+         /report player ник текст — жалоба на игрока\n\
+         /myreports — мои репорты и их статусы\n\
          /ticket текст — отправить тикет в поддержку\n\n\
          <i>Отвечайте (Reply) на входящие ЛС с сайта, чтобы отвечать прямо из Telegram.</i>",
     );
@@ -852,6 +1067,193 @@ async fn handle_market(state: &AppState, chat_id: &i64) {
             let _ = state
                 .tg
                 .send_message(*chat_id, "⚠️ Не удалось загрузить маркетплейс.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_report_command(
+    state: &AppState,
+    msg: &TgMessage,
+    from: &tg::TgUser,
+    args: &str,
+) {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        let _ = state
+            .tg
+            .send_message(
+                msg.chat.id,
+                "Использование:\n<code>/report bug описание</code>\n<code>/report player Ник описание</code>\n<code>/report other описание</code>",
+                None,
+            )
+            .await;
+        return;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let kind = parts.next().unwrap_or("").to_lowercase();
+    if !matches!(kind.as_str(), "bug" | "player" | "other") {
+        let _ = state
+            .tg
+            .send_message(
+                msg.chat.id,
+                "⚠️ Укажите тип: <code>bug</code>, <code>player</code> или <code>other</code>.",
+                None,
+            )
+            .await;
+        return;
+    }
+    let (target, rest_text) = if kind == "player" {
+        let Some(t) = parts.next() else {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "Использование: <code>/report player Ник описание</code>",
+                    None,
+                )
+                .await;
+            return;
+        };
+        let rest: Vec<&str> = parts.collect();
+        (Some(t.to_string()), rest.join(" "))
+    } else {
+        let rest: Vec<&str> = parts.collect();
+        (None, rest.join(" "))
+    };
+    let body = rest_text.trim();
+    if body.is_empty() {
+        let _ = state
+            .tg
+            .send_message(msg.chat.id, "⚠️ Добавьте текст описания репорта.", None)
+            .await;
+        return;
+    }
+    let subject: String = body.chars().take(120).collect();
+    submit_report_from_tg(
+        state,
+        msg.chat.id,
+        from,
+        &kind,
+        &subject,
+        body,
+        target.as_deref(),
+    )
+    .await;
+}
+
+async fn submit_report_from_tg(
+    state: &AppState,
+    chat_id: i64,
+    from: &tg::TgUser,
+    kind: &str,
+    subject: &str,
+    body: &str,
+    target_username: Option<&str>,
+) {
+    match state
+        .panel
+        .create_report(
+            from.id,
+            &from.display_name(),
+            kind,
+            subject,
+            body,
+            target_username,
+        )
+        .await
+    {
+        Ok(created) => {
+            let short_id: String = created.id.chars().take(8).collect();
+            let _ = state
+                .tg
+                .send_message(
+                    chat_id,
+                    &format!(
+                        "✅ Репорт отправлен (<code>#{short_id}</code>).\nСтатус синхронизируется с сайтом, игрой и Discord — уведомление придёт сюда в ЛС."
+                    ),
+                    None,
+                )
+                .await;
+        }
+        Err(PanelError::Http(code)) if code.as_u16() == 429 => {
+            let _ = state
+                .tg
+                .send_message(
+                    chat_id,
+                    "⏳ Вы уже отправляли репорт минуту назад. Немного подождите.",
+                    None,
+                )
+                .await;
+        }
+        Err(PanelError::Http(code)) if code.as_u16() == 400 => {
+            let _ = state
+                .tg
+                .send_message(
+                    chat_id,
+                    "⚠️ Проверьте тему, описание и ник игрока (3–20 символов латиницей/цифрами/<code>_</code>/<code>.</code>).",
+                    None,
+                )
+                .await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to submit report from TG");
+            let _ = state
+                .tg
+                .send_message(chat_id, "⚠️ Не удалось отправить репорт.", None)
+                .await;
+        }
+    }
+}
+
+async fn handle_my_reports(state: &AppState, msg: &TgMessage, telegram_id: i64) {
+    match state.panel.my_reports(telegram_id).await {
+        Ok(list) if list.is_empty() => {
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "У вас пока нет отправленных репортов.", None)
+                .await;
+        }
+        Ok(list) => {
+            let mut lines = Vec::with_capacity(list.len());
+            for r in list {
+                let status_label = match r.status.as_str() {
+                    "reviewed" => "🔵 В работе",
+                    "resolved" => "🟢 Решён",
+                    "dismissed" => "🔴 Отклонён",
+                    _ => "🟡 Открыт",
+                };
+                let src_label = report_source_label(&r.source);
+                let kind_label = match r.kind.as_str() {
+                    "player" => "Игрок",
+                    "bug" => "Баг",
+                    _ => "Другое",
+                };
+                let target_part = r
+                    .target_username
+                    .as_deref()
+                    .map(|t| format!(" · на <code>{}</code>", escape_html(t)))
+                    .unwrap_or_default();
+                let note_part = r
+                    .status_note
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|n| format!("\n💬 {}", escape_html(n)))
+                    .unwrap_or_default();
+                let date_part: String = r.created_at.chars().take(16).collect();
+                lines.push(format!(
+                    "<b>{}</b>\n{status_label} · {src_label} · {kind_label}{target_part} · <code>{date_part}</code>{note_part}",
+                    escape_html(&r.subject)
+                ));
+            }
+            let text = format!("📋 <b>Ваши репорты</b>\n\n{}", lines.join("\n\n"));
+            let _ = state.tg.send_message(msg.chat.id, &text, None).await;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to load user reports from TG");
+            let _ = state
+                .tg
+                .send_message(msg.chat.id, "⚠️ Не удалось загрузить репорты.", None)
                 .await;
         }
     }
@@ -1158,20 +1560,24 @@ async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
             let actor = format!("tg:{}", cb.from.display_name());
             match state.panel.set_report_status(report_id, status, &actor).await {
                 Ok(()) => {
-                    let label = match status {
-                        "reviewed" => "В работе",
-                        "resolved" => "Решено",
-                        "dismissed" => "Отклонено",
-                        _ => status,
-                    };
+                    let label = report_status_label(status);
+                    let note = format!("Обновлено в Telegram ({actor})");
                     if let Some(m) = cb.message.as_ref() {
-                        let base = m.text.as_deref().unwrap_or("Жалоба");
+                        let _ = state
+                            .panel
+                            .ack_report(report_id, m.chat.id, m.message_id, status, Some(&note))
+                            .await;
+                        let raw_base = m.text.as_deref().unwrap_or("Жалоба");
+                        let base = raw_base
+                            .rsplit_once("\n\nСтатус:")
+                            .map(|(head, _)| head)
+                            .unwrap_or(raw_base);
                         let _ = state
                             .tg
                             .edit_message_text(
                                 m.chat.id,
                                 m.message_id,
-                                &format!("{}\n\n<b>Статус:</b> {label}", escape_html(base)),
+                                &format!("{}\n\n<b>Статус:</b> {label}\n💬 {}", escape_html(base), escape_html(&note)),
                                 report_buttons(report_id, status),
                             )
                             .await;
@@ -1229,45 +1635,172 @@ async fn dm_notifications_loop(state: Arc<AppState>) {
     }
 }
 
+fn report_source_label(source: &str) -> &'static str {
+    match source {
+        "game" => "🎮 Игра",
+        "discord" => "💬 Discord",
+        "telegram" => "✈️ Telegram",
+        _ => "🌐 Сайт",
+    }
+}
+
+fn report_status_label(status: &str) -> &'static str {
+    match status {
+        "reviewed" => "В работе",
+        "resolved" => "Решено",
+        "dismissed" => "Отклонено",
+        _ => "Открыт",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_report_card_html(
+    kind: &str,
+    subject: &str,
+    body: &str,
+    reporter: &str,
+    target_username: Option<&str>,
+    source: &str,
+    status: &str,
+    status_note: Option<&str>,
+) -> String {
+    let kind_label = match kind {
+        "player" => "Жалоба на игрока",
+        "bug" => "Баг-репорт",
+        _ => "Обращение",
+    };
+    let mut text = format!(
+        "🚨 <b>{kind_label}: {}</b>\n<b>От:</b> {}\n<b>Источник:</b> {}\n",
+        escape_html(subject),
+        escape_html(reporter),
+        report_source_label(source)
+    );
+    if let Some(target) = target_username {
+        text.push_str(&format!("<b>На кого:</b> {}\n", escape_html(target)));
+    }
+    let body_trim: String = body.chars().take(1500).collect();
+    text.push_str(&format!(
+        "\n{}\n\n<b>Статус:</b> {}",
+        escape_html(&body_trim),
+        report_status_label(status)
+    ));
+    if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
+        text.push_str(&format!("\n💬 {}", escape_html(note)));
+    }
+    text
+}
+
 async fn reports_loop(state: Arc<AppState>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(20));
+    let mut interval = tokio::time::interval(Duration::from_secs(8));
     loop {
         interval.tick().await;
         if state.config.owner_ids.is_empty() {
             continue;
         }
-        let reports = match state.panel.pending_reports().await {
-            Ok(list) => list,
+        let pending = match state.panel.pending_reports().await {
+            Ok(res) => res,
             Err(err) => {
                 warn!(error = %err, "Failed to poll TG pending reports");
                 continue;
             }
         };
-        for r in reports {
-            let kind_label = match r.kind.as_str() {
-                "player" => "Жалоба на игрока",
-                "bug" => "Баг-репорт",
-                _ => "Обращение",
+        for r in pending.reports {
+            let status = if r.status.is_empty() {
+                "open"
+            } else {
+                r.status.as_str()
             };
-            let mut text = format!(
-                "🚨 <b>{kind_label}: {}</b>\n<b>От:</b> {}\n",
-                escape_html(&r.subject),
-                escape_html(&r.reporter)
+            let source = if r.source.is_empty() {
+                "web"
+            } else {
+                r.source.as_str()
+            };
+            let text = format_report_card_html(
+                &r.kind,
+                &r.subject,
+                &r.body,
+                &r.reporter,
+                r.target_username.as_deref(),
+                source,
+                status,
+                r.status_note.as_deref(),
             );
-            if let Some(target) = r.target_username.as_deref() {
-                text.push_str(&format!("<b>На кого:</b> {}\n", escape_html(target)));
-            }
-            let body_trim: String = r.body.chars().take(1500).collect();
-            text.push_str(&format!("\n{}", escape_html(&body_trim)));
 
             for &owner_id in &state.config.owner_ids {
                 if let Ok(sent) = state
                     .tg
-                    .send_message(owner_id, &text, report_buttons(&r.id, "open"))
+                    .send_message(owner_id, &text, report_buttons(&r.id, status))
                     .await
                 {
-                    let _ = state.panel.ack_report(&r.id, owner_id, sent.message_id).await;
+                    let _ = state
+                        .panel
+                        .ack_report(
+                            &r.id,
+                            owner_id,
+                            sent.message_id,
+                            status,
+                            r.status_note.as_deref(),
+                        )
+                        .await;
                     break;
+                }
+            }
+        }
+        for u in pending.updates {
+            let source = if u.source.is_empty() {
+                "web"
+            } else {
+                u.source.as_str()
+            };
+            let text = format_report_card_html(
+                &u.kind,
+                &u.subject,
+                &u.body,
+                &u.reporter,
+                u.target_username.as_deref(),
+                source,
+                &u.status,
+                u.status_note.as_deref(),
+            );
+            match state
+                .tg
+                .edit_message_text(
+                    u.chat_id,
+                    u.message_id,
+                    &text,
+                    report_buttons(&u.report_id, &u.status),
+                )
+                .await
+            {
+                Ok(_) => {
+                    let _ = state
+                        .panel
+                        .ack_report(
+                            &u.report_id,
+                            u.chat_id,
+                            u.message_id,
+                            &u.status,
+                            u.status_note.as_deref(),
+                        )
+                        .await;
+                }
+                Err(err) => {
+                    warn!(error = %err, report_id = %u.report_id, "Failed to update TG report card");
+                    if err.contains("message is not modified")
+                        || err.contains("message to edit not found")
+                        || err.contains("MESSAGE_ID_INVALID")
+                    {
+                        let _ = state
+                            .panel
+                            .ack_report(
+                                &u.report_id,
+                                u.chat_id,
+                                u.message_id,
+                                &u.status,
+                                u.status_note.as_deref(),
+                            )
+                            .await;
+                    }
                 }
             }
         }

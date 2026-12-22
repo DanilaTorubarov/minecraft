@@ -127,11 +127,57 @@ pub struct ReportItemDto {
     pub body: String,
     pub reporter: String,
     pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ReportsPendingResponse {
-    reports: Vec<ReportItemDto>,
+pub struct ReportCardUpdateDto {
+    pub report_id: String,
+    pub chat_id: i64,
+    pub message_id: i64,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub reporter: String,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportsPendingResponse {
+    pub reports: Vec<ReportItemDto>,
+    #[serde(default)]
+    pub updates: Vec<ReportCardUpdateDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateReportResponse {
+    pub id: String,
+    #[allow(dead_code)]
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MyReportDto {
+    #[allow(dead_code)]
+    pub id: String,
+    pub kind: String,
+    pub subject: String,
+    pub status: String,
+    pub status_note: Option<String>,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -329,14 +375,12 @@ impl PanelClient {
         .await
     }
 
-    pub async fn pending_reports(&self) -> Result<Vec<ReportItemDto>, PanelError> {
-        let res: ReportsPendingResponse = self
-            .get_json(format!(
-                "{}/internal/telegram/reports/pending",
-                self.base_url
-            ))
-            .await?;
-        Ok(res.reports)
+    pub async fn pending_reports(&self) -> Result<ReportsPendingResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/reports/pending",
+            self.base_url
+        ))
+        .await
     }
 
     pub async fn ack_report(
@@ -344,6 +388,8 @@ impl PanelClient {
         report_id: &str,
         chat_id: i64,
         message_id: i64,
+        status: &str,
+        status_note: Option<&str>,
     ) -> Result<(), PanelError> {
         self.post_empty(
             format!("{}/internal/telegram/reports/ack", self.base_url),
@@ -351,6 +397,8 @@ impl PanelClient {
                 "report_id": report_id,
                 "chat_id": chat_id,
                 "message_id": message_id,
+                "status": status,
+                "status_note": status_note,
             }),
         )
         .await
@@ -363,13 +411,45 @@ impl PanelClient {
         actor: &str,
     ) -> Result<(), PanelError> {
         self.post_empty(
-            format!("{}/internal/discord/reports/status", self.base_url),
+            format!("{}/internal/telegram/reports/status", self.base_url),
             &serde_json::json!({
                 "report_id": report_id,
                 "status": status,
                 "actor": actor,
+                "source": "telegram",
             }),
         )
+        .await
+    }
+
+    pub async fn create_report(
+        &self,
+        telegram_id: i64,
+        telegram_username: &str,
+        kind: &str,
+        subject: &str,
+        body: &str,
+        target_username: Option<&str>,
+    ) -> Result<CreateReportResponse, PanelError> {
+        self.post_json(
+            format!("{}/internal/telegram/reports/create", self.base_url),
+            &serde_json::json!({
+                "telegram_id": telegram_id,
+                "telegram_username": telegram_username,
+                "kind": kind,
+                "subject": subject,
+                "body": body,
+                "target_username": target_username,
+            }),
+        )
+        .await
+    }
+
+    pub async fn my_reports(&self, telegram_id: i64) -> Result<Vec<MyReportDto>, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/reports/mine?telegram_id={telegram_id}",
+            self.base_url
+        ))
         .await
     }
 

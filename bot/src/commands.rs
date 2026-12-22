@@ -780,3 +780,178 @@ pub async fn whitelist(
     }
     Ok(())
 }
+
+#[derive(poise::ChoiceParameter)]
+pub enum ReportKindChoice {
+    #[name = "Баг на сервере"]
+    Bug,
+    #[name = "Жалоба на игрока"]
+    Player,
+    #[name = "Другое"]
+    Other,
+}
+
+/// Отправить репорт в единую систему Oasis Aero (сайт, игра, Discord, Telegram)
+#[poise::command(slash_command)]
+pub async fn report(
+    ctx: Context<'_>,
+    #[description = "Тип репорта"] kind: ReportKindChoice,
+    #[description = "Краткая тема (до 120 символов)"] subject: String,
+    #[description = "Подробное описание"] body: String,
+    #[description = "Ник игрока (обязательно для жалобы на игрока)"] target: Option<String>,
+) -> Result<(), Error> {
+    ctx.defer_ephemeral().await?;
+    let kind_str = match kind {
+        ReportKindChoice::Bug => "bug",
+        ReportKindChoice::Player => "player",
+        ReportKindChoice::Other => "other",
+    };
+    let target_clean = target
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if kind_str == "player" && target_clean.is_none() {
+        ctx.send(
+            poise::CreateReply::default()
+                .content("⚠️ Для жалобы на игрока нужно указать параметр `target` (ник Minecraft).")
+                .ephemeral(true),
+        )
+        .await?;
+        return Ok(());
+    }
+    if kind_str != "player" && target_clean.is_some() {
+        ctx.send(
+            poise::CreateReply::default()
+                .content("⚠️ Параметр `target` указывается только для жалобы на игрока.")
+                .ephemeral(true),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    match ctx
+        .data()
+        .panel
+        .create_report(
+            ctx.author().id.get(),
+            &ctx.author().name,
+            kind_str,
+            &subject,
+            &body,
+            target_clean,
+        )
+        .await
+    {
+        Ok(created) => {
+            let short_id: String = created.id.chars().take(8).collect();
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!(
+                        "✅ Репорт отправлен (`#{short_id}`). Его статус синхронизируется с сайтом, игрой и Telegram — уведомление придёт в ЛС."
+                    ))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(crate::panel::PanelError::Http(code)) if code.as_u16() == 429 => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⏳ Вы уже отправляли репорт минуту назад. Подождите немного.")
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(crate::panel::PanelError::Http(code)) if code.as_u16() == 400 => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("⚠️ Проверьте тему, описание и ник игрока (3–20 символов латиницей/цифрами/`_`/`.`).")
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to submit report from Discord");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚠️ Не удалось отправить репорт: {err}"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Посмотреть свои последние репорты (сайт, игра, Discord, Telegram)
+#[poise::command(slash_command)]
+pub async fn myreports(ctx: Context<'_>) -> Result<(), Error> {
+    ctx.defer_ephemeral().await?;
+    match ctx.data().panel.my_reports(ctx.author().id.get()).await {
+        Ok(list) if list.is_empty() => {
+            ctx.send(
+                poise::CreateReply::default()
+                    .content("У вас пока нет отправленных репортов.")
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Ok(list) => {
+            let mut lines = Vec::with_capacity(list.len());
+            for r in list {
+                let status_label = match r.status.as_str() {
+                    "reviewed" => "🔵 В работе",
+                    "resolved" => "🟢 Решён",
+                    "dismissed" => "🔴 Отклонён",
+                    _ => "🟡 Открыт",
+                };
+                let src_label = match r.source.as_str() {
+                    "game" => "🎮 Игра",
+                    "discord" => "💬 Discord",
+                    "telegram" => "✈️ Telegram",
+                    _ => "🌐 Сайт",
+                };
+                let kind_label = match r.kind.as_str() {
+                    "player" => "Игрок",
+                    "bug" => "Баг",
+                    _ => "Другое",
+                };
+                let target_part = r
+                    .target_username
+                    .as_deref()
+                    .map(|t| format!(" · на `{t}`"))
+                    .unwrap_or_default();
+                let note_part = r
+                    .status_note
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|n| format!("\n> 💬 {n}"))
+                    .unwrap_or_default();
+                let date_part: String = r.created_at.chars().take(16).collect();
+                lines.push(format!(
+                    "**{}** · {status_label} · {src_label} · {kind_label}{target_part} · `{date_part}`{note_part}",
+                    r.subject
+                ));
+            }
+            let embed = CreateEmbed::new()
+                .title("📋 Ваши репорты")
+                .color(AERO_BLUE)
+                .description(lines.join("\n\n"));
+            ctx.send(
+                poise::CreateReply::default()
+                    .embed(embed)
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+        Err(err) => {
+            warn!(error = %err, "Failed to load user reports from Discord");
+            ctx.send(
+                poise::CreateReply::default()
+                    .content(format!("⚠️ Не удалось загрузить репорты: {err}"))
+                    .ephemeral(true),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
