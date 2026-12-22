@@ -432,6 +432,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         buildWinterVillageSpawnIfNeeded();
         setSpawnToHighestPointIfNeeded();
         startSpawnWeatherTask();
+        startShrekMouthPortalTask();
         disableLocatorBarInAllWorlds();
         enforceOpAllowlist();
         initBlueMapIntegration();
@@ -8262,9 +8263,88 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }, 20L, 20L);
     }
 
+    private static final double SHREK_MIN_X = -23.0;
+    private static final double SHREK_MAX_X = -16.0;
+    private static final double SHREK_MIN_Y = 156.5;
+    private static final double SHREK_MAX_Y = 159.5;
+    private static final double SHREK_MIN_Z = -3.0;
+    private static final double SHREK_MAX_Z = 4.0;
+    private final java.util.Map<java.util.UUID, Long> shrekPortalCooldowns =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean isInShrekMouth(org.bukkit.Location loc) {
+        if (loc == null || loc.getWorld() == null) {
+            return false;
+        }
+        org.bukkit.World w = loc.getWorld();
+        if (w.getEnvironment() != org.bukkit.World.Environment.NORMAL || w.getName().contains("mine")) {
+            return false;
+        }
+        double x = loc.getX();
+        double y = loc.getY();
+        double z = loc.getZ();
+        return x >= SHREK_MIN_X && x <= SHREK_MAX_X
+                && y >= SHREK_MIN_Y && y <= SHREK_MAX_Y
+                && z >= SHREK_MIN_Z && z <= SHREK_MAX_Z;
+    }
+
+    private void startShrekMouthPortalTask() {
+        final org.bukkit.Particle.DustOptions redDust =
+                new org.bukkit.Particle.DustOptions(org.bukkit.Color.fromRGB(220, 38, 38), 1.4f);
+        final org.bukkit.Particle.DustOptions greenDust =
+                new org.bukkit.Particle.DustOptions(org.bukkit.Color.fromRGB(101, 163, 13), 1.4f);
+
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            org.bukkit.World overworld = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    overworld = w;
+                    break;
+                }
+            }
+            if (overworld == null) {
+                return;
+            }
+            boolean anyoneNear = false;
+            long now = System.currentTimeMillis();
+            for (Player player : overworld.getPlayers()) {
+                org.bukkit.Location loc = player.getLocation();
+                double dx = loc.getX() - (-20.0);
+                double dy = loc.getY() - 157.5;
+                double dz = loc.getZ() - 0.0;
+                if (dx * dx + dy * dy + dz * dz <= 48.0 * 48.0) {
+                    anyoneNear = true;
+                }
+                if (isInShrekMouth(loc)) {
+                    Long until = shrekPortalCooldowns.get(player.getUniqueId());
+                    if (until == null || now >= until) {
+                        shrekPortalCooldowns.put(player.getUniqueId(), now + 4000L);
+                        player.playSound(loc, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.7f);
+                        player.addPotionEffect(new org.bukkit.potion.PotionEffect(
+                                org.bukkit.potion.PotionEffectType.BLINDNESS, 15, 0, false, false, false));
+                        player.sendTitle("§a§lШРЕК ПРОГЛОТИЛ!", "§cТелепортация на RTP Far...", 5, 25, 10);
+                        player.performCommand("rtp far");
+                    }
+                }
+            }
+            if (anyoneNear) {
+                java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
+                for (int i = 0; i < 6; i++) {
+                    double px = -23.0 + rng.nextDouble() * 7.0;
+                    double py = 157.0 + rng.nextDouble() * 2.0;
+                    double pz = -3.0 + rng.nextDouble() * 7.0;
+                    overworld.spawnParticle(org.bukkit.Particle.DUST, px, py, pz, 1, 0.15, 0.15, 0.15, 0.0, redDust);
+                    overworld.spawnParticle(org.bukkit.Particle.DUST, px, py, pz, 1, 0.15, 0.15, 0.15, 0.0, greenDust);
+                }
+                overworld.spawnParticle(org.bukkit.Particle.HAPPY_VILLAGER, -19.5, 158.0, 0.5, 3, 2.5, 0.8, 2.5, 0.0);
+            }
+        }, 40L, 4L);
+    }
+
     @EventHandler
     public void onSpawnWeatherQuit(PlayerQuitEvent event) {
         spawnSnowPlayers.remove(event.getPlayer().getUniqueId());
+        shrekPortalCooldowns.remove(event.getPlayer().getUniqueId());
     }
 
     private void setSpawnToHighestPointIfNeeded() {
