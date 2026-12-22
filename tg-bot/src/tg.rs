@@ -167,6 +167,30 @@ impl TgClient {
         self.call("sendMessage", &body).await
     }
 
+    pub async fn send_message_with_reply_keyboard(
+        &self,
+        chat_id: i64,
+        html_text: &str,
+        keyboard: &[&[&str]],
+    ) -> Result<TgMessage, String> {
+        let rows: Vec<Vec<Value>> = keyboard
+            .iter()
+            .map(|row| row.iter().map(|label| json!({ "text": label })).collect())
+            .collect();
+        let body = json!({
+            "chat_id": chat_id,
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": true,
+            "reply_markup": {
+                "keyboard": rows,
+                "resize_keyboard": true,
+                "is_persistent": true
+            }
+        });
+        self.call("sendMessage", &body).await
+    }
+
     pub async fn edit_message_text(
         &self,
         chat_id: i64,

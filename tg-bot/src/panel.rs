@@ -104,24 +104,10 @@ struct DmNotificationsResponse {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct AuditEvent {
-    pub id: i64,
-    pub at: String,
-    pub event: String,
-    pub user_login: Option<String>,
-    pub detail: Option<String>,
-    pub ip: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AuditPollResponse {
-    events: Vec<AuditEvent>,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct ChatMessageDto {
     pub sender_name: String,
     pub text: String,
+    pub source: String,
     pub conversation_id: Option<String>,
     pub conversation_title: Option<String>,
     pub participant_telegram_ids: Vec<i64>,
@@ -302,24 +288,6 @@ impl PanelClient {
         self.post_empty(
             format!("{}/internal/telegram/notifications/ack", self.base_url),
             &serde_json::json!({ "dedupe_keys": dedupe_keys }),
-        )
-        .await
-    }
-
-    pub async fn poll_audit(&self, limit: i64) -> Result<Vec<AuditEvent>, PanelError> {
-        let res: AuditPollResponse = self
-            .get_json(format!(
-                "{}/internal/telegram/audit/poll?limit={limit}",
-                self.base_url
-            ))
-            .await?;
-        Ok(res.events)
-    }
-
-    pub async fn ack_audit(&self, last_id: i64) -> Result<(), PanelError> {
-        self.post_empty(
-            format!("{}/internal/telegram/audit/ack", self.base_url),
-            &serde_json::json!({ "last_id": last_id }),
         )
         .await
     }

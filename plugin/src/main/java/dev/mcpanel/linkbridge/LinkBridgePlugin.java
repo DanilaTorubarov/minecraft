@@ -14175,8 +14175,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             com.google.gson.JsonObject m = el.getAsJsonObject();
                             String senderName = m.get("sender_name").getAsString().replace("§", "");
                             String text = m.get("text").getAsString().replace("§", "");
+                            String source = m.has("source") && !m.get("source").isJsonNull()
+                                ? m.get("source").getAsString() : "web";
+                            String tag = "discord".equals(source) ? "Discord"
+                                : "telegram".equals(source) ? "Telegram" : "Web";
+                            NamedTextColor tagColor = "discord".equals(source)
+                                ? NamedTextColor.BLUE : NamedTextColor.AQUA;
                             Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                .append(Component.text("Web", NamedTextColor.AQUA))
+                                .append(Component.text(tag, tagColor))
                                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                 .append(Component.text(senderName, NamedTextColor.WHITE))
                                 .append(Component.text(": ", NamedTextColor.GRAY))
@@ -14188,6 +14194,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             com.google.gson.JsonObject m = el.getAsJsonObject();
                             String senderName = m.get("sender_name").getAsString().replace("§", "");
                             String text = m.get("text").getAsString().replace("§", "");
+                            String source = m.has("source") && !m.get("source").isJsonNull()
+                                ? m.get("source").getAsString() : "web";
+                            String dmTag = "discord".equals(source) ? "Discord"
+                                : "telegram".equals(source) ? "Telegram" : "Web";
+                            NamedTextColor dmTagColor = "discord".equals(source)
+                                ? NamedTextColor.BLUE : NamedTextColor.AQUA;
                             com.google.gson.JsonArray recips = m.getAsJsonArray("recipient_uuids");
                             if (recips == null) continue;
                             for (com.google.gson.JsonElement rEl : recips) {
@@ -14196,7 +14208,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     Player target = getServer().getPlayer(recipUuid);
                                     if (target != null && target.isOnline() && isAuthenticated(target)) {
                                         Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                            .append(Component.text(tr(target, "ЛС · Web", "DM · Web"), NamedTextColor.AQUA))
+                                            .append(Component.text(tr(target, "ЛС · " + dmTag, "DM · " + dmTag), dmTagColor))
                                             .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                             .append(Component.text(senderName, NamedTextColor.WHITE))
                                             .append(Component.text(tr(target, " → Вы: ", " → You: "), NamedTextColor.GRAY))

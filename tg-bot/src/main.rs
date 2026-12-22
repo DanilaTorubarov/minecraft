@@ -6,11 +6,84 @@ use config::Config;
 use panel::{OnlineResponse, PanelClient, PanelError};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tg::{BotCommandSpec, InlineButton, TgCallbackQuery, TgClient, TgMessage, escape_html};
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
+
+#[derive(Clone, Copy)]
+enum PendingInput {
+    StatsByNick,
+    LinkCode,
+    TicketText,
+    AdminBroadcast,
+    AdminConsole,
+    AdminWhitelistAdd,
+    AdminWhitelistRemove,
+}
+
+const BTN_GAME: &str = "🎮 Игровое";
+const BTN_ACCOUNT: &str = "👤 Аккаунт";
+const BTN_SUPPORT: &str = "🎫 Поддержка";
+const BTN_HELP: &str = "ℹ️ Помощь";
+const BTN_ADMIN: &str = "⚙️ Админ-панель";
+const BTN_BACK: &str = "⬅️ Назад";
+const BTN_CANCEL: &str = "❌ Отмена";
+
+const BTN_ONLINE: &str = "🟢 Онлайн";
+const BTN_MARKET: &str = "🛒 Маркет";
+const BTN_MY_STATS: &str = "📊 Моя статистика";
+const BTN_NICK_STATS: &str = "🔎 Стата по нику";
+
+const BTN_LINK: &str = "🔗 Привязать аккаунт";
+const BTN_WEBSITE: &str = "🌐 Веб-панель";
+
+const BTN_CREATE_TICKET: &str = "📝 Создать тикет";
+
+const BTN_ADM_BROADCAST: &str = "📢 Объявление";
+const BTN_ADM_CONSOLE: &str = "⚙️ Консоль";
+const BTN_ADM_WL_LIST: &str = "📋 Whitelist list";
+const BTN_ADM_WL_ADD: &str = "➕ Whitelist add";
+const BTN_ADM_WL_REMOVE: &str = "➖ Whitelist remove";
+
+fn main_menu_keyboard(is_owner: bool) -> Vec<&'static [&'static str]> {
+    let mut rows: Vec<&'static [&'static str]> = vec![
+        &[BTN_GAME, BTN_ACCOUNT],
+        &[BTN_SUPPORT, BTN_HELP],
+    ];
+    if is_owner {
+        rows.push(&[BTN_ADMIN]);
+    }
+    rows
+}
+
+fn game_menu_keyboard() -> &'static [&'static [&'static str]] {
+    &[
+        &[BTN_ONLINE, BTN_MARKET],
+        &[BTN_MY_STATS, BTN_NICK_STATS],
+        &[BTN_BACK],
+    ]
+}
+
+fn account_menu_keyboard() -> &'static [&'static [&'static str]] {
+    &[&[BTN_LINK, BTN_WEBSITE], &[BTN_BACK]]
+}
+
+fn support_menu_keyboard() -> &'static [&'static [&'static str]] {
+    &[&[BTN_CREATE_TICKET], &[BTN_BACK]]
+}
+
+fn admin_menu_keyboard() -> &'static [&'static [&'static str]] {
+    &[
+        &[BTN_ADM_BROADCAST, BTN_ADM_CONSOLE],
+        &[BTN_ADM_WL_LIST, BTN_ADM_WL_ADD, BTN_ADM_WL_REMOVE],
+        &[BTN_BACK],
+    ]
+}
+
+fn cancel_keyboard() -> &'static [&'static [&'static str]] {
+    &[&[BTN_CANCEL]]
+}
 
 struct AppState {
     config: Config,
@@ -21,10 +94,10 @@ struct AppState {
     dm_reply_map: RwLock<HashMap<(i64, i64), String>>,
     // Owner DM message_id -> player telegram_id for replying to support tickets.
     ticket_reply_map: RwLock<HashMap<(i64, i64), i64>>,
+    // Per-user step state for lower ReplyKeyboard prompts in DM.
+    pending_input: RwLock<HashMap<i64, PendingInput>>,
     // Discovered group chat_id if TELEGRAM_GROUP_CHAT_ID is unset.
     runtime_group_id: RwLock<Option<i64>>,
-    // Toggle for streaming audit_log to owner DMs (on by default).
-    audit_stream_enabled: AtomicBool,
 }
 
 #[tokio::main]
@@ -80,8 +153,8 @@ async fn main() {
         bot_username,
         dm_reply_map: RwLock::new(HashMap::new()),
         ticket_reply_map: RwLock::new(HashMap::new()),
+        pending_input: RwLock::new(HashMap::new()),
         runtime_group_id: RwLock::new(initial_group),
-        audit_stream_enabled: AtomicBool::new(true),
     });
 
     if state.panel.is_configured() {
@@ -90,9 +163,6 @@ async fn main() {
 
         let s = Arc::clone(&state);
         tokio::spawn(async move { reports_loop(s).await });
-
-        let s = Arc::clone(&state);
-        tokio::spawn(async move { audit_log_loop(s).await });
 
         let s = Arc::clone(&state);
         tokio::spawn(async move { chat_bridge_loop(s).await });
@@ -249,6 +319,9 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
     }
 
     if let Some((cmd, args)) = parse_command(text, &state.bot_username) {
+        if !is_group {
+            state.pending_input.write().await.remove(&from.id);
+        }
         match cmd {
             "start" => {
                 if !args.is_empty() {
@@ -266,7 +339,6 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
             "console" => handle_console(&state, &msg, from.id, args).await,
             "broadcast" => handle_broadcast(&state, &msg, from.id, args).await,
             "whitelist" => handle_whitelist(&state, &msg, from.id, args).await,
-            "logs" => handle_logs_toggle(&state, &msg, from.id, args).await,
             "mute" => handle_mod_mute(&state, &msg, from.id, args).await,
             "kick" => handle_mod_kick(&state, &msg, from.id).await,
             "ban" => handle_mod_ban(&state, &msg, from.id).await,
@@ -275,8 +347,49 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
         return;
     }
 
-    // Non-command message in DM: check if replying to a relayed web DM or support ticket.
+    // Non-command message in DM: handle lower ReplyKeyboard menu, pending input, or reply routing.
     if !is_group {
+        let is_owner = state.config.is_owner(from.id);
+        if text == BTN_CANCEL || text == BTN_BACK {
+            state.pending_input.write().await.remove(&from.id);
+            let menu = main_menu_keyboard(is_owner);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🏠 <b>Главное меню</b> — выберите раздел:",
+                    &menu,
+                )
+                .await;
+            return;
+        }
+
+        if handle_menu_button(&state, &msg, from, text, is_owner).await {
+            return;
+        }
+
+        if let Some(pending) = state.pending_input.write().await.remove(&from.id) {
+            let menu = main_menu_keyboard(is_owner);
+            match pending {
+                PendingInput::StatsByNick => handle_stats(&state, &msg, from.id, text).await,
+                PendingInput::LinkCode => handle_link(&state, &msg, from, text).await,
+                PendingInput::TicketText => handle_ticket(&state, &msg, from, text).await,
+                PendingInput::AdminBroadcast => handle_broadcast(&state, &msg, from.id, text).await,
+                PendingInput::AdminConsole => handle_console(&state, &msg, from.id, text).await,
+                PendingInput::AdminWhitelistAdd => {
+                    handle_whitelist(&state, &msg, from.id, &format!("add {text}")).await;
+                }
+                PendingInput::AdminWhitelistRemove => {
+                    handle_whitelist(&state, &msg, from.id, &format!("remove {text}")).await;
+                }
+            }
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(msg.chat.id, "Выберите действие:", &menu)
+                .await;
+            return;
+        }
+
         if let Some(reply) = msg.reply_to_message.as_ref() {
             let key = (msg.chat.id, reply.message_id);
             if let Some(conv_id) = state.dm_reply_map.read().await.get(&key).cloned() {
@@ -340,7 +453,207 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
     }
 }
 
+async fn handle_menu_button(
+    state: &AppState,
+    msg: &TgMessage,
+    from: &tg::TgUser,
+    text: &str,
+    is_owner: bool,
+) -> bool {
+    match text {
+        BTN_GAME => {
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🎮 <b>Игровое меню</b>",
+                    game_menu_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ACCOUNT => {
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "👤 <b>Аккаунт Oasis Aero</b>",
+                    account_menu_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_SUPPORT => {
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🎫 <b>Поддержка</b>",
+                    support_menu_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_HELP => {
+            handle_help(state, msg, from.id).await;
+            true
+        }
+        BTN_ADMIN if is_owner => {
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "⚙️ <b>Админ-панель</b>",
+                    admin_menu_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ONLINE => {
+            handle_online(state, &msg.chat.id).await;
+            true
+        }
+        BTN_MARKET => {
+            handle_market(state, &msg.chat.id).await;
+            true
+        }
+        BTN_MY_STATS => {
+            handle_stats(state, msg, from.id, "").await;
+            true
+        }
+        BTN_NICK_STATS => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::StatsByNick);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🔎 Введите ник игрока Minecraft:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_LINK => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::LinkCode);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "🔗 Введите одноразовый код из личного кабинета <b>oasisaero.ru/cabinet</b>:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_WEBSITE => {
+            let _ = state
+                .tg
+                .send_message(
+                    msg.chat.id,
+                    "🌐 Веб-панель: <a href=\"https://oasisaero.ru/cabinet\">https://oasisaero.ru/cabinet</a>",
+                    None,
+                )
+                .await;
+            true
+        }
+        BTN_CREATE_TICKET => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::TicketText);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "📝 Опишите вашу проблему или вопрос одним сообщением:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ADM_BROADCAST if is_owner => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::AdminBroadcast);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "📢 Введите текст объявления для всего сервера:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ADM_CONSOLE if is_owner => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::AdminConsole);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "⚙️ Введите команду для консоли сервера (без <code>/</code>):",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ADM_WL_LIST if is_owner => {
+            handle_whitelist(state, msg, from.id, "list").await;
+            true
+        }
+        BTN_ADM_WL_ADD if is_owner => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::AdminWhitelistAdd);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "➕ Введите ник игрока для добавления в whitelist:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        BTN_ADM_WL_REMOVE if is_owner => {
+            state
+                .pending_input
+                .write()
+                .await
+                .insert(from.id, PendingInput::AdminWhitelistRemove);
+            let _ = state
+                .tg
+                .send_message_with_reply_keyboard(
+                    msg.chat.id,
+                    "➖ Введите ник игрока для удаления из whitelist:",
+                    cancel_keyboard(),
+                )
+                .await;
+            true
+        }
+        _ => false,
+    }
+}
+
 async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
+    let is_owner = state.config.is_owner(user_id);
     let mut text = String::from(
         "🌐 <b>Oasis Aero Bot</b>\n\n\
          <b>Команды игроков:</b>\n\
@@ -351,17 +664,24 @@ async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
          /ticket текст — отправить тикет в поддержку\n\n\
          <i>Отвечайте (Reply) на входящие ЛС с сайта, чтобы отвечать прямо из Telegram.</i>",
     );
-    if state.config.is_owner(user_id) {
+    if is_owner {
         text.push_str(
             "\n\n<b>Команды владельца:</b>\n\
              /console команда — выполнить в консоли\n\
              /broadcast текст — объявление на сервер\n\
              /whitelist add|remove|list|reload [ник]\n\
-             /logs on|off — поток логов сайта в ЛС\n\
              /mute [мин] / /kick / /ban (ответом в группе)",
         );
     }
-    let _ = state.tg.send_message(msg.chat.id, &text, None).await;
+    if matches!(msg.chat.kind.as_str(), "group" | "supergroup") {
+        let _ = state.tg.send_message(msg.chat.id, &text, None).await;
+    } else {
+        let menu = main_menu_keyboard(is_owner);
+        let _ = state
+            .tg
+            .send_message_with_reply_keyboard(msg.chat.id, &text, &menu)
+            .await;
+    }
 }
 
 async fn handle_link(state: &AppState, msg: &TgMessage, from: &tg::TgUser, code: &str) {
@@ -692,33 +1012,6 @@ async fn handle_whitelist(state: &AppState, msg: &TgMessage, user_id: i64, args:
     }
 }
 
-async fn handle_logs_toggle(state: &AppState, msg: &TgMessage, user_id: i64, args: &str) {
-    if !state.config.is_owner(user_id) {
-        return;
-    }
-    match args.trim().to_ascii_lowercase().as_str() {
-        "on" => {
-            state.audit_stream_enabled.store(true, Ordering::Relaxed);
-            let _ = state.tg.send_message(msg.chat.id, "✅ Поток логов сайта включён.", None).await;
-        }
-        "off" => {
-            state.audit_stream_enabled.store(false, Ordering::Relaxed);
-            let _ = state.tg.send_message(msg.chat.id, "⏸ Поток логов сайта приостановлен.", None).await;
-        }
-        _ => {
-            let on = state.audit_stream_enabled.load(Ordering::Relaxed);
-            let _ = state
-                .tg
-                .send_message(
-                    msg.chat.id,
-                    &format!("Логи сейчас: <b>{}</b>\nПереключить: <code>/logs on</code> / <code>/logs off</code>", if on { "вкл" } else { "выкл" }),
-                    None,
-                )
-                .await;
-        }
-    }
-}
-
 async fn handle_mod_mute(state: &AppState, msg: &TgMessage, actor_id: i64, args: &str) {
     if !matches!(msg.chat.kind.as_str(), "group" | "supergroup") {
         return;
@@ -981,54 +1274,6 @@ async fn reports_loop(state: Arc<AppState>) {
     }
 }
 
-async fn audit_log_loop(state: Arc<AppState>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(20));
-    loop {
-        interval.tick().await;
-        if !state.audit_stream_enabled.load(Ordering::Relaxed) || state.config.owner_ids.is_empty() {
-            continue;
-        }
-        let events = match state.panel.poll_audit(30).await {
-            Ok(list) => list,
-            Err(err) => {
-                warn!(error = %err, "Failed to poll TG audit log");
-                continue;
-            }
-        };
-        if events.is_empty() {
-            continue;
-        }
-        let mut max_id = 0i64;
-        for ev in events {
-            let time = ev
-                .at
-                .split(' ')
-                .nth(1)
-                .or_else(|| ev.at.split('T').nth(1))
-                .and_then(|t| t.get(..8))
-                .unwrap_or(&ev.at);
-            let mut parts = vec![format!("<code>{time}</code> <b>{}</b>", escape_html(&ev.event))];
-            if let Some(login) = ev.user_login.as_deref().filter(|s| !s.is_empty()) {
-                parts.push(format!("user: <code>{}</code>", escape_html(login)));
-            }
-            if let Some(detail) = ev.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                parts.push(escape_html(&detail.replace('\n', " ")));
-            }
-            if let Some(ip) = ev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                parts.push(format!("ip: <code>{}</code>", escape_html(ip)));
-            }
-            let line = parts.join(" · ");
-            for &owner_id in &state.config.owner_ids {
-                let _ = state.tg.send_message(owner_id, &line, None).await;
-            }
-            max_id = max_id.max(ev.id);
-        }
-        if max_id > 0 {
-            let _ = state.panel.ack_audit(max_id).await;
-        }
-    }
-}
-
 async fn chat_bridge_loop(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(Duration::from_secs(3));
     loop {
@@ -1067,8 +1312,15 @@ async fn chat_bridge_loop(state: Arc<AppState>) {
                     }
                 }
             } else if let Some(gid) = group_id {
+                let source_tag = match msg.source.as_str() {
+                    "game" => "[Игра] ",
+                    "web" => "[Сайт] ",
+                    "discord" => "[DS] ",
+                    "system" => "[Система] ",
+                    _ => "",
+                };
                 let html = format!(
-                    "<b>{}:</b> {}",
+                    "{source_tag}<b>{}:</b> {}",
                     escape_html(&msg.sender_name),
                     escape_html(&msg.text)
                 );
