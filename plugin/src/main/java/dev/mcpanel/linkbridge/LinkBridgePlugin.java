@@ -592,8 +592,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         if (command.getName().equalsIgnoreCase("rtp")) {
-            if (!allowAttempt(player.getUniqueId())) {
-                player.sendMessage(tr(player, "§e[RTP] Подождите пару секунд и повторите.", "§e[RTP] Wait a few seconds and try again."));
+            if (!checkCombatAndCooldown(player, rtpCooldownUntil, 3600_000L, "RTP")) {
                 return true;
             }
             org.bukkit.World overworld = null;
@@ -608,16 +607,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             boolean far = args.length >= 1 && args[0].equalsIgnoreCase("far");
-            if (far) {
-                player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
-                teleportRandom(player, overworld, 1100.0, 4800.0, 10);
-            } else {
-                player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку в пределах карты (200–950 блоков)...", "§b[RTP] §7Searching for a safe spot inside the map (200-950 blocks)..."));
-                teleportRandom(player, overworld, 200.0, 950.0, 10);
-            }
+            final org.bukkit.World targetWorld = overworld;
+            startTeleportWarmup(player, far ? "RTP Far" : "RTP", () -> {
+                rtpCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 3600_000L);
+                if (far) {
+                    player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
+                    teleportRandom(player, targetWorld, 1100.0, 4800.0, 10);
+                } else {
+                    player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку в пределах карты (200–950 блоков)...", "§b[RTP] §7Searching for a safe spot inside the map (200-950 blocks)..."));
+                    teleportRandom(player, targetWorld, 200.0, 950.0, 10);
+                }
+            });
             return true;
         }
         if (command.getName().equalsIgnoreCase("spawn")) {
+            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, "Спавн/Кровать")) {
+                return true;
+            }
             org.bukkit.World overworld = null;
             for (org.bukkit.World w : getServer().getWorlds()) {
                 if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
@@ -632,12 +638,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             org.bukkit.Location spawn = overworld.getSpawnLocation().clone();
             spawn.setX(spawn.getBlockX() + 0.5);
             spawn.setZ(spawn.getBlockZ() + 0.5);
-            player.teleport(spawn);
-            player.playSound(spawn, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
-            player.sendMessage(tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
+            startTeleportWarmup(player, "спавн", () -> {
+                spawnBedCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 60_000L);
+                player.teleport(spawn);
+                player.playSound(spawn, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
+                player.sendMessage(tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
+            });
             return true;
         }
         if (command.getName().equalsIgnoreCase("bed")) {
+            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, "Спавн/Кровать")) {
+                return true;
+            }
             org.bukkit.Location respawn = player.getRespawnLocation();
             if (respawn == null || respawn.getWorld() == null) {
                 player.sendMessage(tr(player,
@@ -646,9 +658,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             org.bukkit.Location target = respawn.clone();
-            player.teleport(target);
-            player.playSound(target, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
-            player.sendMessage(tr(player, "§a[Кровать] §7Вы телепортированы к точке возрождения.", "§a[Bed] §7Teleported to your respawn point."));
+            startTeleportWarmup(player, "кровать", () -> {
+                spawnBedCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 60_000L);
+                player.teleport(target);
+                player.playSound(target, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
+                player.sendMessage(tr(player, "§a[Кровать] §7Вы телепортированы к точке возрождения.", "§a[Bed] §7Teleported to your respawn point."));
+            });
             return true;
         }
         if (command.getName().equalsIgnoreCase("help")) {
@@ -8474,10 +8489,114 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }, 40L, 4L);
     }
 
+    private static final long COMBAT_TAG_MILLIS = 15_000L;
+    private final java.util.Map<java.util.UUID, Long> rtpCooldownUntil =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<java.util.UUID, Long> spawnBedCooldownUntil =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<java.util.UUID, Long> combatTagUntil =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<java.util.UUID, org.bukkit.scheduler.BukkitTask> activeWarmups =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPvpCombatTag(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) {
+            return;
+        }
+        Player attacker = null;
+        if (event.getDamager() instanceof Player p) {
+            attacker = p;
+        } else if (event.getDamager() instanceof org.bukkit.entity.Projectile proj
+                && proj.getShooter() instanceof Player p) {
+            attacker = p;
+        }
+        if (attacker != null && !attacker.getUniqueId().equals(victim.getUniqueId())) {
+            long until = System.currentTimeMillis() + COMBAT_TAG_MILLIS;
+            combatTagUntil.put(victim.getUniqueId(), until);
+            combatTagUntil.put(attacker.getUniqueId(), until);
+        }
+    }
+
+    private long remainingCombatSeconds(java.util.UUID id) {
+        Long until = combatTagUntil.get(id);
+        if (until == null) return 0;
+        long diff = until - System.currentTimeMillis();
+        return diff > 0 ? (diff + 999L) / 1000L : 0;
+    }
+
+    private boolean checkCombatAndCooldown(Player player, java.util.Map<java.util.UUID, Long> map, long defaultMs, String label) {
+        java.util.UUID id = player.getUniqueId();
+        long combatLeft = remainingCombatSeconds(id);
+        if (combatLeft > 0) {
+            player.sendMessage("§c[Телепорт] §7Нельзя телепортироваться в бою! Подождите §f" + combatLeft + " сек.");
+            return false;
+        }
+        Long until = map.get(id);
+        long now = System.currentTimeMillis();
+        if (until != null && now < until) {
+            long left = (until - now + 999L) / 1000L;
+            long mins = left / 60L;
+            long secs = left % 60L;
+            String timeStr = mins > 0 ? (mins + " мин " + secs + " сек") : (secs + " сек");
+            player.sendMessage("§e[" + label + "] §7Перезарядка! Повторно через §f" + timeStr + "§7.");
+            return false;
+        }
+        return true;
+    }
+
+    private void startTeleportWarmup(Player player, String targetName, Runnable action) {
+        java.util.UUID id = player.getUniqueId();
+        org.bukkit.scheduler.BukkitTask prev = activeWarmups.remove(id);
+        if (prev != null) {
+            prev.cancel();
+        }
+        final org.bukkit.Location start = player.getLocation().clone();
+        final double startHealth = player.getHealth();
+        final int[] secondsLeft = {5};
+        player.sendMessage("§b[Телепорт] §7Стойте на месте! Перенос на §f" + targetName + "§7 через §f5 сек§7...");
+
+        final org.bukkit.scheduler.BukkitTask[] holder = new org.bukkit.scheduler.BukkitTask[1];
+        holder[0] = getServer().getScheduler().runTaskTimer(this, () -> {
+            if (!player.isOnline()) {
+                if (holder[0] != null) holder[0].cancel();
+                activeWarmups.remove(id);
+                return;
+            }
+            if (remainingCombatSeconds(id) > 0) {
+                player.sendMessage("§c[Телепорт] §7Отменено: вы вступили в бой!");
+                if (holder[0] != null) holder[0].cancel();
+                activeWarmups.remove(id);
+                return;
+            }
+            org.bukkit.Location cur = player.getLocation();
+            if (cur.getWorld() != start.getWorld()
+                    || cur.distanceSquared(start) > 0.04
+                    || player.getHealth() < startHealth - 0.01) {
+                player.sendMessage("§c[Телепорт] §7Отменено: вы сдвинулись или получили урон.");
+                if (holder[0] != null) holder[0].cancel();
+                activeWarmups.remove(id);
+                return;
+            }
+            if (secondsLeft[0] <= 0) {
+                if (holder[0] != null) holder[0].cancel();
+                activeWarmups.remove(id);
+                action.run();
+                return;
+            }
+            player.sendActionBar(net.kyori.adventure.text.Component.text("Телепортация через " + secondsLeft[0] + " сек..."));
+            secondsLeft[0]--;
+        }, 0L, 20L);
+        activeWarmups.put(id, holder[0]);
+    }
+
     @EventHandler
     public void onSpawnWeatherQuit(PlayerQuitEvent event) {
-        spawnSnowPlayers.remove(event.getPlayer().getUniqueId());
-        shrekPortalCooldowns.remove(event.getPlayer().getUniqueId());
+        java.util.UUID id = event.getPlayer().getUniqueId();
+        spawnSnowPlayers.remove(id);
+        shrekPortalCooldowns.remove(id);
+        org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
+        if (t != null) t.cancel();
     }
 
     private void setSpawnToHighestPointIfNeeded() {
