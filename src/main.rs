@@ -115,10 +115,15 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/discord/reports/pending", get(internal_discord_reports_pending))
         .route("/internal/discord/reports/ack", post(internal_discord_reports_ack))
         .route("/internal/discord/reports/status", post(internal_discord_reports_status))
+        .route("/internal/discord/reports/create", post(internal_discord_reports_create))
+        .route("/internal/discord/reports/mine", get(internal_discord_reports_mine))
         .route("/api/telegram/link", get(get_telegram_link).delete(unlink_telegram))
         .route("/api/telegram/link/start", post(start_telegram_link))
         .route("/internal/telegram/link/claim", post(internal_telegram_link_claim))
         .route("/internal/telegram/stats", get(internal_telegram_stats))
+        .route("/internal/telegram/wallet", get(internal_telegram_wallet))
+        .route("/internal/telegram/clan", get(internal_telegram_clan))
+        .route("/internal/telegram/mail", get(internal_telegram_mail))
         .route("/internal/telegram/notifications/pending", get(internal_telegram_notifications_pending))
         .route("/internal/telegram/notifications/ack", post(internal_telegram_notifications_ack))
         .route("/internal/telegram/audit/poll", get(internal_telegram_audit_poll))
@@ -128,6 +133,9 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/telegram/chat/send", post(internal_telegram_chat_send))
         .route("/internal/telegram/reports/pending", get(internal_telegram_reports_pending))
         .route("/internal/telegram/reports/ack", post(internal_telegram_reports_ack))
+        .route("/internal/telegram/reports/status", post(internal_discord_reports_status))
+        .route("/internal/telegram/reports/create", post(internal_telegram_reports_create))
+        .route("/internal/telegram/reports/mine", get(internal_telegram_reports_mine))
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
@@ -158,6 +166,11 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/minigames/mines/reveal", post(reveal_mines))
         .route("/api/minigames/mines/cashout", post(cash_out_mines))
         .route("/api/minigames/minefall/play", post(play_minefall))
+        .route("/internal/minigames/state", post(internal_minigame_state))
+        .route("/internal/minigames/chest/spin", post(internal_spin_lucky_chest))
+        .route("/internal/minigames/mines/start", post(internal_start_mines))
+        .route("/internal/minigames/mines/reveal", post(internal_reveal_mines))
+        .route("/internal/minigames/mines/cashout", post(internal_cash_out_mines))
         .route("/api/players/search", get(search_players))
         .route("/api/players/{identifier}/profile", get(get_player_profile))
         .route("/api/players/{uuid}/skin", get(player_skin).post(upload_player_skin)
@@ -271,6 +284,10 @@ fn app(pool: sqlx::PgPool) -> Router {
             .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))
         .route("/api/reports/mine", get(my_reports))
         .route("/internal/reports", post(internal_submit_report))
+        .route("/internal/reports/mine", get(internal_game_reports_mine))
+        .route("/internal/reports/status", post(internal_discord_reports_status))
+        .route("/internal/reports/notifications/pending", get(internal_game_report_notifications_pending))
+        .route("/internal/reports/notifications/ack", post(internal_game_report_notifications_ack))
         .route("/api/admin/reports", get(admin_list_reports))
         .route("/api/admin/reports/{id}/status", post(admin_set_report_status))
         .route("/api/admin/security/audit", get(admin_get_security_audit))
@@ -2713,30 +2730,80 @@ struct InternalDiscordMarketResponse {
     listings: Vec<InternalDiscordMarketListing>,
 }
 
+#[derive(serde::Deserialize)]
+struct InternalMarketQuery {
+    q: Option<String>,
+}
+
 async fn internal_discord_market(
     headers: HeaderMap,
+    Query(query): Query<InternalMarketQuery>,
     State(pool): State<sqlx::PgPool>,
 ) -> Result<Json<InternalDiscordMarketResponse>, StatusCode> {
     require_service_token(&headers)?;
 
-    let total_active: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM market_listings WHERE status = 'active' AND remaining > 0",
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let search = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
-    let rows = sqlx::query(
-        "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
-                remaining, unit_price, lot_price
-         FROM market_listings
-         WHERE status = 'active' AND remaining > 0
-         ORDER BY created_at DESC
-         LIMIT 10",
-    )
-    .fetch_all(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (total_active, rows) = if let Some(q) = search {
+        let clipped: String = q.chars().take(64).collect();
+        let pattern = format!("%{clipped}%");
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM market_listings
+             WHERE status = 'active' AND remaining > 0
+               AND (
+                   COALESCE(item->>'display_name', '') ILIKE $1
+                   OR COALESCE(item->>'key', '') ILIKE $1
+                   OR username ILIKE $1
+               )",
+        )
+        .bind(&pattern)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let rows = sqlx::query(
+            "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
+                    remaining, unit_price, lot_price
+             FROM market_listings
+             WHERE status = 'active' AND remaining > 0
+               AND (
+                   COALESCE(item->>'display_name', '') ILIKE $1
+                   OR COALESCE(item->>'key', '') ILIKE $1
+                   OR username ILIKE $1
+               )
+             ORDER BY created_at DESC
+             LIMIT 10",
+        )
+        .bind(&pattern)
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        (total, rows)
+    } else {
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM market_listings WHERE status = 'active' AND remaining > 0",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let rows = sqlx::query(
+            "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
+                    remaining, unit_price, lot_price
+             FROM market_listings
+             WHERE status = 'active' AND remaining > 0
+             ORDER BY created_at DESC
+             LIMIT 10",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        (total, rows)
+    };
 
     let mut listings = Vec::with_capacity(rows.len());
     for r in rows {
@@ -3109,6 +3176,54 @@ async fn internal_discord_notifications_pending(
             kind: "parcel".to_string(),
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
+        });
+    }
+
+    let report_rows = sqlx::query(
+        "SELECT DISTINCT ON (r.id, r.status)
+                ('report_status:' || r.id::text || ':' || r.status) AS dedupe_key,
+                COALESCE(r.reporter_discord_id, da.discord_id) AS discord_id,
+                r.subject,
+                r.status,
+                r.status_note
+         FROM reports r
+         LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
+         LEFT JOIN discord_accounts da ON da.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         WHERE r.status <> 'open'
+           AND r.updated_at > now() - interval '24 hours'
+           AND COALESCE(r.reporter_discord_id, da.discord_id) IS NOT NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s
+               WHERE s.dedupe_key = 'report_status:' || r.id::text || ':' || r.status
+           )
+         ORDER BY r.id, r.status, r.updated_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in report_rows {
+        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let status: String = r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let note: Option<String> = r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let status_ru = match status.as_str() {
+            "reviewed" => "на рассмотрении",
+            "resolved" => "решён",
+            "dismissed" => "отклонён",
+            _ => "открыт",
+        };
+        let suffix = note
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|n| format!("\n💬 {n}"))
+            .unwrap_or_default();
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "report_status".to_string(),
+            title: "🚨 Статус репорта обновлён".to_string(),
+            message: format!("«{subject}»: **{status_ru}**{suffix}"),
         });
     }
 
@@ -3576,12 +3691,31 @@ struct InternalDiscordReportItem {
     body: String,
     reporter: String,
     target_username: Option<String>,
+    source: String,
+    status: String,
+    status_note: Option<String>,
     created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalDiscordReportCardUpdate {
+    report_id: String,
+    channel_id: String,
+    message_id: String,
+    kind: String,
+    subject: String,
+    body: String,
+    reporter: String,
+    target_username: Option<String>,
+    source: String,
+    status: String,
+    status_note: Option<String>,
 }
 
 #[derive(serde::Serialize)]
 struct InternalDiscordReportsPendingResponse {
     reports: Vec<InternalDiscordReportItem>,
+    updates: Vec<InternalDiscordReportCardUpdate>,
 }
 
 async fn internal_discord_reports_pending(
@@ -3596,6 +3730,9 @@ async fn internal_discord_reports_pending(
                 r.body,
                 COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
                 r.target_username,
+                r.source,
+                r.status,
+                r.status_note,
                 r.created_at::text AS created_at
          FROM reports r
          LEFT JOIN users u ON u.id = r.reporter_user_id
@@ -3620,11 +3757,55 @@ async fn internal_discord_reports_pending(
             body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         });
     }
 
-    Ok(Json(InternalDiscordReportsPendingResponse { reports }))
+    let update_rows = sqlx::query(
+        "SELECT r.id::text AS report_id,
+                c.channel_id,
+                c.message_id,
+                r.kind,
+                r.subject,
+                r.body,
+                COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
+                r.target_username,
+                r.source,
+                r.status,
+                r.status_note
+         FROM discord_report_cards c
+         JOIN reports r ON r.id = c.report_id
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+         WHERE r.status <> c.last_synced_status
+            OR COALESCE(r.status_note, '') <> COALESCE(c.last_synced_note, '')
+         ORDER BY r.updated_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut updates = Vec::with_capacity(update_rows.len());
+    for r in update_rows {
+        updates.push(InternalDiscordReportCardUpdate {
+            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            channel_id: r.try_get("channel_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            message_id: r.try_get("message_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalDiscordReportsPendingResponse { reports, updates }))
 }
 
 #[derive(serde::Deserialize)]
@@ -3632,6 +3813,10 @@ struct InternalDiscordReportAckRequest {
     report_id: String,
     channel_id: String,
     message_id: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    status_note: Option<String>,
 }
 
 async fn internal_discord_reports_ack(
@@ -3646,14 +3831,26 @@ async fn internal_discord_reports_ack(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let synced_status = body
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "open" | "reviewed" | "resolved" | "dismissed"))
+        .unwrap_or("open");
     sqlx::query(
-        "INSERT INTO discord_report_cards (report_id, channel_id, message_id, created_at)
-         VALUES ($1::uuid, $2, $3, now())
-         ON CONFLICT (report_id) DO NOTHING",
+        "INSERT INTO discord_report_cards (report_id, channel_id, message_id, last_synced_status, last_synced_note, created_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, now())
+         ON CONFLICT (report_id) DO UPDATE SET
+             channel_id = EXCLUDED.channel_id,
+             message_id = EXCLUDED.message_id,
+             last_synced_status = EXCLUDED.last_synced_status,
+             last_synced_note = EXCLUDED.last_synced_note",
     )
     .bind(body.report_id.trim())
     .bind(body.channel_id.trim())
     .bind(body.message_id.trim())
+    .bind(synced_status)
+    .bind(body.status_note.as_deref())
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -3665,6 +3862,10 @@ struct InternalDiscordReportStatusRequest {
     report_id: String,
     status: String,
     actor: String,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 async fn internal_discord_reports_status(
@@ -3677,22 +3878,186 @@ async fn internal_discord_reports_status(
     if !is_uuid(&body.report_id) || !matches!(status, "reviewed" | "resolved" | "dismissed") {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let note = format!("Обновлено в Discord ({})", body.actor.trim());
-    let res = sqlx::query(
-        "UPDATE reports SET status = $2, status_note = $3, updated_at = now() WHERE id = $1::uuid",
+    let source = body
+        .source
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("discord");
+    let source_label = match source {
+        "telegram" => "Telegram",
+        "game" => "игре",
+        "web" => "сайте",
+        _ => "Discord",
+    };
+    let actor = body.actor.trim();
+    let explicit_note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    let note = match explicit_note {
+        Some(n) => {
+            if n.chars().count() > REPORT_NOTE_MAX {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            n.to_owned()
+        }
+        None => format!("Обновлено в {source_label} ({actor})"),
+    };
+    apply_report_status_update(&pool, body.report_id.trim(), status, Some(&note)).await?;
+    let detail = format!("report={} status={} actor={actor}", body.report_id.trim(), status);
+    let _ = audit(&pool, "report_status", None, Some(&detail), Some(source)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordReportCreateRequest {
+    discord_id: String,
+    discord_username: String,
+    kind: String,
+    subject: String,
+    body: String,
+    #[serde(default)]
+    target_username: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalReportCreatedResponse {
+    id: String,
+    status: String,
+}
+
+async fn internal_discord_reports_create(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(input): Json<InternalDiscordReportCreateRequest>,
+) -> Result<(StatusCode, Json<InternalReportCreatedResponse>), StatusCode> {
+    require_service_token(&headers)?;
+    let discord_id = input.discord_id.trim();
+    if discord_id.is_empty() || !discord_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let report = normalize_report(
+        &input.kind,
+        &input.subject,
+        &input.body,
+        input.target_username.as_deref(),
+    )?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("discord_report:{discord_id}"))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let linked_user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
     )
-    .bind(body.report_id.trim())
-    .bind(status)
-    .bind(&note)
-    .execute(&pool)
+    .bind(discord_id)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if res.rows_affected() == 0 {
-        return Err(StatusCode::NOT_FOUND);
+
+    let on_cooldown: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM reports
+             WHERE (reporter_discord_id = $1 OR ($2::bigint IS NOT NULL AND reporter_user_id = $2))
+               AND created_at > now() - make_interval(secs => $3)
+         )",
+    )
+    .bind(discord_id)
+    .bind(linked_user_id)
+    .bind(REPORT_COOLDOWN_SECONDS)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if on_cooldown {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let detail = format!("report={} status={} actor={}", body.report_id.trim(), status, body.actor.trim());
-    let _ = audit(&pool, "report_status", None, Some(&detail), Some("discord")).await;
-    Ok(StatusCode::NO_CONTENT)
+
+    let linked_mc = if let Some(uid) = linked_user_id {
+        sqlx::query(
+            "SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        None
+    };
+
+    let mc_uuid = linked_mc.as_ref().map(|r| r.get::<String, _>("uuid"));
+    let reporter_name = linked_mc
+        .as_ref()
+        .map(|r| r.get::<String, _>("username"))
+        .unwrap_or_else(|| input.discord_username.trim().to_owned());
+
+    let row = sqlx::query(
+        "INSERT INTO reports
+             (kind, subject, body, source, reporter_user_id, reporter_uuid, reporter_username, reporter_discord_id, target_username)
+         VALUES ($1, $2, $3, 'discord', $4, $5, $6, $7, $8)
+         RETURNING id::text AS id, status",
+    )
+    .bind(&report.kind)
+    .bind(&report.subject)
+    .bind(&report.body)
+    .bind(linked_user_id)
+    .bind(mc_uuid)
+    .bind(&reporter_name)
+    .bind(discord_id)
+    .bind(report.target_username.as_deref())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "report_submitted", linked_user_id, Some(&report.kind), Some("discord")).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(InternalReportCreatedResponse {
+            id: row.get("id"),
+            status: row.get("status"),
+        }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalDiscordReportsMineQuery {
+    discord_id: String,
+}
+
+async fn internal_discord_reports_mine(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Query(query): Query<InternalDiscordReportsMineQuery>,
+) -> Result<Json<Vec<ReportView>>, StatusCode> {
+    require_service_token(&headers)?;
+    let discord_id = query.discord_id.trim();
+    if discord_id.is_empty() || !discord_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
+                source, created_at::text AS created_at, updated_at::text AS updated_at
+         FROM reports
+         WHERE reporter_discord_id = $1
+            OR reporter_user_id = (SELECT user_id FROM discord_accounts WHERE discord_id = $1)
+            OR reporter_uuid IN (
+                SELECT ma.uuid
+                FROM minecraft_accounts ma
+                JOIN discord_accounts da ON da.user_id = ma.user_id
+                WHERE da.discord_id = $1
+            )
+         ORDER BY created_at DESC
+         LIMIT 10",
+    )
+    .bind(discord_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows.iter().map(report_view_from_row).collect()))
 }
 
 // --- Telegram linking & internal bot API --------------------------------------
@@ -3916,11 +4281,90 @@ struct InternalTelegramStatsQuery {
     username: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct InternalTelegramStatsAccount {
+    username: String,
+    coins: i64,
+    clan_tag: Option<String>,
+    clan_name: Option<String>,
+    play_seconds: i64,
+    logins: i64,
+    first_seen_at: Option<String>,
+    last_seen_at: Option<String>,
+    blocks_placed: i64,
+    blocks_broken: i64,
+    ores_mined: i64,
+    logs_chopped: i64,
+    mobs_killed: i64,
+    deaths: i64,
+    damage_dealt: i64,
+    damage_taken: i64,
+    raids_won: i64,
+    distance_cm: i64,
+    jumps: i64,
+    times_slept: i64,
+    items_crafted: i64,
+    items_smelted: i64,
+    items_enchanted: i64,
+    items_picked_up: i64,
+    tools_broken: i64,
+    villager_trades: i64,
+    fish_caught: i64,
+    crops_harvested: i64,
+    animals_bred: i64,
+    food_eaten: i64,
+    advancements: i64,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramStatsResponse {
+    linked: bool,
+    bank_coins: Option<i64>,
+    accounts: Vec<InternalTelegramStatsAccount>,
+}
+
+fn telegram_stats_from_row(r: &sqlx::postgres::PgRow) -> Result<InternalTelegramStatsAccount, StatusCode> {
+    let e = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    Ok(InternalTelegramStatsAccount {
+        username: r.try_get("username").map_err(e)?,
+        coins: r.try_get("coins").map_err(e)?,
+        clan_tag: r.try_get("clan_tag").map_err(e)?,
+        clan_name: r.try_get("clan_name").map_err(e)?,
+        play_seconds: r.try_get("play_seconds").map_err(e)?,
+        logins: r.try_get("logins").map_err(e)?,
+        first_seen_at: r.try_get("first_seen_at").map_err(e)?,
+        last_seen_at: r.try_get("last_seen_at").map_err(e)?,
+        blocks_placed: r.try_get("blocks_placed").map_err(e)?,
+        blocks_broken: r.try_get("blocks_broken").map_err(e)?,
+        ores_mined: r.try_get("ores_mined").map_err(e)?,
+        logs_chopped: r.try_get("logs_chopped").map_err(e)?,
+        mobs_killed: r.try_get("mobs_killed").map_err(e)?,
+        deaths: r.try_get("deaths").map_err(e)?,
+        damage_dealt: r.try_get("damage_dealt").map_err(e)?,
+        damage_taken: r.try_get("damage_taken").map_err(e)?,
+        raids_won: r.try_get("raids_won").map_err(e)?,
+        distance_cm: r.try_get("distance_cm").map_err(e)?,
+        jumps: r.try_get("jumps").map_err(e)?,
+        times_slept: r.try_get("times_slept").map_err(e)?,
+        items_crafted: r.try_get("items_crafted").map_err(e)?,
+        items_smelted: r.try_get("items_smelted").map_err(e)?,
+        items_enchanted: r.try_get("items_enchanted").map_err(e)?,
+        items_picked_up: r.try_get("items_picked_up").map_err(e)?,
+        tools_broken: r.try_get("tools_broken").map_err(e)?,
+        villager_trades: r.try_get("villager_trades").map_err(e)?,
+        fish_caught: r.try_get("fish_caught").map_err(e)?,
+        crops_harvested: r.try_get("crops_harvested").map_err(e)?,
+        animals_bred: r.try_get("animals_bred").map_err(e)?,
+        food_eaten: r.try_get("food_eaten").map_err(e)?,
+        advancements: r.try_get("advancements").map_err(e)?,
+    })
+}
+
 async fn internal_telegram_stats(
     headers: HeaderMap,
     Query(query): Query<InternalTelegramStatsQuery>,
     State(pool): State<sqlx::PgPool>,
-) -> Result<Json<InternalDiscordStatsResponse>, StatusCode> {
+) -> Result<Json<InternalTelegramStatsResponse>, StatusCode> {
     require_service_token(&headers)?;
 
     let username = query
@@ -3931,11 +4375,28 @@ async fn internal_telegram_stats(
 
     if let Some(name) = username {
         let rows = sqlx::query(
-            "SELECT username, play_seconds, blocks_placed, blocks_broken,
-                    mobs_killed, deaths, distance_cm, items_crafted, advancements
-             FROM player_stats
-             WHERE LOWER(username) = LOWER($1)
-             ORDER BY last_seen_at DESC
+            "SELECT ps.username,
+                    COALESCE(ps.coins, 0) AS coins,
+                    c.tag AS clan_tag,
+                    c.name AS clan_name,
+                    ps.play_seconds, ps.logins,
+                    ps.first_seen_at::text AS first_seen_at,
+                    ps.last_seen_at::text AS last_seen_at,
+                    ps.blocks_placed, ps.blocks_broken, ps.ores_mined, ps.logs_chopped,
+                    ps.mobs_killed, ps.deaths, ps.damage_dealt, ps.damage_taken, ps.raids_won,
+                    ps.distance_cm, ps.jumps, ps.times_slept,
+                    ps.items_crafted, ps.items_smelted, ps.items_enchanted,
+                    ps.items_picked_up, ps.tools_broken, ps.villager_trades,
+                    ps.fish_caught, ps.crops_harvested, ps.animals_bred, ps.food_eaten,
+                    ps.advancements,
+                    u.bank_coins AS bank_coins
+             FROM player_stats ps
+             LEFT JOIN clan_members cm ON cm.uuid = ps.uuid
+             LEFT JOIN clans c ON c.id = cm.clan_id
+             LEFT JOIN minecraft_accounts ma ON ma.uuid = ps.uuid
+             LEFT JOIN users u ON u.id = ma.user_id
+             WHERE LOWER(ps.username) = LOWER($1)
+             ORDER BY ps.last_seen_at DESC
              LIMIT 3",
         )
         .bind(name)
@@ -3943,22 +4404,16 @@ async fn internal_telegram_stats(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+        let bank_coins: Option<i64> = rows
+            .first()
+            .and_then(|r| r.try_get::<Option<i64>, _>("bank_coins").ok().flatten());
         let mut accounts = Vec::with_capacity(rows.len());
-        for r in rows {
-            accounts.push(InternalDiscordStatsAccount {
-                username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            });
+        for r in &rows {
+            accounts.push(telegram_stats_from_row(r)?);
         }
-        return Ok(Json(InternalDiscordStatsResponse {
+        return Ok(Json(InternalTelegramStatsResponse {
             linked: !accounts.is_empty(),
+            bank_coins,
             accounts,
         }));
     }
@@ -3976,22 +4431,142 @@ async fn internal_telegram_stats(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let Some(user_id) = user_id else {
-        return Ok(Json(InternalDiscordStatsResponse {
+        return Ok(Json(InternalTelegramStatsResponse {
             linked: false,
+            bank_coins: None,
             accounts: Vec::new(),
         }));
     };
 
+    let bank_coins: i64 = sqlx::query_scalar("SELECT bank_coins FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .unwrap_or(0);
+
     let rows = sqlx::query(
         "SELECT ma.username,
+                COALESCE(ps.coins, 0) AS coins,
+                c.tag AS clan_tag,
+                c.name AS clan_name,
                 COALESCE(ps.play_seconds, 0) AS play_seconds,
+                COALESCE(ps.logins, 0) AS logins,
+                ps.first_seen_at::text AS first_seen_at,
+                ps.last_seen_at::text AS last_seen_at,
                 COALESCE(ps.blocks_placed, 0) AS blocks_placed,
                 COALESCE(ps.blocks_broken, 0) AS blocks_broken,
+                COALESCE(ps.ores_mined, 0) AS ores_mined,
+                COALESCE(ps.logs_chopped, 0) AS logs_chopped,
                 COALESCE(ps.mobs_killed, 0) AS mobs_killed,
                 COALESCE(ps.deaths, 0) AS deaths,
+                COALESCE(ps.damage_dealt, 0) AS damage_dealt,
+                COALESCE(ps.damage_taken, 0) AS damage_taken,
+                COALESCE(ps.raids_won, 0) AS raids_won,
                 COALESCE(ps.distance_cm, 0) AS distance_cm,
+                COALESCE(ps.jumps, 0) AS jumps,
+                COALESCE(ps.times_slept, 0) AS times_slept,
                 COALESCE(ps.items_crafted, 0) AS items_crafted,
+                COALESCE(ps.items_smelted, 0) AS items_smelted,
+                COALESCE(ps.items_enchanted, 0) AS items_enchanted,
+                COALESCE(ps.items_picked_up, 0) AS items_picked_up,
+                COALESCE(ps.tools_broken, 0) AS tools_broken,
+                COALESCE(ps.villager_trades, 0) AS villager_trades,
+                COALESCE(ps.fish_caught, 0) AS fish_caught,
+                COALESCE(ps.crops_harvested, 0) AS crops_harvested,
+                COALESCE(ps.animals_bred, 0) AS animals_bred,
+                COALESCE(ps.food_eaten, 0) AS food_eaten,
                 COALESCE(ps.advancements, 0) AS advancements
+         FROM minecraft_accounts ma
+         LEFT JOIN player_stats ps ON ps.uuid = ma.uuid
+         LEFT JOIN clan_members cm ON cm.uuid = ma.uuid
+         LEFT JOIN clans c ON c.id = cm.clan_id
+         WHERE ma.user_id = $1
+         ORDER BY ma.linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut accounts = Vec::with_capacity(rows.len());
+    for r in &rows {
+        accounts.push(telegram_stats_from_row(r)?);
+    }
+
+    Ok(Json(InternalTelegramStatsResponse {
+        linked: true,
+        bank_coins: Some(bank_coins),
+        accounts,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramIdQuery {
+    telegram_id: i64,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramWalletAccount {
+    username: String,
+    coins: i64,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramPrivateBlock {
+    owner: String,
+    block_index: i32,
+    placed: bool,
+    world: String,
+    x: i32,
+    y: i32,
+    z: i32,
+    radius: i32,
+    fuel_seconds: i64,
+    fuel_tier: i32,
+    members: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramWalletResponse {
+    linked: bool,
+    bank_coins: i64,
+    accounts: Vec<InternalTelegramWalletAccount>,
+    privates: Vec<InternalTelegramPrivateBlock>,
+}
+
+async fn internal_telegram_wallet(
+    headers: HeaderMap,
+    Query(query): Query<InternalTelegramIdQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalTelegramWalletResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(query.telegram_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(user_id) = user_id else {
+        return Ok(Json(InternalTelegramWalletResponse {
+            linked: false,
+            bank_coins: 0,
+            accounts: Vec::new(),
+            privates: Vec::new(),
+        }));
+    };
+
+    let bank_coins: i64 = sqlx::query_scalar("SELECT bank_coins FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .unwrap_or(0);
+
+    let acc_rows = sqlx::query(
+        "SELECT ma.uuid, ma.username, COALESCE(ps.coins, 0) AS coins
          FROM minecraft_accounts ma
          LEFT JOIN player_stats ps ON ps.uuid = ma.uuid
          WHERE ma.user_id = $1
@@ -4002,24 +4577,326 @@ async fn internal_telegram_stats(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let mut accounts = Vec::with_capacity(rows.len());
-    for r in rows {
-        accounts.push(InternalDiscordStatsAccount {
+    let mut accounts = Vec::with_capacity(acc_rows.len());
+    let mut uuids = Vec::with_capacity(acc_rows.len());
+    for r in &acc_rows {
+        uuids.push(r.try_get::<String, _>("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+        accounts.push(InternalTelegramWalletAccount {
             username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            coins: r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         });
     }
 
-    Ok(Json(InternalDiscordStatsResponse {
+    let mut privates = Vec::new();
+    if !uuids.is_empty() {
+        let pb_rows = sqlx::query(
+            "SELECT COALESCE(ps.username, ma.username, pb.uuid) AS owner,
+                    pb.block_index, pb.placed, pb.world, pb.x, pb.y, pb.z,
+                    pb.radius, pb.fuel_seconds, pb.fuel_tier, pb.members
+             FROM private_blocks pb
+             LEFT JOIN minecraft_accounts ma ON ma.uuid = pb.uuid
+             LEFT JOIN player_stats ps ON ps.uuid = pb.uuid
+             WHERE pb.uuid = ANY($1::text[])
+             ORDER BY pb.uuid, pb.block_index ASC",
+        )
+        .bind(&uuids)
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let mut all_member_uuids = Vec::new();
+        let mut parsed_members: Vec<Vec<String>> = Vec::with_capacity(pb_rows.len());
+        for r in &pb_rows {
+            let val: serde_json::Value = r.try_get("members").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let list: Vec<String> = val
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for m in &list {
+                all_member_uuids.push(m.clone());
+            }
+            parsed_members.push(list);
+        }
+
+        let mut names_map = std::collections::HashMap::<String, String>::new();
+        if !all_member_uuids.is_empty() {
+            let name_rows = sqlx::query(
+                "SELECT uuid, username FROM player_stats WHERE uuid = ANY($1::text[])",
+            )
+            .bind(&all_member_uuids)
+            .fetch_all(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            for nr in name_rows {
+                let u: String = nr.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let n: String = nr.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                names_map.insert(u.to_lowercase(), n);
+            }
+        }
+
+        for (r, raw_members) in pb_rows.iter().zip(parsed_members.into_iter()) {
+            let members = raw_members
+                .into_iter()
+                .map(|m| names_map.get(&m.to_lowercase()).cloned().unwrap_or(m))
+                .collect();
+            privates.push(InternalTelegramPrivateBlock {
+                owner: r.try_get("owner").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                block_index: r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                placed: r.try_get("placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                world: r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                x: r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                y: r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                z: r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                radius: r.try_get("radius").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                fuel_seconds: r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                fuel_tier: r.try_get("fuel_tier").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                members,
+            });
+        }
+    }
+
+    Ok(Json(InternalTelegramWalletResponse {
         linked: true,
+        bank_coins,
         accounts,
+        privates,
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramClanMember {
+    username: String,
+    role: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramClanRelation {
+    status: String,
+    other_tag: String,
+    other_name: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramClanInfo {
+    tag: String,
+    name: String,
+    description: String,
+    leader_username: String,
+    coins: i64,
+    my_role: String,
+    members: Vec<InternalTelegramClanMember>,
+    relations: Vec<InternalTelegramClanRelation>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramClanResponse {
+    linked: bool,
+    clan: Option<InternalTelegramClanInfo>,
+}
+
+async fn internal_telegram_clan(
+    headers: HeaderMap,
+    Query(query): Query<InternalTelegramIdQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalTelegramClanResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(query.telegram_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(user_id) = user_id else {
+        return Ok(Json(InternalTelegramClanResponse {
+            linked: false,
+            clan: None,
+        }));
+    };
+
+    let uuids: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if uuids.is_empty() {
+        return Ok(Json(InternalTelegramClanResponse {
+            linked: true,
+            clan: None,
+        }));
+    }
+
+    let clan_row = sqlx::query(
+        "SELECT c.id::text AS id, c.tag, c.name, c.description, c.leader_username, c.coins, cm.role AS my_role
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         WHERE cm.uuid = ANY($1::text[])
+         ORDER BY cm.joined_at ASC
+         LIMIT 1",
+    )
+    .bind(&uuids)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(cr) = clan_row else {
+        return Ok(Json(InternalTelegramClanResponse {
+            linked: true,
+            clan: None,
+        }));
+    };
+
+    let clan_id: String = cr.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let member_rows = sqlx::query(
+        "SELECT username, role FROM clan_members
+         WHERE clan_id = $1::uuid
+         ORDER BY CASE role WHEN 'leader' THEN 0 WHEN 'officer' THEN 1 ELSE 2 END, username ASC
+         LIMIT 30",
+    )
+    .bind(&clan_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut members = Vec::with_capacity(member_rows.len());
+    for mr in member_rows {
+        members.push(InternalTelegramClanMember {
+            username: mr.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            role: mr.try_get("role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    let rel_rows = sqlx::query(
+        "SELECT cr.status,
+                c2.tag AS other_tag,
+                c2.name AS other_name
+         FROM clan_relations cr
+         JOIN clans c2 ON c2.id = CASE WHEN cr.clan_id_1 = $1::uuid THEN cr.clan_id_2 ELSE cr.clan_id_1 END
+         WHERE cr.clan_id_1 = $1::uuid OR cr.clan_id_2 = $1::uuid
+         ORDER BY cr.status, c2.tag ASC
+         LIMIT 20",
+    )
+    .bind(&clan_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut relations = Vec::with_capacity(rel_rows.len());
+    for rr in rel_rows {
+        relations.push(InternalTelegramClanRelation {
+            status: rr.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            other_tag: rr.try_get("other_tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            other_name: rr.try_get("other_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalTelegramClanResponse {
+        linked: true,
+        clan: Some(InternalTelegramClanInfo {
+            tag: cr.try_get("tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            name: cr.try_get("name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            description: cr.try_get("description").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            leader_username: cr.try_get("leader_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            coins: cr.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            my_role: cr.try_get("my_role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            members,
+            relations,
+        }),
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramMailParcel {
+    sender_username: String,
+    recipient_username: String,
+    coins: i64,
+    item_name: Option<String>,
+    quantity: i32,
+    message: String,
+    created_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramMailResponse {
+    linked: bool,
+    parcels: Vec<InternalTelegramMailParcel>,
+}
+
+async fn internal_telegram_mail(
+    headers: HeaderMap,
+    Query(query): Query<InternalTelegramIdQuery>,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalTelegramMailResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(query.telegram_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(user_id) = user_id else {
+        return Ok(Json(InternalTelegramMailResponse {
+            linked: false,
+            parcels: Vec::new(),
+        }));
+    };
+
+    let uuids: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if uuids.is_empty() {
+        return Ok(Json(InternalTelegramMailResponse {
+            linked: true,
+            parcels: Vec::new(),
+        }));
+    }
+
+    let rows = sqlx::query(
+        "SELECT sender_username, recipient_username, coins,
+                COALESCE(NULLIF(item->>'display_name', ''), item->>'key') AS item_name,
+                quantity, message, created_at::text AS created_at
+         FROM mail_parcels
+         WHERE recipient_uuid = ANY($1::text[])
+           AND status = 'pending'
+         ORDER BY created_at DESC
+         LIMIT 15",
+    )
+    .bind(&uuids)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut parcels = Vec::with_capacity(rows.len());
+    for r in rows {
+        parcels.push(InternalTelegramMailParcel {
+            sender_username: r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            recipient_username: r.try_get("recipient_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            coins: r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            item_name: r.try_get("item_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            quantity: r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            message: r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalTelegramMailResponse {
+        linked: true,
+        parcels,
     }))
 }
 
@@ -4184,6 +5061,54 @@ async fn internal_telegram_notifications_pending(
             kind: "parcel".to_string(),
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
+        });
+    }
+
+    let report_rows = sqlx::query(
+        "SELECT DISTINCT ON (r.id, r.status)
+                ('report_status:' || r.id::text || ':' || r.status) AS dedupe_key,
+                COALESCE(r.reporter_telegram_id, ta.telegram_id) AS telegram_id,
+                r.subject,
+                r.status,
+                r.status_note
+         FROM reports r
+         LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
+         LEFT JOIN telegram_accounts ta ON ta.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         WHERE r.status <> 'open'
+           AND r.updated_at > now() - interval '24 hours'
+           AND COALESCE(r.reporter_telegram_id, ta.telegram_id) IS NOT NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_dm_sent s
+               WHERE s.dedupe_key = 'report_status:' || r.id::text || ':' || r.status
+           )
+         ORDER BY r.id, r.status, r.updated_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    for r in report_rows {
+        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let status: String = r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let note: Option<String> = r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let status_ru = match status.as_str() {
+            "reviewed" => "на рассмотрении",
+            "resolved" => "решён",
+            "dismissed" => "отклонён",
+            _ => "открыт",
+        };
+        let suffix = note
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|n| format!("\n💬 {n}"))
+            .unwrap_or_default();
+        notifications.push(InternalTelegramNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: "report_status".to_string(),
+            title: "🚨 Статус репорта обновлён".to_string(),
+            message: format!("«{subject}»: {status_ru}{suffix}"),
         });
     }
 
@@ -4586,10 +5511,31 @@ async fn internal_telegram_chat_send(
     Ok(StatusCode::CREATED)
 }
 
+#[derive(serde::Serialize)]
+struct InternalTelegramReportCardUpdate {
+    report_id: String,
+    chat_id: i64,
+    message_id: i64,
+    kind: String,
+    subject: String,
+    body: String,
+    reporter: String,
+    target_username: Option<String>,
+    source: String,
+    status: String,
+    status_note: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalTelegramReportsPendingResponse {
+    reports: Vec<InternalDiscordReportItem>,
+    updates: Vec<InternalTelegramReportCardUpdate>,
+}
+
 async fn internal_telegram_reports_pending(
     headers: HeaderMap,
     State(pool): State<sqlx::PgPool>,
-) -> Result<Json<InternalDiscordReportsPendingResponse>, StatusCode> {
+) -> Result<Json<InternalTelegramReportsPendingResponse>, StatusCode> {
     require_service_token(&headers)?;
     let rows = sqlx::query(
         "SELECT r.id::text AS id,
@@ -4598,6 +5544,9 @@ async fn internal_telegram_reports_pending(
                 r.body,
                 COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
                 r.target_username,
+                r.source,
+                r.status,
+                r.status_note,
                 r.created_at::text AS created_at
          FROM reports r
          LEFT JOIN users u ON u.id = r.reporter_user_id
@@ -4622,11 +5571,55 @@ async fn internal_telegram_reports_pending(
             body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         });
     }
 
-    Ok(Json(InternalDiscordReportsPendingResponse { reports }))
+    let update_rows = sqlx::query(
+        "SELECT r.id::text AS report_id,
+                c.chat_id,
+                c.message_id,
+                r.kind,
+                r.subject,
+                r.body,
+                COALESCE(r.reporter_username, u.login_displayed, 'Игрок') AS reporter,
+                r.target_username,
+                r.source,
+                r.status,
+                r.status_note
+         FROM telegram_report_cards c
+         JOIN reports r ON r.id = c.report_id
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+         WHERE r.status <> c.last_synced_status
+            OR COALESCE(r.status_note, '') <> COALESCE(c.last_synced_note, '')
+         ORDER BY r.updated_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut updates = Vec::with_capacity(update_rows.len());
+    for r in update_rows {
+        updates.push(InternalTelegramReportCardUpdate {
+            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            chat_id: r.try_get("chat_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            message_id: r.try_get("message_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+
+    Ok(Json(InternalTelegramReportsPendingResponse { reports, updates }))
 }
 
 #[derive(serde::Deserialize)]
@@ -4634,6 +5627,10 @@ struct InternalTelegramReportAckRequest {
     report_id: String,
     chat_id: i64,
     message_id: i64,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    status_note: Option<String>,
 }
 
 async fn internal_telegram_reports_ack(
@@ -4645,18 +5642,172 @@ async fn internal_telegram_reports_ack(
     if !is_uuid(&body.report_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let synced_status = body
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "open" | "reviewed" | "resolved" | "dismissed"))
+        .unwrap_or("open");
     sqlx::query(
-        "INSERT INTO telegram_report_cards (report_id, chat_id, message_id, created_at)
-         VALUES ($1::uuid, $2, $3, now())
-         ON CONFLICT (report_id) DO NOTHING",
+        "INSERT INTO telegram_report_cards (report_id, chat_id, message_id, last_synced_status, last_synced_note, created_at)
+         VALUES ($1::uuid, $2, $3, $4, $5, now())
+         ON CONFLICT (report_id) DO UPDATE SET
+             chat_id = EXCLUDED.chat_id,
+             message_id = EXCLUDED.message_id,
+             last_synced_status = EXCLUDED.last_synced_status,
+             last_synced_note = EXCLUDED.last_synced_note",
     )
     .bind(body.report_id.trim())
     .bind(body.chat_id)
     .bind(body.message_id)
+    .bind(synced_status)
+    .bind(body.status_note.as_deref())
     .execute(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramReportCreateRequest {
+    telegram_id: i64,
+    telegram_username: String,
+    kind: String,
+    subject: String,
+    body: String,
+    #[serde(default)]
+    target_username: Option<String>,
+}
+
+async fn internal_telegram_reports_create(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(input): Json<InternalTelegramReportCreateRequest>,
+) -> Result<(StatusCode, Json<InternalReportCreatedResponse>), StatusCode> {
+    require_service_token(&headers)?;
+    if input.telegram_id <= 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let report = normalize_report(
+        &input.kind,
+        &input.subject,
+        &input.body,
+        input.target_username.as_deref(),
+    )?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("telegram_report:{}", input.telegram_id))
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let linked_user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(input.telegram_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let on_cooldown: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM reports
+             WHERE (reporter_telegram_id = $1 OR ($2::bigint IS NOT NULL AND reporter_user_id = $2))
+               AND created_at > now() - make_interval(secs => $3)
+         )",
+    )
+    .bind(input.telegram_id)
+    .bind(linked_user_id)
+    .bind(REPORT_COOLDOWN_SECONDS)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if on_cooldown {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let linked_mc = if let Some(uid) = linked_user_id {
+        sqlx::query(
+            "SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        None
+    };
+
+    let mc_uuid = linked_mc.as_ref().map(|r| r.get::<String, _>("uuid"));
+    let reporter_name = linked_mc
+        .as_ref()
+        .map(|r| r.get::<String, _>("username"))
+        .unwrap_or_else(|| input.telegram_username.trim().to_owned());
+
+    let row = sqlx::query(
+        "INSERT INTO reports
+             (kind, subject, body, source, reporter_user_id, reporter_uuid, reporter_username, reporter_telegram_id, target_username)
+         VALUES ($1, $2, $3, 'telegram', $4, $5, $6, $7, $8)
+         RETURNING id::text AS id, status",
+    )
+    .bind(&report.kind)
+    .bind(&report.subject)
+    .bind(&report.body)
+    .bind(linked_user_id)
+    .bind(mc_uuid)
+    .bind(&reporter_name)
+    .bind(input.telegram_id)
+    .bind(report.target_username.as_deref())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "report_submitted", linked_user_id, Some(&report.kind), Some("telegram")).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(InternalReportCreatedResponse {
+            id: row.get("id"),
+            status: row.get("status"),
+        }),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalTelegramReportsMineQuery {
+    telegram_id: i64,
+}
+
+async fn internal_telegram_reports_mine(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Query(query): Query<InternalTelegramReportsMineQuery>,
+) -> Result<Json<Vec<ReportView>>, StatusCode> {
+    require_service_token(&headers)?;
+    if query.telegram_id <= 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
+                source, created_at::text AS created_at, updated_at::text AS updated_at
+         FROM reports
+         WHERE reporter_telegram_id = $1
+            OR reporter_user_id = (SELECT user_id FROM telegram_accounts WHERE telegram_id = $1)
+            OR reporter_uuid IN (
+                SELECT ma.uuid
+                FROM minecraft_accounts ma
+                JOIN telegram_accounts ta ON ta.user_id = ma.user_id
+                WHERE ta.telegram_id = $1
+            )
+         ORDER BY created_at DESC
+         LIMIT 10",
+    )
+    .bind(query.telegram_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows.iter().map(report_view_from_row).collect()))
 }
 
 #[derive(serde::Deserialize)]
@@ -10259,6 +11410,169 @@ async fn minigame_state(
         active: Some(mines_view(&round, &state, balance)),
         minefall_miss_streak,
     }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinigameStateRequest {
+    uuid: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalMinigameStateView {
+    balance: i64,
+    economy_level: i32,
+    min_bet: i64,
+    active_mines: Option<MinesRoundView>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalChestSpinRequest {
+    uuid: String,
+    bet: i64,
+    client_id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesStartRequest {
+    uuid: String,
+    bet: i64,
+    mines: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesRevealRequest {
+    uuid: String,
+    round_id: String,
+    cell: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMinesCashoutRequest {
+    uuid: String,
+    round_id: String,
+}
+
+async fn resolve_minigame_user_by_uuid(
+    pool: &sqlx::PgPool,
+    raw_uuid: &str,
+) -> Result<(String, i64), StatusCode> {
+    let uuid = raw_uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    match user_id {
+        Some(uid) => Ok((uuid, uid)),
+        None => Err(StatusCode::NOT_FOUND),
+    }
+}
+
+async fn internal_minigame_state(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinigameStateRequest>,
+) -> Result<Json<InternalMinigameStateView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    expire_stale_rounds(&pool, user_id).await?;
+    let policy = economy_policy(&pool).await?;
+    let balance = user_bank_balance(&pool, user_id).await?;
+    let active_mines = match active_mines_round(&pool, user_id).await? {
+        Some(round) => {
+            let state = round.mines_state()?;
+            Some(mines_view(&round, &state, balance))
+        }
+        None => None,
+    };
+    Ok(Json(InternalMinigameStateView {
+        balance,
+        economy_level: policy.level,
+        min_bet: MINIGAME_MIN_BET,
+        active_mines,
+    }))
+}
+
+async fn internal_spin_lucky_chest(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalChestSpinRequest>,
+) -> Result<Json<ChestSpinView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    let policy = economy_policy(&pool).await?;
+    spin_lucky_chest(
+        State(pool),
+        SessionUser { user_id },
+        Json(ChestSpinRequest {
+            uuid,
+            bet: input.bet,
+            client_id: input.client_id,
+            economy_level: policy.level,
+        }),
+    )
+    .await
+}
+
+async fn internal_start_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesStartRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    let policy = economy_policy(&pool).await?;
+    start_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesStartRequest {
+            uuid,
+            bet: input.bet,
+            mines: input.mines,
+            economy_level: policy.level,
+        }),
+    )
+    .await
+}
+
+async fn internal_reveal_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesRevealRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    reveal_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesRevealRequest {
+            round_id: input.round_id,
+            cell: input.cell,
+        }),
+    )
+    .await
+}
+
+async fn internal_cash_out_mines(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalMinesCashoutRequest>,
+) -> Result<Json<MinesRoundView>, StatusCode> {
+    require_service_token(&headers)?;
+    let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
+    cash_out_mines(
+        State(pool),
+        SessionUser { user_id },
+        Json(MinesCashoutRequest {
+            round_id: input.round_id,
+        }),
+    )
+    .await
 }
 
 // --- Economy: money history is enforced by the database coin_change trigger. ---
@@ -20648,6 +21962,7 @@ struct ReportView {
     status: String,
     status_note: Option<String>,
     target_username: Option<String>,
+    source: String,
     created_at: String,
     updated_at: String,
 }
@@ -20661,9 +21976,71 @@ fn report_view_from_row(row: &sqlx::postgres::PgRow) -> ReportView {
         status: row.get("status"),
         status_note: row.get("status_note"),
         target_username: row.get("target_username"),
+        source: row.get("source"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     }
+}
+
+async fn apply_report_status_update(
+    pool: &sqlx::PgPool,
+    report_id: &str,
+    status: &str,
+    note: Option<&str>,
+) -> Result<(), StatusCode> {
+    let updated = sqlx::query(
+        "UPDATE reports
+         SET status = $1, status_note = $2, updated_at = now()
+         WHERE id::text = $3
+         RETURNING reporter_user_id, reporter_uuid, subject",
+    )
+    .bind(status)
+    .bind(note)
+    .bind(report_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(updated_row) = updated else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    let mut target_user_id: Option<i64> = updated_row.get("reporter_user_id");
+    if target_user_id.is_none() {
+        let reporter_uuid: Option<String> = updated_row.get("reporter_uuid");
+        if let Some(uuid) = reporter_uuid {
+            target_user_id = sqlx::query_scalar(
+                "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+            )
+            .bind(uuid)
+            .fetch_optional(pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+    if let Some(uid) = target_user_id {
+        let subject: String = updated_row.get("subject");
+        let loc = user_locale_or_ru(pool, uid).await;
+        let (title, msg) = if loc == "en" {
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Report status updated",
+                format!("Report \"{subject}\": {status}{suffix}"),
+            )
+        } else {
+            let status_ru = match status {
+                "reviewed" => "на рассмотрении",
+                "resolved" => "решён",
+                "dismissed" => "отклонён",
+                _ => "открыт",
+            };
+            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
+            (
+                "Статус репорта обновлён",
+                format!("Репорт «{subject}»: {status_ru}{suffix}"),
+            )
+        };
+        insert_user_notification(pool, uid, "report", title, &msg, Some("reports")).await;
+    }
+    Ok(())
 }
 
 // The website keeps reporter identity on the account: the first linked account
@@ -20708,10 +22085,10 @@ async fn create_report(
 
     let row = sqlx::query(
         "INSERT INTO reports
-             (kind, subject, body, reporter_user_id, reporter_uuid, reporter_username, target_username)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (kind, subject, body, source, reporter_user_id, reporter_uuid, reporter_username, target_username)
+         VALUES ($1, $2, $3, 'web', $4, $5, $6, $7)
          RETURNING id::text AS id, kind, subject, body, status, status_note, target_username,
-                   created_at::text AS created_at, updated_at::text AS updated_at",
+                   source, created_at::text AS created_at, updated_at::text AS updated_at",
     )
     .bind(&report.kind)
     .bind(&report.subject)
@@ -20725,7 +22102,7 @@ async fn create_report(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let _ = audit(&pool, "report_submitted", Some(user_id), Some(&report.kind), None).await;
+    let _ = audit(&pool, "report_submitted", Some(user_id), Some(&report.kind), Some("web")).await;
     Ok(Json(report_view_from_row(&row)))
 }
 
@@ -20735,9 +22112,10 @@ async fn my_reports(
 ) -> Result<Json<Vec<ReportView>>, StatusCode> {
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
-                created_at::text AS created_at, updated_at::text AS updated_at
+                source, created_at::text AS created_at, updated_at::text AS updated_at
          FROM reports
          WHERE reporter_user_id = $1
+            OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $1)
          ORDER BY created_at DESC
          LIMIT $2",
     )
@@ -20799,13 +22177,22 @@ async fn internal_submit_report(
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
 
+    let linked_user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
     sqlx::query(
-        "INSERT INTO reports (kind, subject, body, reporter_uuid, reporter_username, target_username)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO reports (kind, subject, body, source, reporter_user_id, reporter_uuid, reporter_username, target_username)
+         VALUES ($1, $2, $3, 'game', $4, $5, $6, $7)",
     )
     .bind(&report.kind)
     .bind(&report.subject)
     .bind(&report.body)
+    .bind(linked_user_id)
     .bind(&uuid)
     .bind(username)
     .bind(report.target_username.as_deref())
@@ -20814,8 +22201,144 @@ async fn internal_submit_report(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let _ = audit(&pool, "report_submitted", None, Some(&uuid), None).await;
+    let _ = audit(&pool, "report_submitted", linked_user_id, Some(&uuid), Some("game")).await;
     Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize)]
+struct InternalGameReportsMineQuery {
+    uuid: String,
+}
+
+async fn internal_game_reports_mine(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Query(query): Query<InternalGameReportsMineQuery>,
+) -> Result<Json<Vec<ReportView>>, StatusCode> {
+    require_service_token(&headers)?;
+    let uuid = query.uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = sqlx::query(
+        "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
+                source, created_at::text AS created_at, updated_at::text AS updated_at
+         FROM reports
+         WHERE reporter_uuid = $1
+            OR reporter_user_id = (SELECT user_id FROM minecraft_accounts WHERE uuid = $1)
+         ORDER BY created_at DESC
+         LIMIT 5",
+    )
+    .bind(&uuid)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows.iter().map(report_view_from_row).collect()))
+}
+
+#[derive(serde::Deserialize)]
+struct InternalGameReportNotificationsQuery {
+    uuids: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalGameReportNotification {
+    dedupe_key: String,
+    uuid: String,
+    subject: String,
+    status: String,
+    status_note: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct InternalGameReportNotificationsResponse {
+    notifications: Vec<InternalGameReportNotification>,
+}
+
+async fn internal_game_report_notifications_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Query(query): Query<InternalGameReportNotificationsQuery>,
+) -> Result<Json<InternalGameReportNotificationsResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let uuids: Vec<String> = query
+        .uuids
+        .split(',')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| is_uuid(s))
+        .take(200)
+        .collect();
+    if uuids.is_empty() {
+        return Ok(Json(InternalGameReportNotificationsResponse {
+            notifications: Vec::new(),
+        }));
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (r.id, r.status)
+                ('report_status:' || r.id::text || ':' || r.status) AS dedupe_key,
+                COALESCE(r.reporter_uuid, ma.uuid) AS uuid,
+                r.subject,
+                r.status,
+                r.status_note
+         FROM reports r
+         LEFT JOIN minecraft_accounts ma ON ma.user_id = r.reporter_user_id
+         WHERE r.status <> 'open'
+           AND r.updated_at > now() - interval '24 hours'
+           AND COALESCE(r.reporter_uuid, ma.uuid) = ANY($1::text[])
+           AND NOT EXISTS (
+               SELECT 1 FROM game_report_notifications_sent s
+               WHERE s.dedupe_key = 'report_status:' || r.id::text || ':' || r.status
+           )
+         ORDER BY r.id, r.status, r.updated_at ASC
+         LIMIT 25",
+    )
+    .bind(&uuids)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut notifications = Vec::with_capacity(rows.len());
+    for r in rows {
+        notifications.push(InternalGameReportNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: r.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+    Ok(Json(InternalGameReportNotificationsResponse { notifications }))
+}
+
+async fn internal_game_report_notifications_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalDiscordNotificationsAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.dedupe_keys.len() > 100 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for key in &body.dedupe_keys {
+        if key.is_empty() || key.len() > 160 {
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO game_report_notifications_sent (dedupe_key, sent_at)
+             VALUES ($1, now())
+             ON CONFLICT (dedupe_key) DO NOTHING",
+        )
+        .bind(key)
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let _ = sqlx::query(
+        "DELETE FROM game_report_notifications_sent WHERE sent_at < now() - interval '14 days'",
+    )
+    .execute(&pool)
+    .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(serde::Deserialize)]
@@ -20835,6 +22358,7 @@ struct AdminReportView {
     reporter_uuid: Option<String>,
     reporter_username: Option<String>,
     target_username: Option<String>,
+    source: String,
     created_at: String,
     updated_at: String,
 }
@@ -20856,12 +22380,16 @@ async fn admin_list_reports(
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
 
     let rows = sqlx::query(
-        "SELECT id::text AS id, kind, subject, body, status, status_note,
-                reporter_uuid, reporter_username, target_username,
-                created_at::text AS created_at, updated_at::text AS updated_at
-         FROM reports
-         WHERE ($1::text IS NULL OR status = $1)
-         ORDER BY created_at DESC
+        "SELECT r.id::text AS id, r.kind, r.subject, r.body, r.status, r.status_note,
+                r.reporter_uuid,
+                COALESCE(r.reporter_username, u.login_displayed) AS reporter_username,
+                r.target_username,
+                r.source,
+                r.created_at::text AS created_at, r.updated_at::text AS updated_at
+         FROM reports r
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+         WHERE ($1::text IS NULL OR r.status = $1)
+         ORDER BY r.created_at DESC
          LIMIT $2",
     )
     .bind(status)
@@ -20882,6 +22410,7 @@ async fn admin_list_reports(
             reporter_uuid: r.get("reporter_uuid"),
             reporter_username: r.get("reporter_username"),
             target_username: r.get("target_username"),
+            source: r.get("source"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -20920,44 +22449,8 @@ async fn admin_set_report_status(
         }
     }
 
-    let updated = sqlx::query(
-        "UPDATE reports SET status = $1, status_note = $2, updated_at = now() WHERE id::text = $3 RETURNING reporter_user_id, subject",
-    )
-    .bind(status)
-    .bind(note)
-    .bind(report_id.trim())
-    .fetch_optional(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let Some(updated_row) = updated else {
-        return Err(StatusCode::NOT_FOUND);
-    };
-    let reporter_user_id: Option<i64> = updated_row.get("reporter_user_id");
-    if let Some(target_user_id) = reporter_user_id {
-        let subject: String = updated_row.get("subject");
-        let loc = user_locale_or_ru(&pool, target_user_id).await;
-        let (title, msg) = if loc == "en" {
-            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
-            (
-                "Report status updated",
-                format!("Report \"{subject}\": {status}{suffix}"),
-            )
-        } else {
-            let status_ru = match status {
-                "reviewed" => "на рассмотрении",
-                "resolved" => "решён",
-                "dismissed" => "отклонён",
-                _ => "открыт",
-            };
-            let suffix = note.map(|n| format!(" — {n}")).unwrap_or_default();
-            (
-                "Статус репорта обновлён",
-                format!("Репорт «{subject}»: {status_ru}{suffix}"),
-            )
-        };
-        insert_user_notification(&pool, target_user_id, "report", title, &msg, Some("reports")).await;
-    }
-    let _ = audit(&pool, "report_status", Some(user_id), Some(status), None).await;
+    apply_report_status_update(&pool, report_id.trim(), status, note).await?;
+    let _ = audit(&pool, "report_status", Some(user_id), Some(status), Some("web")).await;
     Ok(StatusCode::OK)
 }
 

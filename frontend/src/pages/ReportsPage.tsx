@@ -8,6 +8,7 @@ import {
   MAX_REPORT_BODY,
   MAX_REPORT_SUBJECT,
   reportKindLabel,
+  reportSourceLabel,
   reportStatusLabel,
   sanitizeReportBody,
   sanitizeReportSubject,
@@ -221,6 +222,20 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
                       >
                         {reportStatusLabel(report.status, locale)}
                       </span>
+                      {report.source && (
+                        <span
+                          className="aero-badge"
+                          data-tone={
+                            report.source === 'game'
+                              ? 'ok'
+                              : report.source === 'discord'
+                                ? 'accent'
+                                : 'info'
+                          }
+                        >
+                          {reportSourceLabel(report.source, locale)}
+                        </span>
+                      )}
                     </div>
                     <div className="aero-item-meta">
                       {reportKindLabel(report.kind, locale)}

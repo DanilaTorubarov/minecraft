@@ -270,6 +270,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private Duration requestTimeout = Duration.ofSeconds(10);
     private long lastTickAt = 0;
     private String reportsUrl = "";
+    private String reportsMineUrl = "";
+    private String reportNotifPendingUrl = "";
+    private String reportNotifAckUrl = "";
     /** Player UUID to the epoch millisecond of their last /report send. */
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
@@ -352,7 +355,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
                 if (args.length != 1) return List.of();
                 String prefix = args[0].toLowerCase(Locale.ROOT);
-                return List.of("bug", "player", "other").stream().filter(value -> value.startsWith(prefix)).toList();
+                return List.of("bug", "player", "other", "list").stream().filter(value -> value.startsWith(prefix)).toList();
+            });
+        }
+        if (getCommand("casino") != null) {
+            getCommand("casino").setExecutor(this);
+            getCommand("casino").setTabCompleter((sender, command, alias, args) -> {
+                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(Locale.ROOT);
+                return List.of("roulette", "mines").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
         if (getCommand("scoreboard") != null) {
@@ -460,6 +472,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
+        getServer().getScheduler()
+            .runTaskTimerAsynchronously(this, this::pollReportNotifications, 300L, 300L);
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
@@ -564,6 +578,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         bankStatusUrl = base + "/internal/bank/status";
         bankActionUrl = base + "/internal/bank/action";
         reportsUrl = base + "/internal/reports";
+        reportsMineUrl = base + "/internal/reports/mine";
+        reportNotifPendingUrl = base + "/internal/reports/notifications/pending";
+        reportNotifAckUrl = base + "/internal/reports/notifications/ack";
 
         String panel = getConfig().getString("panel-url", "");
         panelUrl = panel == null ? "" : panel.trim();
@@ -689,6 +706,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("mail")) {
             mailCommand(player);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("casino")) {
+            casinoCommand(player, label, args);
             return true;
         }
 
@@ -961,16 +982,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (args.length == 0) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
             return;
         }
 
         String kind = args[0].toLowerCase(Locale.ROOT);
+        if (kind.equals("list")) {
+            reportListCommand(player);
+            return;
+        }
         if (!List.of("bug", "player", "other").contains(kind)) {
             player.sendMessage(tr(player,
-                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>",
-                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>"));
+                "§e[Репорты] Использование: /report bug <текст>, /report player <ник> <текст>, /report other <текст>, /report list",
+                REPORT_PREFIX + "Usage: /report bug <text>, /report player <name> <text>, /report other <text>, /report list"));
             return;
         }
 
@@ -1032,6 +1057,164 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 // The plugin is shutting down; the player keeps the "sending" line.
             }
         });
+    }
+
+    private String formatReportStatusLabel(String status, boolean en) {
+        return switch (status == null ? "" : status) {
+            case "reviewed" -> en ? "§9Reviewed" : "§9В работе";
+            case "resolved" -> en ? "§aResolved" : "§aРешён";
+            case "dismissed" -> en ? "§cDismissed" : "§cОтклонён";
+            default -> en ? "§eOpen" : "§eОткрыт";
+        };
+    }
+
+    private String formatReportSourceLabel(String source, boolean en) {
+        return switch (source == null ? "" : source) {
+            case "game" -> en ? "Game" : "Игра";
+            case "discord" -> "Discord";
+            case "telegram" -> "Telegram";
+            default -> en ? "Web" : "Сайт";
+        };
+    }
+
+    private void reportListCommand(Player player) {
+        if (reportsMineUrl.isBlank() || serviceToken.isBlank() || serviceToken.contains("${")) {
+            player.sendMessage(tr(player,
+                "§c[Репорты] Репорты не настроены на этом сервере.",
+                REPORT_PREFIX + "Reports are not configured on this server."));
+            return;
+        }
+        String uuidText = player.getUniqueId().toString().toLowerCase(Locale.ROOT);
+        String url = reportsMineUrl + "?uuid=" + java.net.URLEncoder.encode(uuidText, java.nio.charset.StandardCharsets.UTF_8);
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            HttpResponse<String> response = get(url, requestTimeout);
+            if (!isEnabled()) return;
+            if (response == null || response.statusCode() != 200 || response.body() == null) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!player.isOnline() || !isAuthenticated(player)) return;
+                    player.sendMessage(tr(player,
+                        "§c[Репорты] Не удалось загрузить список репортов.",
+                        REPORT_PREFIX + "Could not load your reports."));
+                });
+                return;
+            }
+            com.google.gson.JsonArray arr;
+            try {
+                var parsed = com.google.gson.JsonParser.parseString(response.body());
+                arr = parsed.isJsonArray() ? parsed.getAsJsonArray() : new com.google.gson.JsonArray();
+            } catch (Exception e) {
+                return;
+            }
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline() || !isAuthenticated(player)) return;
+                boolean en = isEnglish(player);
+                if (arr.isEmpty()) {
+                    player.sendMessage(tr(player,
+                        "§7[Репорты] У вас пока нет отправленных репортов.",
+                        REPORT_PREFIX + "You have not submitted any reports yet."));
+                    return;
+                }
+                player.sendMessage(tr(player,
+                    "§b§l[Репорты] §fВаши последние обращения:",
+                    REPORT_PREFIX + "Your recent reports:"));
+                for (var elem : arr) {
+                    if (!elem.isJsonObject()) continue;
+                    var obj = elem.getAsJsonObject();
+                    String subj = obj.has("subject") && !obj.get("subject").isJsonNull()
+                        ? obj.get("subject").getAsString() : "";
+                    String st = obj.has("status") && !obj.get("status").isJsonNull()
+                        ? obj.get("status").getAsString() : "open";
+                    String src = obj.has("source") && !obj.get("source").isJsonNull()
+                        ? obj.get("source").getAsString() : "web";
+                    String note = obj.has("status_note") && !obj.get("status_note").isJsonNull()
+                        ? obj.get("status_note").getAsString() : "";
+                    String line = "§8• §f" + subj + " §7[" + formatReportStatusLabel(st, en) + "§7 · " + formatReportSourceLabel(src, en) + "]";
+                    player.sendMessage(line);
+                    if (!note.isBlank()) {
+                        player.sendMessage("  §7💬 " + note);
+                    }
+                }
+            });
+        });
+    }
+
+    private void pollReportNotifications() {
+        if (!isEnabled() || reportNotifPendingUrl.isBlank() || reportNotifAckUrl.isBlank()
+                || serviceToken.isBlank() || serviceToken.contains("${")) {
+            return;
+        }
+        var online = getServer().getOnlinePlayers();
+        if (online.isEmpty()) {
+            return;
+        }
+        List<String> uuids = new java.util.ArrayList<>();
+        for (Player p : online) {
+            if (isAuthenticated(p)) {
+                uuids.add(p.getUniqueId().toString().toLowerCase(Locale.ROOT));
+            }
+        }
+        if (uuids.isEmpty()) {
+            return;
+        }
+        String joined = String.join(",", uuids);
+        String url = reportNotifPendingUrl + "?uuids=" + java.net.URLEncoder.encode(joined, java.nio.charset.StandardCharsets.UTF_8);
+        HttpResponse<String> response = get(url, requestTimeout);
+        if (response == null || response.statusCode() != 200 || response.body() == null) {
+            return;
+        }
+        com.google.gson.JsonArray items;
+        try {
+            var root = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            items = root.has("notifications") && root.get("notifications").isJsonArray()
+                ? root.getAsJsonArray("notifications") : new com.google.gson.JsonArray();
+        } catch (Exception e) {
+            return;
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        var ackKeys = new com.google.gson.JsonArray();
+        for (var elem : items) {
+            if (!elem.isJsonObject()) continue;
+            var obj = elem.getAsJsonObject();
+            String key = obj.has("dedupe_key") && !obj.get("dedupe_key").isJsonNull()
+                ? obj.get("dedupe_key").getAsString() : "";
+            String uuidStr = obj.has("uuid") && !obj.get("uuid").isJsonNull()
+                ? obj.get("uuid").getAsString() : "";
+            String subject = obj.has("subject") && !obj.get("subject").isJsonNull()
+                ? obj.get("subject").getAsString() : "";
+            String status = obj.has("status") && !obj.get("status").isJsonNull()
+                ? obj.get("status").getAsString() : "";
+            String note = obj.has("status_note") && !obj.get("status_note").isJsonNull()
+                ? obj.get("status_note").getAsString() : "";
+            if (key.isBlank() || uuidStr.isBlank()) continue;
+            UUID targetUuid;
+            try {
+                targetUuid = UUID.fromString(uuidStr);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            Player target = getServer().getPlayer(targetUuid);
+            if (target == null || !target.isOnline() || !isAuthenticated(target)) {
+                continue;
+            }
+            ackKeys.add(key);
+            getServer().getScheduler().runTask(this, () -> {
+                if (!target.isOnline() || !isAuthenticated(target)) return;
+                boolean en = isEnglish(target);
+                String stLabel = formatReportStatusLabel(status, en);
+                String suffix = note.isBlank() ? "" : " §7— " + note;
+                target.sendMessage(en
+                    ? REPORT_PREFIX + "Report \"" + subject + "\": " + stLabel + suffix
+                    : "§b[Репорты] §fРепорт «" + subject + "»: " + stLabel + suffix);
+                target.playSound(target.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 0.7f, 1.3f);
+            });
+        }
+        if (!ackKeys.isEmpty()) {
+            var ackBody = new com.google.gson.JsonObject();
+            ackBody.add("dedupe_keys", ackKeys);
+            post(reportNotifAckUrl, ackBody.toString(), requestTimeout);
+        }
     }
 
     private void respondReport(Player player, int status) {
@@ -1996,6 +2179,24 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             String trimmed = targetName.trim();
             if (trimmed.isEmpty() || trimmed.length() > 64) return false;
             return senderName == null || !trimmed.equalsIgnoreCase(senderName.trim());
+        }
+    }
+
+    public static final class CasinoRules {
+        public static final int MIN_X = -7;
+        public static final int MAX_X = 7;
+        public static final int MIN_Y = 156;
+        public static final int MAX_Y = 162;
+        public static final int MIN_Z = -57;
+        public static final int MAX_Z = -35;
+        public static final long[] BET_STEPS = {10L, 25L, 50L, 100L, 250L, 500L, 1000L, 2500L, 5000L};
+        public static final int[] MINES_PRESETS = {8, 10, 13, 16};
+
+        public static boolean isInsideCasinoZone(String world, int x, int y, int z) {
+            return "world".equals(world)
+                && x >= MIN_X && x <= MAX_X
+                && y >= MIN_Y && y <= MAX_Y
+                && z >= MIN_Z && z <= MAX_Z;
         }
     }
 
@@ -3120,6 +3321,53 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         @Override public Inventory getInventory() { return inventory; }
     }
 
+    public static final class CasinoHubHolder implements InventoryHolder {
+        private final long balance;
+        private Inventory inventory;
+
+        public CasinoHubHolder(long balance) {
+            this.balance = balance;
+        }
+        public long getBalance() { return balance; }
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
+    public static final class LuckyChestHolder implements InventoryHolder {
+        private long balance;
+        private int betIndex;
+        private boolean spinning;
+        private String[] lastReels = new String[]{"diamond", "heart_of_the_sea", "trident"};
+        private long lastPayout = -1L;
+        private long lastMultX100 = 0L;
+        private Inventory inventory;
+
+        public LuckyChestHolder(long balance, int betIndex) {
+            this.balance = balance;
+            this.betIndex = betIndex;
+        }
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
+    public static final class MinesweeperHolder implements InventoryHolder {
+        private long balance;
+        private int betIndex;
+        private int minesPresetIndex;
+        private boolean busy;
+        private com.google.gson.JsonObject round;
+        private Inventory inventory;
+
+        public MinesweeperHolder(long balance, int betIndex, int minesPresetIndex, com.google.gson.JsonObject round) {
+            this.balance = balance;
+            this.betIndex = betIndex;
+            this.minesPresetIndex = minesPresetIndex;
+            this.round = round;
+        }
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
     static final class InspectGuiHolder implements InventoryHolder {
         private final UUID targetUuid;
         private final String targetName;
@@ -3182,6 +3430,24 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             handleMailboxClick(player, mailHolder, event.getSlot());
             return;
         }
+        if (holder instanceof CasinoHubHolder hubHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            handleCasinoHubClick(player, hubHolder, event.getSlot());
+            return;
+        }
+        if (holder instanceof LuckyChestHolder chestHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            handleLuckyChestClick(player, chestHolder, event.getSlot());
+            return;
+        }
+        if (holder instanceof MinesweeperHolder minesHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            handleMinesweeperClick(player, minesHolder, event.getSlot());
+            return;
+        }
     }
 
     @EventHandler
@@ -3189,7 +3455,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         InventoryHolder holder = event.getInventory().getHolder();
         if (holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
                 || holder instanceof RaidShopHolder || holder instanceof MailboxHolder
-                || holder instanceof InspectGuiHolder) {
+                || holder instanceof InspectGuiHolder || holder instanceof CasinoHubHolder
+                || holder instanceof LuckyChestHolder || holder instanceof MinesweeperHolder) {
             event.setCancelled(true);
             return;
         }
@@ -8744,7 +9011,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             event.getPlayer().performCommand("roullete");
         }
     }
-
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnMobSpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
         org.bukkit.Location loc = event.getLocation();
@@ -11944,6 +12210,573 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
         }
+    }
+
+    private void casinoCommand(Player player, String label, String[] args) {
+        if (!isAuthenticated(player)) return;
+        Location loc = player.getLocation();
+        if (loc.getWorld() == null || !CasinoRules.isInsideCasinoZone(
+                loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ())) {
+            player.playSound(loc, Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
+            player.sendMessage(tr(player,
+                "§c[Казино] §7Игры доступны только в игровой зоне на спавне: §e(-7, 156, -57) .. (7, 162, -35)§7!",
+                "§c[Casino] §7Games are only available inside the spawn casino zone: §e(-7, 156, -57) .. (7, 162, -35)§7!"));
+            return;
+        }
+        String lowerLabel = label != null ? label.toLowerCase(Locale.ROOT) : "";
+        String sub = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
+        String mode = "hub";
+        if (lowerLabel.equals("roulette") || lowerLabel.equals("рулетка")
+                || sub.equals("roulette") || sub.equals("chest") || sub.equals("рулетка")) {
+            mode = "roulette";
+        } else if (lowerLabel.equals("mines") || lowerLabel.equals("minesweeper") || lowerLabel.equals("сапер")
+                || sub.equals("mines") || sub.equals("minesweeper") || sub.equals("сапер")) {
+            mode = "mines";
+        }
+        openCasinoMenuAsync(player, mode);
+    }
+
+    private void openCasinoMenuAsync(Player player, String mode) {
+        UUID uuid = player.getUniqueId();
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var body = new com.google.gson.JsonObject();
+            body.addProperty("uuid", uuid.toString());
+            var resp = post(internalBase + "/minigames/state", body.toString(), requestTimeout);
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline() || !isAuthenticated(player)) return;
+                if (resp == null) {
+                    player.sendMessage(tr(player,
+                        "§c[Казино] §7Сервер панели недоступен. Попробуйте позже.",
+                        "§c[Casino] §7Panel server is unavailable. Try again later."));
+                    return;
+                }
+                if (resp.statusCode() == 404) {
+                    player.sendMessage(tr(player,
+                        "§e[Казино] §7Сначала привяжите аккаунт к сайту: §f/website link <код>",
+                        "§e[Casino] §7Link your account to the website first: §f/website link <code>"));
+                    return;
+                }
+                if (resp.statusCode() != 200) {
+                    player.sendMessage(tr(player,
+                        "§c[Казино] §7Не удалось открыть игры (" + resp.statusCode() + ").",
+                        "§c[Casino] §7Could not open games (" + resp.statusCode() + ")."));
+                    return;
+                }
+                try {
+                    var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                    long balance = json.has("balance") ? json.get("balance").getAsLong() : 0L;
+                    com.google.gson.JsonObject activeMines = (json.has("active_mines") && json.get("active_mines").isJsonObject())
+                        ? json.getAsJsonObject("active_mines") : null;
+                    if ("roulette".equals(mode)) {
+                        openLuckyChestGui(player, balance, 2);
+                    } else if ("mines".equals(mode)) {
+                        openMinesweeperGui(player, balance, 2, 0, activeMines);
+                    } else {
+                        openCasinoHubGui(player, balance);
+                    }
+                } catch (Exception ex) {
+                    player.sendMessage(tr(player,
+                        "§c[Казино] §7Ошибка чтения данных игр.",
+                        "§c[Casino] §7Failed to parse minigame state."));
+                }
+            });
+        });
+    }
+
+    private ItemStack casinoItem(Material mat, String name, List<String> loreLines) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.displayName(Component.text(name));
+            if (loreLines != null && !loreLines.isEmpty()) {
+                List<Component> lore = new ArrayList<>();
+                for (String line : loreLines) {
+                    lore.add(Component.text(line));
+                }
+                meta.lore(lore);
+            }
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private Material chestSymbolMaterial(String symbolId) {
+        if (symbolId == null) return Material.CHEST;
+        return switch (symbolId) {
+            case "diamond" -> Material.DIAMOND;
+            case "heart_of_the_sea" -> Material.HEART_OF_THE_SEA;
+            case "trident" -> Material.TRIDENT;
+            case "nautilus_shell" -> Material.NAUTILUS_SHELL;
+            case "prismarine_crystals" -> Material.PRISMARINE_CRYSTALS;
+            case "prismarine_shard" -> Material.PRISMARINE_SHARD;
+            case "pufferfish" -> Material.PUFFERFISH;
+            case "tropical_fish" -> Material.TROPICAL_FISH;
+            default -> Material.CHEST;
+        };
+    }
+
+    private String chestSymbolName(String symbolId, boolean en) {
+        if (symbolId == null) return "?";
+        return switch (symbolId) {
+            case "diamond" -> en ? "Diamond" : "Алмаз";
+            case "heart_of_the_sea" -> en ? "Heart of the Sea" : "Сердце моря";
+            case "trident" -> en ? "Trident" : "Трезубец";
+            case "nautilus_shell" -> en ? "Nautilus Shell" : "Раковина наутилуса";
+            case "prismarine_crystals" -> en ? "Prismarine Crystals" : "Кристаллы призмарина";
+            case "prismarine_shard" -> en ? "Prismarine Shard" : "Осколок призмарина";
+            case "pufferfish" -> en ? "Pufferfish" : "Иглобрюх";
+            case "tropical_fish" -> en ? "Tropical Fish" : "Тропическая рыба";
+            default -> symbolId;
+        };
+    }
+
+    private void openCasinoHubGui(Player player, long balance) {
+        boolean en = isEnglish(player);
+        CasinoHubHolder holder = new CasinoHubHolder(balance);
+        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
+            Component.text(en ? "§8Oasis Casino" : "§8Игровая зона Oasis"));
+        holder.setInventory(inv);
+        ItemStack pane = casinoItem(Material.GRAY_STAINED_GLASS_PANE, "§7 ", List.of());
+        for (int i = 0; i < 27; i++) inv.setItem(i, pane.clone());
+
+        inv.setItem(11, casinoItem(Material.NAUTILUS_SHELL,
+            en ? "§b§lLucky Chest (Roulette)" : "§b§lРулетка (Сундук удачи)",
+            en
+                ? List.of("§7Spin 3 reels and win up to 40x!", "§7Uses your Web Bank balance.", "", "§eClick to play")
+                : List.of("§7Крутите 3 барабана с выигрышем до 40x!", "§7Ставки списываются из Веб-банка.", "", "§eНажмите, чтобы играть")));
+
+        inv.setItem(13, casinoItem(Material.GOLD_INGOT,
+            en ? "§6§lWeb Bank Balance" : "§6§lБаланс Веб-банка",
+            List.of(
+                en ? "§7Available: §6" + ScoreboardRules.formatCoins(balance) + " coins"
+                   : "§7Доступно: §6" + ScoreboardRules.formatCoins(balance) + " монет",
+                en ? "§8Deposit via /bank deposit <amount>" : "§8Пополнение: /bank deposit <сумма>"
+            )));
+
+        inv.setItem(15, casinoItem(Material.TNT,
+            en ? "§c§lMinesweeper" : "§c§lСапёр",
+            en
+                ? List.of("§75×5 field with TNT and ores.", "§7Cash out after 2 safe cells!", "", "§eClick to play")
+                : List.of("§7Поле 5×5 с динамитом и рудами.", "§7Забрать выигрыш можно после 2 клеток!", "", "§eНажмите, чтобы играть")));
+
+        player.openInventory(inv);
+    }
+
+    private void handleCasinoHubClick(Player player, CasinoHubHolder holder, int slot) {
+        if (slot == 11) {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
+            openLuckyChestGui(player, holder.getBalance(), 2);
+        } else if (slot == 15) {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
+            openCasinoMenuAsync(player, "mines");
+        }
+    }
+
+    private void openLuckyChestGui(Player player, long balance, int betIndex) {
+        boolean en = isEnglish(player);
+        int clampedBetIdx = Math.max(0, Math.min(CasinoRules.BET_STEPS.length - 1, betIndex));
+        LuckyChestHolder holder = new LuckyChestHolder(balance, clampedBetIdx);
+        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
+            Component.text(en ? "§8Lucky Chest · Roulette" : "§8Рулетка · Сундук удачи"));
+        holder.setInventory(inv);
+        renderLuckyChestGui(player, holder);
+        player.openInventory(inv);
+    }
+
+    private void renderLuckyChestGui(Player player, LuckyChestHolder holder) {
+        Inventory inv = holder.getInventory();
+        if (inv == null) return;
+        boolean en = isEnglish(player);
+        ItemStack dark = casinoItem(Material.BLACK_STAINED_GLASS_PANE, "§7 ", List.of());
+        ItemStack cyan = casinoItem(Material.LIGHT_BLUE_STAINED_GLASS_PANE, "§7 ", List.of());
+        for (int i = 0; i < 27; i++) {
+            inv.setItem(i, (i == 3 || i == 4 || i == 5) ? cyan.clone() : dark.clone());
+        }
+        long bet = CasinoRules.BET_STEPS[holder.betIndex];
+        for (int r = 0; r < 3; r++) {
+            String sym = holder.lastReels != null && r < holder.lastReels.length ? holder.lastReels[r] : "diamond";
+            inv.setItem(12 + r, casinoItem(
+                chestSymbolMaterial(sym),
+                "§b§l" + chestSymbolName(sym, en),
+                holder.spinning ? List.of(en ? "§7Spinning..." : "§7Вращение...") : List.of()
+            ));
+        }
+
+        inv.setItem(18, casinoItem(Material.ARROW, en ? "§7← Back to Casino" : "§7← В меню казино", List.of()));
+        inv.setItem(20, casinoItem(Material.RED_CONCRETE, en ? "§c- Lower Bet" : "§c- Меньше ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
+        List<String> infoLore = new ArrayList<>();
+        infoLore.add((en ? "§7Bet: §e" : "§7Ставка: §e") + ScoreboardRules.formatCoins(bet));
+        infoLore.add((en ? "§7Web Bank: §6" : "§7Веб-банк: §6") + ScoreboardRules.formatCoins(holder.balance));
+        if (holder.lastPayout >= 0L) {
+            if (holder.lastPayout > 0L) {
+                infoLore.add((en ? "§aLast Win: §6+" : "§aПрошлый выигрыш: §6+") + ScoreboardRules.formatCoins(holder.lastPayout)
+                    + " §7(" + String.format(Locale.ROOT, "%.2fx", holder.lastMultX100 / 100.0) + ")");
+            } else {
+                infoLore.add(en ? "§cLast Spin: No match" : "§cПрошлый спин: Без совпадений");
+            }
+        }
+        inv.setItem(21, casinoItem(Material.GOLD_INGOT, en ? "§6§lBalance & Bet" : "§6§lБаланс и ставка", infoLore));
+        inv.setItem(22, casinoItem(
+            holder.spinning ? Material.YELLOW_CONCRETE : Material.EMERALD_BLOCK,
+            holder.spinning
+                ? (en ? "§e§lSpinning..." : "§e§lКрутим...")
+                : (en ? "§a§lSPIN (" + ScoreboardRules.formatCoins(bet) + ")" : "§a§lКРУТИТЬ (" + ScoreboardRules.formatCoins(bet) + ")"),
+            List.of(en ? "§7Click to spin the reels!" : "§7Нажмите, чтобы крутить барабаны!")
+        ));
+        inv.setItem(23, casinoItem(Material.LIME_CONCRETE, en ? "§a+ Raise Bet" : "§a+ Больше ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
+    }
+
+    private void handleLuckyChestClick(Player player, LuckyChestHolder holder, int slot) {
+        if (holder.spinning) return;
+        if (slot == 18) {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+            openCasinoHubGui(player, holder.balance);
+            return;
+        }
+        if (slot == 20 && holder.betIndex > 0) {
+            holder.betIndex--;
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.9f);
+            renderLuckyChestGui(player, holder);
+            return;
+        }
+        if (slot == 23 && holder.betIndex < CasinoRules.BET_STEPS.length - 1) {
+            holder.betIndex++;
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
+            renderLuckyChestGui(player, holder);
+            return;
+        }
+        if (slot == 22) {
+            long bet = CasinoRules.BET_STEPS[holder.betIndex];
+            holder.spinning = true;
+            renderLuckyChestGui(player, holder);
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.0f);
+            UUID uuid = player.getUniqueId();
+            String clientId = UUID.randomUUID().toString();
+            getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                var body = new com.google.gson.JsonObject();
+                body.addProperty("uuid", uuid.toString());
+                body.addProperty("bet", bet);
+                body.addProperty("client_id", clientId);
+                var resp = post(internalBase + "/minigames/chest/spin", body.toString(), requestTimeout);
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!player.isOnline()) return;
+                    if (resp == null || resp.statusCode() != 200) {
+                        holder.spinning = false;
+                        renderLuckyChestGui(player, holder);
+                        player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
+                        if (resp != null && resp.statusCode() == 402) {
+                            player.sendMessage(tr(player,
+                                "§c[Казино] §7Недостаточно монет в Веб-банке! Пополните через /bank deposit.",
+                                "§c[Casino] §7Insufficient Web Bank balance! Use /bank deposit."));
+                        } else if (resp != null && resp.statusCode() == 404) {
+                            player.sendMessage(tr(player,
+                                "§e[Казино] §7Привяжите аккаунт к сайту: /website link <код>.",
+                                "§e[Casino] §7Link your account first: /website link <code>."));
+                        } else {
+                            player.sendMessage(tr(player,
+                                "§c[Казино] §7Не удалось сделать спин.",
+                                "§c[Casino] §7Spin failed."));
+                        }
+                        return;
+                    }
+                    try {
+                        var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                        var reelsArr = json.getAsJsonArray("reels");
+                        String[] finalReels = new String[]{
+                            reelsArr.get(0).getAsString(),
+                            reelsArr.get(1).getAsString(),
+                            reelsArr.get(2).getAsString()
+                        };
+                        long payout = json.get("payout").getAsLong();
+                        long multX100 = json.get("multiplier_x100").getAsLong();
+                        long newBalance = json.get("balance").getAsLong();
+                        String[] animPool = new String[]{"diamond", "heart_of_the_sea", "trident", "nautilus_shell", "prismarine_crystals", "pufferfish"};
+                        int[] step = {0};
+                        new BukkitRunnable() {
+                            @Override
+                            public void run() {
+                                if (!player.isOnline()) {
+                                    cancel();
+                                    return;
+                                }
+                                if (step[0] < 3) {
+                                    holder.lastReels = new String[]{
+                                        animPool[(step[0] * 2) % animPool.length],
+                                        animPool[(step[0] * 2 + 2) % animPool.length],
+                                        animPool[(step[0] * 2 + 4) % animPool.length]
+                                    };
+                                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 0.7f, 1.0f + step[0] * 0.15f);
+                                    renderLuckyChestGui(player, holder);
+                                    step[0]++;
+                                    return;
+                                }
+                                holder.lastReels = finalReels;
+                                holder.lastPayout = payout;
+                                holder.lastMultX100 = multX100;
+                                holder.balance = newBalance;
+                                holder.spinning = false;
+                                renderLuckyChestGui(player, holder);
+                                if (payout > 0) {
+                                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.25f);
+                                    player.sendMessage(tr(player,
+                                        "§a[Рулетка] §fВыигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет §7(" + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0) + ")!",
+                                        "§a[Roulette] §fWon §6+" + ScoreboardRules.formatCoins(payout) + " coins §7(" + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0) + ")!"));
+                                } else {
+                                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.8f);
+                                }
+                                cancel();
+                            }
+                        }.runTaskTimer(LinkBridgePlugin.this, 2L, 3L);
+                    } catch (Exception ex) {
+                        holder.spinning = false;
+                        renderLuckyChestGui(player, holder);
+                    }
+                });
+            });
+        }
+    }
+
+    private void openMinesweeperGui(Player player, long balance, int betIndex, int minesPresetIndex, com.google.gson.JsonObject activeRound) {
+        boolean en = isEnglish(player);
+        int clampedBet = Math.max(0, Math.min(CasinoRules.BET_STEPS.length - 1, betIndex));
+        int clampedMines = Math.max(0, Math.min(CasinoRules.MINES_PRESETS.length - 1, minesPresetIndex));
+        MinesweeperHolder holder = new MinesweeperHolder(balance, clampedBet, clampedMines, activeRound);
+        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 54,
+            Component.text(en ? "§8Minesweeper (5×5)" : "§8Сапёр (5×5)"));
+        holder.setInventory(inv);
+        renderMinesweeperGui(player, holder);
+        player.openInventory(inv);
+    }
+
+    private void renderMinesweeperGui(Player player, MinesweeperHolder holder) {
+        Inventory inv = holder.getInventory();
+        if (inv == null) return;
+        boolean en = isEnglish(player);
+        ItemStack bg = casinoItem(Material.BLACK_STAINED_GLASS_PANE, "§7 ", List.of());
+        for (int i = 0; i < 54; i++) inv.setItem(i, bg.clone());
+
+        com.google.gson.JsonObject round = holder.round;
+        boolean isActive = round != null && "active".equals(round.has("status") ? round.get("status").getAsString() : "");
+        boolean isSettled = round != null && "settled".equals(round.has("status") ? round.get("status").getAsString() : "");
+        Map<Integer, String> revealedMap = new HashMap<>();
+        if (round != null && round.has("revealed") && round.get("revealed").isJsonArray()) {
+            for (var el : round.getAsJsonArray("revealed")) {
+                var obj = el.getAsJsonObject();
+                revealedMap.put(obj.get("cell").getAsInt(), obj.get("content").getAsString());
+            }
+        }
+
+        for (int cell = 0; cell < 25; cell++) {
+            int row = cell / 5;
+            int col = cell % 5;
+            int slot = row * 9 + col;
+            String content = revealedMap.get(cell);
+            if (content == null) {
+                inv.setItem(slot, casinoItem(
+                    Material.GRAY_STAINED_GLASS_PANE,
+                    isActive ? (en ? "§fHidden Cell #" + (cell + 1) : "§fКлетка #" + (cell + 1)) : "§7•",
+                    isActive ? List.of(en ? "§eClick to reveal!" : "§eНажмите, чтобы открыть!") : List.of()
+                ));
+            } else {
+                inv.setItem(slot, switch (content) {
+                    case "iron" -> casinoItem(Material.IRON_INGOT, en ? "§fIron Ingot" : "§fЖелезный слиток", List.of());
+                    case "gold" -> casinoItem(Material.GOLD_INGOT, en ? "§6Gold Ingot" : "§6Золотой слиток", List.of());
+                    case "diamond" -> casinoItem(Material.DIAMOND, en ? "§bDiamond!" : "§bАлмаз!", List.of());
+                    case "tnt" -> casinoItem(Material.TNT, en ? "§cTNT!" : "§cДинамит!", List.of());
+                    default -> casinoItem(Material.STONE, content, List.of());
+                });
+            }
+        }
+
+        long bet = CasinoRules.BET_STEPS[holder.betIndex];
+        int minesCount = CasinoRules.MINES_PRESETS[holder.minesPresetIndex];
+        List<String> statusLore = new ArrayList<>();
+        statusLore.add((en ? "§7Web Bank: §6" : "§7Веб-банк: §6") + ScoreboardRules.formatCoins(holder.balance));
+        if (isActive) {
+            long multX100 = round.get("multiplier_x100").getAsLong();
+            long cashout = round.get("cashout").getAsLong();
+            int minSafe = round.get("min_safe").getAsInt();
+            statusLore.add((en ? "§7Mines: §c" : "§7Мин: §c") + round.get("mines").getAsInt());
+            statusLore.add((en ? "§7Multiplier: §e" : "§7Множитель: §e") + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0));
+            statusLore.add((en ? "§7Cashout: §a" : "§7Выигрыш сейчас: §a") + ScoreboardRules.formatCoins(cashout));
+            statusLore.add((en ? "§7Opened: §f" : "§7Открыто: §f") + revealedMap.size() + " §8(min " + minSafe + ")");
+        } else if (isSettled) {
+            String outcome = round.has("outcome") && !round.get("outcome").isJsonNull() ? round.get("outcome").getAsString() : "";
+            long payout = round.get("payout").getAsLong();
+            if ("paid".equals(outcome)) {
+                statusLore.add((en ? "§aWon: §6+" : "§aПобеда: §6+") + ScoreboardRules.formatCoins(payout));
+            } else {
+                statusLore.add(en ? "§cLost: Hit TNT" : "§cПроигрыш: подрыв на динамите");
+            }
+        } else {
+            statusLore.add(en ? "§7Press Start to deal a new field." : "§7Нажмите Старт для новой игры.");
+        }
+        inv.setItem(7, casinoItem(Material.GOLD_INGOT, en ? "§6§lMinesweeper Status" : "§6§lСтатус игры", statusLore));
+
+        if (!isActive) {
+            inv.setItem(15, casinoItem(Material.RED_CONCRETE, en ? "§c- Bet" : "§c- Ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
+            inv.setItem(16, casinoItem(Material.SUNFLOWER, (en ? "§eBet: " : "§eСтавка: ") + ScoreboardRules.formatCoins(bet), List.of()));
+            inv.setItem(17, casinoItem(Material.LIME_CONCRETE, en ? "§a+ Bet" : "§a+ Ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
+
+            inv.setItem(24, casinoItem(Material.RED_DYE, en ? "§c- Mines" : "§c- Мины", List.of("§7" + minesCount)));
+            inv.setItem(25, casinoItem(Material.TNT, (en ? "§cMines: " : "§cМин: ") + minesCount, List.of()));
+            inv.setItem(26, casinoItem(Material.LIME_DYE, en ? "§a+ Mines" : "§a+ Мины", List.of("§7" + minesCount)));
+
+            inv.setItem(34, casinoItem(Material.LIME_CONCRETE, en ? "§a§lSTART GAME" : "§a§lНАЧАТЬ ИГРУ",
+                List.of((en ? "§7Bet: §e" : "§7Ставка: §e") + ScoreboardRules.formatCoins(bet))));
+        } else {
+            int minSafe = round.get("min_safe").getAsInt();
+            long cashout = round.get("cashout").getAsLong();
+            boolean canCashout = revealedMap.size() >= minSafe;
+            inv.setItem(34, casinoItem(
+                canCashout ? Material.EMERALD_BLOCK : Material.GRAY_CONCRETE,
+                canCashout
+                    ? (en ? "§a§lCASHOUT (" + ScoreboardRules.formatCoins(cashout) + ")" : "§a§lЗАБРАТЬ (" + ScoreboardRules.formatCoins(cashout) + ")")
+                    : (en ? "§7Open " + (minSafe - revealedMap.size()) + " more cell(s)" : "§7Откройте ещё " + (minSafe - revealedMap.size()) + " кл."),
+                List.of()
+            ));
+        }
+
+        inv.setItem(52, casinoItem(Material.ARROW, en ? "§7← Back to Casino" : "§7← В меню казино", List.of()));
+    }
+
+    private void handleMinesweeperClick(Player player, MinesweeperHolder holder, int slot) {
+        if (holder.busy) return;
+        if (slot == 52) {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+            openCasinoHubGui(player, holder.balance);
+            return;
+        }
+        com.google.gson.JsonObject round = holder.round;
+        boolean isActive = round != null && "active".equals(round.has("status") ? round.get("status").getAsString() : "");
+        if (!isActive) {
+            if (slot == 15 && holder.betIndex > 0) {
+                holder.betIndex--;
+                renderMinesweeperGui(player, holder);
+            } else if (slot == 17 && holder.betIndex < CasinoRules.BET_STEPS.length - 1) {
+                holder.betIndex++;
+                renderMinesweeperGui(player, holder);
+            } else if (slot == 24 && holder.minesPresetIndex > 0) {
+                holder.minesPresetIndex--;
+                renderMinesweeperGui(player, holder);
+            } else if (slot == 26 && holder.minesPresetIndex < CasinoRules.MINES_PRESETS.length - 1) {
+                holder.minesPresetIndex++;
+                renderMinesweeperGui(player, holder);
+            } else if (slot == 34) {
+                long bet = CasinoRules.BET_STEPS[holder.betIndex];
+                int mines = CasinoRules.MINES_PRESETS[holder.minesPresetIndex];
+                holder.busy = true;
+                UUID uuid = player.getUniqueId();
+                getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                    var body = new com.google.gson.JsonObject();
+                    body.addProperty("uuid", uuid.toString());
+                    body.addProperty("bet", bet);
+                    body.addProperty("mines", mines);
+                    var resp = post(internalBase + "/minigames/mines/start", body.toString(), requestTimeout);
+                    getServer().getScheduler().runTask(this, () -> {
+                        holder.busy = false;
+                        if (!player.isOnline()) return;
+                        if (resp == null || resp.statusCode() != 200) {
+                            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
+                            if (resp != null && resp.statusCode() == 402) {
+                                player.sendMessage(tr(player,
+                                    "§c[Сапёр] §7Недостаточно монет в Веб-банке!",
+                                    "§c[Minesweeper] §7Insufficient Web Bank balance!"));
+                            } else {
+                                player.sendMessage(tr(player,
+                                    "§c[Сапёр] §7Не удалось начать игру.",
+                                    "§c[Minesweeper] §7Failed to start game."));
+                            }
+                            return;
+                        }
+                        try {
+                            var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                            holder.round = json;
+                            holder.balance = json.get("balance").getAsLong();
+                            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                            renderMinesweeperGui(player, holder);
+                        } catch (Exception ignored) {}
+                    });
+                });
+            }
+            return;
+        }
+
+        String roundId = round.get("round_id").getAsString();
+        if (slot == 34) {
+            int minSafe = round.get("min_safe").getAsInt();
+            int opened = round.getAsJsonArray("revealed").size();
+            if (opened < minSafe) return;
+            holder.busy = true;
+            UUID uuid = player.getUniqueId();
+            getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                var body = new com.google.gson.JsonObject();
+                body.addProperty("uuid", uuid.toString());
+                body.addProperty("round_id", roundId);
+                var resp = post(internalBase + "/minigames/mines/cashout", body.toString(), requestTimeout);
+                getServer().getScheduler().runTask(this, () -> {
+                    holder.busy = false;
+                    if (!player.isOnline()) return;
+                    if (resp != null && resp.statusCode() == 200) {
+                        try {
+                            var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                            holder.round = json;
+                            holder.balance = json.get("balance").getAsLong();
+                            long payout = json.get("payout").getAsLong();
+                            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.25f);
+                            player.sendMessage(tr(player,
+                                "§a[Сапёр] §fВы забрали выигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет!",
+                                "§a[Minesweeper] §fCashed out §6+" + ScoreboardRules.formatCoins(payout) + " coins!"));
+                            renderMinesweeperGui(player, holder);
+                        } catch (Exception ignored) {}
+                    }
+                });
+            });
+            return;
+        }
+
+        int row = slot / 9;
+        int col = slot % 9;
+        if (row < 0 || row >= 5 || col < 0 || col >= 5) return;
+        int cell = row * 5 + col;
+        for (var el : round.getAsJsonArray("revealed")) {
+            if (el.getAsJsonObject().get("cell").getAsInt() == cell) return;
+        }
+        holder.busy = true;
+        UUID uuid = player.getUniqueId();
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var body = new com.google.gson.JsonObject();
+            body.addProperty("uuid", uuid.toString());
+            body.addProperty("round_id", roundId);
+            body.addProperty("cell", cell);
+            var resp = post(internalBase + "/minigames/mines/reveal", body.toString(), requestTimeout);
+            getServer().getScheduler().runTask(this, () -> {
+                holder.busy = false;
+                if (!player.isOnline()) return;
+                if (resp != null && resp.statusCode() == 200) {
+                    try {
+                        var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
+                        holder.round = json;
+                        holder.balance = json.get("balance").getAsLong();
+                        String status = json.get("status").getAsString();
+                        String outcome = json.has("outcome") && !json.get("outcome").isJsonNull() ? json.get("outcome").getAsString() : "";
+                        if ("settled".equals(status) && "lost".equals(outcome)) {
+                            player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.0f);
+                            player.sendMessage(tr(player, "§c[Сапёр] §7Бум! Вы попали на динамит.", "§c[Minesweeper] §7Boom! You hit TNT."));
+                        } else if ("settled".equals(status) && "paid".equals(outcome)) {
+                            long payout = json.get("payout").getAsLong();
+                            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
+                            player.sendMessage(tr(player,
+                                "§a[Сапёр] §fПоле очищено! Выигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет!",
+                                "§a[Minesweeper] §fField cleared! Won §6+" + ScoreboardRules.formatCoins(payout) + " coins!"));
+                        } else {
+                            player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
+                        }
+                        renderMinesweeperGui(player, holder);
+                    } catch (Exception ignored) {}
+                }
+            });
+        });
     }
 
     private void openRaidShopGui(Player player) {

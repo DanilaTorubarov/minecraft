@@ -74,6 +74,8 @@ async fn main() {
                 commands::online(),
                 commands::stats(),
                 commands::market(),
+                commands::report(),
+                commands::myreports(),
             ],
             event_handler: |ctx, event, _framework, data| {
                 Box::pin(event_handler(ctx, event, data))
@@ -99,6 +101,8 @@ async fn main() {
                     commands::online(),
                     commands::stats(),
                     commands::market(),
+                    commands::report(),
+                    commands::myreports(),
                 ];
                 poise::builtins::register_in_guild(ctx, &guild_commands, guild_id).await?;
                 poise::builtins::register_globally(ctx, &global_commands).await?;
@@ -1246,6 +1250,63 @@ async fn chat_bridge_loop(
     }
 }
 
+fn report_source_label(source: &str) -> &'static str {
+    match source {
+        "game" => "🎮 Игра",
+        "discord" => "💬 Discord",
+        "telegram" => "✈️ Telegram",
+        _ => "🌐 Сайт",
+    }
+}
+
+fn report_status_meta(status: &str) -> (&'static str, u32) {
+    match status {
+        "reviewed" => ("В работе", AERO_BLUE),
+        "resolved" => ("Решено", AERO_GREEN),
+        "dismissed" => ("Отклонено", AERO_DANGER),
+        _ => ("Открыт", AERO_WARN),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_report_embed(
+    kind: &str,
+    subject: &str,
+    body: &str,
+    reporter: &str,
+    target_username: Option<&str>,
+    source: &str,
+    status: &str,
+    status_note: Option<&str>,
+) -> CreateEmbed {
+    let kind_label = match kind {
+        "player" => "Жалоба на игрока",
+        "bug" => "Баг-репорт",
+        _ => "Обращение",
+    };
+    let (status_label, color) = report_status_meta(status);
+    let mut desc = format!(
+        "**От:** {reporter}\n**Источник:** {}\n",
+        report_source_label(source)
+    );
+    if let Some(target) = target_username {
+        desc.push_str(&format!("**На кого:** {target}\n"));
+    }
+    let body_trim: String = body.chars().take(1500).collect();
+    desc.push_str(&format!("\n{body_trim}"));
+
+    let mut embed = CreateEmbed::new()
+        .title(format!("🚨 {kind_label}: {subject}"))
+        .color(color)
+        .description(desc)
+        .field("Статус", status_label, true);
+    if let Some(note) = status_note.filter(|s| !s.trim().is_empty()) {
+        let note_trim: String = note.chars().take(300).collect();
+        embed = embed.field("Комментарий", note_trim, false);
+    }
+    embed
+}
+
 fn report_action_rows(report_id: &str, current_status: &str) -> Vec<CreateActionRow> {
     let closed = matches!(current_status, "resolved" | "dismissed");
     vec![CreateActionRow::Buttons(vec![
@@ -1269,42 +1330,46 @@ async fn reports_bridge_loop(
     review_channel_id: ChannelId,
     panel: PanelClient,
 ) {
-    let mut interval = tokio::time::interval(Duration::from_secs(20));
+    let mut interval = tokio::time::interval(Duration::from_secs(8));
 
     loop {
         interval.tick().await;
-        let reports = match panel.pending_reports().await {
-            Ok(list) => list,
+        let pending = match panel.pending_reports().await {
+            Ok(res) => res,
             Err(err) => {
                 warn!(error = %err, "Failed to poll pending reports from panel");
                 continue;
             }
         };
 
-        for r in reports {
-            let kind_label = match r.kind.as_str() {
-                "player" => "Жалоба на игрока",
-                "bug" => "Баг-репорт",
-                _ => "Обращение",
+        for r in pending.reports {
+            let status = if r.status.is_empty() {
+                "open"
+            } else {
+                r.status.as_str()
             };
-            let mut desc = format!("**От:** {}\n", r.reporter);
-            if let Some(target) = r.target_username.as_deref() {
-                desc.push_str(&format!("**На кого:** {target}\n"));
-            }
-            let body_trim: String = r.body.chars().take(1500).collect();
-            desc.push_str(&format!("\n{body_trim}"));
-
-            let embed = CreateEmbed::new()
-                .title(format!("🚨 {kind_label}: {}", r.subject))
-                .color(AERO_WARN)
-                .description(desc);
+            let source = if r.source.is_empty() {
+                "web"
+            } else {
+                r.source.as_str()
+            };
+            let embed = build_report_embed(
+                &r.kind,
+                &r.subject,
+                &r.body,
+                &r.reporter,
+                r.target_username.as_deref(),
+                source,
+                status,
+                r.status_note.as_deref(),
+            );
 
             match review_channel_id
                 .send_message(
                     &http,
                     CreateMessage::new()
                         .embed(embed)
-                        .components(report_action_rows(&r.id, "open")),
+                        .components(report_action_rows(&r.id, status)),
                 )
                 .await
             {
@@ -1314,6 +1379,8 @@ async fn reports_bridge_loop(
                             &r.id,
                             &review_channel_id.to_string(),
                             &msg.id.to_string(),
+                            status,
+                            r.status_note.as_deref(),
                         )
                         .await
                     {
@@ -1322,6 +1389,69 @@ async fn reports_bridge_loop(
                 }
                 Err(err) => {
                     warn!(error = %err, report_id = %r.id, "Failed to post report card");
+                }
+            }
+        }
+
+        for u in pending.updates {
+            let (Ok(ch_id), Ok(msg_id)) = (u.channel_id.parse::<u64>(), u.message_id.parse::<u64>())
+            else {
+                continue;
+            };
+            let source = if u.source.is_empty() {
+                "web"
+            } else {
+                u.source.as_str()
+            };
+            let embed = build_report_embed(
+                &u.kind,
+                &u.subject,
+                &u.body,
+                &u.reporter,
+                u.target_username.as_deref(),
+                source,
+                &u.status,
+                u.status_note.as_deref(),
+            );
+            match ChannelId::new(ch_id)
+                .edit_message(
+                    &http,
+                    MessageId::new(msg_id),
+                    EditMessage::new()
+                        .embed(embed)
+                        .components(report_action_rows(&u.report_id, &u.status)),
+                )
+                .await
+            {
+                Ok(_) => {
+                    if let Err(err) = panel
+                        .ack_report(
+                            &u.report_id,
+                            &u.channel_id,
+                            &u.message_id,
+                            &u.status,
+                            u.status_note.as_deref(),
+                        )
+                        .await
+                    {
+                        warn!(error = %err, report_id = %u.report_id, "Failed to ack updated report card");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, report_id = %u.report_id, "Failed to edit report card");
+                    // Avoid infinite retry loops if the message was deleted in Discord.
+                    let err_s = err.to_string();
+                    if err_s.contains("Unknown Message") || err_s.contains("Unknown Channel") {
+                        let _ = panel
+                            .ack_report(
+                                &u.report_id,
+                                &u.channel_id,
+                                &u.message_id,
+                                &u.status,
+                                u.status_note.as_deref(),
+                            )
+                            .await;
+                    }
                 }
             }
         }
@@ -1350,25 +1480,37 @@ async fn handle_report_status(
         .set_report_status(report_id, status, &component.user.name)
         .await?;
 
-    let (status_label, color) = match status {
-        "reviewed" => ("В работе", AERO_BLUE),
-        "resolved" => ("Решено", AERO_GREEN),
-        "dismissed" => ("Отклонено", AERO_DANGER),
-        _ => ("Обновлено", AERO_BLUE),
-    };
+    let note = format!("Обновлено в Discord ({})", component.user.name);
+    let _ = data
+        .panel
+        .ack_report(
+            report_id,
+            &component.channel_id.to_string(),
+            &component.message.id.to_string(),
+            status,
+            Some(&note),
+        )
+        .await;
 
-    let mut updated_embed = component
-        .message
-        .embeds
-        .first()
-        .cloned()
-        .map(CreateEmbed::from)
-        .unwrap_or_else(|| CreateEmbed::new().title("Жалоба"));
-    updated_embed = updated_embed.color(color).field(
-        "Статус",
-        format!("{status_label} (<@{}>)", component.user.id),
-        true,
-    );
+    let (status_label, color) = report_status_meta(status);
+    let orig = component.message.embeds.first();
+    let title = orig
+        .and_then(|e| e.title.as_deref())
+        .unwrap_or("Жалоба");
+    let description = orig
+        .and_then(|e| e.description.as_deref())
+        .unwrap_or("");
+
+    let updated_embed = CreateEmbed::new()
+        .title(title)
+        .description(description)
+        .color(color)
+        .field(
+            "Статус",
+            format!("{status_label} (<@{}>)", component.user.id),
+            true,
+        )
+        .field("Комментарий", note, false);
 
     component
         .create_response(

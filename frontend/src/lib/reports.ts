@@ -5,6 +5,7 @@ import { translate, type Locale } from './i18n.ts'
 
 export type ReportKind = 'bug' | 'player' | 'other'
 export type ReportStatus = 'open' | 'reviewed' | 'resolved' | 'dismissed'
+export type ReportSource = 'web' | 'game' | 'discord' | 'telegram'
 
 export const REPORT_KINDS: readonly ReportKind[] = ['bug', 'player', 'other']
 export const REPORT_STATUSES: readonly ReportStatus[] = ['open', 'reviewed', 'resolved', 'dismissed']
@@ -127,4 +128,12 @@ export function reportKindLabel(kind: string, locale: Locale = 'en'): string {
     return translate(locale, `reports.kind.${kind}`)
   }
   return kind
+}
+
+export function reportSourceLabel(source: string, locale: Locale = 'en'): string {
+  if (source === 'web') return translate(locale, 'reports.sourceWeb')
+  if (source === 'game') return translate(locale, 'reports.sourceGame')
+  if (source === 'discord') return translate(locale, 'reports.sourceDiscord')
+  if (source === 'telegram') return translate(locale, 'reports.sourceTelegram')
+  return source
 }

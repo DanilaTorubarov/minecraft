@@ -57,20 +57,158 @@ pub struct OnlineResponse {
 #[derive(Debug, Deserialize)]
 pub struct StatsAccount {
     pub username: String,
+    #[serde(default)]
+    pub coins: i64,
+    #[serde(default)]
+    pub clan_tag: Option<String>,
+    #[serde(default)]
+    pub clan_name: Option<String>,
+    #[serde(default)]
     pub play_seconds: i64,
+    #[serde(default)]
+    pub logins: i64,
+    #[serde(default)]
+    pub first_seen_at: Option<String>,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
     pub blocks_placed: i64,
+    #[serde(default)]
     pub blocks_broken: i64,
+    #[serde(default)]
+    pub ores_mined: i64,
+    #[serde(default)]
+    pub logs_chopped: i64,
+    #[serde(default)]
     pub mobs_killed: i64,
+    #[serde(default)]
     pub deaths: i64,
+    #[serde(default)]
+    pub damage_dealt: i64,
+    #[serde(default)]
+    pub damage_taken: i64,
+    #[serde(default)]
+    pub raids_won: i64,
+    #[serde(default)]
     pub distance_cm: i64,
+    #[serde(default)]
+    pub jumps: i64,
+    #[serde(default)]
+    pub times_slept: i64,
+    #[serde(default)]
     pub items_crafted: i64,
+    #[serde(default)]
+    pub items_smelted: i64,
+    #[serde(default)]
+    pub items_enchanted: i64,
+    #[serde(default)]
+    pub items_picked_up: i64,
+    #[serde(default)]
+    pub tools_broken: i64,
+    #[serde(default)]
+    pub villager_trades: i64,
+    #[serde(default)]
+    pub fish_caught: i64,
+    #[serde(default)]
+    pub crops_harvested: i64,
+    #[serde(default)]
+    pub animals_bred: i64,
+    #[serde(default)]
+    pub food_eaten: i64,
+    #[serde(default)]
     pub advancements: i64,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct StatsResponse {
     pub linked: bool,
+    #[serde(default)]
+    pub bank_coins: Option<i64>,
     pub accounts: Vec<StatsAccount>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WalletAccountDto {
+    pub username: String,
+    pub coins: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PrivateBlockDto {
+    pub owner: String,
+    pub block_index: i32,
+    pub placed: bool,
+    pub world: String,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub radius: i32,
+    pub fuel_seconds: i64,
+    pub fuel_tier: i32,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WalletResponse {
+    pub linked: bool,
+    #[serde(default)]
+    pub bank_coins: i64,
+    #[serde(default)]
+    pub accounts: Vec<WalletAccountDto>,
+    #[serde(default)]
+    pub privates: Vec<PrivateBlockDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClanMemberDto {
+    pub username: String,
+    pub role: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClanRelationDto {
+    pub status: String,
+    pub other_tag: String,
+    pub other_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClanInfoDto {
+    pub tag: String,
+    pub name: String,
+    pub description: String,
+    pub leader_username: String,
+    pub coins: i64,
+    pub my_role: String,
+    #[serde(default)]
+    pub members: Vec<ClanMemberDto>,
+    #[serde(default)]
+    pub relations: Vec<ClanRelationDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClanResponse {
+    pub linked: bool,
+    pub clan: Option<ClanInfoDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MailParcelDto {
+    pub sender_username: String,
+    pub recipient_username: String,
+    pub coins: i64,
+    pub item_name: Option<String>,
+    pub quantity: i32,
+    pub message: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MailResponse {
+    pub linked: bool,
+    #[serde(default)]
+    pub parcels: Vec<MailParcelDto>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,11 +265,57 @@ pub struct ReportItemDto {
     pub body: String,
     pub reporter: String,
     pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ReportsPendingResponse {
-    reports: Vec<ReportItemDto>,
+pub struct ReportCardUpdateDto {
+    pub report_id: String,
+    pub chat_id: i64,
+    pub message_id: i64,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub reporter: String,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub status: String,
+    #[serde(default)]
+    pub status_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportsPendingResponse {
+    pub reports: Vec<ReportItemDto>,
+    #[serde(default)]
+    pub updates: Vec<ReportCardUpdateDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateReportResponse {
+    pub id: String,
+    #[allow(dead_code)]
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MyReportDto {
+    #[allow(dead_code)]
+    pub id: String,
+    pub kind: String,
+    pub subject: String,
+    pub status: String,
+    pub status_note: Option<String>,
+    pub target_username: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,9 +431,37 @@ impl PanelClient {
             .await
     }
 
-    pub async fn market(&self) -> Result<MarketResponse, PanelError> {
-        self.get_json(format!("{}/internal/discord/market", self.base_url))
-            .await
+    pub async fn market(&self, query: Option<&str>) -> Result<MarketResponse, PanelError> {
+        let mut url = reqwest::Url::parse(&format!("{}/internal/discord/market", self.base_url))
+            .map_err(|e| PanelError::Request(e.to_string()))?;
+        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+            url.query_pairs_mut().append_pair("q", q);
+        }
+        self.get_json(url.to_string()).await
+    }
+
+    pub async fn wallet(&self, telegram_id: i64) -> Result<WalletResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/wallet?telegram_id={telegram_id}",
+            self.base_url
+        ))
+        .await
+    }
+
+    pub async fn clan(&self, telegram_id: i64) -> Result<ClanResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/clan?telegram_id={telegram_id}",
+            self.base_url
+        ))
+        .await
+    }
+
+    pub async fn mail(&self, telegram_id: i64) -> Result<MailResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/mail?telegram_id={telegram_id}",
+            self.base_url
+        ))
+        .await
     }
 
     pub async fn stats(
@@ -329,14 +541,12 @@ impl PanelClient {
         .await
     }
 
-    pub async fn pending_reports(&self) -> Result<Vec<ReportItemDto>, PanelError> {
-        let res: ReportsPendingResponse = self
-            .get_json(format!(
-                "{}/internal/telegram/reports/pending",
-                self.base_url
-            ))
-            .await?;
-        Ok(res.reports)
+    pub async fn pending_reports(&self) -> Result<ReportsPendingResponse, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/reports/pending",
+            self.base_url
+        ))
+        .await
     }
 
     pub async fn ack_report(
@@ -344,6 +554,8 @@ impl PanelClient {
         report_id: &str,
         chat_id: i64,
         message_id: i64,
+        status: &str,
+        status_note: Option<&str>,
     ) -> Result<(), PanelError> {
         self.post_empty(
             format!("{}/internal/telegram/reports/ack", self.base_url),
@@ -351,6 +563,8 @@ impl PanelClient {
                 "report_id": report_id,
                 "chat_id": chat_id,
                 "message_id": message_id,
+                "status": status,
+                "status_note": status_note,
             }),
         )
         .await
@@ -363,13 +577,45 @@ impl PanelClient {
         actor: &str,
     ) -> Result<(), PanelError> {
         self.post_empty(
-            format!("{}/internal/discord/reports/status", self.base_url),
+            format!("{}/internal/telegram/reports/status", self.base_url),
             &serde_json::json!({
                 "report_id": report_id,
                 "status": status,
                 "actor": actor,
+                "source": "telegram",
             }),
         )
+        .await
+    }
+
+    pub async fn create_report(
+        &self,
+        telegram_id: i64,
+        telegram_username: &str,
+        kind: &str,
+        subject: &str,
+        body: &str,
+        target_username: Option<&str>,
+    ) -> Result<CreateReportResponse, PanelError> {
+        self.post_json(
+            format!("{}/internal/telegram/reports/create", self.base_url),
+            &serde_json::json!({
+                "telegram_id": telegram_id,
+                "telegram_username": telegram_username,
+                "kind": kind,
+                "subject": subject,
+                "body": body,
+                "target_username": target_username,
+            }),
+        )
+        .await
+    }
+
+    pub async fn my_reports(&self, telegram_id: i64) -> Result<Vec<MyReportDto>, PanelError> {
+        self.get_json(format!(
+            "{}/internal/telegram/reports/mine?telegram_id={telegram_id}",
+            self.base_url
+        ))
         .await
     }
 
