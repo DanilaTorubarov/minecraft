@@ -278,6 +278,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private int spawnArenaMinX, spawnArenaMaxX, spawnArenaMinY, spawnArenaMaxY, spawnArenaMinZ, spawnArenaMaxZ;
     private final java.util.Map<java.util.UUID, Long> spawnPvpBarrierMsgCooldown =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<java.util.UUID> insideSpawnArenaPlayers =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Override
     public void onEnable() {
@@ -8577,6 +8579,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         spawnSnowPlayers.remove(id);
         shrekPortalCooldowns.remove(id);
         spawnPvpBarrierMsgCooldown.remove(id);
+        insideSpawnArenaPlayers.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
@@ -8750,15 +8753,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onSpawnPvpBorderMove(org.bukkit.event.player.PlayerMoveEvent event) {
         org.bukkit.Location from = event.getFrom();
         org.bukkit.Location to = event.getTo();
-        if (to == null || (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ())) {
+        if (to == null || (from.getBlockX() == to.getBlockX() && from.getBlockY() == to.getBlockY() && from.getBlockZ() == to.getBlockZ())) {
+            return;
+        }
+        Player player = event.getPlayer();
+        boolean wasInArena = isInSpawnPvpArena(from);
+        boolean nowInArena = isInSpawnPvpArena(to);
+        if (nowInArena && !wasInArena) {
+            if (insideSpawnArenaPlayers.add(player.getUniqueId())) {
+                player.sendMessage("§c[PvP Арена] §7Вы вошли на PvP-арену! Вещи и опыт сохраняются.");
+                player.playSound(to, org.bukkit.Sound.ITEM_ARMOR_EQUIP_IRON, 0.8f, 1.0f);
+            }
+        } else if (!nowInArena && wasInArena) {
+            if (insideSpawnArenaPlayers.remove(player.getUniqueId())) {
+                player.sendMessage("§a[PvP Арена] §7Вы вышли с PvP-арены.");
+            }
+        }
+        if (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ()) {
             return;
         }
         if (!isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())
                 || isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
-                || isInSpawnPvpArena(to)) {
+                || nowInArena) {
             return;
         }
-        Player player = event.getPlayer();
         if (!isInPvpCombat(player)) {
             return;
         }
