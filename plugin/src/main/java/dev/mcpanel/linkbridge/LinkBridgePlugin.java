@@ -274,6 +274,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
     private boolean spawnProtectionEnabled = false;
+    private boolean spawnPvpArenaEnabled = false;
+    private int spawnArenaMinX, spawnArenaMaxX, spawnArenaMinY, spawnArenaMaxY, spawnArenaMinZ, spawnArenaMaxZ;
+    private final java.util.Map<java.util.UUID, Long> spawnPvpBarrierMsgCooldown =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
@@ -571,6 +575,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         reportCooldownMillis = Math.max(0, getConfig().getInt("report-cooldown-seconds", 60)) * 1000L;
         requestTimeout = Duration.ofSeconds(Math.max(1, getConfig().getInt("timeout-seconds", 10)));
         spawnProtectionEnabled = getConfig().getBoolean("spawn-protection-enabled", false);
+        spawnPvpArenaEnabled = getConfig().getBoolean("spawn-pvp-arena.enabled", false);
+        spawnArenaMinX = Math.min(getConfig().getInt("spawn-pvp-arena.min-x", 0), getConfig().getInt("spawn-pvp-arena.max-x", 0));
+        spawnArenaMaxX = Math.max(getConfig().getInt("spawn-pvp-arena.min-x", 0), getConfig().getInt("spawn-pvp-arena.max-x", 0));
+        spawnArenaMinY = Math.min(getConfig().getInt("spawn-pvp-arena.min-y", 0), getConfig().getInt("spawn-pvp-arena.max-y", 0));
+        spawnArenaMaxY = Math.max(getConfig().getInt("spawn-pvp-arena.min-y", 0), getConfig().getInt("spawn-pvp-arena.max-y", 0));
+        spawnArenaMinZ = Math.min(getConfig().getInt("spawn-pvp-arena.min-z", 0), getConfig().getInt("spawn-pvp-arena.max-z", 0));
+        spawnArenaMaxZ = Math.max(getConfig().getInt("spawn-pvp-arena.min-z", 0), getConfig().getInt("spawn-pvp-arena.max-z", 0));
     }
 
     @Override
@@ -8565,6 +8576,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         java.util.UUID id = event.getPlayer().getUniqueId();
         spawnSnowPlayers.remove(id);
         shrekPortalCooldowns.remove(id);
+        spawnPvpBarrierMsgCooldown.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
@@ -8665,6 +8677,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    private boolean isInSpawnPvpArena(org.bukkit.Location loc) {
+        if (!spawnPvpArenaEnabled || loc == null || loc.getWorld() == null) {
+            return false;
+        }
+        org.bukkit.World w = loc.getWorld();
+        if (w.getEnvironment() != org.bukkit.World.Environment.NORMAL || w.getName().contains("mine")) {
+            return false;
+        }
+        int x = loc.getBlockX();
+        int y = loc.getBlockY();
+        int z = loc.getBlockZ();
+        return x >= spawnArenaMinX && x <= spawnArenaMaxX
+                && y >= spawnArenaMinY && y <= spawnArenaMaxY
+                && z >= spawnArenaMinZ && z <= spawnArenaMaxZ;
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnPvp(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player victim)) {
@@ -8677,9 +8705,67 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && proj.getShooter() instanceof Player p) {
             attacker = p;
         }
-        if (attacker != null && (isInSpawnZone(victim.getWorld(), victim.getLocation().getBlockX(), victim.getLocation().getBlockZ())
-                || isInSpawnZone(attacker.getWorld(), attacker.getLocation().getBlockX(), attacker.getLocation().getBlockZ()))) {
+        if (attacker == null) {
+            return;
+        }
+        if (isInSpawnPvpArena(victim.getLocation()) && isInSpawnPvpArena(attacker.getLocation())) {
+            // PvP is explicitly allowed inside the configured spawn PvP arena (with keepInventory).
+            return;
+        }
+        if (isInSpawnZone(victim.getWorld(), victim.getLocation().getBlockX(), victim.getLocation().getBlockZ())
+                || isInSpawnZone(attacker.getWorld(), attacker.getLocation().getBlockX(), attacker.getLocation().getBlockZ())) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSpawnKeepInventory(org.bukkit.event.entity.PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        org.bukkit.Location loc = player.getLocation();
+        if (isInSpawnArea(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setKeepInventory(true);
+            event.setKeepLevel(true);
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSpawnPvpBorderMove(org.bukkit.event.player.PlayerMoveEvent event) {
+        org.bukkit.Location from = event.getFrom();
+        org.bukkit.Location to = event.getTo();
+        if (to == null || (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ())) {
+            return;
+        }
+        if (!isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())
+                || isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
+                || isInSpawnPvpArena(to)) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (!isInPvpCombat(player)) {
+            return;
+        }
+        double dx = from.getX();
+        double dz = from.getZ();
+        double len = Math.sqrt(dx * dx + dz * dz);
+        if (len < 0.001) {
+            dx = 1.0;
+            dz = 0.0;
+        } else {
+            dx /= len;
+            dz /= len;
+        }
+        player.setVelocity(new org.bukkit.util.Vector(dx * 0.65, 0.2, dz * 0.65));
+        org.bukkit.Particle.DustOptions red =
+                new org.bukkit.Particle.DustOptions(org.bukkit.Color.fromRGB(239, 68, 68), 1.4f);
+        to.getWorld().spawnParticle(org.bukkit.Particle.DUST, to.getX(), to.getY() + 1.0, to.getZ(), 10, 0.35, 0.6, 0.35, 0.0, red);
+        player.playSound(to, org.bukkit.Sound.ITEM_SHIELD_BLOCK, 0.8f, 0.9f);
+        long now = System.currentTimeMillis();
+        Long until = spawnPvpBarrierMsgCooldown.get(player.getUniqueId());
+        if (until == null || now >= until) {
+            spawnPvpBarrierMsgCooldown.put(player.getUniqueId(), now + 2000L);
+            player.sendMessage("§c[Спавн] §7Нельзя зайти на спавн в режиме PvP!");
         }
     }
 

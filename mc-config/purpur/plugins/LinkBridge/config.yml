@@ -39,3 +39,13 @@ timeout-seconds: 10
 
 # Protect the 200x200 spawn area from block changes, fluid flow and PvP.
 spawn-protection-enabled: true
+
+# Optional PvP arena inside the spawn area where PvP is allowed with keepInventory.
+spawn-pvp-arena:
+  enabled: false
+  min-x: 0
+  max-x: 0
+  min-y: 0
+  max-y: 0
+  min-z: 0
+  max-z: 0
