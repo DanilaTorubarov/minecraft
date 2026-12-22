@@ -591,6 +591,32 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
 
+        if (command.getName().equalsIgnoreCase("rtp")) {
+            if (!allowAttempt(player.getUniqueId())) {
+                player.sendMessage(tr(player, "§e[RTP] Подождите пару секунд и повторите.", "§e[RTP] Wait a few seconds and try again."));
+                return true;
+            }
+            org.bukkit.World overworld = null;
+            for (org.bukkit.World w : getServer().getWorlds()) {
+                if (w.getEnvironment() == org.bukkit.World.Environment.NORMAL && !w.getName().contains("mine")) {
+                    overworld = w;
+                    break;
+                }
+            }
+            if (overworld == null) {
+                player.sendMessage(tr(player, "§c[RTP] Основной мир не найден.", "§c[RTP] Overworld not found."));
+                return true;
+            }
+            boolean far = args.length >= 1 && args[0].equalsIgnoreCase("far");
+            if (far) {
+                player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
+                teleportRandom(player, overworld, 1100.0, 4800.0, 10);
+            } else {
+                player.sendMessage(tr(player, "§b[RTP] §7Ищу безопасную точку в пределах карты (200–950 блоков)...", "§b[RTP] §7Searching for a safe spot inside the map (200-950 blocks)..."));
+                teleportRandom(player, overworld, 200.0, 950.0, 10);
+            }
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("spawn")) {
             org.bukkit.World overworld = null;
             for (org.bukkit.World w : getServer().getWorlds()) {
@@ -8322,7 +8348,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 && z >= SHREK_MIN_Z && z <= SHREK_MAX_Z;
     }
 
-    private void teleportRandomFar(Player player, org.bukkit.World world, int attemptsLeft) {
+    private void teleportRandom(Player player, org.bukkit.World world, double minDist, double maxDist, int attemptsLeft) {
         if (!player.isOnline() || attemptsLeft <= 0) {
             if (player.isOnline()) {
                 player.sendMessage("§c[RTP] Не удалось найти безопасное место, попробуйте ещё раз.");
@@ -8331,7 +8357,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
         double angle = rng.nextDouble() * Math.PI * 2.0;
-        double dist = 1500.0 + rng.nextDouble() * 3000.0; // 1500..4500 blocks (inside ±5000 border)
+        double dist = minDist + rng.nextDouble() * (maxDist - minDist);
         int tx = (int) Math.round(Math.cos(angle) * dist);
         int tz = (int) Math.round(Math.sin(angle) * dist);
         int cx = tx >> 4;
@@ -8351,7 +8377,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         || mat == org.bukkit.Material.MAGMA_BLOCK
                         || mat == org.bukkit.Material.CACTUS
                         || mat == org.bukkit.Material.POWDER_SNOW) {
-                    teleportRandomFar(player, world, attemptsLeft - 1);
+                    teleportRandom(player, world, minDist, maxDist, attemptsLeft - 1);
                     return;
                 }
                 org.bukkit.Location dest = new org.bukkit.Location(world, tx + 0.5, hy + 1.0, tz + 0.5, player.getLocation().getYaw(), player.getLocation().getPitch());
@@ -8360,6 +8386,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage("§a[RTP] §7Вы телепортированы на §f" + tx + " " + (hy + 1) + " " + tz);
             })
         );
+    }
+
+    private void teleportRandomFar(Player player, org.bukkit.World world, int attemptsLeft) {
+        teleportRandom(player, world, 1100.0, 4800.0, attemptsLeft);
     }
 
     private void startShrekMouthPortalTask() {
