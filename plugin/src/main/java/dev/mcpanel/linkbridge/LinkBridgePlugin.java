@@ -6187,6 +6187,57 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    private final Map<UUID, Long> lastXpBottleThrowAt = new ConcurrentHashMap<>();
+    private final Map<UUID, java.util.Deque<Long>> xpBottleThrowWindow = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> xpBottleViolations = new ConcurrentHashMap<>();
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onXpBottleFastThrow(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof org.bukkit.entity.ThrownExpBottle)) {
+            return;
+        }
+        if (!(event.getEntity().getShooter() instanceof Player player)) {
+            return;
+        }
+        if (player.getGameMode() == GameMode.CREATIVE || isStaffCharacter(player)) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        long last = lastXpBottleThrowAt.getOrDefault(uuid, 0L);
+        java.util.Deque<Long> window = xpBottleThrowWindow.computeIfAbsent(uuid, k -> new java.util.ArrayDeque<>());
+        boolean burst;
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peekFirst() > 1_000L) {
+                window.pollFirst();
+            }
+            burst = window.size() >= 7;
+            if (!burst && (last == 0L || now - last >= 120L)) {
+                window.addLast(now);
+            }
+        }
+        if (burst || (last > 0L && now - last < 120L)) {
+            event.setCancelled(true);
+            int vl = xpBottleViolations.merge(uuid, 1, Integer::sum);
+            if (vl >= 8) {
+                xpBottleViolations.remove(uuid);
+                getServer().getScheduler().runTask(this, () -> {
+                    if (player.isOnline()) {
+                        player.kick(Component.text(tr(player,
+                            "Подозрительная активность (FastThrow / быстрые пузырьки опыта).",
+                            "Suspicious activity (FastThrow / rapid XP bottles).")));
+                    }
+                });
+            } else if (vl == 1 || vl == 4) {
+                sendHudActionBar(player, AB_PRIO_DENY, 2000L, tr(player,
+                    "§e[Античит] §7Слишком быстрый бросок пузырьков опыта",
+                    "§e[AntiCheat] §7Throwing XP bottles too fast"));
+            }
+            return;
+        }
+        lastXpBottleThrowAt.put(uuid, now);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPvpEnderPearl(ProjectileLaunchEvent event) {
         if (!(event.getEntity() instanceof EnderPearl) || !(event.getEntity().getShooter() instanceof Player shooter)) {
@@ -9174,6 +9225,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         actionBarDisabled.remove(id);
         lastChatMessageAt.remove(id);
         chatRecentMessages.remove(id);
+        lastXpBottleThrowAt.remove(id);
+        xpBottleThrowWindow.remove(id);
+        xpBottleViolations.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
