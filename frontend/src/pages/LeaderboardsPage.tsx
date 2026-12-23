@@ -191,7 +191,6 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
             aria-current={activeCategory === 'all' ? 'page' : undefined}
           >
             <span>{t('lb.allTables')}</span>
-            <span className="aero-badge">{t('lb.overview')}</span>
           </button>
           {categories.map((cat) => {
             const isActive = cat.id === activeCategory
@@ -207,7 +206,6 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                 aria-current={isActive ? 'page' : undefined}
               >
                 <span>{cat.label}</span>
-                <span className="aero-badge">{cat.badge}</span>
               </button>
             )
           })}
@@ -244,13 +242,6 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
 
                   <div className="aero-table-wrap">
                     <table className="aero-table">
-                      <thead>
-                        <tr>
-                          <th className="th-rank">{t('lb.colRank')}</th>
-                          <th>{t('lb.colPlayer')}</th>
-                          <th className="th-score">{cat.label}</th>
-                        </tr>
-                      </thead>
                       <tbody>
                         {entries.length === 0 ? (
                           <tr>
@@ -309,7 +300,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                     </table>
                   </div>
 
-                  <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ marginTop: 'auto', paddingTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"

@@ -62,6 +62,8 @@ export default function PlayerProfilePage({
   const { user } = useAuth()
   const { locale, t } = useI18n()
   const [query, setQuery] = useState('')
+  const [directoryFilter, setDirectoryFilter] = useState<'all' | 'online' | 'game'>('all')
+  const [directorySort, setDirectorySort] = useState<'online' | 'playtime' | 'name'>('online')
   const [directoryState, setDirectoryState] = useState<{
     loaded: boolean
     players: PlayerSearchEntry[]
@@ -253,10 +255,26 @@ export default function PlayerProfilePage({
   const friendlyName = profile ? displayPlayerName(profile.username) : ''
   const statValues = profile?.stats ? countersOf(profile.stats) : null
 
+  const visiblePlayers = directoryState.players
+    .filter((entry) => {
+      if (directoryFilter === 'game') return entry.status === 'in_game'
+      if (directoryFilter === 'online') return entry.status !== 'offline'
+      return true
+    })
+    .slice()
+    .sort((a, b) => {
+      if (directorySort === 'playtime') return b.play_seconds - a.play_seconds
+      if (directorySort === 'name') return a.username.localeCompare(b.username)
+      const aRank = a.status === 'in_game' ? 2 : a.status !== 'offline' ? 1 : 0
+      const bRank = b.status === 'in_game' ? 2 : b.status !== 'offline' ? 1 : 0
+      if (bRank !== aRank) return bRank - aRank
+      return b.play_seconds - a.play_seconds
+    })
+
   const content = (
-    <div className="aero-list" style={{ gap: 16 }}>
+    <div className="aero-list" style={{ gap: 14 }}>
       {!embedded && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <input
             type="search"
             placeholder={t('profile.searchPlaceholder')}
@@ -266,35 +284,69 @@ export default function PlayerProfilePage({
               if (target) onClearTarget()
             }}
             aria-label={t('profile.searchAria')}
-            style={{ flex: '1 1 220px', minWidth: 180 }}
+            style={{ flex: '1 1 240px', maxWidth: 360, minWidth: 180 }}
           />
-          {target && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {target && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onClearTarget()}
+              >
+                {t('profile.allPlayers')}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => onClearTarget()}
+              onClick={() => setReloadKey((k) => k + 1)}
             >
-              {t('profile.allPlayers')}
+              {t('profile.refresh')}
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setReloadKey((k) => k + 1)}
-          >
-            {t('profile.refresh')}
-          </button>
+          </div>
         </div>
       )}
 
           {!target ? (
             <>
-              <div className="page-head" style={{ marginBottom: 4 }}>
-                <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <img src={collabIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-                  {t('profile.title')}
-                </h1>
-                <p className="page-sub">{t('profile.subtitle')}</p>
+              <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                <div className="page-head" style={{ marginBottom: 0 }}>
+                  <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <img src={collabIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
+                    {t('profile.title')}
+                  </h1>
+                  <p className="page-sub" style={{ marginBottom: 0 }}>{t('profile.subtitle')}</p>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div className="stats-filter-bar" role="tablist" aria-label={locale === 'en' ? 'Filter players' : 'Фильтр игроков'}>
+                    {(['all', 'online', 'game'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        role="tab"
+                        aria-selected={directoryFilter === f}
+                        className={`stats-filter-pill${directoryFilter === f ? ' is-active' : ''}`}
+                        onClick={() => setDirectoryFilter(f)}
+                      >
+                        {f === 'all'
+                          ? (locale === 'en' ? 'All' : 'Все')
+                          : f === 'online'
+                            ? (locale === 'en' ? 'Online' : 'Онлайн')
+                            : (locale === 'en' ? 'In game' : 'В игре')}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={directorySort}
+                    onChange={(e) => setDirectorySort(e.target.value as 'online' | 'playtime' | 'name')}
+                    aria-label={locale === 'en' ? 'Sort players' : 'Сортировка игроков'}
+                    style={{ fontSize: 12.5, padding: '5px 8px' }}
+                  >
+                    <option value="online">{locale === 'en' ? 'Sort: Online' : 'Сортировка: онлайн'}</option>
+                    <option value="playtime">{locale === 'en' ? 'Sort: Playtime' : 'Сортировка: время'}</option>
+                    <option value="name">{locale === 'en' ? 'Sort: Name' : 'Сортировка: ник'}</option>
+                  </select>
+                </div>
               </div>
 
               {directoryState.error && (
@@ -305,7 +357,7 @@ export default function PlayerProfilePage({
 
               {!directoryState.loaded ? (
                 <p className="loading">{t('profile.loadingList')}</p>
-              ) : directoryState.players.length === 0 ? (
+              ) : visiblePlayers.length === 0 ? (
                 <div className="note">
                   <p>{query.trim() ? t('profile.noMatches', { query }) : t('profile.noneYet')}</p>
                 </div>
@@ -313,11 +365,11 @@ export default function PlayerProfilePage({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(245px, 1fr))',
                     gap: 10,
                   }}
                 >
-                  {directoryState.players.map((entry) => (
+                  {visiblePlayers.map((entry) => (
                     <button
                       key={entry.uuid}
                       type="button"
@@ -332,21 +384,22 @@ export default function PlayerProfilePage({
                         textAlign: 'left',
                         cursor: 'pointer',
                         width: '100%',
+                        minHeight: 74,
                       }}
                     >
                       <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                          <strong style={{ fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {displayPlayerName(entry.username)}
                           </strong>
                           {entry.clan_tag && (
-                            <span className="badge" style={{ fontSize: 10 }}>[{entry.clan_tag}]</span>
+                            <span className="badge" style={{ fontSize: 10, flex: 'none' }}>[{entry.clan_tag}]</span>
                           )}
                         </div>
-                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)' }}>
+                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', fontSize: 12, color: 'var(--muted)' }}>
                           <StatusBadge status={entry.status} label={entry.status_label} compact />
-                          <span>{formatDuration(entry.play_seconds, locale)}</span>
+                          <span style={{ whiteSpace: 'nowrap', flex: 'none' }}>{formatDuration(entry.play_seconds, locale)}</span>
                         </div>
                       </div>
                     </button>
