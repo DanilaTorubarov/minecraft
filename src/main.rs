@@ -13110,10 +13110,10 @@ async fn report_economy_task(
 
 // --- Private blocks and mining dimension -----------------------------------
 
-const PRIVATE_BLOCK_PRICES: [i64; 3] = [400, 18_000, 55_000];
+const PRIVATE_BLOCK_PRICES: [i64; 3] = [400, 12_000, 30_000];
 const MINER_PICKAXE_PRICES: [i64; 4] = [200, 1_800, 9_500, 45_000];
-const BREACH_CHARGE_PRICE: i64 = 35_000;
-const RAID_TNT_PRICE: i64 = 15_000;
+const BREACH_CHARGE_PRICE: i64 = 10_000;
+const RAID_TNT_PRICE: i64 = 4_000;
 const fn private_block_reserve(block_index: i32) -> i64 {
     if block_index <= 1 {
         0
@@ -33074,15 +33074,15 @@ mod test {
         assert_eq!(res2.status(), StatusCode::OK);
         let b2 = body_json(res2).await?;
         assert_eq!(b2["block_index"], 2);
-        assert_eq!(b2["price"], 18000);
-        assert_eq!(coins_of(&pool, &uuid).await?, 381600);
+        assert_eq!(b2["price"], 12000);
+        assert_eq!(coins_of(&pool, &uuid).await?, 387600);
 
         let res3 = post_internal(&pool, "/internal/private/buy", Some(&token), buy1_body.clone(), &ip).await?;
         assert_eq!(res3.status(), StatusCode::OK);
         let b3 = body_json(res3).await?;
         assert_eq!(b3["block_index"], 3);
-        assert_eq!(b3["price"], 55000);
-        assert_eq!(coins_of(&pool, &uuid).await?, 326600);
+        assert_eq!(b3["price"], 30000);
+        assert_eq!(coins_of(&pool, &uuid).await?, 357600);
 
         let res4 = post_internal(&pool, "/internal/private/buy", Some(&token), buy1_body.clone(), &ip).await?;
         assert_eq!(res4.status(), StatusCode::CONFLICT);
@@ -33160,7 +33160,7 @@ mod test {
         }), &ip).await?;
         assert_eq!(charge_res.status(), StatusCode::OK);
         let charge = body_json(charge_res).await?;
-        assert_eq!(charge["price"], 35000);
+        assert_eq!(charge["price"], 10000);
 
         let tnt_res = post_internal(&pool, "/internal/raid/tnt", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro", "amount": 10
@@ -33168,7 +33168,7 @@ mod test {
         assert_eq!(tnt_res.status(), StatusCode::OK);
         let tnt_json = body_json(tnt_res).await?;
         assert_eq!(tnt_json["amount"], 10);
-        assert_eq!(tnt_json["price"], 150000);
+        assert_eq!(tnt_json["price"], 40000);
         assert_eq!(pick4["tier"], 4);
 
         let status1 = body_json(get_internal(&pool, &format!("/internal/mine/status?uuid={uuid}"), Some(&token), &ip).await?).await?;

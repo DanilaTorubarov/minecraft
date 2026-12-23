@@ -1579,7 +1579,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     public static final class PrivateRules {
-        public static final long[] PRICES = {400L, 18000L, 55000L};
+        public static final long[] PRICES = {400L, 12000L, 30000L};
         public static final int MAX_BLOCKS = 3;
 
         public static long requiredReserve(int blockIndex) {
@@ -2278,8 +2278,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         public static final long BREACH_DURATION_SECONDS = 300L; // 5 minutes
         public static final int BREACH_RADIUS = 3; // 3 blocks
         public static final int FUSE_SECONDS = 10; // 10 seconds
-        public static final long CHARGE_PRICE = 35000L;
-        public static final long TNT_PRICE = 15000L;
+        public static final long CHARGE_PRICE = 10000L;
+        public static final long TNT_PRICE = 4000L;
     }
 
     public static final class SignSnapshot {
@@ -13077,7 +13077,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 inv.setItem(4, bal);
 
-                // Slot 11: Breach Charge (35,000c)
+                // Slot 11: Breach Charge (10,000c)
                 ItemStack charge = createBreachChargeItem(1, lang);
                 ItemMeta cm = charge.getItemMeta();
                 if (cm != null) {
@@ -13099,7 +13099,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 inv.setItem(11, charge);
 
-                // Slot 13: 1x Raid TNT (15,000c)
+                // Slot 13: 1x Raid TNT (4,000c)
                 ItemStack tnt1 = createRaidTntItem(1, lang);
                 ItemMeta t1m = tnt1.getItemMeta();
                 if (t1m != null) {

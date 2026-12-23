@@ -55,8 +55,8 @@ export function radiusToChunks(radius: number): number {
 
 export const PRIVATE_BLOCK_PRICES: Record<number, number> = {
   1: 400,
-  2: 18000,
-  3: 55000,
+  2: 12000,
+  3: 30000,
 }
 
 export function canWithdrawFuel(tierSeconds: number, tier: number, count = 1): boolean {
