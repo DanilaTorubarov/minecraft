@@ -1,4 +1,16 @@
-# Project checkpoint — 2026-12-22
+# Project checkpoint — 2026-12-23
+
+## News feed, two-way report replies & live server audit — 2026-12-23
+
+- **New upstream PRs deployed on server (`main` @ `e5a8cf1`)**:
+  - **PR #58 (`565e553` / `2fd9930`) — News Feed & Syndication**: `migrations/0060_news_posts.sql` (`news_posts`), `NewsPage.tsx`, `AdminNewsTab.tsx`, `RichNewsBody.tsx`, `newsMarkdown.ts` (+ `newsMarkdown.test.ts`), routes `/api/news`, `/api/admin/news[/{id}]`, `/internal/{discord,telegram}/news/{pending,ack}`, env vars `DISCORD_CHANNEL_NEWS_ID` and `TELEGRAM_NEWS_CHANNEL_ID`.
+  - **PR #59 (`e2b5983` / `e5a8cf1`) — Two-way Report Replies**: `migrations/0061_report_comments.sql` (`report_comments` + `last_synced_comment_id` on `discord_report_cards`/`telegram_report_cards`), routes `/api/reports/{id}/reply`, `/internal/reports/reply`, `/api/admin/reports/{id}/reply`, `/internal/telegram/reports/by-message`, plus `/report reply <text>` in `LinkBridgePlugin.java`.
+  - Current totals: `244` Axum routes in `src/main.rs`, `61` migrations (`0001`–`0061`), `70` Postgres tables, `22` React pages.
+  - Server `app` image rebuilt at `2026-12-22T21:25Z` and `LinkBridge-1.18.0.jar` rebuilt at `Dec 22 21:25` (`2,730,574` bytes); migrations `0060` and `0061` are applied in `project_db`.
+- **Live server audit & recovery (`46.138.249.160`, host uptime ~2h12m)**:
+  - Host rebooted ~2h earlier; **`minecraft-db-1` had `Exited (255)`** (missing `restart: unless-stopped` on `db` in `compose.yaml`), causing `minecraft-app-1` to crash-loop on DNS lookup for `db` and `LinkBridge` sync warnings. Started `db` (verified `healthy`), restarted `app` — stack recovered.
+  - **`compose.override.yaml` drift**: gitignored server `compose.override.yaml` pins `VIEW_DISTANCE: "32"` (overriding `compose.yaml`'s `16`, so `server.properties` reverted to `view-distance=32` after reboot) and carries a partial `PLUGINS` list (jars already on disk remain loaded).
+  - **Fixes applied**: Added `restart: unless-stopped` to `db` in `compose.yaml`, updated `VIEW_DISTANCE: "16"` in server's gitignored `compose.override.yaml` (and `server.properties`), and started uploading `/mnt/hdd250_back-1/release-25dec.tar.gz` (`4.0G`, `ARCHIVE_OK`) to `gdrive:oasis-backups/`.
 
 ## Pre-release checkpoint & golden Dec 25 snapshot — 2026-12-22
 

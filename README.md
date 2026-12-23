@@ -4,17 +4,17 @@
 
 A full-stack Minecraft server platform: a Rust (Axum) + React 19 + PostgreSQL 18 web panel behind Caddy TLS, a Velocity + Purpur `26.4.1` (Java 25) game stack with **AuthMe** and **LinkBridge `1.18.0`**, plus companion **Discord** (`bot/`) and **Telegram** (`tg-bot/`) bots.
 
-The `proxy` container runs Caddy and terminates HTTPS — it is the only web service exposed to the outside (ports 80 and 443). The `app` container runs the Rust server on port 8080 (`233` routes, `migrations/0001`–`0059`, `68` PostgreSQL tables) and serves the built React frontend (`21` pages); it is reachable only through the proxy. The `db` container runs PostgreSQL 18 (data stored in the `pgdata` Docker volume). The `velocity` and `purpur` containers run the Minecraft proxy and backend (see [Minecraft server](#minecraft-server)).
+The `proxy` container runs Caddy and terminates HTTPS — it is the only web service exposed to the outside (ports 80 and 443). The `app` container runs the Rust server on port 8080 (`244` routes, `migrations/0001`–`0061`, `70` PostgreSQL tables) and serves the built React frontend (`22` pages); it is reachable only through the proxy. The `db` container runs PostgreSQL 18 (data stored in the `pgdata` Docker volume). The `velocity` and `purpur` containers run the Minecraft proxy and backend (see [Minecraft server](#minecraft-server)).
 
 ## What is in this repository
 
 | Path | What it is |
 | --- | --- |
-| `src/main.rs` | The entire Rust API (`233` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, reports, minigames, admin, Discord/Telegram internal APIs |
-| `migrations/` | SQL schema (`0001_users.sql` – `0059_unified_reports.sql`), applied automatically by sqlx on startup |
-| `frontend/` | React 19 + Vite 8 desktop UI (`21` pages) — Aero Light/Dark themes, RU/EN localization, Account, Stats, Inventory, Skin, Marketplace, Privates, Clans, Chat, Mail, Reports, Minigames (`Lucky Chest`, `Minesweeper`, `Minefall`), Map, Guide, Admin |
-| `bot/` | Companion Discord bot (account linking, realm chat bridge, notifications, audit polling, unified reports) |
-| `tg-bot/` | Companion Telegram bot (account linking, `/stats`, balance, privates, clan, mail, market search, chat bridge, unified reports) |
+| `src/main.rs` | The entire Rust API (`244` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, news, reports (with two-way replies), minigames, admin, Discord/Telegram internal APIs |
+| `migrations/` | SQL schema (`0001_users.sql` – `0061_report_comments.sql`), applied automatically by sqlx on startup |
+| `frontend/` | React 19 + Vite 8 desktop UI (`22` pages) — Aero Light/Dark themes, RU/EN localization, Account, Stats, Inventory, Skin, Marketplace, Privates, Clans, Chat, Mail, News, Reports, Minigames (`Lucky Chest`, `Minesweeper`, `Minefall`), Map, Guide, Admin |
+| `bot/` | Companion Discord bot (account linking, realm chat bridge, news syndication, notifications, audit polling, unified reports & replies) |
+| `tg-bot/` | Companion Telegram bot (account linking, `/stats`, balance, privates, clan, mail, market search, news channel syndication, chat bridge, unified reports & replies) |
 | `Dockerfile` | Multi-stage build: npm build → cargo build → slim runtime image |
 | `compose.yaml` | The whole stack — `proxy`, `app`, `db`, `velocity`, `purpur`, optional `bot`/`tg-bot` profiles, and `tests` profile |
 | `Caddyfile` | TLS termination, security headers, BlueMap `/map/*` route, and the `/internal/*` block |
@@ -24,13 +24,14 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 
 `mc/` (the Minecraft world, plugins, secrets and player accounts), `target/`, `frontend/dist/`, `.plugin-build/` and `plugin/build/` are all generated locally and never committed.
 
-## Current highlights (2026-12-22)
+## Current highlights (2026-12-23)
 
+- **News Feed & Syndication (`migrations/0060_news_posts.sql`, PR #58)**: Rich-formatted news window (`NewsPage.tsx` + `AdminNewsTab.tsx`, markdown renderer `newsMarkdown.ts`) with categories (`update`/`event`/`maintenance`/`announcement`), pinning, image URLs, and automatic syndication to Discord (`DISCORD_CHANNEL_NEWS_ID`) and a dedicated Telegram channel (`TELEGRAM_NEWS_CHANNEL_ID`).
+- **Two-way Report Replies (`migrations/0061_report_comments.sql`, PR #59)**: Full bidirectional reply threads (`report_comments`) synced across Web, Minecraft (`/report reply <text>`), Discord, and Telegram (including reply-by-message lookup).
 - **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
 - **Anti-Xray**: Patched `Orebfuscator-5.6.2-26.4.1.jar` (`ProtocolLib` build 776) + `MinerTrack 2.1.2.0` (built-in Paper anti-xray does not work on `26.4.1`).
 - **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
-- **Unified reports & bots**: Reports are synced across Web, Minecraft (`/report`), Discord (`bot/`), and Telegram (`tg-bot/`).
-- **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`).
+- **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`, verified archive `release-25dec.tar.gz` `4.0G`).
 - **BlueMap privacy**: Player markers are completely disabled (`live-player-markers: false`, all game modes hidden, `player-render-limit: 0`, `skin-download: false`).
 
 ## Saved project state
