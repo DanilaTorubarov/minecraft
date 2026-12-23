@@ -49,7 +49,10 @@ import {
   isShulkerBoxKey,
   itemName,
   summarizeContainerContents,
+  summarizeInventorySlots,
 } from '../lib/inventory'
+import { getCustomItemIcon } from '../lib/customIconSources'
+import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 import { formatEconomyReason } from '../lib/marketplace'
 import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
@@ -2008,90 +2011,88 @@ export default function AdminPage({ visible }: Props) {
       {/* TAB 5B: READ-ONLY INVENTORIES & ENDER CHESTS                         */}
       {/* ==================================================================== */}
       {activeTab === 'inventories' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.inv.title')}</h3>
-              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.subtitle')}</p>
+        <div className="admin-inv-shell">
+          <div className="admin-inv-hero">
+            <div className="admin-inv-hero-top">
+              <div className="admin-inv-hero-id">
+                <img className="admin-inv-hero-icon" src={sidebarIcon} alt="" />
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.inv.title')}</h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.inv.subtitle')}</p>
+                </div>
+              </div>
+              <span className="aero-badge" data-tone="good" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <img src={pc2Icon} alt="" style={{ width: 13, height: 13, objectFit: 'contain' }} />
+                <span>{t('admin.inv.readOnlyBadge')}</span>
+              </span>
             </div>
-            <span className="aero-badge" data-tone="good" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <img src={pc2Icon} alt="" style={{ width: 13, height: 13, objectFit: 'contain' }} />
-              <span>{t('admin.inv.readOnlyBadge')}</span>
-            </span>
-          </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const q = inspectQuery.trim()
-              void loadInspectList(q)
-              if (q) {
-                setInspectSelectedSlot(null)
-                setInspectSubIndex(null)
-                setInspectTarget(q)
-              }
-            }}
-            style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
-          >
-            <input
-              type="text"
-              value={inspectQuery}
-              onChange={(e) => setInspectQuery(e.target.value)}
-              placeholder={t('admin.inv.searchPlaceholder')}
-              style={{
-                flex: '1 1 240px',
-                padding: '7px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface)',
-                color: 'var(--text)',
-                fontSize: 13,
+            <form
+              className="admin-inv-search-row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const q = inspectQuery.trim()
+                void loadInspectList(q)
+                if (q) {
+                  setInspectSelectedSlot(null)
+                  setInspectSubIndex(null)
+                  setInspectTarget(q)
+                }
               }}
-            />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={inspectListLoading}>
-              {t('admin.inv.searchBtn')}
-            </button>
-            {inspectTarget && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  playSound('click')
-                  setInspectTarget((prev) => (prev ? `${prev}` : null))
-                  void (async () => {
-                    setInspectLoading(true)
-                    try {
-                      const data = await getAdminPlayerInventory(inspectTarget)
-                      setInspectData(data)
-                    } catch {
-                      setError(t('admin.inv.errLoad'))
-                    } finally {
-                      setInspectLoading(false)
-                    }
-                  })()
-                }}
-              >
-                {t('admin.inv.refreshBtn')}
+            >
+              <div className="inv-search-wrap" style={{ flex: '1 1 240px', maxWidth: 420 }}>
+                <svg
+                  className="inv-search-ico"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden="true"
+                >
+                  <circle cx="9" cy="9" r="5.5" />
+                  <path d="M13.5 13.5L17 17" strokeLinecap="round" />
+                </svg>
+                <input
+                  type="text"
+                  className="inv-search-input"
+                  value={inspectQuery}
+                  onChange={(e) => setInspectQuery(e.target.value)}
+                  placeholder={t('admin.inv.searchPlaceholder')}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={inspectListLoading}>
+                {t('admin.inv.searchBtn')}
               </button>
-            )}
-          </form>
+              {inspectTarget && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    playSound('click')
+                    setInspectTarget((prev) => (prev ? `${prev}` : null))
+                    void (async () => {
+                      setInspectLoading(true)
+                      try {
+                        const data = await getAdminPlayerInventory(inspectTarget)
+                        setInspectData(data)
+                      } catch {
+                        setError(t('admin.inv.errLoad'))
+                      } finally {
+                        setInspectLoading(false)
+                      }
+                    })()
+                  }}
+                >
+                  {t('admin.inv.refreshBtn')}
+                </button>
+              )}
+            </form>
+          </div>
 
           <div className="admin-inspect-layout">
             {/* Player Directory */}
-            <aside
-              style={{
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                padding: 10,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                maxHeight: 480,
-                overflowY: 'auto',
-              }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', padding: '2px 4px' }}>
+            <aside className="admin-inv-sidebar">
+              <div className="admin-inv-sidebar-head">
                 {t('admin.inv.playersHeading', { count: inspectList.length })}
               </div>
               {inspectListLoading ? (
@@ -2106,20 +2107,9 @@ export default function AdminPage({ visible }: Props) {
                     <button
                       key={entry.uuid}
                       type="button"
+                      className="admin-inv-player-btn"
+                      data-selected={selected || undefined}
                       onClick={() => openPlayerInspect(entry.uuid)}
-                      style={{
-                        textAlign: 'left',
-                        padding: '8px 10px',
-                        borderRadius: 6,
-                        border: selected ? '1px solid var(--primary-edge, #0284c7)' : '1px solid var(--line)',
-                        background: selected ? 'rgba(14, 165, 233, 0.14)' : 'var(--surface-soft)',
-                        color: 'var(--text)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
                     >
                       <span style={{ fontWeight: selected ? 700 : 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {displayPlayerName(entry.username)}
@@ -2138,153 +2128,196 @@ export default function AdminPage({ visible }: Props) {
             </aside>
 
             {/* Snapshot Viewer */}
-            <section
-              style={{
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                padding: 14,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
-            >
+            <section className="admin-inv-viewer">
               {!inspectTarget ? (
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                   {t('admin.inv.selectPrompt')}
                 </div>
               ) : inspectLoading && !inspectData ? (
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                   {t('admin.inv.loadingPlayer')}
                 </div>
               ) : !inspectData ? (
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                   {t('admin.inv.noSnapshot')}
                 </div>
-              ) : (
+              ) : (() => {
+                const invSummary = summarizeInventorySlots(inspectData.slots)
+                const ecSlots = inspectData.ender_chest
+                const ecOccupied = ecSlots ? ecSlots.filter((s) => s !== null).length : 0
+                const ecTotalItems = ecSlots ? ecSlots.reduce((sum, s) => sum + (s ? s.amount : 0), 0) : 0
+                const capUsed = inspectViewMode === 'inventory' ? invSummary.occupiedSlots : ecOccupied
+                const capTotal = inspectViewMode === 'inventory' ? invSummary.totalSlots : (ecSlots?.length ?? 27)
+                const capItems = inspectViewMode === 'inventory' ? invSummary.totalItems : ecTotalItems
+                const capPct = capTotal > 0 ? Math.min(100, Math.round((capUsed / capTotal) * 100)) : 0
+                const hasActiveGrid = inspectViewMode === 'inventory' ? inspectData.slots !== null : ecSlots !== null
+
+                return (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                    <div>
-                      <div style={{ fontSize: 16, fontWeight: 700 }}>
-                        {displayPlayerName(inspectData.username)}
+                  <div className="admin-inv-viewer-head">
+                    <div className="admin-inv-viewer-id">
+                      <div className="admin-inv-viewer-title-row">
+                        <h4 className="admin-inv-viewer-title">
+                          {displayPlayerName(inspectData.username)}
+                        </h4>
+                        {inspectData.updated_at && (
+                          <span className="inv-sync-pill">
+                            {t('admin.inv.updatedAt', { time: formatDateTime(locale, inspectData.updated_at) })}
+                          </span>
+                        )}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        <code>{inspectData.uuid}</code>
-                        {inspectData.updated_at ? ` · ${t('admin.inv.updatedAt', { time: formatDateTime(locale, inspectData.updated_at) })}` : ''}
-                      </div>
+                      <code className="admin-inv-uuid">{inspectData.uuid}</code>
                     </div>
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${inspectViewMode === 'inventory' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => {
-                          playSound('click')
-                          setInspectViewMode('inventory')
-                          setInspectSelectedSlot(null)
-                          setInspectSubIndex(null)
-                        }}
-                      >
-                        {t('admin.inv.modeInventory')}
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${inspectViewMode === 'ender_chest' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => {
-                          playSound('click')
-                          setInspectViewMode('ender_chest')
-                          setInspectSelectedSlot(null)
-                          setInspectSubIndex(null)
-                        }}
-                      >
-                        {t('admin.inv.modeEnderChest')}
-                      </button>
+
+                    <div className="admin-inv-viewer-actions">
+                      {hasActiveGrid && (
+                        <div className="inv-capacity-card">
+                          <div className="inv-capacity-text">
+                            <strong>{t('inv.occupiedSlots', { used: capUsed, total: capTotal })}</strong>
+                            <span>{t('inv.totalItems', { count: capItems })}</span>
+                          </div>
+                          <div className="inv-liquid-track" aria-hidden="true">
+                            <div className="inv-liquid-fill" style={{ width: `${capPct}%` }} />
+                          </div>
+                        </div>
+                      )}
+                      <div className="aero-tabs" role="tablist">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={inspectViewMode === 'inventory'}
+                          className="aero-tab"
+                          onClick={() => {
+                            playSound('click')
+                            setInspectViewMode('inventory')
+                            setInspectSelectedSlot(null)
+                            setInspectSubIndex(null)
+                          }}
+                        >
+                          {t('admin.inv.modeInventory')}
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={inspectViewMode === 'ender_chest'}
+                          className="aero-tab"
+                          onClick={() => {
+                            playSound('click')
+                            setInspectViewMode('ender_chest')
+                            setInspectSelectedSlot(null)
+                            setInspectSubIndex(null)
+                          }}
+                        >
+                          {t('admin.inv.modeEnderChest')}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
                   {inspectViewMode === 'inventory' ? (
                     !inspectData.slots ? (
-                      <div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                      <div className="admin-inv-detail-empty" style={{ textAlign: 'center', padding: 20 }}>
                         {t('admin.inv.noSnapshot')}
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.armorSection')}</div>
-                        <div className="inv-equipment-row">
-                          <div className="inv-equipment-armor">
-                            <ItemBubble
-                              slot={inspectData.slots[39] ?? null}
-                              label={t('inv.armor.helmet')}
-                              slotKind="helmet"
-                              selected={inspectSelectedSlot === 39}
-                              onSelect={() => selectInspectSlot(39)}
-                            />
-                            <ItemBubble
-                              slot={inspectData.slots[38] ?? null}
-                              label={t('inv.armor.chestplate')}
-                              slotKind="chestplate"
-                              selected={inspectSelectedSlot === 38}
-                              onSelect={() => selectInspectSlot(38)}
-                            />
-                            <ItemBubble
-                              slot={inspectData.slots[37] ?? null}
-                              label={t('inv.armor.leggings')}
-                              slotKind="leggings"
-                              selected={inspectSelectedSlot === 37}
-                              onSelect={() => selectInspectSlot(37)}
-                            />
-                            <ItemBubble
-                              slot={inspectData.slots[36] ?? null}
-                              label={t('inv.armor.boots')}
-                              slotKind="boots"
-                              selected={inspectSelectedSlot === 36}
-                              onSelect={() => selectInspectSlot(36)}
-                            />
+                      <div className="inv-trays">
+                        <section className="inv-tray inv-tray-equipment">
+                          <div className="inv-tray-head">
+                            <h5 className="inv-section-title">{t('admin.inv.armorSection')}</h5>
+                            <span className="inv-section-meta">
+                              {t('inv.equippedBadge', { count: invSummary.equippedCount })}
+                            </span>
                           </div>
-                          <div className="inv-equipment-sep" aria-hidden="true" />
-                          <div className="inv-equipment-hand">
-                            <ItemBubble
-                              slot={inspectData.slots[40] ?? null}
-                              label={t('inv.armor.offhand')}
-                              slotKind="offhand"
-                              selected={inspectSelectedSlot === 40}
-                              onSelect={() => selectInspectSlot(40)}
-                            />
+                          <div className="inv-equipment-row">
+                            <div className="inv-equipment-armor">
+                              <ItemBubble
+                                slot={inspectData.slots[39] ?? null}
+                                label={t('inv.armor.helmet')}
+                                slotKind="helmet"
+                                selected={inspectSelectedSlot === 39}
+                                onSelect={() => selectInspectSlot(39)}
+                              />
+                              <ItemBubble
+                                slot={inspectData.slots[38] ?? null}
+                                label={t('inv.armor.chestplate')}
+                                slotKind="chestplate"
+                                selected={inspectSelectedSlot === 38}
+                                onSelect={() => selectInspectSlot(38)}
+                              />
+                              <ItemBubble
+                                slot={inspectData.slots[37] ?? null}
+                                label={t('inv.armor.leggings')}
+                                slotKind="leggings"
+                                selected={inspectSelectedSlot === 37}
+                                onSelect={() => selectInspectSlot(37)}
+                              />
+                              <ItemBubble
+                                slot={inspectData.slots[36] ?? null}
+                                label={t('inv.armor.boots')}
+                                slotKind="boots"
+                                selected={inspectSelectedSlot === 36}
+                                onSelect={() => selectInspectSlot(36)}
+                              />
+                            </div>
+                            <div className="inv-equipment-sep" aria-hidden="true" />
+                            <div className="inv-equipment-hand">
+                              <ItemBubble
+                                slot={inspectData.slots[40] ?? null}
+                                label={t('inv.armor.offhand')}
+                                slotKind="offhand"
+                                selected={inspectSelectedSlot === 40}
+                                onSelect={() => selectInspectSlot(40)}
+                              />
+                            </div>
                           </div>
-                        </div>
+                        </section>
 
-                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.mainSection')}</div>
-                        <div className="inv-grid inv-main-grid">
-                          {inspectData.slots.slice(9, 36).map((slot, index) => (
-                            <ItemBubble
-                              key={`adm-main-${index}`}
-                              slot={slot}
-                              selected={inspectSelectedSlot === index + 9}
-                              onSelect={() => selectInspectSlot(index + 9)}
-                            />
-                          ))}
-                        </div>
+                        <section className="inv-tray inv-tray-storage">
+                          <div className="inv-tray-head">
+                            <h5 className="inv-section-title">{t('admin.inv.mainSection')}</h5>
+                            <span className="inv-section-meta">{t('inv.section.mainMeta')}</span>
+                          </div>
+                          <div className="inv-grid inv-main-grid">
+                            {inspectData.slots.slice(9, 36).map((slot, index) => (
+                              <ItemBubble
+                                key={`adm-main-${index}`}
+                                slot={slot}
+                                selected={inspectSelectedSlot === index + 9}
+                                onSelect={() => selectInspectSlot(index + 9)}
+                              />
+                            ))}
+                          </div>
 
-                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.hotbarSection')}</div>
-                        <div className="inv-grid inv-main-grid">
-                          {inspectData.slots.slice(0, 9).map((slot, index) => (
-                            <ItemBubble
-                              key={`adm-hot-${index}`}
-                              slot={slot}
-                              badgeIndex={index + 1}
-                              selected={inspectSelectedSlot === index}
-                              onSelect={() => selectInspectSlot(index)}
-                            />
-                          ))}
-                        </div>
+                          <div className="inv-tray-divider" aria-hidden="true" />
+
+                          <div className="inv-tray-head">
+                            <h5 className="inv-section-title">{t('admin.inv.hotbarSection')}</h5>
+                            <span className="inv-section-meta">{t('inv.section.hotbarMeta')}</span>
+                          </div>
+                          <div className="inv-grid inv-main-grid">
+                            {inspectData.slots.slice(0, 9).map((slot, index) => (
+                              <ItemBubble
+                                key={`adm-hot-${index}`}
+                                slot={slot}
+                                badgeIndex={index + 1}
+                                selected={inspectSelectedSlot === index}
+                                onSelect={() => selectInspectSlot(index)}
+                              />
+                            ))}
+                          </div>
+                        </section>
                       </div>
                     )
                   ) : !inspectData.ender_chest ? (
-                    <div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                    <div className="admin-inv-detail-empty" style={{ textAlign: 'center', padding: 20 }}>
                       {t('admin.inv.noEnderSnapshot')}
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>{t('admin.inv.enderSection')}</div>
+                    <section className="inv-tray inv-tray-storage">
+                      <div className="inv-tray-head">
+                        <h5 className="inv-section-title">{t('admin.inv.enderSection')}</h5>
+                        <span className="inv-section-meta">{ecOccupied}/{ecSlots?.length ?? 27}</span>
+                      </div>
                       <div className="inv-grid inv-main-grid">
                         {inspectData.ender_chest.map((slot, index) => (
                           <ItemBubble
@@ -2295,7 +2328,7 @@ export default function AdminPage({ visible }: Props) {
                           />
                         ))}
                       </div>
-                    </div>
+                    </section>
                   )}
 
                   {/* Selected Slot Read-Only Details */}
@@ -2304,13 +2337,17 @@ export default function AdminPage({ visible }: Props) {
                     const activeItem = inspectSelectedSlot !== null && activeArray ? activeArray[inspectSelectedSlot] : null
                     if (!activeItem) {
                       return (
-                        <div style={{ fontSize: 12, color: 'var(--muted)', paddingTop: 6, borderTop: '1px solid var(--line)' }}>
+                        <div className="admin-inv-detail-empty">
                           {t('admin.inv.emptySlotDetail')}
                         </div>
                       )
                     }
                     const dur = durabilityParts(activeItem)
+                    const durPct = dur ? Math.max(4, Math.min(100, Math.round((dur.remaining / dur.max) * 100))) : 0
+                    const durLevel = dur ? (dur.remaining / dur.max > 0.5 ? 'ok' : dur.remaining / dur.max > 0.25 ? 'warn' : 'low') : 'ok'
                     const enchants = enchantmentList(activeItem, locale)
+                    const customIco = getCustomItemIcon(activeItem)
+                    const previewSrc = customIco ?? activeItem.icon ?? sidebarIcon
                     const isContainer = isContainerSlot(activeItem)
                     const isShulker = isShulkerBoxKey(activeItem.key)
                     const hasContentsField = Array.isArray(activeItem.contents)
@@ -2328,36 +2365,60 @@ export default function AdminPage({ visible }: Props) {
                     const subEnchants = subItem ? enchantmentList(subItem, locale) : []
                     const subNested = subItem && Array.isArray(subItem.contents) ? subItem.contents : null
                     return (
-                      <div
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: 6,
-                          background: 'var(--surface-soft)',
-                          border: '1px solid var(--line)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4,
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <strong style={{ fontSize: 13 }}>{itemName(activeItem, locale)}</strong>
-                          <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                            {t('admin.inv.selectedSlot', { slot: inspectSelectedSlot ?? 0 })}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          <code>{activeItem.key}</code> · {t('admin.inv.amount', { count: activeItem.amount })}
-                          {dur ? ` · ${t('admin.inv.durability', { dmg: dur.remaining, max: dur.max })}` : ''}
-                        </div>
-                        {enchants.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
-                            {enchants.map((ench) => (
-                              <span key={ench.name} className="aero-badge" style={{ fontSize: 10 }}>
-                                {ench.name}{ench.level ? ` ${ench.level}` : ''}
-                              </span>
-                            ))}
+                      <div className="admin-inv-detail">
+                        <div className="admin-inv-detail-head">
+                          <div
+                            className={`inv-bubble inv-preview-tile${enchants.length > 0 ? ' inv-enchanted' : ''}`}
+                            aria-hidden="true"
+                          >
+                            <img
+                              className="inv-icon"
+                              src={previewSrc}
+                              alt=""
+                              draggable={false}
+                              style={customIco ? { imageRendering: 'pixelated' } : undefined}
+                            />
                           </div>
-                        )}
+                          <div className="admin-inv-detail-meta">
+                            <span className="inv-slot-tag">
+                              {t('admin.inv.selectedSlot', { slot: inspectSelectedSlot ?? 0 })}
+                            </span>
+                            <h4>{itemName(activeItem, locale)}</h4>
+                            <code style={{ fontSize: 11, color: 'var(--muted)' }}>{activeItem.key}</code>
+                          </div>
+                        </div>
+
+                        <div className="inv-meta-grid">
+                          <div className="inv-meta-row">
+                            <span>{t('admin.inv.amount', { count: activeItem.amount })}</span>
+                            <strong>×{activeItem.amount}</strong>
+                          </div>
+                          {dur && (
+                            <>
+                              <div className="inv-meta-row">
+                                <span>{t('admin.inv.durability', { dmg: dur.remaining, max: dur.max })}</span>
+                                <strong>{dur.remaining} / {dur.max}</strong>
+                              </div>
+                              <div className="admin-inv-wear-bar" aria-hidden="true">
+                                <div
+                                  className="admin-inv-wear-fill"
+                                  data-level={durLevel}
+                                  style={{ width: `${durPct}%` }}
+                                />
+                              </div>
+                            </>
+                          )}
+                          {enchants.length > 0 && (
+                            <div className="inv-ench-chips" style={{ marginTop: 2 }}>
+                              {enchants.map((ench) => (
+                                <span key={ench.name} className="inv-ench-chip">
+                                  {ench.name}{ench.level ? ` ${ench.level}` : ''}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
                         {isContainer && (
                           <div className="admin-container-viewer">
                             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
@@ -2409,9 +2470,9 @@ export default function AdminPage({ visible }: Props) {
                                       {subDur ? ` · ${t('admin.inv.durability', { dmg: subDur.remaining, max: subDur.max })}` : ''}
                                     </div>
                                     {subEnchants.length > 0 && (
-                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                                      <div className="inv-ench-chips" style={{ marginTop: 2 }}>
                                         {subEnchants.map((ench) => (
-                                          <span key={ench.name} className="aero-badge" style={{ fontSize: 10 }}>
+                                          <span key={ench.name} className="inv-ench-chip">
                                             {ench.name}{ench.level ? ` ${ench.level}` : ''}
                                           </span>
                                         ))}
@@ -2436,7 +2497,8 @@ export default function AdminPage({ visible }: Props) {
                     )
                   })()}
                 </>
-              )}
+                )
+              })()}
             </section>
           </div>
         </div>
