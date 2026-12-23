@@ -149,11 +149,11 @@ TimerLimit:
     # Ping at which the check will start to limit timer balance, to prevent abuse.
     # Can cause some setbacks for legitimate players but only if they are over this ping threshold.
     # -1 to disable
-    ping-abuse-limit-threshold: 1000
+    ping-abuse-limit-threshold: 600
 
 NegativeTimer:
     # Number of milliseconds lost while moving before we should start flagging
-    drift: 1200
+    drift: 600
 
 # Same check method as TimerA, but for vehicles
 VehicleTimer:
@@ -186,7 +186,7 @@ exploit:
     # You can gain high speeds when sprint jumping with an elytra, this prevents the exploit when set to false
     # Mojang screwed up netcode by making elytra start client sided and elytra end server sided
     # Elytras take 0.99 horizontal friction, so constantly adding 0.2 horizontal speeds results in very high speeds.
-    allow-sprint-jumping-when-using-elytra: true
+    allow-sprint-jumping-when-using-elytra: false
     # This option mitigates the player's placement on ghostblocks by resynchronizing the player when it happens
     allow-building-on-ghostblocks: true
     # This setting, influenced by the boolean above defines the distance to check for ghost blocks
@@ -209,18 +209,18 @@ reset-item-usage-on-item-use: true
 
 # Grim sometimes cancels illegal packets such as with timer, after X packets in a second cancelled, when should
 # we simply kick the player? This is required as some packet limiters don't count packets cancelled by grim.
-packet-spam-threshold: 100
+packet-spam-threshold: 70
 # Enable this to print a stacktrace when a player is kicked due to packet-spam-threshold
 debug-packet-cancel: false
 
 # Grim is able to enforce that a player set out of flying state cannot have more than X milliseconds of ping
 # This is due to Grim not currently checking flying players
 # To disable, use -1
-max-ping-out-of-flying: 1000
+max-ping-out-of-flying: 500
 
 # Maximum ping when a firework boost is removed from the player.
 # This prevents high latency players from being able to use 1 firework boost with an elytra forever.
-max-ping-firework-boost: 1000
+max-ping-firework-boost: 400
 
 # Grim always refreshes cached permissions when a player joins and when Grim reloads,
 # whether or not LuckPerms is installed.

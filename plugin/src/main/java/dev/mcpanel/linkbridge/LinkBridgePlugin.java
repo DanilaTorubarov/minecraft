@@ -516,6 +516,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimer(this, this::refreshInspectGuis, 20L, 20L);
         getServer().getScheduler()
+            .runTaskTimer(this, this::checkAirStuckPlayers, 20L, 10L);
+        getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 40L);
         getServer().getScheduler()
             .runTaskTimer(this, this::tickPvpCombat, 5L, 5L);
@@ -6189,6 +6191,153 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    private final Map<UUID, Long> lastXpBottleThrowAt = new ConcurrentHashMap<>();
+    private final Map<UUID, java.util.Deque<Long>> xpBottleThrowWindow = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> xpBottleViolations = new ConcurrentHashMap<>();
+    private record AirHoverInfo(double x, double y, double z, int checks) {}
+    private final Map<UUID, AirHoverInfo> airHoverState = new ConcurrentHashMap<>();
+
+    private void checkAirStuckPlayers() {
+        for (Player player : getServer().getOnlinePlayers()) {
+            if (!player.isOnline() || !isAuthenticated(player) || player.isDead()) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            if (isStaffCharacter(player)
+                    || player.getGameMode() == GameMode.CREATIVE
+                    || player.getGameMode() == GameMode.SPECTATOR
+                    || player.isFlying()
+                    || player.getAllowFlight()
+                    || player.isInsideVehicle()
+                    || player.isInWater()
+                    || player.isSwimming()
+                    || player.isClimbing()
+                    || player.hasPotionEffect(org.bukkit.potion.PotionEffectType.LEVITATION)
+                    || player.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOW_FALLING)
+                    || player.getUniqueId().getMostSignificantBits() == 0L
+                    || player.getName().startsWith(".")) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            Location loc = player.getLocation();
+            if (loc.getWorld() == null || !isSuspendedInAir(loc)) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            UUID uuid = player.getUniqueId();
+            double x = loc.getX();
+            double y = loc.getY();
+            double z = loc.getZ();
+            boolean gliding = player.isGliding();
+            AirHoverInfo prev = airHoverState.get(uuid);
+            boolean stalled = false;
+            if (prev != null) {
+                double dy = Math.abs(y - prev.y());
+                double dx = x - prev.x();
+                double dz = z - prev.z();
+                double horizSq = dx * dx + dz * dz;
+                stalled = gliding ? (dy < 0.08 && horizSq < 0.04) : (dy < 0.05);
+            }
+            if (stalled) {
+                int count = prev.checks() + 1;
+                if (count >= 4) {
+                    airHoverState.remove(uuid);
+                    player.kick(Component.text(gliding
+                        ? tr(player,
+                            "Подозрительная активность (зависание на элитрах / ElytraFly).",
+                            "Suspicious activity (elytra hover / ElytraFly).")
+                        : tr(player,
+                            "Подозрительная активность (зависание в воздухе / AirStuck).",
+                            "Suspicious activity (mid-air hover / AirStuck).")));
+                } else {
+                    airHoverState.put(uuid, new AirHoverInfo(x, y, z, count));
+                }
+            } else {
+                airHoverState.put(uuid, new AirHoverInfo(x, y, z, 1));
+            }
+        }
+    }
+
+    private boolean isSuspendedInAir(Location loc) {
+        org.bukkit.World world = loc.getWorld();
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    org.bukkit.block.Block b = world.getBlockAt(bx + dx, by + dy, bz + dz);
+                    if (!b.isPassable() || b.isLiquid()) {
+                        return false;
+                    }
+                    org.bukkit.Material type = b.getType();
+                    if (type == org.bukkit.Material.COBWEB
+                            || type == org.bukkit.Material.HONEY_BLOCK
+                            || type == org.bukkit.Material.SLIME_BLOCK
+                            || type == org.bukkit.Material.SCAFFOLDING
+                            || type == org.bukkit.Material.POWDER_SNOW
+                            || type == org.bukkit.Material.LADDER
+                            || type == org.bukkit.Material.VINE
+                            || type == org.bukkit.Material.TWISTING_VINES
+                            || type == org.bukkit.Material.TWISTING_VINES_PLANT
+                            || type == org.bukkit.Material.WEEPING_VINES
+                            || type == org.bukkit.Material.WEEPING_VINES_PLANT
+                            || type == org.bukkit.Material.SWEET_BERRY_BUSH) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onXpBottleFastThrow(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof org.bukkit.entity.ThrownExpBottle)) {
+            return;
+        }
+        if (!(event.getEntity().getShooter() instanceof Player player)) {
+            return;
+        }
+        if (player.getGameMode() == GameMode.CREATIVE || isStaffCharacter(player)) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        long last = lastXpBottleThrowAt.getOrDefault(uuid, 0L);
+        java.util.Deque<Long> window = xpBottleThrowWindow.computeIfAbsent(uuid, k -> new java.util.ArrayDeque<>());
+        boolean burst;
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peekFirst() > 1_000L) {
+                window.pollFirst();
+            }
+            burst = window.size() >= 7;
+            if (!burst && (last == 0L || now - last >= 120L)) {
+                window.addLast(now);
+            }
+        }
+        if (burst || (last > 0L && now - last < 120L)) {
+            event.setCancelled(true);
+            int vl = xpBottleViolations.merge(uuid, 1, Integer::sum);
+            if (vl >= 8) {
+                xpBottleViolations.remove(uuid);
+                getServer().getScheduler().runTask(this, () -> {
+                    if (player.isOnline()) {
+                        player.kick(Component.text(tr(player,
+                            "Подозрительная активность (FastThrow / быстрые пузырьки опыта).",
+                            "Suspicious activity (FastThrow / rapid XP bottles).")));
+                    }
+                });
+            } else if (vl == 1 || vl == 4) {
+                sendHudActionBar(player, AB_PRIO_DENY, 2000L, tr(player,
+                    "§e[Античит] §7Слишком быстрый бросок пузырьков опыта",
+                    "§e[AntiCheat] §7Throwing XP bottles too fast"));
+            }
+            return;
+        }
+        lastXpBottleThrowAt.put(uuid, now);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPvpEnderPearl(ProjectileLaunchEvent event) {
         if (!(event.getEntity() instanceof EnderPearl) || !(event.getEntity().getShooter() instanceof Player shooter)) {
@@ -9176,6 +9325,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         actionBarDisabled.remove(id);
         lastChatMessageAt.remove(id);
         chatRecentMessages.remove(id);
+        lastXpBottleThrowAt.remove(id);
+        xpBottleThrowWindow.remove(id);
+        xpBottleViolations.remove(id);
+        airHoverState.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
