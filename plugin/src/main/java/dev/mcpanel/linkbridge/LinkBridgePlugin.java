@@ -285,6 +285,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String reportNotifPendingUrl = "";
     private String reportNotifAckUrl = "";
     private String reportsReplyUrl = "";
+    private String antiCheatAlertUrl = "";
+    private final Map<String, Long> antiCheatAlertCooldown = new ConcurrentHashMap<>();
     private String authResetsPendingUrl = "";
     private String authResetsAckUrl = "";
     /** Player UUID to the epoch millisecond of their last /report send. */
@@ -616,6 +618,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         reportNotifPendingUrl = base + "/internal/reports/notifications/pending";
         reportNotifAckUrl = base + "/internal/reports/notifications/ack";
         reportsReplyUrl = base + "/internal/reports/reply";
+        antiCheatAlertUrl = base + "/internal/anticheat/alert";
         authResetsPendingUrl = base + "/internal/auth/resets/pending";
         authResetsAckUrl = base + "/internal/auth/resets/ack";
 
@@ -6118,6 +6121,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         }
         getLogger().info("[AntiCheat] TriggerBot/AutoClicker flag: " + attacker.getName() + " (" + detail + ", VL " + flags + ")");
+        reportAntiCheatAlertAsync(attacker.getName(), "TriggerBot/AutoClicker", detail, flags >= 3 ? "kick" : "flag", flags);
         if (flags >= 3) {
             triggerBotFlags.remove(attacker.getUniqueId());
             getServer().getScheduler().runTask(this, () -> {
@@ -6323,6 +6327,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 int count = prev.checks() + 1;
                 if (count >= 4) {
                     airHoverState.remove(uuid);
+                    reportAntiCheatAlertAsync(player.getName(), gliding ? "ElytraFly" : "AirStuck", "hovered 2s in air", "kick", count);
                     player.kick(Component.text(gliding
                         ? tr(player,
                             "Подозрительная активность (зависание на элитрах / ElytraFly).",
@@ -6402,6 +6407,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             int vl = xpBottleViolations.merge(uuid, 1, Integer::sum);
             if (vl >= 8) {
                 xpBottleViolations.remove(uuid);
+                reportAntiCheatAlertAsync(player.getName(), "FastThrow", "rapid XP bottles", "kick", vl);
                 getServer().getScheduler().runTask(this, () -> {
                     if (player.isOnline()) {
                         player.kick(Component.text(tr(player,
@@ -16428,6 +16434,61 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             adminConsoleLogQueue.poll();
         }
         adminConsoleLogQueue.offer(cleaned);
+        maybeForwardGrimAlert(cleaned);
+    }
+
+    private void maybeForwardGrimAlert(String line) {
+        if (line == null || antiCheatAlertUrl.isBlank()) return;
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (!(lower.contains("grim") && (lower.contains("failed ") || lower.contains("flagged ")))) {
+            return;
+        }
+        // Ignore LinkBridge's own log echo to prevent duplicate alerts.
+        if (lower.contains("[anticheat]")) return;
+        String clean = line.replaceAll("§[0-9a-fk-orA-FK-OR]", "").trim();
+        if (clean.length() > 220) clean = clean.substring(0, 220);
+        // Extract player name heuristically from "Grim » <player> failed <check> (x<vl>) ..."
+        String player = "unknown";
+        String check = "GrimAC";
+        int vl = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("([A-Za-z0-9_.]{2,17})\\s+(?:failed|flagged)\\s+([A-Za-z0-9_.-]+)(?:\\s*\\(?[x×]?(\\d+)\\)?)?", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(clean);
+        if (m.find()) {
+            player = m.group(1);
+            check = m.group(2);
+            if (m.group(3) != null) {
+                try { vl = Integer.parseInt(m.group(3)); } catch (NumberFormatException ignored) {}
+            }
+        }
+        reportAntiCheatAlertAsync(player, check, clean, "flag", vl);
+    }
+
+    private void reportAntiCheatAlertAsync(String username, String checkName, String detail, String action, int vl) {
+        if (antiCheatAlertUrl.isBlank() || serviceToken.isBlank() || serviceToken.contains("${")) {
+            return;
+        }
+        String key = (username + ":" + checkName + ":" + action).toLowerCase(Locale.ROOT);
+        long now = System.currentTimeMillis();
+        // Always send kicks immediately; throttle repeated flags per player+check to 1 every 4s.
+        if (!"kick".equalsIgnoreCase(action)) {
+            Long last = antiCheatAlertCooldown.get(key);
+            if (last != null && now - last < 4_000L) {
+                return;
+            }
+            antiCheatAlertCooldown.put(key, now);
+            if (antiCheatAlertCooldown.size() > 500) {
+                antiCheatAlertCooldown.entrySet().removeIf(e -> now - e.getValue() > 30_000L);
+            }
+        }
+        var body = new com.google.gson.JsonObject();
+        body.addProperty("username", username);
+        body.addProperty("check_name", checkName);
+        body.addProperty("detail", detail == null ? "" : detail);
+        body.addProperty("action", action == null ? "flag" : action);
+        body.addProperty("vl", Math.max(0, vl));
+        String payload = body.toString();
+        getServer().getScheduler().runTaskAsynchronously(this, () -> post(antiCheatAlertUrl, payload, requestTimeout));
     }
 
     private static final java.util.regex.Pattern ANSI_ESCAPE =
