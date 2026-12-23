@@ -10,7 +10,7 @@ use poise::serenity_prelude::{
     ComponentInteraction, ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
     CreateEmbedFooter, CreateInputText, CreateInteractionResponse,
     CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateThread, EditMessage,
-    EditThread, FullEvent, GatewayIntents, InputTextStyle, Member, Message, MessageId,
+    EditThread, FullEvent, GatewayIntents, GuildId, InputTextStyle, Member, Message, MessageId,
     ModalInteraction, Permissions, RoleId, ShardMessenger, UserId,
 };
 use std::collections::{HashMap, HashSet};
@@ -139,8 +139,10 @@ async fn main() {
                     if let Some(mod_log_channel_id) = config.channel_mod_log_id {
                         let http = Arc::clone(&ctx.http);
                         let audit_panel = panel.clone();
+                        let guild_id = config.guild_id;
                         tokio::spawn(async move {
-                            audit_log_threads_loop(http, mod_log_channel_id, audit_panel).await;
+                            audit_log_threads_loop(http, guild_id, mod_log_channel_id, audit_panel)
+                                .await;
                         });
                     } else {
                         info!("Audit log mirroring disabled (DISCORD_CHANNEL_MOD_LOG_ID unset)");
@@ -1051,6 +1053,7 @@ fn format_audit_plain_text(ev: &AuditEvent) -> String {
 
 async fn resolve_audit_thread(
     http: &serenity::Http,
+    guild_id: GuildId,
     log_channel_id: ChannelId,
     panel: &PanelClient,
     cache: &mut HashMap<&'static str, ChannelId>,
@@ -1061,15 +1064,73 @@ async fn resolve_audit_thread(
         return Some(id);
     }
     let kv_key = format!("audit_thread:{slug}");
-    if let Ok(Some(raw)) = panel.get_kv(&kv_key).await {
-        if let Ok(id_num) = raw.parse::<u64>() {
-            let tid = ChannelId::new(id_num);
-            if tid.to_channel(http).await.is_ok() {
-                cache.insert(slug, tid);
-                return Some(tid);
+    match panel.get_kv(&kv_key).await {
+        Ok(Some(raw)) => {
+            if let Ok(id_num) = raw.parse::<u64>() {
+                let tid = ChannelId::new(id_num);
+                match tid.to_channel(http).await {
+                    Ok(_) => {
+                        cache.insert(slug, tid);
+                        return Some(tid);
+                    }
+                    Err(serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(ref r)))
+                        if r.error.code == 10003 =>
+                    {
+                        // Thread was actually deleted in Discord; fall through to search/recreate.
+                    }
+                    Err(err) => {
+                        warn!(error = %err, slug = slug, thread = %tid, "Transient error checking audit log thread; will retry");
+                        return None;
+                    }
+                }
             }
         }
+        Ok(None) => {}
+        Err(err) => {
+            warn!(error = %err, slug = slug, "Failed to read audit thread KV from panel; will retry");
+            return None;
+        }
     }
+
+    // Search existing active threads before creating a new one (prevents duplicates after KV misses/restarts).
+    let active = match guild_id.get_active_threads(http).await {
+        Ok(data) => data,
+        Err(err) => {
+            warn!(error = %err, slug = slug, guild = %guild_id, "Failed to list active threads; skipping creation");
+            return None;
+        }
+    };
+    if let Some(existing) = active
+        .threads
+        .into_iter()
+        .find(|t| t.parent_id == Some(log_channel_id) && t.name == thread_name)
+    {
+        let _ = panel.set_kv(&kv_key, &existing.id.to_string()).await;
+        cache.insert(slug, existing.id);
+        return Some(existing.id);
+    }
+
+    // Also check recently archived public threads to reuse them instead of duplicating.
+    let archived = match log_channel_id
+        .get_archived_public_threads(http, None, Some(50))
+        .await
+    {
+        Ok(data) => data,
+        Err(err) => {
+            warn!(error = %err, slug = slug, channel = %log_channel_id, "Failed to list archived threads; skipping creation");
+            return None;
+        }
+    };
+    if let Some(existing) = archived
+        .threads
+        .into_iter()
+        .find(|t| t.parent_id == Some(log_channel_id) && t.name == thread_name)
+    {
+        let _ = panel.set_kv(&kv_key, &existing.id.to_string()).await;
+        cache.insert(slug, existing.id);
+        return Some(existing.id);
+    }
+
     match log_channel_id
         .create_thread(
             http,
@@ -1091,6 +1152,7 @@ async fn resolve_audit_thread(
 
 async fn audit_log_threads_loop(
     http: Arc<serenity::Http>,
+    guild_id: GuildId,
     log_channel_id: ChannelId,
     panel: PanelClient,
 ) {
@@ -1113,9 +1175,16 @@ async fn audit_log_threads_loop(
         let mut max_acked_id = 0i64;
         for ev in events {
             let (slug, thread_name) = audit_category(&ev.event);
-            let Some(thread_id) =
-                resolve_audit_thread(&http, log_channel_id, &panel, &mut cache, slug, thread_name)
-                    .await
+            let Some(thread_id) = resolve_audit_thread(
+                &http,
+                guild_id,
+                log_channel_id,
+                &panel,
+                &mut cache,
+                slug,
+                thread_name,
+            )
+            .await
             else {
                 break;
             };
