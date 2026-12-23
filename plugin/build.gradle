@@ -49,22 +49,8 @@ group = 'dev.mcpanel'
 version = findProperty('pluginVersion') ?: '0.0.0'
 
 repositories {
-    exclusiveContent {
-        forRepository {
-            maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
-        }
-        filter {
-            includeGroupByRegex 'io\\.papermc(\\..+)?'
-        }
-    }
-    exclusiveContent {
-        forRepository {
-            maven { url = uri('https://repo.bluecolored.de/releases') }
-        }
-        filter {
-            includeGroup 'de.bluecolored'
-        }
-    }
+    maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
+    maven { url = uri('https://repo.bluecolored.de/releases') }
     maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
     mavenCentral()
 }
