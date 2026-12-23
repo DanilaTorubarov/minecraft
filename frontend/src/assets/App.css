@@ -5343,4 +5343,33 @@ html[data-low-performance='true'] .notification-dropdown {
     min-height: 42px;
     justify-content: center;
   }
+
+  .leaderboard-tables-grid .aero-table-wrap,
+  .leaderboard-tables-grid .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .leaderboard-tables-grid td {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+
+  .leaderboard-tables-grid .player-cell,
+  .leaderboard-tables-grid .lb-player {
+    min-width: 0;
+    max-width: 132px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .leaderboard-tables-grid .score-val,
+  .leaderboard-tables-grid .td-score {
+    font-size: 11.5px;
+    padding-left: 4px;
+    padding-right: 6px;
+    white-space: nowrap;
+    text-align: right;
+  }
 }
