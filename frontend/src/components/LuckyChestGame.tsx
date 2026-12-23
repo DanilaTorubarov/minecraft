@@ -101,6 +101,11 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
   const [result, setResult] = useState<(ChestSpin & { payerName: string }) | null>(null)
   const [history, setHistory] = useState<ChestSpin[]>([])
   const [symbols, setSymbols] = useState(['diamond', 'heart_of_the_sea', 'trident'])
+  const [lines, setLines] = useState<string[][]>([
+    ['nautilus_shell', 'prismarine_crystals', 'pufferfish'],
+    ['diamond', 'heart_of_the_sea', 'trident'],
+    ['tropical_fish', 'prismarine_shard', 'nautilus_shell'],
+  ])
   const [showTable, setShowTable] = useState(false)
   const mounted = useRef(false)
   const sending = useRef(false)
@@ -139,6 +144,11 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         applySettled(next.balance, 'bank', bankCoins)
       }
       setSymbols(next.reels)
+      if (next.lines && next.lines.length === 3) {
+        setLines(next.lines)
+      } else {
+        setLines([lines[0], next.reels, lines[2]])
+      }
       setPhase('settling')
       if (!reduced) await wait(1600)
       if (!mounted.current) return
@@ -171,25 +181,50 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
     <div className="game-toolbar">
       <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
       <div className="chest-balance-pill casino-payer-pill" title={t('games.bankPillTitle')}>
-        <span className="bank-pill-label">{t('games.bankPillLabel')}</span>
+        <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
         <span className="chest-balance-num">{formatCoins(balance, locale)}</span>
         <span className="chest-balance-label">{bankCoinWord}</span>
       </div>
-      {pending && !accounts.some((account) => account.uuid === pending.uuid) ? <span>{t('games.chest.recoverUnlinked')}</span> : <PayerSelect payer={selectedPayer} accounts={accounts} onChoose={onChoosePayer} disabled={busy || pending !== null} />}
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
+        {pending && !accounts.some((account) => account.uuid === pending.uuid) ? <span>{t('games.chest.recoverUnlinked')}</span> : <PayerSelect payer={selectedPayer} accounts={accounts} onChoose={onChoosePayer} disabled={busy || pending !== null} />}
+      </div>
       <button className="btn btn-quiet" aria-expanded={showTable} onClick={() => setShowTable(!showTable)}>{t('games.chest.paytableBtn')}</button>
     </div>
-    <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.chest.title')}</h1><p className="page-sub">{t('games.chest.subtitle')}</p></div></div>
+    <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.chest.title')}</h1><p className="page-sub">{locale === 'en' ? '3×3 ocean slot · 3 horizontal paylines. Medium volatility.' : 'Слот 3×3 · 3 линии выплат. Средняя волатильность.'}</p></div></div>
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     {pending && !busy && <p className="note">{t('games.chest.unresolvedNote', { player: displayPlayerName(accounts.find((account) => account.uuid === pending.uuid)?.username) || t('games.chest.prevPlayerFallback') })}</p>}
     <div className="game-layout">
       <section className="slot-machine" aria-label={t('games.chest.reelsAria')}>
-        <div className="slot-reels" aria-busy={busy}>
-          {symbols.map((symbol, index) => <BubbleReel key={index} symbol={symbol} index={index} phase={phase} />)}
-        </div>
+        {phase === 'idle' ? (
+          <div className="slot-grid-3x3" aria-label={t('games.chest.reelsAria')}>
+            {lines.map((row, rowIdx) => {
+              const lineMult = result?.line_multipliers_x100?.[rowIdx] ?? 0
+              const isWin = lineMult > 0
+              return (
+                <div className={`slot-payline-row${isWin ? ' is-win' : ''}`} key={rowIdx}>
+                  <span className="slot-payline-num">#{rowIdx + 1}</span>
+                  <div className="slot-payline-cells">
+                    {row.map((sym, colIdx) => (
+                      <div className="inv-bubble slot-bubble slot-bubble-sm" key={colIdx} title={t(`games.chest.sym.${sym}`)}>
+                        <img src={ITEMS[sym]} alt="" draggable={false} />
+                      </div>
+                    ))}
+                  </div>
+                  <span className="slot-payline-mult">{isWin ? formatMultiplier(lineMult) : '—'}</span>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="slot-reels" aria-busy={busy}>
+            {symbols.map((symbol, index) => <BubbleReel key={index} symbol={symbol} index={index} phase={phase} />)}
+          </div>
+        )}
         <div className="game-result" role="status">
           {busy ? <p>{phase === 'spinning' ? t('games.chest.openingStatus') : t('games.chest.findingStatus')}</p>
             : result ? <><strong>{result.payout > 0 ? t('games.chest.winTitle') : t('games.chest.lossTitle')}</strong><p>{result.payout > 0 ? t('games.chest.winDesc', { payout: formatCoinsLabel(result.payout, locale), mult: formatMultiplier(result.multiplier_x100) }) : t('games.chest.lossDesc', { bet: formatCoinsLabel(result.bet, locale) })}</p></>
-              : <p>{t('games.chest.idleHint')}</p>}
+              : <p>{locale === 'en' ? 'Match a pair or three of a kind on any of the 3 paylines.' : 'Соберите пару или тройку на любой из 3 линий выплат.'}</p>}
         </div>
         <button className="btn btn-primary game-primary" disabled={busy || (!pending && !validBet)} onClick={() => { void spin() }}>
           {busy ? t('games.chest.openingBtn') : pending ? t('games.chest.recoverBtn') : t('games.chest.openBtn', { bet: formatCoinsLabel(bet, locale) })}
@@ -198,18 +233,36 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
       <div className="game-options">
         <GameBetControls id="chest-stake" bet={bet} balance={balance} rules={rules} disabled={busy || pending !== null} onChange={setBet} />
         <p className="game-rules">{t('games.chest.rtpRules', { rtp: formatReturn(rules.chest.rtp_x10000) })}</p>
-        {result?.lines && result.lines.length === 3 && (
-          <div className="game-history" style={{ marginTop: 8 }}>
-            <ul className="rows" style={{ margin: 0 }}>
-              {result.lines.map((line, rowIdx) => {
-                const lineMult = result.line_multipliers_x100?.[rowIdx] ?? 0
-                return (
-                  <li className="row" key={rowIdx} style={{ opacity: lineMult > 0 ? 1 : 0.6 }}>
-                    <span>{`#${rowIdx + 1}: `}{line.map((item) => t(`games.chest.sym.${item}`)).join(' · ')}</span>
-                    <strong>{lineMult > 0 ? formatMultiplier(lineMult) : '—'}</strong>
-                  </li>
-                )
-              })}
+        <div className="slot-mini-paytable">
+          <div className="slot-mini-head">
+            <strong>{t('games.chest.paytableTitle')}</strong>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => setShowTable(!showTable)}>
+              {showTable ? (locale === 'en' ? 'Hide full' : 'Скрыть') : (locale === 'en' ? 'All payouts' : 'Все выплаты')}
+            </button>
+          </div>
+          <ul className="slot-mini-list">
+            {rules.chest.symbols.slice(0, 4).map((item) => (
+              <li key={item.id}>
+                <span className="slot-mini-sym"><img src={ITEMS[item.id]} alt="" />{t(`games.chest.sym.${item.id}`)}</span>
+                <span className="slot-mini-mult">{formatMultiplier(item.pair_x100)} / <strong>{formatMultiplier(item.triple_x100)}</strong></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {history.length > 0 && (
+          <div className="slot-mini-paytable">
+            <div className="slot-mini-head">
+              <strong>{t('games.chest.recentSpins')}</strong>
+            </div>
+            <ul className="slot-mini-list">
+              {history.slice(0, 4).map((entry) => (
+                <li key={entry.round_id}>
+                  <span className="muted" style={{ fontSize: 12 }}>{formatCoinsLabel(entry.bet, locale)}</span>
+                  <strong style={{ color: entry.payout > 0 ? '#16a34a' : 'var(--muted)' }}>
+                    {entry.payout > 0 ? `+${formatCoinsLabel(entry.payout, locale)}` : '—'}
+                  </strong>
+                </li>
+              ))}
             </ul>
           </div>
         )}
@@ -221,8 +274,5 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         <tr><th>{t('games.chest.oneDiamond')}</th><td colSpan={2}>{formatMultiplier(rules.chest.single_diamond_x100)}</td></tr>
       </tbody></table>
     </section>}
-    {history.length > 0 && <section className="game-history"><h2>{t('games.chest.recentSpins')}</h2><ul className="rows">{history.map((entry) => <li className="row" key={entry.round_id}>
-      <span>{entry.reels.map((item) => t(`games.chest.sym.${item}`)).join(' · ')}</span><strong>{t('games.chest.returned', { payout: formatCoinsLabel(entry.payout, locale) })}</strong>
-    </li>)}</ul></section>}
   </div>
 }
