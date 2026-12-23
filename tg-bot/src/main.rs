@@ -1650,16 +1650,23 @@ async fn submit_report_from_tg(
     {
         Ok(created) => {
             let short_id: String = created.id.chars().take(8).collect();
-            let _ = state
+            if let Ok(sent) = state
                 .tg
                 .send_message(
                     chat_id,
                     &format!(
-                        "✅ Репорт отправлен (<code>#{short_id}</code>).\nСтатус синхронизируется с сайтом, игрой и Discord — уведомление придёт сюда в ЛС."
+                        "✅ Репорт отправлен (<code>#{short_id}</code>).\nСтатус синхронизируется с сайтом, игрой и Discord — уведомление придёт сюда в ЛС.\n\n<i>Ответьте (Reply) на это сообщение, чтобы дополнить репорт.</i>"
                     ),
                     None,
                 )
-                .await;
+                .await
+            {
+                state
+                    .report_reply_map
+                    .write()
+                    .await
+                    .insert((chat_id, sent.message_id), (created.id, false));
+            }
         }
         Err(PanelError::Http(code)) if code.as_u16() == 429 => {
             let _ = state
@@ -1753,33 +1760,8 @@ async fn handle_ticket(state: &AppState, msg: &TgMessage, from: &tg::TgUser, arg
             .await;
         return;
     }
-    let owner_text = format!(
-        "🎫 <b>Новый тикет</b>\n<b>От:</b> {} (<code>{}</code>)\n\n{}\n\n<i>Ответьте (Reply) на это сообщение, чтобы ответить игроку.</i>",
-        escape_html(&from.display_name()),
-        from.id,
-        escape_html(body)
-    );
-    let buttons = vec![vec![InlineButton {
-        text: "Закрыть тикет".to_string(),
-        callback_data: format!("ticket:close:{}", from.id),
-    }]];
-    for &owner_id in &state.config.owner_ids {
-        if let Ok(sent) = state.tg.send_message(owner_id, &owner_text, Some(buttons.clone())).await {
-            state
-                .ticket_reply_map
-                .write()
-                .await
-                .insert((owner_id, sent.message_id), from.id);
-        }
-    }
-    let _ = state
-        .tg
-        .send_message(
-            msg.chat.id,
-            "✅ Тикет отправлен в поддержку. Ответ придёт сюда в личку.",
-            None,
-        )
-        .await;
+    let subject: String = body.chars().take(120).collect();
+    submit_report_from_tg(state, msg.chat.id, from, "other", &subject, body, None).await;
 }
 
 async fn handle_console(state: &AppState, msg: &TgMessage, user_id: i64, args: &str) {
@@ -2119,27 +2101,6 @@ async fn handle_callback(state: Arc<AppState>, cb: TgCallbackQuery) {
             match state.panel.set_report_status(report_id, status, &actor).await {
                 Ok(()) => {
                     let label = report_status_label(status);
-                    let note = format!("Обновлено в Telegram ({actor})");
-                    if let Some(m) = cb.message.as_ref() {
-                        let _ = state
-                            .panel
-                            .ack_report(report_id, m.chat.id, m.message_id, status, Some(&note), 0)
-                            .await;
-                        let raw_base = m.text.as_deref().unwrap_or("Жалоба");
-                        let base = raw_base
-                            .rsplit_once("\n\nСтатус:")
-                            .map(|(head, _)| head)
-                            .unwrap_or(raw_base);
-                        let _ = state
-                            .tg
-                            .edit_message_text(
-                                m.chat.id,
-                                m.message_id,
-                                &format!("{}\n\n<b>Статус:</b> {label}\n💬 {}", escape_html(base), escape_html(&note)),
-                                report_buttons(report_id, status),
-                            )
-                            .await;
-                    }
                     let _ = state.tg.answer_callback(&cb.id, Some(label)).await;
                 }
                 Err(err) => {
@@ -2316,7 +2277,7 @@ async fn reports_loop(state: Arc<AppState>) {
                 source,
                 status,
                 r.status_note.as_deref(),
-                &[],
+                &r.comments,
             );
 
             for &owner_id in &state.config.owner_ids {
@@ -2338,7 +2299,7 @@ async fn reports_loop(state: Arc<AppState>) {
                             sent.message_id,
                             status,
                             r.status_note.as_deref(),
-                            0,
+                            r.latest_comment_id,
                         )
                         .await;
                     break;

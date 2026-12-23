@@ -926,9 +926,20 @@ pub async fn myreports(ctx: Context<'_>) -> Result<(), Error> {
                     .filter(|s| !s.trim().is_empty())
                     .map(|n| format!("\n> 💬 {n}"))
                     .unwrap_or_default();
+                let mut thread_part = String::new();
+                let recent = if r.comments.len() > 2 {
+                    &r.comments[r.comments.len() - 2..]
+                } else {
+                    &r.comments[..]
+                };
+                for c in recent {
+                    let role_icon = if c.author_role == "staff" { "🛡" } else { "👤" };
+                    let snippet: String = c.body.chars().take(120).collect();
+                    thread_part.push_str(&format!("\n> {role_icon} **{}**: {snippet}", c.author_name));
+                }
                 let date_part: String = r.created_at.chars().take(16).collect();
                 lines.push(format!(
-                    "**{}** · {status_label} · {src_label} · {kind_label}{target_part} · `{date_part}`{note_part}",
+                    "**{}** · {status_label} · {src_label} · {kind_label}{target_part} · `{date_part}`{note_part}{thread_part}",
                     r.subject
                 ));
             }
