@@ -31,8 +31,10 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 - **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
 - **Anti-Xray**: Patched `Orebfuscator-5.6.2-26.4.1.jar` (`ProtocolLib` build 776) + `MinerTrack 2.1.2.0` (built-in Paper anti-xray does not work on `26.4.1`).
 - **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
-- **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`, verified archive `release-25dec.tar.gz` `4.0G`).
+- **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`) and on Google Drive at `gdrive:oasis-backups/release-25dec.tar.gz` (`4.0G`, verified `ARCHIVE_OK`).
 - **BlueMap privacy**: Player markers are completely disabled (`live-player-markers: false`, all game modes hidden, `player-render-limit: 0`, `skin-download: false`).
+- **Economy rebalance & guides**: Private block prices lowered to `400 / 12,000 / 30,000` coins (~2 weeks per core), raid prices lowered to `10,000` (Breach Charge) / `4,000` (Raid TNT) (~10–20 days per raid). Both the web `GuidePage` and in-game `/help` (`basics`, `travel`, `spawn`, `privates`, `economy`, `clans`, `chat`) are updated to match.
+- **UI polish**: Oasis Aero redesigns for the Admin Inventory Inspector, glass slot tiles, Account (`CabinetPage`), and Security (`SecurityPage`). GrimAC and ProtocolLib update-check noise disabled.
 
 ## Saved project state
 
