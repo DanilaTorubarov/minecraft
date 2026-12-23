@@ -207,8 +207,8 @@
 - `CoreProtect-CE-25.0` disables itself on Purpur `26.4.1` until upstream supports `26.4.1`.
 - `coin_ledger` has an append-only trigger (`immutable_coin_ledger()`). Intentional full wipes require `SET LOCAL session_replication_role = 'replica'` inside the `TRUNCATE` transaction.
 - Production HDD backups live on `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, symlinked at `/home/cyclicoff/backups`). `/dev/sdc` has hardware I/O errors. The Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (also `restic` snapshot `036144c4`, tag `release-clean-25dec`, and verified archive `/mnt/hdd250_back-1/release-25dec.tar.gz`).
-- `db` in `compose.yaml` currently lacks `restart: unless-stopped`, so a host reboot leaves PostgreSQL exited (`255`) and `app` crash-looping on DNS lookup for `db` until `db` is manually started.
-- Production's gitignored `compose.override.yaml` sets `VIEW_DISTANCE: "32"` (overriding `compose.yaml`'s `16`) and has a stale `PLUGINS` list (jars already on disk still load).
+- `db` in `compose.yaml` sets `restart: unless-stopped` so PostgreSQL comes back automatically after a host reboot (previously missing, which left `app` crash-looping on DNS lookup for `db`).
+- Keep `VIEW_DISTANCE` aligned between `compose.yaml` and any host-local `compose.override.yaml` (`"16"`) — Compose overrides silently revert `server.properties` on container boot.
 
 ## Coins
 - Migration `0007` adds `player_stats.coins` (zero initially; no historical backfill) and permanent `stats_reports` deduplication receipts. Migration `0016` removes test block-break income. Use the append-only ledger, one-time 100-coin grant, bounded `/quests` contracts and gradual economy policy described in `ECONOMY.md`; statistics reports create no coins.

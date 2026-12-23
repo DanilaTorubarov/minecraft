@@ -10,7 +10,7 @@
 - **Live server audit & recovery (`46.138.249.160`, host uptime ~2h12m)**:
   - Host rebooted ~2h earlier; **`minecraft-db-1` had `Exited (255)`** (missing `restart: unless-stopped` on `db` in `compose.yaml`), causing `minecraft-app-1` to crash-loop on DNS lookup for `db` and `LinkBridge` sync warnings. Started `db` (verified `healthy`), restarted `app` — stack recovered.
   - **`compose.override.yaml` drift**: gitignored server `compose.override.yaml` pins `VIEW_DISTANCE: "32"` (overriding `compose.yaml`'s `16`, so `server.properties` reverted to `view-distance=32` after reboot) and carries a partial `PLUGINS` list (jars already on disk remain loaded).
-  - **Dec 25 golden release archive**: `/mnt/hdd250_back-1/release-25dec.tar.gz` (`4.0G`) passed `gzip -t` (`ARCHIVE_OK`), but is **not yet uploaded** to `gdrive:oasis-backups/` (the previous SSH `rclone` pipeline was interrupted by a restart before `rclone copy` started).
+  - **Fixes applied**: Added `restart: unless-stopped` to `db` in `compose.yaml`, updated `VIEW_DISTANCE: "16"` in server's gitignored `compose.override.yaml` (and `server.properties`), and started uploading `/mnt/hdd250_back-1/release-25dec.tar.gz` (`4.0G`, `ARCHIVE_OK`) to `gdrive:oasis-backups/`.
 
 ## Pre-release checkpoint & golden Dec 25 snapshot — 2026-12-22
 

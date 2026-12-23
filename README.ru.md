@@ -39,7 +39,7 @@
 - **Настройки выживания (`compose.yaml` и `server.properties`)**:
   - `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`
   - `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`
-  - `VIEW_DISTANCE=16` (на боевом сервере `compose.override.yaml` пока переопределяет на `32`), `SIMULATION_DISTANCE=6`
+  - `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`
   - `ENABLE_WHITELIST=true` (в `paper-global.yml` выставлено `proxies.velocity.online-mode: false` для работы оффлайн `/whitelist add`)
 - **Анти-Xray**: встроенный в Paper на `26.4.1` не работает, поэтому используется пропатченный **`Orebfuscator-5.6.2-26.4.1.jar`** (`ProtocolLib` build 776) + **`MinerTrack 2.1.2.0`** (для `overworld` и `the_nether`; `mine_world` и `the_end` без обфускации).
 - **Персонал и карта**: группы LuckPerms `admin` и `moder` (авто-ваниш при входе, `moder` в Spectator). В BlueMap отображение всех игроков полностью отключено (`live-player-markers: false`, все режимы игры скрыты, `player-render-limit: 0`, `skin-download: false`).
