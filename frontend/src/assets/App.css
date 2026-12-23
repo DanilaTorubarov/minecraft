@@ -3590,7 +3590,9 @@ html[data-low-performance='true'] .notification-dropdown {
 /* ========================================================================== */
 
 .acct-shell {
-  max-width: 1040px;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -3598,16 +3600,56 @@ html[data-low-performance='true'] .notification-dropdown {
 
 .acct-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.95fr);
   gap: 18px;
   align-items: start;
 }
 
-.acct-main {
+.acct-main,
+.acct-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.acct-linked-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 16px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.acct-linked-row:first-child {
+  padding-top: 2px;
+}
+
+.acct-linked-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.acct-linked-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.acct-linked-date {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.acct-shield-sm {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
 }
 
 .acct-card {
@@ -3839,8 +3881,7 @@ html[data-low-performance='true'] .notification-dropdown {
 }
 
 .acct-profile-card {
-  position: sticky;
-  top: 12px;
+  position: static;
 }
 
 .acct-profile-hero {
@@ -3946,7 +3987,9 @@ html[data-low-performance='true'] .notification-dropdown {
 
 /* Security Page */
 .sec-shell {
-  max-width: 960px;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 18px;

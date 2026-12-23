@@ -321,8 +321,6 @@ function CabinetPage() {
   }
 
   const linked = accounts.length > 0
-  const names = accounts.map((account) => displayPlayerName(account.username))
-  const since = linked ? formatDate(accounts[0].linked_at, locale) : ''
   const secondsLeft =
     code === null ? 0 : Math.max(0, Math.ceil((expiresAt - now) / 1000))
   const expired = code !== null && secondsLeft === 0
@@ -357,43 +355,88 @@ function CabinetPage() {
       {loaded ? (
         <div className="acct-layout">
           <div className="acct-main">
-            {/* Minecraft Link Status Hero */}
-            <section className="acct-card acct-status-card" data-state={linked ? 'linked' : 'pending'}>
-              <img
-                className="status-icon"
-                src={linked ? firewallOnIcon : firewallOffIcon}
-                alt=""
-                aria-hidden="true"
-              />
-              <div style={{ minWidth: 0 }}>
-                <h2 className="acct-status-title">
-                  {linked ? (
-                    accounts.map((account, index) => (
-                      <span key={account.uuid}>
-                        {index > 0 && <span aria-hidden="true"> · </span>}
-                        <button
-                          type="button"
-                          className="account-name-link"
-                          onClick={() => outlet?.openPlayer?.(account.uuid)}
-                        >
-                          {displayPlayerName(account.username)}
-                        </button>
-                      </span>
-                    ))
-                  ) : t('cabinet.noMcLinked')}
-                </h2>
-                <p className="acct-status-sub">
-                  {linked
-                    ? names.length === 1
-                      ? t('cabinet.linkedSingle', { date: since })
-                      : t('cabinet.linkedMulti', { date: since, count: names.length })
-                    : t('cabinet.unlinkedHint')}
-                </p>
-              </div>
-              <span className="acct-pill" data-tone={linked ? 'success' : undefined}>
-                {linked ? t('cabinet.stateLinked') : t('cabinet.stateUnlinked')}
-              </span>
-            </section>
+            {/* Minecraft Link Status Hero (shown only when unlinked; merged into linked card otherwise) */}
+            {!linked && (
+              <section className="acct-card acct-status-card" data-state="pending">
+                <img
+                  className="status-icon"
+                  src={firewallOffIcon}
+                  alt=""
+                  aria-hidden="true"
+                />
+                <div style={{ minWidth: 0 }}>
+                  <h2 className="acct-status-title">{t('cabinet.noMcLinked')}</h2>
+                  <p className="acct-status-sub">{t('cabinet.unlinkedHint')}</p>
+                </div>
+                <span className="acct-pill">{t('cabinet.stateUnlinked')}</span>
+              </section>
+            )}
+
+            {/* Unified Linked Minecraft Accounts Card */}
+            {linked && (
+              <section className="acct-card">
+                <div className="acct-card-head">
+                  <div className="acct-card-title-group">
+                    <img className="acct-shield-sm" src={firewallOnIcon} alt="" aria-hidden="true" />
+                    <h2>{t('cabinet.linkedListTitle')}</h2>
+                    <span className="acct-pill" data-tone="success">{accounts.length} / {ACCOUNT_LIMIT}</span>
+                  </div>
+                  {!linking && accounts.length < ACCOUNT_LIMIT && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setLinking(true)}
+                    >
+                      {t('cabinet.linkAnotherBtn')}
+                    </button>
+                  )}
+                </div>
+
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                  {accounts.map((account) => {
+                    const accPresence = presence?.accounts.find(
+                      (a) => a.uuid.toLowerCase() === account.uuid.toLowerCase(),
+                    )
+                    return (
+                      <li className="acct-linked-row" key={account.uuid}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="row-name account-name-link"
+                              onClick={() => outlet?.openPlayer?.(account.uuid)}
+                            >
+                              {displayPlayerName(account.username)}
+                            </button>
+                            <StatusBadge
+                              status={accPresence?.status ?? 'offline'}
+                              label={accPresence?.status_label}
+                              ping={accPresence?.ping}
+                              world={accPresence?.world}
+                              compact
+                            />
+                          </div>
+                          <span className="row-id" title={account.uuid}>
+                            {account.uuid}
+                          </span>
+                        </div>
+                        <div className="acct-linked-actions">
+                          <span className="acct-linked-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
+                          <button
+                            type="button"
+                            className="btn btn-quiet btn-danger btn-sm"
+                            onClick={() => remove(account.uuid)}
+                            disabled={removing === account.uuid}
+                          >
+                            {removing === account.uuid ? t('cabinet.unlinking') : t('cabinet.unlink')}
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )}
 
             {/* Step-by-step Minecraft Linking Card */}
             {(!linked || linking) && accounts.length < ACCOUNT_LIMIT && (
@@ -482,82 +525,6 @@ function CabinetPage() {
             )}
 
             {accounts.length >= ACCOUNT_LIMIT && <p className="note">{t('cabinet.limitReachedNote')}</p>}
-
-            {/* Linked Minecraft Accounts List */}
-            {linked && (
-              <section className="acct-card">
-                <div className="acct-card-head">
-                  <div className="acct-card-title-group">
-                    <h2>{t('cabinet.linkedListTitle')}</h2>
-                    <span className="acct-pill">{accounts.length} / {ACCOUNT_LIMIT}</span>
-                  </div>
-                  {!linking && accounts.length < ACCOUNT_LIMIT && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setLinking(true)}
-                    >
-                      {t('cabinet.linkAnotherBtn')}
-                    </button>
-                  )}
-                </div>
-
-                <ul className="rows" style={{ margin: 0 }}>
-                  {accounts.map((account) => {
-                    const accPresence = presence?.accounts.find(
-                      (a) => a.uuid.toLowerCase() === account.uuid.toLowerCase(),
-                    )
-                    return (
-                      <li className="row" key={account.uuid}>
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="row-name account-name-link"
-                              onClick={() => outlet?.openPlayer?.(account.uuid)}
-                            >
-                              {displayPlayerName(account.username)}
-                            </button>
-                            <StatusBadge
-                              status={accPresence?.status ?? 'offline'}
-                              label={accPresence?.status_label}
-                              ping={accPresence?.ping}
-                              world={accPresence?.world}
-                              compact
-                            />
-                          </div>
-                          <span className="row-id" title={account.uuid}>
-                            {account.uuid}
-                          </span>
-                        </div>
-                        <span className="row-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
-                        <button
-                          type="button"
-                          className="btn btn-quiet btn-danger"
-                          onClick={() => remove(account.uuid)}
-                          disabled={removing === account.uuid}
-                        >
-                          {removing === account.uuid ? t('cabinet.unlinking') : t('cabinet.unlink')}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </section>
-            )}
-
-            {/* Bank Transfer Card */}
-            {linked && (
-              <section className="acct-card">
-                <div className="acct-card-head">
-                  <h2>{t('cabinet.bankTitle')}</h2>
-                </div>
-                <BankTransferCard
-                  accounts={stats?.accounts ?? []}
-                  bankCoins={stats?.bank_coins ?? user.bank_coins ?? 0}
-                />
-              </section>
-            )}
 
             {/* Compact Side-by-Side Discord & Telegram Integrations */}
             {(discord !== null || telegram !== null) && (
@@ -713,62 +680,64 @@ function CabinetPage() {
             )}
           </div>
 
-          {/* Right Profile Summary Card */}
-          <aside className="acct-card acct-profile-card">
-            <div className="acct-profile-hero">
-              <div className="acct-avatar" aria-hidden="true">{initials}</div>
-              <div style={{ minWidth: 0 }}>
-                <div className="acct-profile-name">{user.displayed_nickname}</div>
-                <div className="acct-profile-handle">@{user.login_displayed}</div>
+          {/* Balanced Right Column: Compact Profile (no duplicate name/login) + Direct Bank Card */}
+          <div className="acct-side">
+            <aside className="acct-card acct-profile-card">
+              <div className="acct-profile-hero">
+                <div className="acct-avatar" aria-hidden="true">{initials}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="acct-profile-name">{user.displayed_nickname}</div>
+                  <div className="acct-profile-handle">@{user.login_displayed}</div>
+                </div>
               </div>
-            </div>
 
-            <dl className="acct-dl">
-              <div className="acct-dl-row">
-                <dt>{t('cabinet.displayedNickname')}</dt>
-                <dd>{user.displayed_nickname}</dd>
-              </div>
-              <div className="acct-dl-row">
-                <dt>{t('cabinet.login')}</dt>
-                <dd>{user.login_displayed}</dd>
-              </div>
-              <div className="acct-dl-row">
-                <dt>{t('cabinet.email')}</dt>
-                <dd>{user.email}</dd>
-              </div>
-            </dl>
+              <dl className="acct-dl">
+                <div className="acct-dl-row">
+                  <dt>{t('cabinet.email')}</dt>
+                  <dd>{user.email}</dd>
+                </div>
+              </dl>
 
-            <div className="acct-checklist">
-              <div className="acct-checklist-title">
-                {ru ? 'Подключённые сервисы' : 'Connected services'}
-              </div>
-              <div className="acct-check-row">
-                <span>Minecraft</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: linked ? 'var(--success)' : 'var(--muted)' }}>
-                  <span className="acct-check-dot" data-on={linked || undefined} />
-                  {linked ? `${accounts.length}/${ACCOUNT_LIMIT}` : (ru ? 'Нет' : 'Off')}
-                </span>
-              </div>
-              {discord !== null && (
+              <div className="acct-checklist">
+                <div className="acct-checklist-title">
+                  {ru ? 'Подключённые сервисы' : 'Connected services'}
+                </div>
                 <div className="acct-check-row">
-                  <span>Discord</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: discord.account ? 'var(--success)' : 'var(--muted)' }}>
-                    <span className="acct-check-dot" data-on={Boolean(discord.account) || undefined} />
-                    {discord.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
+                  <span>Minecraft</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: linked ? 'var(--success)' : 'var(--muted)' }}>
+                    <span className="acct-check-dot" data-on={linked || undefined} />
+                    {linked ? `${accounts.length}/${ACCOUNT_LIMIT}` : (ru ? 'Нет' : 'Off')}
                   </span>
                 </div>
-              )}
-              {telegram !== null && (
-                <div className="acct-check-row">
-                  <span>Telegram</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: telegram.account ? 'var(--success)' : 'var(--muted)' }}>
-                    <span className="acct-check-dot" data-on={Boolean(telegram.account) || undefined} />
-                    {telegram.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
-                  </span>
-                </div>
-              )}
-            </div>
-          </aside>
+                {discord !== null && (
+                  <div className="acct-check-row">
+                    <span>Discord</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: discord.account ? 'var(--success)' : 'var(--muted)' }}>
+                      <span className="acct-check-dot" data-on={Boolean(discord.account) || undefined} />
+                      {discord.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
+                    </span>
+                  </div>
+                )}
+                {telegram !== null && (
+                  <div className="acct-check-row">
+                    <span>Telegram</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: telegram.account ? 'var(--success)' : 'var(--muted)' }}>
+                      <span className="acct-check-dot" data-on={Boolean(telegram.account) || undefined} />
+                      {telegram.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </aside>
+
+            {linked && (
+              <BankTransferCard
+                accounts={stats?.accounts ?? []}
+                bankCoins={stats?.bank_coins ?? user.bank_coins ?? 0}
+                compact
+              />
+            )}
+          </div>
         </div>
       ) : loadError === '' ? (
         <p className="loading">{t('cabinet.loadingAccounts')}</p>
