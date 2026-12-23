@@ -13014,8 +13014,14 @@ async fn review_economy_tx(
             rotation as usize,
         );
         for (row, amount) in cohort.iter().zip(allowances) {
+            let is_newcomer = row.get::<bool, _>("newcomer");
+            let final_amount = if is_newcomer {
+                amount.max(ECONOMY_NEWCOMER_MIN_ALLOWANCE)
+            } else {
+                amount
+            };
             sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,$2,$3)")
-                .bind(row.get::<String,_>("uuid")).bind(amount).bind(row.get::<bool,_>("newcomer")).execute(&mut **tx).await.map_err(market_db)?;
+                .bind(row.get::<String,_>("uuid")).bind(final_amount).bind(is_newcomer).execute(&mut **tx).await.map_err(market_db)?;
         }
     }
     sqlx::query("UPDATE economy_policy SET issuance_budget=$1,burn_ema=$2 WHERE singleton")
@@ -13027,6 +13033,53 @@ async fn review_economy_tx(
     sqlx::query("UPDATE economy_reviews SET issuance_budget=$1,burn_ema=$2,committed_rewards=$3 WHERE day=current_date")
         .bind(budget).bind(burn_ema).bind(measured.get::<i64,_>("committed")).execute(&mut **tx).await.map_err(market_db)?;
     Ok(())
+}
+
+const ECONOMY_NEWCOMER_MIN_ALLOWANCE: i64 = 500;
+
+async fn ensure_newcomer_allowance(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: &str,
+) -> Result<Option<i64>, StatusCode> {
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT allowance-reserved-paid FROM economy_allowances WHERE day=current_date AND uuid=$1",
+    )
+    .bind(uuid)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(market_db)?;
+    if existing.is_some() {
+        return Ok(existing);
+    }
+    let is_newcomer: bool = sqlx::query_scalar(
+        "SELECT starter_granted_at::date > current_date - $2::int FROM economy_players WHERE uuid=$1",
+    )
+    .bind(uuid)
+    .bind(ECONOMY_NEWCOMER_DAYS)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(market_db)?
+    .unwrap_or(false);
+    if !is_newcomer {
+        return Ok(None);
+    }
+    sqlx::query(
+        "INSERT INTO economy_allowances(day,uuid,allowance,newcomer)
+         VALUES(current_date,$1,$2,true)
+         ON CONFLICT (day,uuid) DO NOTHING",
+    )
+    .bind(uuid)
+    .bind(ECONOMY_NEWCOMER_MIN_ALLOWANCE)
+    .execute(&mut **tx)
+    .await
+    .map_err(market_db)?;
+    sqlx::query_scalar(
+        "SELECT allowance-reserved-paid FROM economy_allowances WHERE day=current_date AND uuid=$1",
+    )
+    .bind(uuid)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(market_db)
 }
 
 async fn economy_worker(pool: sqlx::PgPool) {
@@ -13556,13 +13609,7 @@ async fn economy_contract(
             starter_quest_by_step(player.get::<i32, _>("starter_step")).0
         };
         let target = quest_target(kind, hunting_target);
-        let remaining: Option<i64> = sqlx::query_scalar(
-            "SELECT allowance-reserved-paid FROM economy_allowances WHERE day=current_date AND uuid=$1",
-        )
-        .bind(&body.uuid)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(market_db)?;
+        let remaining: Option<i64> = ensure_newcomer_allowance(&mut tx, &body.uuid).await?;
         let reward = if let Some((_, _, starter_coin_reward)) = starter_quest_step_of(kind) {
             starter_coin_reward
         } else {
@@ -13639,13 +13686,7 @@ async fn economy_quests_overview(
 
     let level = economy_policy(&mut *tx).await?.level;
     let (hunting_target, base_reward) = contract_terms(earned, level);
-    let remaining: Option<i64> = sqlx::query_scalar(
-        "SELECT allowance-reserved-paid FROM economy_allowances WHERE day=current_date AND uuid=$1",
-    )
-    .bind(&body.uuid)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(market_db)?;
+    let remaining: Option<i64> = ensure_newcomer_allowance(&mut tx, &body.uuid).await?;
 
     let funded_reward = base_reward.min(remaining.unwrap_or(0));
     let active_contract = contract_view(&mut tx, &body.uuid).await?;
