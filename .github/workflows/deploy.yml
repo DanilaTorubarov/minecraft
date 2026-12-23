@@ -52,6 +52,17 @@ jobs:
             sh -c 'cargo check --tests && cargo test'
       - name: Check production image
         run: docker build -t oasis-ci-app .
+      - name: Cache Minecraft plugin build dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            .plugin-build/gradle-home/caches
+            .plugin-build/gradle-home/wrapper
+            .plugin-build/lib
+            .plugin-build/client-textures
+          key: plugin-gradle-${{ runner.os }}-${{ hashFiles('plugin/build.gradle', 'plugin/settings.gradle', 'scripts/build-plugin.sh') }}
+          restore-keys: |
+            plugin-gradle-${{ runner.os }}-
       - name: Check Minecraft plugin build
         run: ./scripts/build-plugin.sh
       - name: Remove disposable test containers and data
