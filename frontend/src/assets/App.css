@@ -5695,3 +5695,24 @@ html[data-low-performance='true'] .notification-dropdown {
     padding: 8px;
   }
 }
+
+/* ==========================================================================
+   Players Directory Card Avatar & Overflow Safety
+   ========================================================================== */
+
+.player-dir-card img,
+.player-dir-card .player-head {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.player-dir-card .status-badge {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

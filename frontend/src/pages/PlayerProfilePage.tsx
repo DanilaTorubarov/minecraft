@@ -366,7 +366,7 @@ export default function PlayerProfilePage({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(245px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(265px, 1fr))',
                     gap: 10,
                   }}
                 >
@@ -374,18 +374,18 @@ export default function PlayerProfilePage({
                     <button
                       key={entry.uuid}
                       type="button"
-                      className="aero-card"
+                      className="aero-card player-dir-card"
                       data-ui-sound="open"
                       onClick={() => onSelectTarget(entry.uuid)}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 12,
-                        padding: '12px 14px',
+                        gap: 10,
+                        padding: '10px 12px',
                         textAlign: 'left',
                         cursor: 'pointer',
                         width: '100%',
-                        minHeight: 74,
+                        minHeight: 64,
                       }}
                     >
                       <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
@@ -398,7 +398,7 @@ export default function PlayerProfilePage({
                             <span className="badge" style={{ fontSize: 10, flex: 'none' }}>[{entry.clan_tag}]</span>
                           )}
                         </div>
-                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', fontSize: 12, color: 'var(--muted)' }}>
+                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between', flexWrap: 'nowrap', fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>
                           <StatusBadge status={entry.status} label={entry.status_label} compact />
                           <span style={{ whiteSpace: 'nowrap', flex: 'none' }}>{formatDuration(entry.play_seconds, locale)}</span>
                         </div>
