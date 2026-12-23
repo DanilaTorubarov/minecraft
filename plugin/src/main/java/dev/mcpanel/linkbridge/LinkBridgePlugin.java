@@ -9172,6 +9172,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         lastPrivateZoneByPlayer.remove(id);
         insideSpawnZonePlayers.remove(id);
         actionBarDisabled.remove(id);
+        lastChatMessageAt.remove(id);
+        chatRecentMessages.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
@@ -16277,6 +16279,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    private final Map<UUID, Long> lastChatMessageAt = new ConcurrentHashMap<>();
+    private final Map<UUID, java.util.Deque<Long>> chatRecentMessages = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> chatSpamStrikes = new ConcurrentHashMap<>();
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerChatModeration(io.papermc.paper.event.player.AsyncChatEvent event) {
         if (event.getPlayer() == null) return;
@@ -16322,6 +16328,60 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage(Component.text(tr(player,
                 "§c[Модерация] Вы сейчас в муте и не можете писать в чат.",
                 "§c[Moderation] You are currently muted.")));
+            return;
+        }
+        // --- Chat anti-spam: 1 msg / 2s + max 5 msgs / 12s (kick -> 5m -> 10m -> 20m...) ---
+        {
+            UUID uuid = player.getUniqueId();
+            long now = System.currentTimeMillis();
+            boolean en = isEnglish(getPlayerLang(player));
+            java.util.Deque<Long> recent = chatRecentMessages.computeIfAbsent(uuid, k -> new java.util.ArrayDeque<>());
+            boolean burstViolation;
+            long lastMs;
+            synchronized (recent) {
+                while (!recent.isEmpty() && now - recent.peekFirst() > 12_000L) {
+                    recent.pollFirst();
+                }
+                lastMs = lastChatMessageAt.getOrDefault(uuid, 0L);
+                recent.addLast(now);
+                burstViolation = recent.size() >= 5;
+                if (burstViolation) {
+                    recent.clear();
+                }
+            }
+            if (burstViolation) {
+                event.setCancelled(true);
+                int strikes = chatSpamStrikes.merge(uuid, 1, Integer::sum);
+                if (strikes == 1) {
+                    getServer().getScheduler().runTask(this, () -> {
+                        if (player.isOnline()) {
+                            player.kick(Component.text(en
+                                ? "Spam detected (5+ messages in 12s). Next violation will result in a mute."
+                                : "Обнаружен спам (5 сообщений за 12 сек). При повторе будет выдан мут."));
+                        }
+                    });
+                } else {
+                    long mult = 1L << Math.min(strikes - 2, 8);
+                    long muteMs = Math.min(5L * 60_000L * mult, 24L * 60L * 60_000L);
+                    String reason = en ? "Chat spam (auto-mute)" : "Спам в чате (автомут)";
+                    activeMutes.put(nameKey, new MuteInfo(now + muteMs, reason));
+                    String dur = formatMuteDuration(muteMs, en);
+                    player.sendMessage(Component.text(en
+                        ? "§c[Anti-Spam] You have been muted for §e" + dur + " §cfor repeated spam."
+                        : "§c[Антиспам] Вы получили мут на §e" + dur + " §cза повторный спам."));
+                }
+                return;
+            }
+            if (lastMs > 0L && now - lastMs < 2_000L) {
+                event.setCancelled(true);
+                double waitSec = Math.max(0.1, (2_000L - (now - lastMs)) / 1000.0);
+                String waitStr = String.format(Locale.ROOT, "%.1f", waitSec);
+                sendHudActionBar(player, AB_PRIO_DENY, 2000L, en
+                    ? "§e[Chat] §7Slow mode: 1 message every 2s (wait " + waitStr + "s)"
+                    : "§e[Чат] §7Лимит: 1 сообщение раз в 2 сек (ещё " + waitStr + "с)");
+                return;
+            }
+            lastChatMessageAt.put(uuid, now);
         }
     }
 
