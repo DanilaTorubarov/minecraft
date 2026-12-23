@@ -17,7 +17,7 @@ grave:
     lore:
     - '&7Указывает на ваш сундук:'
     - '&f{x} {y} {z} &7в мире &f{world}'
-  owner-only: true
+  owner-only: false
   unlock-after: 0
   store-xp: true
   xp-keep-percent: 100
