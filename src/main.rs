@@ -12324,10 +12324,10 @@ const ECONOMY_RECOVERY_DAYS: i64 = 60;
 const ECONOMY_NEWCOMER_DAYS: i64 = 14;
 const ECONOMY_MAX_ALLOWANCE: i64 = 1200;
 const ECONOMY_TRAVEL_PRICE: i64 = 25;
-const ECONOMY_REPAIR_PRICE: i64 = 10;
-const ECONOMY_GOLD_REPAIR_PRICE: i64 = 15;
-const ECONOMY_DIAMOND_REPAIR_PRICE: i64 = 60;
-const ECONOMY_NETHERITE_REPAIR_PRICE: i64 = 175;
+const ECONOMY_REPAIR_PRICE: i64 = 35;
+const ECONOMY_GOLD_REPAIR_PRICE: i64 = 50;
+const ECONOMY_DIAMOND_REPAIR_PRICE: i64 = 200;
+const ECONOMY_NETHERITE_REPAIR_PRICE: i64 = 600;
 const ECONOMY_SERVICE_RESERVE: i64 = 1000;
 #[cfg(test)]
 const ECONOMY_STARTER_BREAD: i32 = 16;
@@ -33523,8 +33523,8 @@ mod test {
             ).await?,
         ).await?;
         assert_eq!(gold_quote["units"], 3);
-        assert_eq!(gold_quote["unit_price"], 15);
-        assert_eq!(gold_quote["price"], 45);
+        assert_eq!(gold_quote["unit_price"], 50);
+        assert_eq!(gold_quote["price"], 150);
 
         let mut gold_buy = gold_body.clone();
         gold_buy["expected_price"] = gold_quote["price"].clone();
@@ -33532,7 +33532,7 @@ mod test {
         gold_buy["quote_expires"] = gold_quote["quote_expires"].clone();
         let res = post_internal(&pool, "/internal/economy/repair", Some(&token), gold_buy, &ip).await?;
         assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 4955);
+        assert_eq!(coins_of(&pool, &uuid).await?, 4850);
 
         sqlx::query("DELETE FROM economy_tasks WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
 
@@ -33556,8 +33556,8 @@ mod test {
             ).await?,
         ).await?;
         assert_eq!(diamond_quote["units"], 3);
-        assert_eq!(diamond_quote["unit_price"], 60);
-        assert_eq!(diamond_quote["price"], 180);
+        assert_eq!(diamond_quote["unit_price"], 200);
+        assert_eq!(diamond_quote["price"], 600);
 
         let mut diamond_buy = diamond_body.clone();
         diamond_buy["expected_price"] = diamond_quote["price"].clone();
@@ -33565,7 +33565,7 @@ mod test {
         diamond_buy["quote_expires"] = diamond_quote["quote_expires"].clone();
         let res = post_internal(&pool, "/internal/economy/repair", Some(&token), diamond_buy, &ip).await?;
         assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 4955 - 180);
+        assert_eq!(coins_of(&pool, &uuid).await?, 4850 - 600);
 
         sqlx::query("DELETE FROM economy_tasks WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
 
@@ -33589,8 +33589,8 @@ mod test {
             ).await?,
         ).await?;
         assert_eq!(netherite_quote["units"], 3);
-        assert_eq!(netherite_quote["unit_price"], 175);
-        assert_eq!(netherite_quote["price"], 525);
+        assert_eq!(netherite_quote["unit_price"], 600);
+        assert_eq!(netherite_quote["price"], 1800);
 
         let mut netherite_buy = netherite_body.clone();
         netherite_buy["expected_price"] = netherite_quote["price"].clone();
@@ -33598,14 +33598,14 @@ mod test {
         netherite_buy["quote_expires"] = netherite_quote["quote_expires"].clone();
         let res = post_internal(&pool, "/internal/economy/repair", Some(&token), netherite_buy, &ip).await?;
         assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 4955 - 180 - 525);
+        assert_eq!(coins_of(&pool, &uuid).await?, 4850 - 600 - 1800);
 
         let eco = body_json(get_with_cookie(&pool, "/api/economy", None).await?).await?;
-        assert_eq!(eco["repair_unit_price"], 10);
-        assert_eq!(eco["repair_unit_prices"]["iron"], 10);
-        assert_eq!(eco["repair_unit_prices"]["gold"], 15);
-        assert_eq!(eco["repair_unit_prices"]["diamond"], 60);
-        assert_eq!(eco["repair_unit_prices"]["netherite"], 175);
+        assert_eq!(eco["repair_unit_price"], 35);
+        assert_eq!(eco["repair_unit_prices"]["iron"], 35);
+        assert_eq!(eco["repair_unit_prices"]["gold"], 50);
+        assert_eq!(eco["repair_unit_prices"]["diamond"], 200);
+        assert_eq!(eco["repair_unit_prices"]["netherite"], 600);
 
         drop_budget_pool(admin, pool, schema).await
     }

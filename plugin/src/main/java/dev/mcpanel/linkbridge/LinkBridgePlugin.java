@@ -1664,10 +1664,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         public static Long unitPrice(String materialName) {
-            if (isIronEquipment(materialName)) return 10L;
-            if (isGoldenArmor(materialName)) return 15L;
-            if (isDiamondArmor(materialName)) return 60L;
-            if (isNetheriteArmor(materialName)) return 175L;
+            if (isIronEquipment(materialName)) return 35L;
+            if (isGoldenArmor(materialName)) return 50L;
+            if (isDiamondArmor(materialName)) return 200L;
+            if (isNetheriteArmor(materialName)) return 600L;
             return null;
         }
     }
@@ -5338,7 +5338,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void serviceCommand(Player player,String[] args) {
         if(args.length==0) {
             player.sendMessage(tr(player,
-                "§b[Услуги] §7/services repair оценивает починку железной экипировки или золотой/алмазной/незеритовой брони (10/15/60/175 монет за 25% прочности, до 3 единиц в сутки UTC; резерв 1 000 монет).",
+                "§b[Услуги] §7/services repair оценивает починку железной экипировки или золотой/алмазной/незеритовой брони (35/50/200/600 монет за 25% прочности, до 3 единиц в сутки UTC; резерв 1 000 монет).",
                 "[Economy] /services repair shows a quote for the held iron equipment or golden/diamond/netherite armor. Repairs cost 10 coins (iron), 15 coins (gold), 60 coins (diamond), or 175 coins (netherite) per quarter durability, at most three units per UTC day; keep 1,000 coins."));
             return;
         }
