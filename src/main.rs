@@ -29856,6 +29856,8 @@ mod test {
                 is_muted: false,
                 is_sleeping: true,
                 status: Some("sleeping".to_string()),
+                is_vanished: false,
+                is_staff_char: false,
             }];
         }
 
