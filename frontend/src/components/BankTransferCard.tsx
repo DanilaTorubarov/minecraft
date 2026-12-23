@@ -121,7 +121,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
         </div>
       </div>
 
-      <p className="page-sub" style={{ marginTop: 0, marginBottom: 14 }}>
+      <p className="page-sub" style={{ marginTop: 0, marginBottom: compact ? 8 : 14, fontSize: compact ? 12.5 : undefined }}>
         {mode === 'deposit' ? t('bank.depositDesc') : t('bank.withdrawDesc')}
       </p>
 
@@ -129,7 +129,7 @@ export default function BankTransferCard({ accounts, bankCoins, compact = false 
       {success && <div className="note" data-tone="ok" role="status"><p>{success}</p></div>}
 
       <form onSubmit={handleTransfer} className="form">
-        <div className={compact ? 'aero-list' : 'aero-grid-2'}>
+        <div className="aero-grid-2" style={compact ? { gap: 10 } : undefined}>
           <div className="field">
             <label htmlFor="bank-player-select">{t('bank.playerSelect')}</label>
             <select
