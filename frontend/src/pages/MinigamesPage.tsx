@@ -13,7 +13,21 @@ import { plural } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
 import { useStatistics } from '../lib/useStatistics'
 import { useMinigameRules, usePayer } from '../lib/useMinigames'
-import { formatCoins, formatReturn, type Payer } from '../lib/minigames'
+import { formatCoins, type Payer } from '../lib/minigames'
+
+type GameId = 'chest' | 'mines' | 'minefall'
+type Volatility = 'low' | 'medium' | 'high'
+type VolatilityFilter = 'all' | Volatility
+
+interface GameCatalogItem {
+  id: GameId
+  icon: string
+  volatility: Volatility
+  title: string
+  desc: string
+  tag: string
+  playLabel: string
+}
 
 export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () => void }) {
   const { user, ready } = useAuth()
@@ -21,7 +35,9 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
   const { stats, loadError, retry } = useStatistics(user?.id)
   const { rules, error: rulesError, retry: retryRules } = useMinigameRules()
   const { payer, choose } = usePayer(stats?.accounts ?? [])
-  const [game, setGame] = useState<'chest' | 'mines' | 'minefall' | null>(null)
+  const [game, setGame] = useState<GameId | null>(null)
+  const [volatilityFilter, setVolatilityFilter] = useState<VolatilityFilter>('all')
+  const [showBank, setShowBank] = useState(false)
   const [demoPreferred, setDemoPreferred] = useState(false)
   const [demoBalance, setDemoBalance] = useState(DEMO_INITIAL_BALANCE)
 
@@ -88,33 +104,99 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
     other: locale === 'en' ? 'coins' : 'монет',
   })
 
-  return <div className="minigame-workspace">
-    <div className="page-head"><h1>{t('games.title')}</h1><p className="page-sub">{t('games.hubSub')}</p></div>
+  const volatilityLabel = (v: Volatility) => {
+    if (v === 'low') return locale === 'en' ? 'Low risk' : 'Низкий риск'
+    if (v === 'medium') return locale === 'en' ? 'Medium risk' : 'Средний риск'
+    return locale === 'en' ? 'High risk' : 'Высокий риск'
+  }
+
+  const catalog: GameCatalogItem[] = [
+    {
+      id: 'chest',
+      icon: chestIcon,
+      volatility: 'medium',
+      title: t('games.chest.title'),
+      desc: t('games.chest.cardDesc'),
+      tag: locale === 'en' ? '3×3 slot · 3 paylines' : 'Слот 3×3 · 3 линии',
+      playLabel: t('games.chest.playBtn'),
+    },
+    {
+      id: 'mines',
+      icon: minesIcon,
+      volatility: 'high',
+      title: t('games.mines.title'),
+      desc: t('games.mines.cardDesc'),
+      tag: locale === 'en' ? `5×5 field · ${rules.mines.min_safe}+ ores` : `Поле 5×5 · от ${rules.mines.min_safe} руды`,
+      playLabel: t('games.mines.playBtn'),
+    },
+    {
+      id: 'minefall',
+      icon: minefallIcon,
+      volatility: 'low',
+      title: t('games.minefall.title'),
+      desc: t('games.minefall.cardDesc'),
+      tag: locale === 'en' ? '10-column shaft' : 'Шахта · 10 колонок',
+      playLabel: t('games.minefall.playBtn'),
+    },
+  ]
+
+  const visibleGames = volatilityFilter === 'all'
+    ? catalog
+    : catalog.filter((item) => item.volatility === volatilityFilter)
+
+  const filterOptions: Array<{ id: VolatilityFilter; label: string }> = [
+    { id: 'all', label: locale === 'en' ? `All (${catalog.length})` : `Все (${catalog.length})` },
+    { id: 'low', label: locale === 'en' ? 'Low' : 'Низкая' },
+    { id: 'medium', label: locale === 'en' ? 'Medium' : 'Средняя' },
+    { id: 'high', label: locale === 'en' ? 'High' : 'Высокая' },
+  ]
+
+  return <div className="minigame-workspace games-hub">
+    <section className="games-hero">
+      <div className="games-hero-main">
+        <h1>{t('games.title')}</h1>
+        <p className="page-sub">{t('games.hubSub')}</p>
+      </div>
+      <div className="games-hero-controls">
+        <div className="chest-balance-pill casino-payer-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
+          <span className="bank-pill-label">{isDemo ? t('games.demo.balanceLabel') : (locale === 'en' ? 'Web Bank:' : 'Web Bank:')}</span>
+          <span className="chest-balance-num">{formatCoins(bankCoins, locale)}</span>
+          <span className="chest-balance-label">{bankCoinWord}</span>
+        </div>
+        {!isDemo && (
+          <div className="games-pocket-wrap">
+            <span className="muted">{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
+            <PayerSelect payer={activePayer} accounts={accounts} onChoose={choose} />
+          </div>
+        )}
+        <div className="games-hero-actions">
+          {!isDemo && stats && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-expanded={showBank}
+              onClick={() => setShowBank((open) => !open)}
+            >
+              {showBank
+                ? (locale === 'en' ? 'Hide bank' : 'Скрыть банк')
+                : (locale === 'en' ? 'Deposit / Withdraw' : 'Пополнить / Вывести')}
+            </button>
+          )}
+          {canPlayReal && !isDemo && (
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDemoPreferred(true)}>
+              {t('games.demo.switchToDemo')}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
     {rulesNotice}
     {demoBanner}
     {user && !stats && loadError && (
       <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={retry}>{t('games.retryPlayers')}</button></div>
     )}
-    <div className="game-toolbar">
-      <div className="chest-balance-pill casino-payer-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
-        <span className="bank-pill-label">{isDemo ? t('games.demo.balanceLabel') : t('games.bankPillLabel')}</span>
-        <span className="chest-balance-num">{formatCoins(bankCoins, locale)}</span>
-        <span className="chest-balance-label">{bankCoinWord}</span>
-      </div>
-      {!isDemo && <PayerSelect payer={activePayer} accounts={accounts} onChoose={choose} />}
-      {canPlayReal && !isDemo && (
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDemoPreferred(true)}>
-          {t('games.demo.switchToDemo')}
-        </button>
-      )}
-    </div>
-    <div className="game-library">
-      <section className="game-library-entry"><img src={chestIcon} alt="" /><div><h2>{t('games.chest.title')}</h2><p>{t('games.chest.cardDesc')}</p><p className="muted">{t('games.chest.rtpLine', { rtp: formatReturn(rules.chest.rtp_x10000) })}</p><button className="btn btn-primary" onClick={() => setGame('chest')}>{t('games.chest.playBtn')}</button></div></section>
-      <section className="game-library-entry"><img src={minesIcon} alt="" /><div><h2>{t('games.mines.title')}</h2><p>{t('games.mines.cardDesc')}</p><p className="muted">{t('games.mines.metaLine', { min: rules.mines.min_safe })}</p><button className="btn btn-primary" onClick={() => setGame('mines')}>{t('games.mines.playBtn')}</button></div></section>
-      <section className="game-library-entry"><img src={minefallIcon} alt="" /><div><h2>{t('games.minefall.title')}</h2><p>{t('games.minefall.cardDesc')}</p><p className="muted">{t('games.minefall.metaLine', { rtp: formatReturn(rules.minefall?.rtp_x10000 ?? 9400) })}</p><button className="btn btn-primary" onClick={() => setGame('minefall')}>{t('games.minefall.playBtn')}</button></div></section>
-    </div>
-    {!isDemo && stats && (
-      <section className="section" style={{ marginTop: '24px' }}>
+    {!isDemo && stats && showBank && (
+      <section className="games-bank-drawer" aria-label={t('games.bankSectionTitle')}>
         <div className="section-head">
           <h2>{t('games.bankSectionTitle')}</h2>
           <p className="muted">{t('games.bankSectionSub')}</p>
@@ -126,6 +208,44 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
         />
       </section>
     )}
+    <div className="games-filter-bar" role="group" aria-label={locale === 'en' ? 'Filter games by volatility' : 'Фильтр игр по волатильности'}>
+      <span className="muted games-filter-label">{locale === 'en' ? 'Volatility:' : 'Волатильность:'}</span>
+      {filterOptions.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          className={`stats-filter-pill${volatilityFilter === opt.id ? ' is-active' : ''}`}
+          aria-pressed={volatilityFilter === opt.id}
+          onClick={() => setVolatilityFilter(opt.id)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+    <div className="games-catalog-grid">
+      {visibleGames.map((item) => (
+        <article className="game-card-aero" data-volatility={item.volatility} key={item.id}>
+          <div className="game-card-top">
+            <div className="game-card-icon-wrap">
+              <img src={item.icon} alt="" draggable={false} />
+            </div>
+            <span className={`game-risk-badge is-${item.volatility}`}>
+              {volatilityLabel(item.volatility)}
+            </span>
+          </div>
+          <div className="game-card-body">
+            <h2>{item.title}</h2>
+            <p className="game-card-desc">{item.desc}</p>
+          </div>
+          <div className="game-card-footer">
+            <span className="game-card-tag">{item.tag}</span>
+            <button type="button" className="btn btn-primary" onClick={() => setGame(item.id)}>
+              {item.playLabel}
+            </button>
+          </div>
+        </article>
+      ))}
+    </div>
     <p className="game-rules">{t('games.hubRules')}</p>
   </div>
 }
