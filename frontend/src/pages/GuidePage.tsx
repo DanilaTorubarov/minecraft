@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  ALL_GUIDE_STEP_IDS,
   GUIDE_COMMANDS,
   effectiveCompletedSteps,
   onboardingProgress,
@@ -34,20 +33,149 @@ interface GuideStepSpec {
 }
 
 const STEP_SPECS: readonly GuideStepSpec[] = [
-  { id: 'link', commands: ['/website link <code>', '/website email'] },
-  { id: 'private', commands: ['/ps buy', '/ps gui', '/mine', '/minershop', '/home'] },
+  { id: 'link', commands: ['/website link <code>', '/website email', '/lang ru'] },
+  { id: 'private', commands: ['/ps buy', '/ps gui', '/ps border', '/mine', '/minershop', '/home'] },
   { id: 'market', commands: ['/ah', '/sell <price>', '/bank', '/mail'] },
   { id: 'social', commands: ['/clan create <tag> <name>', '/tell <player> <msg>', '/r <msg>', '/sb'] },
-  { id: 'games', commands: ['/quests', '/help', '/report bug <text>'] },
+  { id: 'games', commands: ['/quests', '/casino', '/spawn', '/rtp', '/report bug <text>'] },
 ]
 
 const CATEGORY_LABEL_KEYS: { id: 'all' | GuideCommandCategory; key: string }[] = [
   { id: 'all', key: 'guide.cat.all' },
   { id: 'basics', key: 'guide.cat.basics' },
+  { id: 'travel', key: 'guide.cat.travel' },
+  { id: 'spawn', key: 'guide.cat.spawn' },
   { id: 'privates', key: 'guide.cat.privates' },
   { id: 'economy', key: 'guide.cat.economy' },
   { id: 'clans', key: 'guide.cat.clans' },
   { id: 'chat', key: 'guide.cat.chat' },
+]
+
+interface FeatureCard {
+  id: string
+  ruTitle: string
+  enTitle: string
+  ruTag: string
+  enTag: string
+  ruPoints: string[]
+  enPoints: string[]
+}
+
+const FEATURE_CARDS: readonly FeatureCard[] = [
+  {
+    id: 'spawn',
+    ruTitle: 'Спавн 200x200 и NPC',
+    enTitle: 'Spawn 200x200 & NPCs',
+    ruTag: 'Безопасная зона',
+    enTag: 'Safe Zone',
+    ruPoints: [
+      'Защита от ломания/строек, нет урона от падения и постоянный снег.',
+      'Внутри спавна работает keepInventory — сундуки смерти (GravesSystem) не спавнятся.',
+      'Естественный спавн мобов выключен. Точка возрождения всегда ровно (0, 194, 0).',
+      '5 двуязычных NPC: Аукцион, Кирки, Почта, Квесты, Шахта + Стартовый домик и 12 голограмм RU/EN.',
+    ],
+    enPoints: [
+      'Protected from griefing, zero fall damage, and constant snowfall.',
+      'keepInventory is active on spawn — death graves (GravesSystem) do not spawn here.',
+      'Natural mob spawning is disabled. Spawn point is fixed at (0, 194, 0).',
+      '5 bilingual NPCs: Auction, Pickaxes, Mail, Quests, Mine + Starter House and 12 RU/EN holograms.',
+    ],
+  },
+  {
+    id: 'pvp',
+    ruTitle: 'PvP-режим и арена',
+    enTitle: 'PvP Mode & Arena',
+    ruTag: '30с бой',
+    enTag: '30s Combat',
+    ruPoints: [
+      'Удар/стрела по игроку запускает 30-секундный таймер боя (BossBar у обоих).',
+      'В бою заблокированы /spawn, /bed, /rtp и /rtp far; движение сбивает 5с ожидание.',
+      'Во время боя нельзя забежать на спавн — барьер отталкивает назад.',
+      'На спавне есть PvP-арена (-62, 150, -46) -> (-14, 170, -14) с уведомлениями и keepInventory.',
+    ],
+    enPoints: [
+      'Melee or projectile hits start a 30s combat timer (BossBar for both players).',
+      '/spawn, /bed, /rtp, and /rtp far are blocked in combat; moving cancels the 5s warmup.',
+      'Players in combat are knocked back by the spawn barrier.',
+      'Spawn PvP Arena (-62, 150, -46) -> (-14, 170, -14) features chat alerts and keepInventory.',
+    ],
+  },
+  {
+    id: 'travel',
+    ruTitle: 'Телепорты и портал Шрека',
+    enTitle: 'Teleports & Shrek Portal',
+    ruTag: 'Навигация',
+    enTag: 'Travel',
+    ruPoints: [
+      '/rtp (200-950 блоков) и /rtp far (1100-4800 блоков) — общий кулдаун 1 час.',
+      '/spawn и /bed — общий кулдаун 1 минута. Перед любым ТП нужно стоять 5 секунд.',
+      'RTP автоматически обходит приваты и постройки в первых 5 попытках.',
+      'Портал в рту Шрека на спавне (-24, 157, -3) -> (-19, 158, 3) отправляет в /rtp far.',
+    ],
+    enPoints: [
+      '/rtp (200-950 blocks) and /rtp far (1100-4800 blocks) share a 1-hour cooldown.',
+      '/spawn and /bed share a 1-minute cooldown. All teleports require a 5s stand-still warmup.',
+      'RTP avoids privates and player structures during the first 5 attempts.',
+      'Shrek Mouth Portal at spawn (-24, 157, -3) -> (-19, 158, 3) triggers /rtp far.',
+    ],
+  },
+  {
+    id: 'privates',
+    ruTitle: 'Приваты, шахта и рейды',
+    enTitle: 'Privates, Mine & Raids',
+    ruTag: 'Цены 2026-12',
+    enTag: 'Updated Prices',
+    ruPoints: [
+      'До 3 ядер с бесконечной высотой Y: 1-е — 400, 2-е — 12 000, 3-е — 30 000 монет.',
+      'Топливо хранится до 72ч (кристаллы тира 1-4: +2/3/4/6ч). Подсветка: /ps border.',
+      'Шахта /mine (5 мин, кулдаун 4ч) с возвратом на исходную точку. Кирки: 200 / 1 800 / 9 500 / 45 000.',
+      'Рейды /raid: Пробивной заряд — 10 000, Рейд-TNT — 4 000 монет. Уведомления breach приходят на сайт.',
+    ],
+    enPoints: [
+      'Up to 3 infinite-height cores: 1st — 400, 2nd — 12,000, 3rd — 30,000 coins.',
+      'Fuel stores up to 72h (Tier 1-4 crystals: +2/3/4/6h). Borders: /ps border.',
+      'Fuel Mine /mine (5 min, 4h cooldown) returns you to your entry spot. Pickaxes: 200 / 1,800 / 9,500 / 45,000.',
+      'Raids /raid: Breach Charge — 10,000, Raid TNT — 4,000 coins. Breach alerts appear on the website.',
+    ],
+  },
+  {
+    id: 'casino',
+    ruTitle: 'Казино и мини-игры',
+    enTitle: 'Casino & Minigames',
+    ruTag: 'Общий баланс',
+    enTag: 'Shared Coins',
+    ruPoints: [
+      'На спавне в зоне казино: /casino [roulette|mines] (Сундук удачи и Сапёр).',
+      'ПКМ по автоматам открывает «Сундук удачи», ПКМ по столу рулетки — «Сапёр».',
+      'На сайте доступны те же игры + эксклюзив «Падающая кирка» (Minefall).',
+      'Ставки от 10 до 100 000 монет — все исходы считает сервер.',
+    ],
+    enPoints: [
+      'In the spawn casino area: /casino [roulette|mines] (Lucky Chest & Minesweeper).',
+      'Right-click slot machines for Lucky Chest, or the roulette table for Minesweeper.',
+      'The website offers those games plus exclusive Minefall (Falling Pickaxe).',
+      'Bets from 10 to 100,000 coins — all outcomes are decided server-side.',
+    ],
+  },
+  {
+    id: 'sync',
+    ruTitle: 'Сайт, Discord и Telegram',
+    enTitle: 'Web, Discord & Telegram',
+    ruTag: 'Синхронизация',
+    enTag: 'Live Sync',
+    ruPoints: [
+      'Единая привязка аккаунта, 3D-карта BlueMap (игроки скрыты), статистика и инвентарь.',
+      'Мост общего чата (Игра <-> Сайт <-> Discord <-> Telegram). Личные сообщения приватны.',
+      'Единые репорты с двусторонними ответами (/report reply <текст>) во всех каналах.',
+      'Лента новостей с автопубликацией в Discord и Telegram-канал. Анти-Xray: Orebfuscator 5.6.2 (26.4.1).',
+    ],
+    enPoints: [
+      'Unified account linking, BlueMap 3D map (players hidden), stats, and inventory.',
+      'Public realm chat bridge (Game <-> Web <-> Discord <-> Telegram). DMs stay private.',
+      'Unified reports with two-way replies (/report reply <text>) across every platform.',
+      'News feed syndicated to Discord and Telegram channel. Anti-Xray: Orebfuscator 5.6.2 (26.4.1).',
+    ],
+  },
 ]
 
 export default function GuidePage({
@@ -61,16 +189,24 @@ export default function GuidePage({
   onOpenCasino,
   onOpenLeaderboards,
 }: Props) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const ru = locale === 'ru'
   const [state, setState] = useState<OnboardingState>(() => readOnboardingState())
   const [category, setCategory] = useState<'all' | GuideCommandCategory>('all')
+  const [query, setQuery] = useState('')
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null)
 
   const completed = effectiveCompletedSteps(state, linkedCount)
   const progress = onboardingProgress(state, linkedCount)
-  const visibleCommands = category === 'all'
-    ? GUIDE_COMMANDS
-    : GUIDE_COMMANDS.filter((entry) => entry.category === category)
+  const q = query.trim().toLowerCase()
+  const visibleCommands = GUIDE_COMMANDS.filter((entry) => {
+    if (category !== 'all' && entry.category !== category) return false
+    if (!q) return true
+    return (
+      entry.command.toLowerCase().includes(q) ||
+      t(`guide.cmd.${entry.id}`).toLowerCase().includes(q)
+    )
+  })
 
   function updateState(next: OnboardingState) {
     setState(next)
@@ -215,7 +351,54 @@ export default function GuidePage({
           />
         </div>
 
+        {/* Complete Server Features Overview */}
+        <section aria-label={ru ? 'Все функции сервера' : 'Server features'} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+              {ru ? 'Все возможности Oasis Aero' : 'All Oasis Aero Features'}
+            </h2>
+            <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
+              {ru
+                ? 'Актуальный обзор спавна, PvP, телепортов, приватов, казино и кроссплатформенной синхронизации.'
+                : 'Up-to-date overview of spawn, PvP, teleports, privates, casino, and cross-platform sync.'}
+            </p>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
+              gap: 12,
+            }}
+          >
+            {FEATURE_CARDS.map((card) => (
+              <article
+                key={card.id}
+                className="aero-card"
+                style={{ padding: '14px 16px', display: 'grid', gap: 8, alignContent: 'start' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>
+                    {ru ? card.ruTitle : card.enTitle}
+                  </h3>
+                  <span className="aero-badge" style={{ fontSize: 10, whiteSpace: 'nowrap' }}>
+                    {ru ? card.ruTag : card.enTag}
+                  </span>
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)' }}>
+                  {(ru ? card.ruPoints : card.enPoints).map((point) => (
+                    <li key={point}>{point}</li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* 5 Onboarding Steps */}
         <section aria-label={t('guide.checklistAria')} style={{ display: 'grid', gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+            {ru ? 'Чек-лист новичка (5 шагов)' : 'Newcomer Checklist (5 Steps)'}
+          </h2>
           {STEP_SPECS.map((step) => {
             const isAutoLinked = step.id === 'link' && linkedCount > 0
             const checked = completed.includes(step.id)
@@ -232,9 +415,9 @@ export default function GuidePage({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                   <div>
-                    <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
+                    <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
                       {t(`guide.step.${step.id}.title`)}
-                    </h2>
+                    </h3>
                     <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
                       {t(`guide.step.${step.id}.subtitle`)}
                     </div>
@@ -285,6 +468,7 @@ export default function GuidePage({
           })}
         </section>
 
+        {/* Full Searchable Command Reference */}
         <section
           aria-labelledby="guide-commands-heading"
           className="aero-card"
@@ -293,63 +477,87 @@ export default function GuidePage({
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <div>
               <h2 id="guide-commands-heading" style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                {t('guide.commandsTitle', { count: ALL_GUIDE_STEP_IDS.length })}
+                {t('guide.commandsTitle', { count: CATEGORY_LABEL_KEYS.length - 1 })}
               </h2>
               <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
                 {t('guide.commandsSubtitle')}
               </p>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {CATEGORY_LABEL_KEYS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={category === item.id ? 'btn btn-primary' : 'btn btn-quiet'}
-                  aria-pressed={category === item.id}
-                  onClick={() => {
-                    playSound('click')
-                    setCategory(item.id)
-                  }}
-                  style={{ fontSize: 12, padding: '4px 10px' }}
-                >
-                  {t(item.key)}
-                </button>
-              ))}
-            </div>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={ru ? 'Поиск команды…' : 'Search command…'}
+              aria-label={ru ? 'Поиск команды' : 'Search command'}
+              style={{
+                flex: '0 1 230px',
+                minHeight: 32,
+                padding: '4px 10px',
+                borderRadius: 7,
+                border: '1px solid var(--frame)',
+                background: 'var(--field)',
+                color: 'var(--text)',
+                fontSize: 12.5,
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {CATEGORY_LABEL_KEYS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={category === item.id ? 'btn btn-primary' : 'btn btn-quiet'}
+                aria-pressed={category === item.id}
+                onClick={() => {
+                  playSound('click')
+                  setCategory(item.id)
+                }}
+                style={{ fontSize: 12, padding: '4px 10px' }}
+              >
+                {t(item.key)}
+              </button>
+            ))}
           </div>
 
           <div style={{ display: 'grid', gap: 8 }}>
-            {visibleCommands.map((entry) => (
-              <div
-                key={entry.command}
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  background: 'var(--surface-soft)',
-                  border: '1px solid var(--line)',
-                }}
-              >
-                <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-                  <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
-                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    {t(`guide.cmd.${entry.id}`)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  onClick={() => { void handleCopyCommand(entry.command) }}
-                  style={{ fontSize: 12, padding: '4px 10px', flexShrink: 0 }}
+            {visibleCommands.length === 0 ? (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                {ru ? 'Ничего не найдено. Попробуйте другой запрос.' : 'No commands match your filter.'}
+              </p>
+            ) : (
+              visibleCommands.map((entry) => (
+                <div
+                  key={entry.command}
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--surface-soft)',
+                    border: '1px solid var(--line)',
+                  }}
                 >
-                  {copiedCmd === entry.command ? t('guide.copied') : t('guide.copy')}
-                </button>
-              </div>
-            ))}
+                  <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+                    <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {t(`guide.cmd.${entry.id}`)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() => { void handleCopyCommand(entry.command) }}
+                    style={{ fontSize: 12, padding: '4px 10px', flexShrink: 0 }}
+                  >
+                    {copiedCmd === entry.command ? t('guide.copied') : t('guide.copy')}
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </section>
       </main>

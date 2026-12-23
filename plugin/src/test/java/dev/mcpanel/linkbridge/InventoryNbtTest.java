@@ -238,8 +238,8 @@ public final class InventoryNbtTest {
 
         // Private block rules
         check(LinkBridgePlugin.PrivateRules.nextBlockPrice(0) == 400L, "1st private block price is 400");
-        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(1) == 18000L, "2nd private block price is 18000");
-        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(2) == 55000L, "3rd private block price is 55000");
+        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(1) == 12000L, "2nd private block price is 12000");
+        check(LinkBridgePlugin.PrivateRules.nextBlockPrice(2) == 30000L, "3rd private block price is 30000");
         check(LinkBridgePlugin.PrivateRules.requiredReserve(1) == 0L, "1st private block has no reserve requirement");
         check(LinkBridgePlugin.PrivateRules.requiredReserve(2) == 1000L, "2nd private block requires 1000 reserve");
         check(LinkBridgePlugin.PrivateRules.requiredReserve(3) == 1000L, "3rd private block requires 1000 reserve");
@@ -381,8 +381,8 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.RaidRules.BREACH_DURATION_SECONDS == 300L, "Breach lasts 5 minutes");
         check(LinkBridgePlugin.RaidRules.BREACH_RADIUS == 3, "Breach radius is 3 blocks");
         check(LinkBridgePlugin.RaidRules.FUSE_SECONDS == 10, "Fuse is 10 seconds");
-        check(LinkBridgePlugin.RaidRules.CHARGE_PRICE == 35000L, "Breach charge costs 35000 coins");
-        check(LinkBridgePlugin.RaidRules.TNT_PRICE == 15000L, "Raid TNT costs 15000 coins");
+        check(LinkBridgePlugin.RaidRules.CHARGE_PRICE == 10000L, "Breach charge costs 10000 coins");
+        check(LinkBridgePlugin.RaidRules.TNT_PRICE == 4000L, "Raid TNT costs 4000 coins");
 
         // Raid interactable and TNT damage permissions
         // In raid: only chests/barrels/shulkers can be opened, NOT doors or trapdoors
