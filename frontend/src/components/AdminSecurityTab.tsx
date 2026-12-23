@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ApiError,
+  adminRevokeStaffCharacter,
   banAdminWebUser,
   getAdminSecurityAlts,
   getAdminSecurityAudit,
@@ -770,18 +771,50 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                             ? u.minecraft_accounts.map((mc) => displayPlayerName(mc.username)).join(', ')
                             : t('admin.sec.accounts.noMc')}
                         </span>
+                        {u.staff_character && (
+                          <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                            {t('admin.staffChar.badge', { name: displayPlayerName(u.staff_character.username) })}
+                          </span>
+                        )}
                       </button>
 
-                      {!u.is_admin && (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          disabled={actionBusy !== null}
-                          onClick={() => void handleToggleModerator(u.id, u.login_displayed, false)}
-                        >
-                          {t('admin.sec.detail.revokeMod')}
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {u.staff_character && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={actionBusy !== null}
+                            onClick={async () => {
+                              const name = displayPlayerName(u.staff_character!.username)
+                              if (!window.confirm(t('admin.staffChar.confirmRevoke', { name, login: u.login_displayed }))) return
+                              setActionBusy(`revoke-staff-${u.id}`)
+                              try {
+                                await adminRevokeStaffCharacter(u.id)
+                                onSuccess(t('admin.staffChar.okRevoked', { login: u.login_displayed }))
+                                playSound('done')
+                                const list = await getAdminSecurityStaff()
+                                setStaffUsers(list)
+                              } catch {
+                                onError(t('admin.staffChar.errUnlink'))
+                              } finally {
+                                setActionBusy(null)
+                              }
+                            }}
+                          >
+                            {t('admin.staffChar.revokeBtn')}
+                          </button>
+                        )}
+                        {!u.is_admin && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={actionBusy !== null}
+                            onClick={() => void handleToggleModerator(u.id, u.login_displayed, false)}
+                          >
+                            {t('admin.sec.detail.revokeMod')}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
