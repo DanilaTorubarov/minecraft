@@ -53,11 +53,12 @@ bedrock:
     # You can list an address this machine does not have, such as your public IP, if your router forwards that port
     # to this machine. You need to set up the port forwarding yourself.
     # Leave empty to use this machine's own addresses, plus the public address found with "stun-discovery".
-    advertise-addresses: []
+    advertise-addresses:
+    - "46.138.249.160"
 
     # Finds this server's public address through STUN when "advertise-addresses" is empty.
     # Built-in signaling asks public STUN servers, and the external signaling service asks its own.
-    stun-discovery: true
+    stun-discovery: false
 
     # Settings for built-in signaling. Only used in the "builtin" and "hybrid" modes.
     builtin:
