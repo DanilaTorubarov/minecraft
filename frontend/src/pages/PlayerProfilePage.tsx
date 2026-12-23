@@ -462,9 +462,8 @@ export default function PlayerProfilePage({
                       )}
                     </div>
                   </div>
-                </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
                   {profile.is_self ? (
                     !embedded && (
                       <button
@@ -568,6 +567,7 @@ export default function PlayerProfilePage({
                       {t('profile.reportBtn')}
                     </button>
                   )}
+                  </div>
                 </div>
 
                 {actionNotice && (
