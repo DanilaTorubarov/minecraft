@@ -6047,6 +6047,87 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         enterOrRefreshPvpCombat(victim, attacker);
         enterOrRefreshPvpCombat(attacker, victim);
+        checkTriggerBotPattern(attacker);
+    }
+
+    private final Map<UUID, Long> lastPvpHitAt = new ConcurrentHashMap<>();
+    private final Map<UUID, java.util.Deque<Long>> pvpHitIntervals = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> triggerBotFlags = new ConcurrentHashMap<>();
+
+    private void checkTriggerBotPattern(Player attacker) {
+        if (attacker == null || !attacker.isOnline()
+                || attacker.getGameMode() == GameMode.CREATIVE
+                || attacker.getGameMode() == GameMode.SPECTATOR
+                || isStaffCharacter(attacker)
+                || attacker.getUniqueId().getMostSignificantBits() == 0L
+                || attacker.getName().startsWith(".")) {
+            return;
+        }
+        UUID uuid = attacker.getUniqueId();
+        long now = System.currentTimeMillis();
+        Long prev = lastPvpHitAt.put(uuid, now);
+        if (prev == null) return;
+        long dt = now - prev;
+        if (dt > 2_500L) {
+            pvpHitIntervals.remove(uuid);
+            return;
+        }
+        if (dt < 75L) {
+            int flags = triggerBotFlags.merge(uuid, 1, Integer::sum);
+            notifyTriggerBotFlag(attacker, flags, "instant-hit " + dt + "ms");
+            return;
+        }
+        java.util.Deque<Long> samples = pvpHitIntervals.computeIfAbsent(uuid, k -> new java.util.ArrayDeque<>());
+        double mean = 0.0;
+        double stddev = 999.0;
+        int size;
+        synchronized (samples) {
+            samples.addLast(dt);
+            while (samples.size() > 10) {
+                samples.pollFirst();
+            }
+            size = samples.size();
+            if (size >= 10) {
+                long sum = 0L;
+                for (long v : samples) sum += v;
+                mean = sum / (double) size;
+                double sq = 0.0;
+                for (long v : samples) {
+                    double d = v - mean;
+                    sq += d * d;
+                }
+                stddev = Math.sqrt(sq / size);
+                if (mean >= 450.0 && mean <= 1_150.0 && stddev < 22.0) {
+                    samples.clear();
+                } else {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
+        int flags = triggerBotFlags.merge(uuid, 1, Integer::sum);
+        notifyTriggerBotFlag(attacker, flags, String.format(Locale.ROOT, "mean=%.0fms sd=%.1fms", mean, stddev));
+    }
+
+    private void notifyTriggerBotFlag(Player attacker, int flags, String detail) {
+        String alert = "§c[Античит] §e" + attacker.getName() + " §7подозрение на §cTriggerBot/AutoClicker §8(" + detail + ", VL " + flags + ")";
+        for (Player staff : getServer().getOnlinePlayers()) {
+            if (staff.isOp() || isStaffCharacter(staff) || staff.hasPermission("grim.alerts")) {
+                staff.sendMessage(Component.text(alert));
+            }
+        }
+        getLogger().info("[AntiCheat] TriggerBot/AutoClicker flag: " + attacker.getName() + " (" + detail + ", VL " + flags + ")");
+        if (flags >= 3) {
+            triggerBotFlags.remove(attacker.getUniqueId());
+            getServer().getScheduler().runTask(this, () -> {
+                if (attacker.isOnline()) {
+                    attacker.kick(Component.text(tr(attacker,
+                        "Подозрительная активность (TriggerBot / AutoClicker).",
+                        "Suspicious activity (TriggerBot / AutoClicker).")));
+                }
+            });
+        }
     }
 
     @EventHandler(priority = EventPriority.LOW)
@@ -9329,6 +9410,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         xpBottleThrowWindow.remove(id);
         xpBottleViolations.remove(id);
         airHoverState.remove(id);
+        lastPvpHitAt.remove(id);
+        pvpHitIntervals.remove(id);
+        triggerBotFlags.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
