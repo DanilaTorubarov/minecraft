@@ -94,6 +94,11 @@ commands:
         usage: /scoreboard [on|off]
         aliases: [sb, hud, board]
         permission: linkbridge.scoreboard
+    actionbar:
+        description: Toggle non-critical Action Bar hints (zones, privates, quest progress) on or off.
+        usage: /actionbar [on|off]
+        aliases: [ab]
+        permission: linkbridge.actionbar
     tell:
         description: Send a private message to a player (delivered in-game and to website DMs).
         usage: /tell <player> <message>
@@ -154,6 +159,9 @@ permissions:
         default: true
     linkbridge.scoreboard:
         description: Toggle the personal HUD scoreboard after authentication.
+        default: true
+    linkbridge.actionbar:
+        description: Toggle non-critical Action Bar HUD hints after authentication.
         default: true
     linkbridge.report:
         description: Use /report to send a bug or player report after authentication.

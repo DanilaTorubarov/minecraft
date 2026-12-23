@@ -503,6 +503,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, this::pollAuthPasswordResets, 100L, 100L);
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
+        actionBarOffKey = new NamespacedKey(this, "actionbar_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
         staffActiveKey = new NamespacedKey(this, "staff_active");
         staffDemoteResetKey = new NamespacedKey(this, "staff_demote_reset");
@@ -841,6 +842,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("scoreboard")) {
             scoreboardCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("actionbar")) {
+            actionBarCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("inspect")) {
@@ -4375,14 +4380,33 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 + getPendingQuestDelta(uuid, id, kind, true);
             ready = ready && sec >= target;
         }
-        if (!ready) return;
+        if (!ready) {
+            boolean en = isEnglish(player);
+            String title = formatQuestDisplayName(kind, en);
+            String msg;
+            if ("starter_iron".equals(kind)) {
+                long sec = (contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L)
+                    + getPendingQuestDelta(uuid, id, kind, true);
+                msg = en
+                    ? "§e[Quest] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + " §7| §b" + Math.min(sec, target) + "/" + target
+                    : "§e[Квест] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + " §7| §b" + Math.min(sec, target) + "/" + target;
+            } else {
+                long reward = contract.has("reward_coins") ? contract.get("reward_coins").getAsLong() : 0L;
+                String rewSuffix = reward > 0 ? (" §6+" + reward + (en ? "c" : "м")) : "";
+                msg = en
+                    ? "§e[Quest] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + rewSuffix
+                    : "§e[Квест] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + rewSuffix;
+            }
+            sendHudActionBar(player, AB_PRIO_INFO, 2500L, msg);
+            return;
+        }
 
         if (questReadyNotified.add(uuid + ":" + id)) {
             boolean en = isEnglish(player);
             String title = formatQuestDisplayName(kind, en);
-            player.sendActionBar(Component.text(en
+            sendHudActionBar(player, AB_PRIO_DENY, 3500L, en
                 ? "§a✔ Completed: §e" + title + " §7— delivering reward..."
-                : "§a✔ Выполнен: §e" + title + " §7— начисляем награду..."));
+                : "§a✔ Выполнен: §e" + title + " §7— начисляем награду...");
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
             getServer().getScheduler().runTaskAsynchronously(this, () -> {
                 flushEconomy(requestTimeout);
@@ -8809,7 +8833,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage("§b[Спавн] §7Территория спавна (200×200) защищена от разрушения.");
+            event.getPlayer().sendActionBar(Component.text(tr(event.getPlayer(),
+                "§b[Спавн] §cНельзя ломать блоки на спавне",
+                "§b[Spawn] §cYou cannot break blocks at spawn")));
         }
     }
 
@@ -8821,7 +8847,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage("§b[Спавн] §7Территория спавна (200×200) защищена от строительства.");
+            event.getPlayer().sendActionBar(Component.text(tr(event.getPlayer(),
+                "§b[Спавн] §cНельзя строить на спавне",
+                "§b[Spawn] §cYou cannot build at spawn")));
         }
     }
 
@@ -9124,7 +9152,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 action.run();
                 return;
             }
-            player.sendActionBar(net.kyori.adventure.text.Component.text("Телепортация через " + secondsLeft[0] + " сек..."));
+            sendHudActionBar(player, AB_PRIO_CRITICAL, 1500L, tr(player,
+                "§b[Телепорт] §fПеренос через §e" + secondsLeft[0] + " §fсек...",
+                "§b[Teleport] §fTeleporting in §e" + secondsLeft[0] + "s..."));
             secondsLeft[0]--;
         }, 0L, 20L);
         activeWarmups.put(id, holder[0]);
@@ -9138,6 +9168,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         spawnPvpBarrierMsgCooldown.remove(id);
         insideSpawnArenaPlayers.remove(id);
         spawnBackLocations.remove(id);
+        activeActionBars.remove(id);
+        lastPrivateZoneByPlayer.remove(id);
+        insideSpawnZonePlayers.remove(id);
+        actionBarDisabled.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
@@ -9520,26 +9554,77 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Player player = event.getPlayer();
         boolean wasInArena = isInSpawnPvpArena(from);
         boolean nowInArena = isInSpawnPvpArena(to);
+        boolean en = isEnglish(player);
         if (nowInArena && !wasInArena) {
             if (insideSpawnArenaPlayers.add(player.getUniqueId())) {
-                player.sendMessage("§c[PvP Арена] §7Вы вошли на PvP-арену! Вещи и опыт сохраняются.");
+                sendHudActionBar(player, AB_PRIO_ZONE, 3000L, en
+                    ? "§c[PvP Arena] §fEntered PvP arena §7— items kept on death"
+                    : "§c[PvP Арена] §fВход на PvP-арену §7— вещи сохраняются");
                 player.playSound(to, org.bukkit.Sound.ITEM_ARMOR_EQUIP_IRON, 0.8f, 1.0f);
             }
         } else if (!nowInArena && wasInArena) {
             if (insideSpawnArenaPlayers.remove(player.getUniqueId())) {
-                player.sendMessage("§a[PvP Арена] §7Вы вышли с PvP-арены.");
+                sendHudActionBar(player, AB_PRIO_ZONE, 2500L, en
+                    ? "§a[PvP Arena] §fLeft PvP arena"
+                    : "§a[PvP Арена] §fВыход с PvP-арены");
             }
         }
         if (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ()) {
             return;
         }
-        if (isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
-                && !isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())) {
+        boolean wasInSpawn = isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ());
+        boolean nowInSpawn = isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ());
+        if (nowInSpawn && !wasInSpawn) {
+            insideSpawnZonePlayers.add(player.getUniqueId());
+            if (!nowInArena) {
+                sendHudActionBar(player, AB_PRIO_ZONE, 2800L, en
+                    ? "§b[Spawn] §fSafe zone §7— PvP & building disabled"
+                    : "§b[Спавн] §fМирная зона §7— PvP и стройка отключены");
+            }
+        } else if (!nowInSpawn && wasInSpawn) {
+            insideSpawnZonePlayers.remove(player.getUniqueId());
             spawnBackLocations.remove(player.getUniqueId());
+            if (!nowInArena) {
+                sendHudActionBar(player, AB_PRIO_ZONE, 2200L, en
+                    ? "§7Left spawn safe zone"
+                    : "§7Вы вышли со спавна");
+            }
         }
-        if (!isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())
-                || isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
-                || nowInArena) {
+        if (!nowInSpawn) {
+            PlacedPrivateBlock nowZone = getProtectingBlock(to);
+            String nextId = nowZone != null ? nowZone.id : null;
+            String prevId = lastPrivateZoneByPlayer.get(player.getUniqueId());
+            if (!java.util.Objects.equals(prevId, nextId)) {
+                if (nextId == null) {
+                    lastPrivateZoneByPlayer.remove(player.getUniqueId());
+                    sendHudActionBar(player, AB_PRIO_ZONE, 2000L, en
+                        ? "§7Left protected zone"
+                        : "§7Вы вышли из привата");
+                } else {
+                    lastPrivateZoneByPlayer.put(player.getUniqueId(), nextId);
+                    boolean isOwner = nowZone.ownerUuid != null && nowZone.ownerUuid.equals(player.getUniqueId());
+                    boolean isMember = nowZone.members != null && nowZone.members.contains(player.getName().toLowerCase(Locale.ROOT));
+                    boolean isAlly = nowZone.ownerUuid != null && isSameClan(nowZone.ownerUuid, player.getUniqueId());
+                    String owner = (nowZone.ownerName == null || nowZone.ownerName.isBlank()) ? "?" : nowZone.ownerName;
+                    if (isOwner) {
+                        sendHudActionBar(player, AB_PRIO_ZONE, 2600L, en
+                            ? "§a[Private] §fYour core #" + nowZone.blockIndex
+                            : "§a[Приват] §fВаш приват #" + nowZone.blockIndex);
+                    } else if (isMember || isAlly) {
+                        sendHudActionBar(player, AB_PRIO_ZONE, 2600L, en
+                            ? "§b[Private] §f" + owner + " §7(member)"
+                            : "§b[Приват] §f" + owner + " §7(участник)");
+                    } else {
+                        sendHudActionBar(player, AB_PRIO_ZONE, 3000L, en
+                            ? "§c[Private] §f" + owner + " §7— cannot break blocks"
+                            : "§c[Приват] §fЧужой приват: §e" + owner + " §7— нельзя ломать");
+                    }
+                }
+            }
+        } else if (lastPrivateZoneByPlayer.remove(player.getUniqueId()) != null) {
+            // Silently clear stale private id upon entering spawn.
+        }
+        if (!nowInSpawn || wasInSpawn || nowInArena) {
             return;
         }
         if (!isInPvpCombat(player)) {
@@ -10217,6 +10302,80 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private long scoreboardTick = 0;
     private NamespacedKey scoreboardOffKey;
+    private NamespacedKey actionBarOffKey;
+    private final Set<UUID> actionBarDisabled = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, ActionBarEntry> activeActionBars = new ConcurrentHashMap<>();
+    private final Map<UUID, String> lastPrivateZoneByPlayer = new ConcurrentHashMap<>();
+    private final Set<UUID> insideSpawnZonePlayers = ConcurrentHashMap.newKeySet();
+
+    private static final int AB_PRIO_INFO = 1;
+    private static final int AB_PRIO_ZONE = 2;
+    private static final int AB_PRIO_DENY = 3;
+    private static final int AB_PRIO_CRITICAL = 4;
+
+    private record ActionBarEntry(int priority, long expiresAtMs, String message) {}
+
+    private boolean isActionBarDisabled(Player player) {
+        if (player == null) return false;
+        UUID uuid = player.getUniqueId();
+        if (actionBarDisabled.contains(uuid)) return true;
+        if (actionBarOffKey != null && player.getPersistentDataContainer().has(actionBarOffKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
+            actionBarDisabled.add(uuid);
+            return true;
+        }
+        return false;
+    }
+
+    private void sendHudActionBar(Player player, int priority, long durationMs, String message) {
+        if (player == null || !player.isOnline() || message == null || message.isEmpty()) return;
+        if (priority < AB_PRIO_CRITICAL && isActionBarDisabled(player)) return;
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        ActionBarEntry current = activeActionBars.get(uuid);
+        if (current != null && now < current.expiresAtMs() && priority < current.priority()) {
+            return;
+        }
+        activeActionBars.put(uuid, new ActionBarEntry(priority, now + Math.max(500L, durationMs), message));
+        player.sendActionBar(Component.text(message));
+    }
+
+    private void actionBarCommand(Player player, String[] args) {
+        UUID uuid = player.getUniqueId();
+        boolean currentlyDisabled = isActionBarDisabled(player);
+        boolean enable;
+        if (args.length == 0) {
+            enable = currentlyDisabled;
+        } else if (args[0].equalsIgnoreCase("on") || args[0].equalsIgnoreCase("show") || args[0].equalsIgnoreCase("вкл")) {
+            enable = true;
+        } else if (args[0].equalsIgnoreCase("off") || args[0].equalsIgnoreCase("hide") || args[0].equalsIgnoreCase("выкл")) {
+            enable = false;
+        } else {
+            player.sendMessage(tr(player,
+                "§b[ActionBar] §7Использование: §f/actionbar [on|off] §7(или §f/ab§7)",
+                "§b[ActionBar] §7Usage: §f/actionbar [on|off] §7(or §f/ab§7)"));
+            return;
+        }
+
+        if (enable) {
+            actionBarDisabled.remove(uuid);
+            if (actionBarOffKey != null) {
+                player.getPersistentDataContainer().remove(actionBarOffKey);
+            }
+            sendHudActionBar(player, AB_PRIO_ZONE, 2500L, tr(player,
+                "§a✔ Подсказки Action Bar включены",
+                "§a✔ Action Bar hints enabled"));
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.4f);
+        } else {
+            actionBarDisabled.add(uuid);
+            if (actionBarOffKey != null) {
+                player.getPersistentDataContainer().set(actionBarOffKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+            }
+            player.sendMessage(tr(player,
+                "§b[ActionBar] §eПодсказки скрыты (PvP и таймер телепорта останутся). §7Вернуть: §f/ab",
+                "§b[ActionBar] §eHints hidden (PvP and teleport timers remain). §7Restore: §f/ab"));
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
+        }
+    }
     private NamespacedKey playerLangKey;
     private final Map<UUID, String> playerLanguage = new ConcurrentHashMap<>();
     private final Map<UUID, org.bukkit.scoreboard.Scoreboard> playerScoreboards = new ConcurrentHashMap<>();
