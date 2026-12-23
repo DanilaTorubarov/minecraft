@@ -46,6 +46,10 @@ commands:
         description: Teleport to the server spawn point.
         usage: /spawn
         permission: linkbridge.spawn
+    back:
+        description: Return to your previous location after /spawn if you have not left spawn or teleported elsewhere.
+        usage: /back
+        permission: linkbridge.back
     bed:
         description: Teleport to your bed or respawn anchor location.
         usage: /bed
@@ -186,6 +190,9 @@ permissions:
         default: true
     linkbridge.spawn:
         description: Use /spawn to teleport to the server spawn point.
+        default: true
+    linkbridge.back:
+        description: Use /back to return after /spawn while still inside spawn.
         default: true
     linkbridge.bed:
         description: Use /bed to teleport to your respawn point (bed/anchor).

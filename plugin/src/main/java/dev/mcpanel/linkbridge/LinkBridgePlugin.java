@@ -703,10 +703,65 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             spawn.setX(spawn.getBlockX() + 0.5);
             spawn.setZ(spawn.getBlockZ() + 0.5);
             startTeleportWarmup(player, "спавн", () -> {
+                org.bukkit.Location origin = player.getLocation().clone();
+                boolean canReturn = origin.getWorld() != null
+                    && !isInSpawnZone(origin.getWorld(), origin.getBlockX(), origin.getBlockZ())
+                    && !"mine_world".equals(origin.getWorld().getName());
                 spawnBedCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 60_000L);
                 player.teleport(spawn);
+                if (canReturn) {
+                    spawnBackLocations.put(player.getUniqueId(), origin);
+                }
                 player.playSound(spawn, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
-                player.sendMessage(tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
+                player.sendMessage(canReturn
+                    ? tr(player,
+                        "§b[Спавн] §7Вы телепортированы на спавн. Вернуться обратно: §f/back§7 (пока вы на спавне).",
+                        "§b[Spawn] §7Teleported to spawn. Return with §f/back§7 while inside spawn.")
+                    : tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
+            });
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("back")) {
+            UUID backId = player.getUniqueId();
+            if (isInPvpCombat(player)) {
+                player.sendMessage(tr(player,
+                    "§c[Назад] §7Нельзя телепортироваться в режиме PvP!",
+                    "§c[Back] §7You cannot teleport while in PvP combat!"));
+                return true;
+            }
+            if (!isInSpawnZone(player.getWorld(), player.getLocation().getBlockX(), player.getLocation().getBlockZ())) {
+                spawnBackLocations.remove(backId);
+                player.sendMessage(tr(player,
+                    "§e[Назад] §7Команда /back работает только пока вы на спавне после /spawn.",
+                    "§e[Back] §7/back only works while you are still at spawn after /spawn."));
+                return true;
+            }
+            org.bukkit.Location saved = spawnBackLocations.get(backId);
+            if (saved == null || saved.getWorld() == null) {
+                spawnBackLocations.remove(backId);
+                player.sendMessage(tr(player,
+                    "§e[Назад] §7Некуда возвращаться — сначала используйте /spawn из мира.",
+                    "§e[Back] §7No previous location saved — use /spawn from outside spawn first."));
+                return true;
+            }
+            final org.bukkit.Location backTarget = saved.clone();
+            startTeleportWarmup(player, "прежнюю точку", () -> {
+                if (!player.isOnline() || isInPvpCombat(player)) {
+                    return;
+                }
+                if (!isInSpawnZone(player.getWorld(), player.getLocation().getBlockX(), player.getLocation().getBlockZ())) {
+                    spawnBackLocations.remove(backId);
+                    player.sendMessage(tr(player,
+                        "§e[Назад] §7Вы покинули спавн — возврат отменён.",
+                        "§e[Back] §7You left spawn — return cancelled."));
+                    return;
+                }
+                spawnBackLocations.remove(backId);
+                player.teleport(backTarget);
+                player.playSound(backTarget, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
+                player.sendMessage(tr(player,
+                    "§a[Назад] §7Вы вернулись на прежнюю точку.",
+                    "§a[Back] §7Returned to your previous location."));
             });
             return true;
         }
@@ -9006,6 +9061,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, Long> spawnBedCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<java.util.UUID, org.bukkit.Location> spawnBackLocations =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, org.bukkit.scheduler.BukkitTask> activeWarmups =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -9080,6 +9137,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         shrekPortalCooldowns.remove(id);
         spawnPvpBarrierMsgCooldown.remove(id);
         insideSpawnArenaPlayers.remove(id);
+        spawnBackLocations.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
@@ -9441,6 +9499,17 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBackTeleportMonitor(org.bukkit.event.player.PlayerTeleportEvent event) {
+        org.bukkit.Location to = event.getTo();
+        if (to == null || to.getWorld() == null) {
+            return;
+        }
+        if (!isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())) {
+            spawnBackLocations.remove(event.getPlayer().getUniqueId());
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onSpawnPvpBorderMove(org.bukkit.event.player.PlayerMoveEvent event) {
         org.bukkit.Location from = event.getFrom();
@@ -9463,6 +9532,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (from.getBlockX() == to.getBlockX() && from.getBlockZ() == to.getBlockZ()) {
             return;
+        }
+        if (isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
+                && !isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())) {
+            spawnBackLocations.remove(player.getUniqueId());
         }
         if (!isInSpawnZone(to.getWorld(), to.getBlockX(), to.getBlockZ())
                 || isInSpawnZone(from.getWorld(), from.getBlockX(), from.getBlockZ())
@@ -10589,6 +10662,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             case "travel" -> {
                 player.sendMessage(Component.text(en ? "Travel · Teleports & Shrek Portal:" : "Телепорты · RTP, спавн и портал Шрека:", NamedTextColor.WHITE, TextDecoration.BOLD));
                 player.sendMessage(helpCmdLine(player, "/spawn", en ? "teleport to spawn (5s warmup, 1m cooldown)" : "на спавн (5с стоять, кулдаун 1м, блок в PvP)", true));
+                player.sendMessage(helpCmdLine(player, "/back", en ? "return after /spawn while still at spawn" : "вернуться после /spawn, не покидая спавн", true));
                 player.sendMessage(helpCmdLine(player, "/bed", en ? "teleport to bed/anchor (5s warmup, 1m cooldown)" : "к кровати/якорю (5с стоять, кулдаун 1м, блок в PvP)", true));
                 player.sendMessage(helpCmdLine(player, "/rtp", en ? "random TP inside map (200-950, 1h cooldown)" : "случайный ТП по карте (200-950, кулдаун 1ч)", true));
                 player.sendMessage(helpCmdLine(player, "/rtp far", en ? "random TP outside map (1100-4800, 1h shared CD)" : "дальний ТП за карту (1100-4800, общий КД 1ч)", true));
