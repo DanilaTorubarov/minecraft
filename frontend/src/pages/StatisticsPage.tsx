@@ -19,24 +19,30 @@ type Props = {
 }
 
 /** The grouped metric cards, shared by the combined total and one account. */
-function MetricCards({ values }: { values: StatCounters }) {
+function MetricCards({ values, activeGroup }: { values: StatCounters; activeGroup?: string }) {
   const { locale, t } = useI18n()
+  const groups = activeGroup && activeGroup !== 'all'
+    ? STAT_GROUPS.filter((g) => g.id === activeGroup)
+    : STAT_GROUPS
   return (
-    <>
-      {STAT_GROUPS.map((group) => (
-        <section className="section" key={group.id}>
-          <div className="section-head"><h2>{t(`stats.group.${group.id}`)}</h2></div>
-          <div className="stat-grid">
+    <div className="stats-groups">
+      {groups.map((group) => (
+        <section className="stats-group-card" key={group.id}>
+          <div className="stats-group-head">
+            <h2>{t(`stats.group.${group.id}`)}</h2>
+            <span className="acct-pill">{group.metrics.length}</span>
+          </div>
+          <div className="stats-tile-grid">
             {group.metrics.map((metric) => (
-              <div className="stat-card" key={metric.key}>
-                <span className="stat-value">{metric.format(values[metric.key], locale)}</span>
-                <span className="stat-label">{t(`stats.metric.${metric.key}`)}</span>
+              <div className="stats-tile" key={metric.key}>
+                <span className="stats-tile-value">{metric.format(values[metric.key], locale)}</span>
+                <span className="stats-tile-label">{t(`stats.metric.${metric.key}`)}</span>
               </div>
             ))}
           </div>
         </section>
       ))}
-    </>
+    </div>
   )
 }
 
@@ -74,6 +80,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   const currentUserId = user?.id ?? null
   const [seenUserId, setSeenUserId] = useState<number | null>(currentUserId)
   const [trout, setTrout] = useState<TroutProgress | null>(null)
+  const [activeGroup, setActiveGroup] = useState<string>('all')
 
   if (currentUserId !== seenUserId) {
     setSeenUserId(currentUserId)
@@ -186,29 +193,64 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   const hasActivity = summary.accounts_with_stats > 0
 
   return (
-    <>
-      <div className="page-head">
-        <h1>{t('stats.title')}</h1>
-        <p className="page-sub">
-          {t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
-        </p>
-      </div>
+    <div className="stats-shell">
+      <section className="stats-hero" aria-label={t('stats.title')}>
+        <div className="stats-hero-left">
+          <h1>{t('stats.title')}</h1>
+          <p className="stats-hero-sub">
+            {t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
+          </p>
+        </div>
+        <div className="stats-hero-balance">
+          <span className="stats-hero-kicker">{t('stats.coinBalance')}</span>
+          <strong className="stats-hero-value">{formatCoinsLabel(summary.coins, locale)}</strong>
+        </div>
+        <div className="stats-hero-accounts" aria-label={t('stats.perAccount')}>
+          {accounts.map((account) => (
+            <button
+              key={account.uuid}
+              type="button"
+              className="stats-acct-chip"
+              onClick={() => onSelectAccount(account.uuid)}
+              aria-label={t('stats.showPlayerAria', { name: displayPlayerName(account.username) })}
+            >
+              <PlayerHead username={account.username} textureHash={account.skin_hash} />
+              <span className="stats-acct-chip-name">{displayPlayerName(account.username)}</span>
+              <span className="stats-acct-chip-coins">{formatNumber(locale, account.coins)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {loadError !== '' && retry}
 
-      <section className="section">
-        <div className="section-head">
-          <h2>{t('stats.coinBalance')}</h2>
-          <span className="count">{formatCoinsLabel(summary.coins, locale)}</span>
-        </div>
-        <p className="page-sub">{t('stats.coinsAllAccountsHint')}</p>
-      </section>
-
       {hasActivity ? (
-        <section className="section" aria-label={t('stats.combinedTotals')}>
-          <div className="section-head"><h2>{t('stats.combinedTotals')}</h2></div>
-          <MetricCards values={countersOf(summary)} />
-        </section>
+        <>
+          <div className="stats-filter-bar" role="tablist" aria-label={t('stats.combinedTotals')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeGroup === 'all'}
+              className={`stats-filter-pill${activeGroup === 'all' ? ' is-active' : ''}`}
+              onClick={() => setActiveGroup('all')}
+            >
+              {locale === 'en' ? 'All' : 'Все'}
+            </button>
+            {STAT_GROUPS.map((group) => (
+              <button
+                key={group.id}
+                type="button"
+                role="tab"
+                aria-selected={activeGroup === group.id}
+                className={`stats-filter-pill${activeGroup === group.id ? ' is-active' : ''}`}
+                onClick={() => setActiveGroup(group.id)}
+              >
+                {t(`stats.group.${group.id}`)}
+              </button>
+            ))}
+          </div>
+          <MetricCards values={countersOf(summary)} activeGroup={activeGroup} />
+        </>
       ) : (
         <div className="note">
           <p>{t('stats.noActivityAll')}</p>
@@ -277,7 +319,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
       </section>
 
       <TroutStatsSection trout={trout} />
-    </>
+    </div>
   )
 }
 
