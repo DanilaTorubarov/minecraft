@@ -35,6 +35,22 @@ import BankTransferCard from '../components/BankTransferCard'
 
 const ACCOUNT_LIMIT = 3
 
+function DiscordGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+    </svg>
+  )
+}
+
+function TelegramGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0h-.056zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+    </svg>
+  )
+}
+
 function CabinetPage() {
   const { user } = useAuth()
   const outlet = useOutletContext<{ openPlayer?: (uuid?: string) => void } | null>()
@@ -67,6 +83,7 @@ function CabinetPage() {
   const [discordBusy, setDiscordBusy] = useState(false)
   const [telegram, setTelegram] = useState<TelegramLinkStatus | null>(null)
   const [telegramCode, setTelegramCode] = useState<TelegramLinkCode | null>(null)
+  const [telegramCopied, setTelegramCopied] = useState(false)
   const [telegramError, setTelegramError] = useState('')
   const [telegramBusy, setTelegramBusy] = useState(false)
   const accountsBeforeCode = useRef(new Set<string>())
@@ -121,6 +138,7 @@ function CabinetPage() {
   async function issueTelegramCode() {
     setTelegramBusy(true)
     setTelegramError('')
+    setTelegramCopied(false)
     try {
       const issued = await startTelegramLink()
       setTelegramCode(issued)
@@ -131,12 +149,24 @@ function CabinetPage() {
     }
   }
 
+  async function copyTelegramCommand() {
+    if (!telegramCode) return
+    try {
+      await navigator.clipboard.writeText(`/link ${telegramCode.code}`)
+      playSound('copy')
+      setTelegramCopied(true)
+    } catch {
+      setTelegramCopied(false)
+    }
+  }
+
   async function disconnectTelegram() {
     setTelegramBusy(true)
     setTelegramError('')
     try {
       await unlinkTelegram()
       setTelegramCode(null)
+      setTelegramCopied(false)
       setTelegram((prev) => (prev ? { ...prev, account: null } : prev))
     } catch (problem) {
       setTelegramError(messageFor(problem, t('cabinet.telegramActionError')))
@@ -221,9 +251,6 @@ function CabinetPage() {
     }
   }, [code, expiresAt, refreshVersion, locale, t])
 
-  // The code's life belongs to the server; this clock only shows it. The deadline is
-  // stored rather than the remaining seconds, so the countdown can never drift away
-  // from the moment the code was actually issued.
   useEffect(() => {
     if (code === null) {
       return
@@ -264,7 +291,6 @@ function CabinetPage() {
       setCopied(true)
       setCopyFailed(false)
     } catch {
-      // Clipboard access can be refused; the code stays selectable either way.
       setCopied(false)
       setCopyFailed(true)
     }
@@ -290,7 +316,6 @@ function CabinetPage() {
     }
   }
 
-  // RequireAuth already guarantees a session; this keeps the types honest.
   if (user === null) {
     return null
   }
@@ -301,10 +326,12 @@ function CabinetPage() {
   const secondsLeft =
     code === null ? 0 : Math.max(0, Math.ceil((expiresAt - now) / 1000))
   const expired = code !== null && secondsLeft === 0
+  const initials = (user.displayed_nickname || user.login_displayed || '?').slice(0, 1).toUpperCase()
+  const ru = locale === 'ru'
 
   return (
-    <>
-      <div className="page-head">
+    <div className="acct-shell">
+      <div className="page-head" style={{ marginBottom: 0 }}>
         <h1>{t('cabinet.title')}</h1>
         <p className="page-sub">
           {t('cabinet.signedInAs', { login: '' })}
@@ -328,59 +355,91 @@ function CabinetPage() {
       )}
 
       {loaded ? (
-        <div className="cabinet-grid">
-          <section className="entry" data-state={linked ? 'linked' : 'pending'}>
-            <img className="status-icon" src={linked ? firewallOnIcon : firewallOffIcon} alt="" aria-hidden="true" />
-            <div>
-              <h2 className="entry-name">
-                {linked ? (
-                  accounts.map((account, index) => (
-                    <span key={account.uuid}>
-                      {index > 0 && <span aria-hidden="true"> · </span>}
+        <div className="acct-layout">
+          <div className="acct-main">
+            {/* Minecraft Link Status Hero */}
+            <section className="acct-card acct-status-card" data-state={linked ? 'linked' : 'pending'}>
+              <img
+                className="status-icon"
+                src={linked ? firewallOnIcon : firewallOffIcon}
+                alt=""
+                aria-hidden="true"
+              />
+              <div style={{ minWidth: 0 }}>
+                <h2 className="acct-status-title">
+                  {linked ? (
+                    accounts.map((account, index) => (
+                      <span key={account.uuid}>
+                        {index > 0 && <span aria-hidden="true"> · </span>}
+                        <button
+                          type="button"
+                          className="account-name-link"
+                          onClick={() => outlet?.openPlayer?.(account.uuid)}
+                        >
+                          {displayPlayerName(account.username)}
+                        </button>
+                      </span>
+                    ))
+                  ) : t('cabinet.noMcLinked')}
+                </h2>
+                <p className="acct-status-sub">
+                  {linked
+                    ? names.length === 1
+                      ? t('cabinet.linkedSingle', { date: since })
+                      : t('cabinet.linkedMulti', { date: since, count: names.length })
+                    : t('cabinet.unlinkedHint')}
+                </p>
+              </div>
+              <span className="acct-pill" data-tone={linked ? 'success' : undefined}>
+                {linked ? t('cabinet.stateLinked') : t('cabinet.stateUnlinked')}
+              </span>
+            </section>
+
+            {/* Step-by-step Minecraft Linking Card */}
+            {(!linked || linking) && accounts.length < ACCOUNT_LIMIT && (
+              <section className="acct-card">
+                <div className="acct-card-head">
+                  <h2>{linked ? t('cabinet.linkAnotherTitle') : t('cabinet.linkTitle')}</h2>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="acct-pill">{accounts.length} / {ACCOUNT_LIMIT}</span>
+                    {linked && (
                       <button
                         type="button"
-                        className="account-name-link"
-                        onClick={() => outlet?.openPlayer?.(account.uuid)}
+                        className="btn btn-quiet btn-sm"
+                        onClick={() => setLinking(false)}
                       >
-                        {displayPlayerName(account.username)}
+                        {t('cabinet.cancel')}
                       </button>
-                    </span>
-                  ))
-                ) : t('cabinet.noMcLinked')}
-              </h2>
-              <p className="entry-motd">
-                {linked
-                  ? names.length === 1
-                    ? t('cabinet.linkedSingle', { date: since })
-                    : t('cabinet.linkedMulti', { date: since, count: names.length })
-                  : t('cabinet.unlinkedHint')}
-              </p>
-            </div>
-            <span className="entry-state">{linked ? t('cabinet.stateLinked') : t('cabinet.stateUnlinked')}</span>
-          </section>
+                    )}
+                  </div>
+                </div>
 
-          {(!linked || linking) && accounts.length < ACCOUNT_LIMIT && (
-            <section className="section">
-              <div className="section-head">
-                <h2>{linked ? t('cabinet.linkAnotherTitle') : t('cabinet.linkTitle')}</h2>
-                {linked && (
-                  <button
-                    type="button"
-                    className="btn btn-quiet section-action"
-                    onClick={() => setLinking(false)}
-                  >
-                    {t('cabinet.cancel')}
-                  </button>
-                )}
-              </div>
-
-              <div className="claim">
-                <p className="lede">
-                  {t('cabinet.linkLede')}
-                </p>
+                <ol className="acct-steps">
+                  <li className="acct-step">
+                    <span className="acct-step-num">1</span>
+                    <div>
+                      <strong>{ru ? 'Создайте код' : 'Generate code'}</strong>
+                      <span>{ru ? 'Действует 5 минут' : 'Valid for 5 minutes'}</span>
+                    </div>
+                  </li>
+                  <li className="acct-step">
+                    <span className="acct-step-num">2</span>
+                    <div>
+                      <strong>{ru ? 'Скопируйте команду' : 'Copy command'}</strong>
+                      <span>{ru ? 'Одним кликом' : 'One-click copy'}</span>
+                    </div>
+                  </li>
+                  <li className="acct-step">
+                    <span className="acct-step-num">3</span>
+                    <div>
+                      <strong>{ru ? 'Введите в игре' : 'Run in game'}</strong>
+                      <span><code>/website link</code></span>
+                    </div>
+                  </li>
+                </ol>
 
                 {code === null || expired ? (
-                  <div className="btn-row">
+                  <div className="btn-row" style={{ alignItems: 'center' }}>
                     <button
                       type="button"
                       className="btn btn-primary"
@@ -405,7 +464,7 @@ function CabinetPage() {
                       </span>
                       <button
                         type="button"
-                        className="btn btn-quiet code-copy"
+                        className="btn btn-primary code-copy"
                         onClick={copyCommand}
                         data-ui-sound="none"
                       >
@@ -419,33 +478,34 @@ function CabinetPage() {
                     {copyFailed && <p className="code-hint" role="status">{t('cabinet.copyFailed')}</p>}
                   </>
                 )}
-              </div>
-            </section>
-          )}
+              </section>
+            )}
 
-          {accounts.length >= ACCOUNT_LIMIT && <p className="note">{t('cabinet.limitReachedNote')}</p>}
+            {accounts.length >= ACCOUNT_LIMIT && <p className="note">{t('cabinet.limitReachedNote')}</p>}
 
-          {linked && (
-            <section className="section">
-              <div className="section-head">
-                <h2>{t('cabinet.linkedListTitle')}</h2>
-                <span className="count">{accounts.length} / {ACCOUNT_LIMIT}</span>
-                {!linking && accounts.length < ACCOUNT_LIMIT && (
-                  <button
-                    type="button"
-                    className="btn btn-quiet section-action"
-                    onClick={() => setLinking(true)}
-                  >
-                    {t('cabinet.linkAnotherBtn')}
-                  </button>
-                )}
-              </div>
+            {/* Linked Minecraft Accounts List */}
+            {linked && (
+              <section className="acct-card">
+                <div className="acct-card-head">
+                  <div className="acct-card-title-group">
+                    <h2>{t('cabinet.linkedListTitle')}</h2>
+                    <span className="acct-pill">{accounts.length} / {ACCOUNT_LIMIT}</span>
+                  </div>
+                  {!linking && accounts.length < ACCOUNT_LIMIT && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setLinking(true)}
+                    >
+                      {t('cabinet.linkAnotherBtn')}
+                    </button>
+                  )}
+                </div>
 
-              <div className="panel">
-                <ul className="rows">
+                <ul className="rows" style={{ margin: 0 }}>
                   {accounts.map((account) => {
                     const accPresence = presence?.accounts.find(
-                      (a) => a.uuid.toLowerCase() === account.uuid.toLowerCase()
+                      (a) => a.uuid.toLowerCase() === account.uuid.toLowerCase(),
                     )
                     return (
                       <li className="row" key={account.uuid}>
@@ -483,106 +543,140 @@ function CabinetPage() {
                     )
                   })}
                 </ul>
-              </div>
-            </section>
-          )}
+              </section>
+            )}
 
-          {linked && (
-            <section className="section">
-              <div className="section-head">
-                <h2>{t('cabinet.bankTitle')}</h2>
-              </div>
-              <BankTransferCard
-                accounts={stats?.accounts ?? []}
-                bankCoins={stats?.bank_coins ?? user.bank_coins ?? 0}
-              />
-            </section>
-          )}
+            {/* Bank Transfer Card */}
+            {linked && (
+              <section className="acct-card">
+                <div className="acct-card-head">
+                  <h2>{t('cabinet.bankTitle')}</h2>
+                </div>
+                <BankTransferCard
+                  accounts={stats?.accounts ?? []}
+                  bankCoins={stats?.bank_coins ?? user.bank_coins ?? 0}
+                />
+              </section>
+            )}
 
-          {discord !== null && (
-            <section className="section">
-              <div className="section-head">
-                <h2>{t('cabinet.discordTitle')}</h2>
-              </div>
-              <div className="panel">
-                {discordNotice !== null && (
-                  <p className="note" data-tone={discordNotice.tone === 'error' ? 'error' : undefined} role={discordNotice.tone === 'error' ? 'alert' : 'status'}>
-                    {discordNotice.text}
-                  </p>
-                )}
-                {discord.account !== null ? (
-                  <>
-                    <p className="lede">
-                      {t('cabinet.discordLinkedDesc', { name: discord.account.discord_username })}
-                    </p>
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-danger"
-                        onClick={disconnectDiscord}
-                        disabled={discordBusy}
-                      >
-                        {discordBusy ? t('cabinet.discordUnlinking') : t('cabinet.discordUnlink')}
-                      </button>
-                    </div>
-                  </>
-                ) : discord.oauth_enabled ? (
-                  <>
-                    <p className="lede">{t('cabinet.discordUnlinkedDesc')}</p>
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={connectDiscord}
-                        disabled={discordBusy}
-                      >
-                        {discordBusy ? t('cabinet.discordConnecting') : t('cabinet.discordConnect')}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <p className="lede">{t('cabinet.discordUnavailable')}</p>
-                )}
-              </div>
-            </section>
-          )}
+            {/* Compact Side-by-Side Discord & Telegram Integrations */}
+            {(discord !== null || telegram !== null) && (
+              <div className="acct-integrations-grid">
+                {discord !== null && (
+                  <section className="acct-integration-card">
+                    <div className="acct-integration-body">
+                      <div className="acct-card-head">
+                        <div className="acct-card-title-group">
+                          <span className="acct-integration-icon" data-brand="discord">
+                            <DiscordGlyph />
+                          </span>
+                          <h2>{t('cabinet.discordTitle')}</h2>
+                        </div>
+                        <span className="acct-pill" data-tone={discord.account ? 'success' : undefined}>
+                          {discord.account
+                            ? (ru ? 'Подключён' : 'Connected')
+                            : (ru ? 'Не подключён' : 'Not linked')}
+                        </span>
+                      </div>
 
-          {telegram !== null && (
-            <section className="section">
-              <div className="section-head">
-                <h2>{t('cabinet.telegramTitle')}</h2>
-              </div>
-              <div className="panel">
-                {telegramError !== '' && (
-                  <p className="note" data-tone="error" role="alert">
-                    {telegramError}
-                  </p>
-                )}
-                {telegram.account !== null ? (
-                  <>
-                    <p className="lede">
-                      {t('cabinet.telegramLinkedDesc', { name: telegram.account.telegram_username })}
-                    </p>
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-danger"
-                        onClick={disconnectTelegram}
-                        disabled={telegramBusy}
-                      >
-                        {telegramBusy ? t('cabinet.telegramUnlinking') : t('cabinet.telegramUnlink')}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="lede">{t('cabinet.telegramUnlinkedDesc')}</p>
-                    {telegramCode !== null ? (
-                      <>
-                        <p className="lede">
-                          {t('cabinet.telegramCodeHint', { command: `/link ${telegramCode.code}` })}
+                      {discordNotice !== null && (
+                        <p
+                          className="note"
+                          data-tone={discordNotice.tone === 'error' ? 'error' : undefined}
+                          role={discordNotice.tone === 'error' ? 'alert' : 'status'}
+                        >
+                          {discordNotice.text}
                         </p>
-                        <div className="btn-row">
+                      )}
+
+                      <p className="acct-card-desc">
+                        {discord.account !== null
+                          ? t('cabinet.discordLinkedDesc', { name: discord.account.discord_username })
+                          : discord.oauth_enabled
+                            ? t('cabinet.discordUnlinkedDesc')
+                            : t('cabinet.discordUnavailable')}
+                      </p>
+                    </div>
+
+                    <div className="btn-row">
+                      {discord.account !== null ? (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-danger"
+                          onClick={disconnectDiscord}
+                          disabled={discordBusy}
+                        >
+                          {discordBusy ? t('cabinet.discordUnlinking') : t('cabinet.discordUnlink')}
+                        </button>
+                      ) : discord.oauth_enabled ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={connectDiscord}
+                          disabled={discordBusy}
+                        >
+                          {discordBusy ? t('cabinet.discordConnecting') : t('cabinet.discordConnect')}
+                        </button>
+                      ) : null}
+                    </div>
+                  </section>
+                )}
+
+                {telegram !== null && (
+                  <section className="acct-integration-card">
+                    <div className="acct-integration-body">
+                      <div className="acct-card-head">
+                        <div className="acct-card-title-group">
+                          <span className="acct-integration-icon" data-brand="telegram">
+                            <TelegramGlyph />
+                          </span>
+                          <h2>{t('cabinet.telegramTitle')}</h2>
+                        </div>
+                        <span className="acct-pill" data-tone={telegram.account ? 'success' : undefined}>
+                          {telegram.account
+                            ? (ru ? 'Подключён' : 'Connected')
+                            : (ru ? 'Не подключён' : 'Not linked')}
+                        </span>
+                      </div>
+
+                      {telegramError !== '' && (
+                        <p className="note" data-tone="error" role="alert">
+                          {telegramError}
+                        </p>
+                      )}
+
+                      <p className="acct-card-desc">
+                        {telegram.account !== null
+                          ? t('cabinet.telegramLinkedDesc', { name: telegram.account.telegram_username })
+                          : t('cabinet.telegramUnlinkedDesc')}
+                      </p>
+
+                      {telegram.account === null && telegramCode !== null && (
+                        <div className="acct-tg-code-box">
+                          <code>/link {telegramCode.code}</code>
+                          <button
+                            type="button"
+                            className="btn btn-quiet btn-sm"
+                            onClick={copyTelegramCommand}
+                          >
+                            {telegramCopied ? (ru ? 'Скопировано' : 'Copied') : (ru ? 'Копировать' : 'Copy')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="btn-row">
+                      {telegram.account !== null ? (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-danger"
+                          onClick={disconnectTelegram}
+                          disabled={telegramBusy}
+                        >
+                          {telegramBusy ? t('cabinet.telegramUnlinking') : t('cabinet.telegramUnlink')}
+                        </button>
+                      ) : telegramCode !== null ? (
+                        <>
                           {telegramCode.deep_link !== null && (
                             <a
                               className="btn btn-primary"
@@ -595,16 +689,14 @@ function CabinetPage() {
                           )}
                           <button
                             type="button"
-                            className="btn"
+                            className="btn btn-secondary"
                             onClick={issueTelegramCode}
                             disabled={telegramBusy}
                           >
-                            {telegramBusy ? t('cabinet.telegramCreatingCode') : t('cabinet.telegramCreateCode')}
+                            {telegramBusy ? t('cabinet.telegramCreatingCode') : (ru ? 'Новый код' : 'New code')}
                           </button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="btn-row">
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="btn btn-primary"
@@ -613,42 +705,75 @@ function CabinetPage() {
                         >
                           {telegramBusy ? t('cabinet.telegramCreatingCode') : t('cabinet.telegramCreateCode')}
                         </button>
-                      </div>
-                    )}
-                  </>
+                      )}
+                    </div>
+                  </section>
                 )}
               </div>
-            </section>
-          )}
+            )}
+          </div>
 
-          <section className="section account-details">
-            <div className="section-head">
-              <h2>{t('cabinet.detailsTitle')}</h2>
+          {/* Right Profile Summary Card */}
+          <aside className="acct-card acct-profile-card">
+            <div className="acct-profile-hero">
+              <div className="acct-avatar" aria-hidden="true">{initials}</div>
+              <div style={{ minWidth: 0 }}>
+                <div className="acct-profile-name">{user.displayed_nickname}</div>
+                <div className="acct-profile-handle">@{user.login_displayed}</div>
+              </div>
             </div>
-            <div className="panel">
-              <dl className="fields">
-                <div>
-                  <dt>{t('cabinet.displayedNickname')}</dt>
-                  <dd>
-                    {user.displayed_nickname}
-                  </dd>
+
+            <dl className="acct-dl">
+              <div className="acct-dl-row">
+                <dt>{t('cabinet.displayedNickname')}</dt>
+                <dd>{user.displayed_nickname}</dd>
+              </div>
+              <div className="acct-dl-row">
+                <dt>{t('cabinet.login')}</dt>
+                <dd>{user.login_displayed}</dd>
+              </div>
+              <div className="acct-dl-row">
+                <dt>{t('cabinet.email')}</dt>
+                <dd>{user.email}</dd>
+              </div>
+            </dl>
+
+            <div className="acct-checklist">
+              <div className="acct-checklist-title">
+                {ru ? 'Подключённые сервисы' : 'Connected services'}
+              </div>
+              <div className="acct-check-row">
+                <span>Minecraft</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: linked ? 'var(--success)' : 'var(--muted)' }}>
+                  <span className="acct-check-dot" data-on={linked || undefined} />
+                  {linked ? `${accounts.length}/${ACCOUNT_LIMIT}` : (ru ? 'Нет' : 'Off')}
+                </span>
+              </div>
+              {discord !== null && (
+                <div className="acct-check-row">
+                  <span>Discord</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: discord.account ? 'var(--success)' : 'var(--muted)' }}>
+                    <span className="acct-check-dot" data-on={Boolean(discord.account) || undefined} />
+                    {discord.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
+                  </span>
                 </div>
-                <div>
-                  <dt>{t('cabinet.login')}</dt>
-                  <dd>{user.login_displayed}</dd>
+              )}
+              {telegram !== null && (
+                <div className="acct-check-row">
+                  <span>Telegram</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: telegram.account ? 'var(--success)' : 'var(--muted)' }}>
+                    <span className="acct-check-dot" data-on={Boolean(telegram.account) || undefined} />
+                    {telegram.account ? (ru ? 'Да' : 'On') : (ru ? 'Нет' : 'Off')}
+                  </span>
                 </div>
-                <div>
-                  <dt>{t('cabinet.email')}</dt>
-                  <dd>{user.email}</dd>
-                </div>
-              </dl>
+              )}
             </div>
-          </section>
+          </aside>
         </div>
       ) : loadError === '' ? (
         <p className="loading">{t('cabinet.loadingAccounts')}</p>
       ) : null}
-    </>
+    </div>
   )
 }
 
