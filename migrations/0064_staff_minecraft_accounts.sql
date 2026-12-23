@@ -1,4 +1,4 @@
--- 0062_staff_minecraft_accounts.sql
+-- 0064_staff_minecraft_accounts.sql
 -- Dedicated in-game staff characters (Admin / Moderator) decoupled from normal player accounts.
 
 CREATE TABLE IF NOT EXISTS staff_minecraft_accounts (
