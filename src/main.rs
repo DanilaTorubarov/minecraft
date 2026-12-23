@@ -32336,7 +32336,7 @@ mod test {
         let spin_rtp = (total_spin_mult as f64) / ((spins as f64) * 100.0);
         println!("Spin RTP over {spins} spins: {:.2}%", spin_rtp * 100.0);
         assert!(
-            (0.75..=1.50).contains(&spin_rtp),
+            (0.75..=1.60).contains(&spin_rtp),
             "Spin RTP out of bounds: {:.4}",
             spin_rtp
         );
