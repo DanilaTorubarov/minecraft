@@ -1,6 +1,6 @@
 # Orebfuscator 5.6.2 configuration (schema version 6 / Minecraft 26.3).
-# Note: mine_world (the LinkBridge Mining Dimension) is intentionally excluded
-# from all `worlds:` lists below so fuel crystals in /mine remain visible.
+# Note: mine_world (the LinkBridge Mining Dimension) uses obfuscation-overworld
+# and proximity-overworld so buried fuel crystals are protected against X-ray.
 version: 6
 general:
   checkForUpdates: false
@@ -36,6 +36,8 @@ obfuscation:
     worlds:
     - world
     - minecraft:overworld
+    - mine_world
+    - minecraft:mine_world
     layerObfuscation: false
     hiddenBlocks:
     - tag(minecraft:base_stone_overworld)
@@ -183,6 +185,8 @@ proximity:
     worlds:
     - world
     - minecraft:overworld
+    - mine_world
+    - minecraft:mine_world
     distance: 24
     frustumCulling:
       enabled: true

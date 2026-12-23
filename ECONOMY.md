@@ -2,7 +2,7 @@
 
 Migration `0016` replaces test block-break income. Existing balances are preserved;
 statistics reports, including reports from older plugins, create **no coins**.
-Deploy the API and LinkBridge **1.10.0** together. No balance reset or historical
+Deploy the API and LinkBridge **1.18.0** together. No balance reset or historical
 activity payout is part of this migration.
 
 ## Daily issuance and practical quests (migrations 0017/0018)
