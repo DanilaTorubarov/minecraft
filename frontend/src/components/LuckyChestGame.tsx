@@ -198,6 +198,21 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
       <div className="game-options">
         <GameBetControls id="chest-stake" bet={bet} balance={balance} rules={rules} disabled={busy || pending !== null} onChange={setBet} />
         <p className="game-rules">{t('games.chest.rtpRules', { rtp: formatReturn(rules.chest.rtp_x10000) })}</p>
+        {result?.lines && result.lines.length === 3 && (
+          <div className="game-history" style={{ marginTop: 8 }}>
+            <ul className="rows" style={{ margin: 0 }}>
+              {result.lines.map((line, rowIdx) => {
+                const lineMult = result.line_multipliers_x100?.[rowIdx] ?? 0
+                return (
+                  <li className="row" key={rowIdx} style={{ opacity: lineMult > 0 ? 1 : 0.6 }}>
+                    <span>{`#${rowIdx + 1}: `}{line.map((item) => t(`games.chest.sym.${item}`)).join(' · ')}</span>
+                    <strong>{lineMult > 0 ? formatMultiplier(lineMult) : '—'}</strong>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
     {showTable && <section className="game-paytable"><h2>{t('games.chest.paytableTitle')}</h2><p className="page-sub">{t('games.chest.paytableSub')}</p>

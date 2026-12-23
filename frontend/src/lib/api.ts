@@ -942,6 +942,24 @@ export async function getAdminAccounts(): Promise<AdminAccount[]> {
   return await response.json() as AdminAccount[]
 }
 
+export type AdminCasinoPool = {
+  balance: number
+  total_wagered: number
+  total_paid: number
+  total_burned: number
+  dynamic_rtp_x10000: number
+  rtp_scale_bps: number
+  effective_max_bet: number
+  hard_max_bet: number
+  updated_at: string
+}
+
+export async function getAdminCasinoPool(): Promise<AdminCasinoPool> {
+  const response = await send('GET', '/api/admin/casino/pool')
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as AdminCasinoPool
+}
+
 export async function getAdminInventories(query = ''): Promise<AdminInventorySummary[]> {
   const params = new URLSearchParams()
   if (query.trim()) params.set('q', query.trim())
