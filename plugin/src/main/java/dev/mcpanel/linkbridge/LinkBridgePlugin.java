@@ -6192,7 +6192,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> lastXpBottleThrowAt = new ConcurrentHashMap<>();
     private final Map<UUID, java.util.Deque<Long>> xpBottleThrowWindow = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> xpBottleViolations = new ConcurrentHashMap<>();
-    private record AirHoverInfo(double y, int checks) {}
+    private record AirHoverInfo(double x, double y, double z, int checks) {}
     private final Map<UUID, AirHoverInfo> airHoverState = new ConcurrentHashMap<>();
 
     private void checkAirStuckPlayers() {
@@ -6206,7 +6206,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     || player.getGameMode() == GameMode.SPECTATOR
                     || player.isFlying()
                     || player.getAllowFlight()
-                    || player.isGliding()
                     || player.isInsideVehicle()
                     || player.isInWater()
                     || player.isSwimming()
@@ -6224,20 +6223,35 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 continue;
             }
             UUID uuid = player.getUniqueId();
+            double x = loc.getX();
             double y = loc.getY();
+            double z = loc.getZ();
+            boolean gliding = player.isGliding();
             AirHoverInfo prev = airHoverState.get(uuid);
-            if (prev != null && Math.abs(y - prev.y()) < 0.05) {
+            boolean stalled = false;
+            if (prev != null) {
+                double dy = Math.abs(y - prev.y());
+                double dx = x - prev.x();
+                double dz = z - prev.z();
+                double horizSq = dx * dx + dz * dz;
+                stalled = gliding ? (dy < 0.08 && horizSq < 0.04) : (dy < 0.05);
+            }
+            if (stalled) {
                 int count = prev.checks() + 1;
                 if (count >= 4) {
                     airHoverState.remove(uuid);
-                    player.kick(Component.text(tr(player,
-                        "Подозрительная активность (зависание в воздухе / AirStuck).",
-                        "Suspicious activity (mid-air hover / AirStuck).")));
+                    player.kick(Component.text(gliding
+                        ? tr(player,
+                            "Подозрительная активность (зависание на элитрах / ElytraFly).",
+                            "Suspicious activity (elytra hover / ElytraFly).")
+                        : tr(player,
+                            "Подозрительная активность (зависание в воздухе / AirStuck).",
+                            "Suspicious activity (mid-air hover / AirStuck).")));
                 } else {
-                    airHoverState.put(uuid, new AirHoverInfo(y, count));
+                    airHoverState.put(uuid, new AirHoverInfo(x, y, z, count));
                 }
             } else {
-                airHoverState.put(uuid, new AirHoverInfo(y, 1));
+                airHoverState.put(uuid, new AirHoverInfo(x, y, z, 1));
             }
         }
     }

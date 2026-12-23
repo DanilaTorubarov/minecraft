@@ -186,7 +186,7 @@ exploit:
     # You can gain high speeds when sprint jumping with an elytra, this prevents the exploit when set to false
     # Mojang screwed up netcode by making elytra start client sided and elytra end server sided
     # Elytras take 0.99 horizontal friction, so constantly adding 0.2 horizontal speeds results in very high speeds.
-    allow-sprint-jumping-when-using-elytra: true
+    allow-sprint-jumping-when-using-elytra: false
     # This option mitigates the player's placement on ghostblocks by resynchronizing the player when it happens
     allow-building-on-ghostblocks: true
     # This setting, influenced by the boolean above defines the distance to check for ghost blocks
@@ -220,7 +220,7 @@ max-ping-out-of-flying: 500
 
 # Maximum ping when a firework boost is removed from the player.
 # This prevents high latency players from being able to use 1 firework boost with an elytra forever.
-max-ping-firework-boost: 1000
+max-ping-firework-boost: 400
 
 # Grim always refreshes cached permissions when a player joins and when Grim reloads,
 # whether or not LuckPerms is installed.

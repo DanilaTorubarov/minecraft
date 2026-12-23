@@ -88,6 +88,16 @@ Punishments:
       - "8:4 [webhook]"
       - "8:4 [proxy]"
       - "12:0 kick %player% Подозрительная активность (Nuker / FastBreak / Place)"
+  Elytra:
+    remove-violations-after: 180
+    checks:
+      - "Elytra"
+    commands:
+      - "5:3 [alert]"
+      - "1:1 [log]"
+      - "8:4 [webhook]"
+      - "8:4 [proxy]"
+      - "12:0 kick %player% Подозрительная активность (Elytra / ElytraFly)"
   Misc:
     remove-violations-after: 300
     checks:
@@ -96,7 +106,6 @@ Punishments:
       - "Sprint"
       - "Baritone"
       - "TransactionOrder"
-      - "Elytra"
       - "Chat"
       - "Exploit"
     commands:
