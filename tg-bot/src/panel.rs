@@ -273,6 +273,10 @@ pub struct ReportItemDto {
     pub status: String,
     #[serde(default)]
     pub status_note: Option<String>,
+    #[serde(default)]
+    pub latest_comment_id: i64,
+    #[serde(default)]
+    pub comments: Vec<ReportCommentDto>,
 }
 
 #[derive(Debug, Deserialize)]

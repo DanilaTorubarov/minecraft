@@ -388,6 +388,26 @@ async fn handle_component(
         return Ok(());
     }
 
+    if let Some(report_id) = custom_id.strip_prefix("report:user_reply:") {
+        let input = CreateInputText::new(
+            InputTextStyle::Paragraph,
+            "Ваш ответ",
+            "body",
+        )
+        .placeholder("Напишите дополнение или ответ модератору...")
+        .required(true)
+        .max_length(2000);
+        let modal = CreateModal::new(
+            format!("report:user_reply_modal:{report_id}"),
+            "Ответ по вашему репорту",
+        )
+        .components(vec![CreateActionRow::InputText(input)]);
+        component
+            .create_response(ctx, CreateInteractionResponse::Modal(modal))
+            .await?;
+        return Ok(());
+    }
+
     Ok(())
 }
 
@@ -919,11 +939,16 @@ async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
                 .description(item.message)
                 .color(color);
 
+            let mut msg_builder = CreateMessage::new().embed(embed);
+            if let Some(rid) = item.report_id.as_deref() {
+                msg_builder = msg_builder.components(vec![CreateActionRow::Buttons(vec![
+                    CreateButton::new(format!("report:user_reply:{rid}"))
+                        .label("💬 Ответить")
+                        .style(ButtonStyle::Secondary),
+                ])]);
+            }
             let send_result = match user_id.create_dm_channel(&http).await {
-                Ok(dm) => dm
-                    .send_message(&http, CreateMessage::new().embed(embed))
-                    .await
-                    .map(|_| ()),
+                Ok(dm) => dm.send_message(&http, msg_builder).await.map(|_| ()),
                 Err(err) => Err(err),
             };
 
@@ -1334,19 +1359,33 @@ async fn handle_modal(
     data: &Data,
 ) -> Result<(), Error> {
     let custom_id = modal.data.custom_id.as_str();
-    let Some(report_id) = custom_id.strip_prefix("report:reply_modal:") else {
+    let (report_id, author_role, ok_text) = if let Some(rid) =
+        custom_id.strip_prefix("report:reply_modal:")
+    {
+        let perms = modal
+            .member
+            .as_ref()
+            .and_then(|m| m.permissions)
+            .unwrap_or(Permissions::empty());
+        if !perms.contains(Permissions::MODERATE_MEMBERS)
+            && !perms.contains(Permissions::ADMINISTRATOR)
+        {
+            return Err("Недостаточно прав для ответа на жалобу.".into());
+        }
+        (
+            rid,
+            "staff",
+            "✅ Ответ отправлен — он синхронизируется с сайтом, Telegram и игрой.",
+        )
+    } else if let Some(rid) = custom_id.strip_prefix("report:user_reply_modal:") {
+        (
+            rid,
+            "reporter",
+            "✅ Ваш ответ добавлен к репорту — модерация увидит его на сайте, в Discord и Telegram.",
+        )
+    } else {
         return Ok(());
     };
-    let perms = modal
-        .member
-        .as_ref()
-        .and_then(|m| m.permissions)
-        .unwrap_or(Permissions::empty());
-    if !perms.contains(Permissions::MODERATE_MEMBERS)
-        && !perms.contains(Permissions::ADMINISTRATOR)
-    {
-        return Err("Недостаточно прав для ответа на жалобу.".into());
-    }
     let mut body = String::new();
     for row in &modal.data.components {
         for comp in &row.components {
@@ -1363,14 +1402,14 @@ async fn handle_modal(
         return Err("Ответ не может быть пустым.".into());
     }
     data.panel
-        .reply_report(report_id, "staff", &modal.user.name, &body, modal.user.id.get())
+        .reply_report(report_id, author_role, &modal.user.name, &body, modal.user.id.get())
         .await?;
     modal
         .create_response(
             ctx,
             CreateInteractionResponse::Message(
                 CreateInteractionResponseMessage::new()
-                    .content("✅ Ответ отправлен — он синхронизируется с сайтом, Telegram и игрой.")
+                    .content(ok_text)
                     .ephemeral(true),
             ),
         )
@@ -1494,7 +1533,7 @@ async fn reports_bridge_loop(
                 source,
                 status,
                 r.status_note.as_deref(),
-                &[],
+                &r.comments,
             );
 
             match review_channel_id
@@ -1514,7 +1553,7 @@ async fn reports_bridge_loop(
                             &msg.id.to_string(),
                             status,
                             r.status_note.as_deref(),
-                            0,
+                            r.latest_comment_id,
                         )
                         .await
                     {
@@ -1618,17 +1657,6 @@ async fn handle_report_status(
         .await?;
 
     let note = format!("Обновлено в Discord ({})", component.user.name);
-    let _ = data
-        .panel
-        .ack_report(
-            report_id,
-            &component.channel_id.to_string(),
-            &component.message.id.to_string(),
-            status,
-            Some(&note),
-            0,
-        )
-        .await;
 
     let (status_label, color) = report_status_meta(status);
     let orig = component.message.embeds.first();
@@ -1638,8 +1666,11 @@ async fn handle_report_status(
     let description = orig
         .and_then(|e| e.description.as_deref())
         .unwrap_or("");
+    let existing_thread = orig
+        .and_then(|e| e.fields.iter().find(|f| f.name == "💬 Переписка"))
+        .map(|f| f.value.clone());
 
-    let updated_embed = CreateEmbed::new()
+    let mut updated_embed = CreateEmbed::new()
         .title(title)
         .description(description)
         .color(color)
@@ -1647,8 +1678,12 @@ async fn handle_report_status(
             "Статус",
             format!("{status_label} (<@{}>)", component.user.id),
             true,
-        )
-        .field("Комментарий", note, false);
+        );
+    if let Some(thread) = existing_thread {
+        updated_embed = updated_embed.field("💬 Переписка", thread, false);
+    } else {
+        updated_embed = updated_embed.field("Комментарий", note, false);
+    }
 
     component
         .create_response(

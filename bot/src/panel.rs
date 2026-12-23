@@ -137,6 +137,8 @@ pub struct PendingDmNotification {
     pub kind: String,
     pub title: String,
     pub message: String,
+    #[serde(default)]
+    pub report_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -231,6 +233,10 @@ pub struct ReportItemDto {
     pub status_note: Option<String>,
     #[allow(dead_code)]
     pub created_at: String,
+    #[serde(default)]
+    pub latest_comment_id: i64,
+    #[serde(default)]
+    pub comments: Vec<ReportCommentDto>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -330,6 +336,8 @@ pub struct MyReportDto {
     #[serde(default)]
     pub source: String,
     pub created_at: String,
+    #[serde(default)]
+    pub comments: Vec<ReportCommentDto>,
 }
 
 impl PanelClient {

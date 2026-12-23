@@ -3028,6 +3028,7 @@ struct InternalDiscordDmNotification {
     kind: String,
     title: String,
     message: String,
+    report_id: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -3083,6 +3084,7 @@ async fn internal_discord_notifications_pending(
             kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             title: r.try_get("title").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             message: msg,
+            report_id: None,
         });
     }
 
@@ -3129,6 +3131,7 @@ async fn internal_discord_notifications_pending(
             message: format!(
                 "Осталось топлива примерно на **{mins} мин.**\n📍 `{world}` ({x}, {y}, {z})"
             ),
+            report_id: None,
         });
     }
 
@@ -3187,19 +3190,23 @@ async fn internal_discord_notifications_pending(
             kind: "parcel".to_string(),
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
+            report_id: None,
         });
     }
 
     let report_rows = sqlx::query(
         "SELECT DISTINCT ON (r.id, r.status)
                 ('report_status:' || r.id::text || ':' || r.status) AS dedupe_key,
+                r.id::text AS report_id,
                 COALESCE(r.reporter_discord_id, da.discord_id) AS discord_id,
                 r.subject,
                 r.status,
                 r.status_note
          FROM reports r
          LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
-         LEFT JOIN discord_accounts da ON da.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN discord_accounts da ON da.user_id = COALESCE(r.reporter_user_id, ma.user_id, da_rep.user_id, ta_rep.user_id)
          WHERE r.status <> 'open'
            AND r.updated_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_discord_id, da.discord_id) IS NOT NULL
@@ -3235,11 +3242,13 @@ async fn internal_discord_notifications_pending(
             kind: "report_status".to_string(),
             title: "🚨 Статус репорта обновлён".to_string(),
             message: format!("«{subject}»: **{status_ru}**{suffix}"),
+            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         });
     }
 
     let reply_rows = sqlx::query(
         "SELECT ('report_reply:' || rc.id::text) AS dedupe_key,
+                r.id::text AS report_id,
                 COALESCE(r.reporter_discord_id, da.discord_id) AS discord_id,
                 r.subject,
                 rc.author_name,
@@ -3248,7 +3257,9 @@ async fn internal_discord_notifications_pending(
          FROM report_comments rc
          JOIN reports r ON r.id = rc.report_id
          LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
-         LEFT JOIN discord_accounts da ON da.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN discord_accounts da ON da.user_id = COALESCE(r.reporter_user_id, ma.user_id, da_rep.user_id, ta_rep.user_id)
          WHERE rc.author_role = 'staff'
            AND rc.created_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_discord_id, da.discord_id) IS NOT NULL
@@ -3280,6 +3291,7 @@ async fn internal_discord_notifications_pending(
             kind: "report_reply".to_string(),
             title: format!("💬 Ответ по репорту «{subject}»"),
             message: format!("**{author_name}** ({src_label}):\n{body}"),
+            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         });
     }
 
@@ -3751,6 +3763,8 @@ struct InternalDiscordReportItem {
     status: String,
     status_note: Option<String>,
     created_at: String,
+    latest_comment_id: i64,
+    comments: Vec<ReportCommentView>,
 }
 
 #[derive(serde::Serialize)]
@@ -3791,11 +3805,11 @@ async fn internal_discord_reports_pending(
                 r.source,
                 r.status,
                 r.status_note,
-                r.created_at::text AS created_at
+                r.created_at::text AS created_at,
+                COALESCE((SELECT MAX(rc.id) FROM report_comments rc WHERE rc.report_id = r.id), 0) AS latest_comment_id
          FROM reports r
          LEFT JOIN users u ON u.id = r.reporter_user_id
-         WHERE r.status = 'open'
-           AND r.created_at > now() - interval '7 days'
+         WHERE r.created_at > now() - interval '7 days'
            AND NOT EXISTS (
                SELECT 1 FROM discord_report_cards c WHERE c.report_id = r.id
            )
@@ -3806,10 +3820,21 @@ async fn internal_discord_reports_pending(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let new_ids: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>("id").ok())
+        .collect();
+    let mut new_comments_map = load_report_comments_map(&pool, &new_ids).await?;
+
     let mut reports = Vec::with_capacity(rows.len());
     for r in rows {
+        let id: String = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut comments = new_comments_map.remove(&id).unwrap_or_default();
+        if comments.len() > 5 {
+            comments = comments.split_off(comments.len() - 5);
+        }
         reports.push(InternalDiscordReportItem {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id,
             kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
@@ -3819,6 +3844,8 @@ async fn internal_discord_reports_pending(
             status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            comments,
         });
     }
 
@@ -4116,22 +4143,28 @@ async fn internal_discord_reports_mine(
     if discord_id.is_empty() || !discord_id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let linked_uid: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
+    )
+    .bind(discord_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
          FROM reports
          WHERE reporter_discord_id = $1
-            OR reporter_user_id = (SELECT user_id FROM discord_accounts WHERE discord_id = $1)
-            OR reporter_uuid IN (
-                SELECT ma.uuid
-                FROM minecraft_accounts ma
-                JOIN discord_accounts da ON da.user_id = ma.user_id
-                WHERE da.discord_id = $1
-            )
+            OR ($2::bigint IS NOT NULL AND (
+                reporter_user_id = $2
+                OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2)
+            ))
          ORDER BY created_at DESC
          LIMIT 10",
     )
     .bind(discord_id)
+    .bind(linked_uid)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -5165,7 +5198,9 @@ async fn internal_telegram_notifications_pending(
                 r.status_note
          FROM reports r
          LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
-         LEFT JOIN telegram_accounts ta ON ta.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN telegram_accounts ta ON ta.user_id = COALESCE(r.reporter_user_id, ma.user_id, da_rep.user_id, ta_rep.user_id)
          WHERE r.status <> 'open'
            AND r.updated_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_telegram_id, ta.telegram_id) IS NOT NULL
@@ -5216,7 +5251,9 @@ async fn internal_telegram_notifications_pending(
          FROM report_comments rc
          JOIN reports r ON r.id = rc.report_id
          LEFT JOIN minecraft_accounts ma ON ma.uuid = r.reporter_uuid
-         LEFT JOIN telegram_accounts ta ON ta.user_id = COALESCE(r.reporter_user_id, ma.user_id)
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN telegram_accounts ta ON ta.user_id = COALESCE(r.reporter_user_id, ma.user_id, da_rep.user_id, ta_rep.user_id)
          WHERE rc.author_role = 'staff'
            AND rc.created_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_telegram_id, ta.telegram_id) IS NOT NULL
@@ -5689,11 +5726,11 @@ async fn internal_telegram_reports_pending(
                 r.source,
                 r.status,
                 r.status_note,
-                r.created_at::text AS created_at
+                r.created_at::text AS created_at,
+                COALESCE((SELECT MAX(rc.id) FROM report_comments rc WHERE rc.report_id = r.id), 0) AS latest_comment_id
          FROM reports r
          LEFT JOIN users u ON u.id = r.reporter_user_id
-         WHERE r.status = 'open'
-           AND r.created_at > now() - interval '7 days'
+         WHERE r.created_at > now() - interval '7 days'
            AND NOT EXISTS (
                SELECT 1 FROM telegram_report_cards c WHERE c.report_id = r.id
            )
@@ -5704,10 +5741,21 @@ async fn internal_telegram_reports_pending(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let new_ids: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>("id").ok())
+        .collect();
+    let mut new_comments_map = load_report_comments_map(&pool, &new_ids).await?;
+
     let mut reports = Vec::with_capacity(rows.len());
     for r in rows {
+        let id: String = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut comments = new_comments_map.remove(&id).unwrap_or_default();
+        if comments.len() > 5 {
+            comments = comments.split_off(comments.len() - 5);
+        }
         reports.push(InternalDiscordReportItem {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id,
             kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
@@ -5717,6 +5765,8 @@ async fn internal_telegram_reports_pending(
             status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            comments,
         });
     }
 
@@ -5980,22 +6030,28 @@ async fn internal_telegram_reports_mine(
     if query.telegram_id <= 0 {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let linked_uid: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+    )
+    .bind(query.telegram_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
          FROM reports
          WHERE reporter_telegram_id = $1
-            OR reporter_user_id = (SELECT user_id FROM telegram_accounts WHERE telegram_id = $1)
-            OR reporter_uuid IN (
-                SELECT ma.uuid
-                FROM minecraft_accounts ma
-                JOIN telegram_accounts ta ON ta.user_id = ma.user_id
-                WHERE ta.telegram_id = $1
-            )
+            OR ($2::bigint IS NOT NULL AND (
+                reporter_user_id = $2
+                OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+            ))
          ORDER BY created_at DESC
          LIMIT 10",
     )
     .bind(query.telegram_id)
+    .bind(linked_uid)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -22446,6 +22502,8 @@ async fn my_reports(
          FROM reports
          WHERE reporter_user_id = $1
             OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $1)
+            OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $1)
+            OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $1)
          ORDER BY created_at DESC
          LIMIT $2",
     )
@@ -22488,7 +22546,9 @@ async fn reply_my_report(
         "SELECT status FROM reports
          WHERE id = $1::uuid
            AND (reporter_user_id = $2
-                OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2))",
+                OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+                OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2))",
     )
     .bind(rid)
     .bind(user_id)
@@ -22596,29 +22656,83 @@ async fn internal_report_reply(
     let raw_rid = input.report_id.trim();
     let resolved_rid: String = if raw_rid == "latest" && author_role == "reporter" {
         if let Some(uuid) = input.uuid.as_deref().map(str::trim).filter(|s| is_uuid(s)) {
+            let ulow = uuid.to_lowercase();
+            let linked_uid: Option<i64> = sqlx::query_scalar(
+                "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+            )
+            .bind(&ulow)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             sqlx::query_scalar(
                 "SELECT id::text FROM reports
                  WHERE status IN ('open', 'reviewed')
                    AND (reporter_uuid = $1
-                        OR reporter_user_id = (SELECT user_id FROM minecraft_accounts WHERE uuid = $1))
+                        OR ($2::bigint IS NOT NULL AND (
+                            reporter_user_id = $2
+                            OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                            OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+                            OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2)
+                        )))
                  ORDER BY updated_at DESC
                  LIMIT 1",
             )
-            .bind(uuid.to_lowercase())
+            .bind(&ulow)
+            .bind(linked_uid)
             .fetch_optional(&pool)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .ok_or(StatusCode::NOT_FOUND)?
         } else if let Some(tg_id) = input.telegram_id.filter(|id| *id > 0) {
+            let linked_uid: Option<i64> = sqlx::query_scalar(
+                "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+            )
+            .bind(tg_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             sqlx::query_scalar(
                 "SELECT id::text FROM reports
                  WHERE status IN ('open', 'reviewed')
                    AND (reporter_telegram_id = $1
-                        OR reporter_user_id = (SELECT user_id FROM telegram_accounts WHERE telegram_id = $1))
+                        OR ($2::bigint IS NOT NULL AND (
+                            reporter_user_id = $2
+                            OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                            OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+                            OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2)
+                        )))
                  ORDER BY updated_at DESC
                  LIMIT 1",
             )
             .bind(tg_id)
+            .bind(linked_uid)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .ok_or(StatusCode::NOT_FOUND)?
+        } else if let Some(dc_id) = input.discord_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let linked_uid: Option<i64> = sqlx::query_scalar(
+                "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
+            )
+            .bind(dc_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query_scalar(
+                "SELECT id::text FROM reports
+                 WHERE status IN ('open', 'reviewed')
+                   AND (reporter_discord_id = $1
+                        OR ($2::bigint IS NOT NULL AND (
+                            reporter_user_id = $2
+                            OR reporter_uuid IN (SELECT uuid FROM minecraft_accounts WHERE user_id = $2)
+                            OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+                            OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2)
+                        )))
+                 ORDER BY updated_at DESC
+                 LIMIT 1",
+            )
+            .bind(dc_id)
+            .bind(linked_uid)
             .fetch_optional(&pool)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -22653,11 +22767,45 @@ async fn internal_report_reply(
         let rep_uuid: Option<String> = rr.get("reporter_uuid");
         let rep_discord: Option<String> = rr.get("reporter_discord_id");
         let rep_tg: Option<i64> = rr.get("reporter_telegram_id");
+        let mut effective_rep_uid = rep_user_id;
+        if effective_rep_uid.is_none() {
+            if let Some(ref ru) = rep_uuid {
+                effective_rep_uid = sqlx::query_scalar(
+                    "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+                )
+                .bind(ru.to_lowercase())
+                .fetch_optional(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
+        }
+        if effective_rep_uid.is_none() {
+            if let Some(ref dc) = rep_discord {
+                effective_rep_uid = sqlx::query_scalar(
+                    "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
+                )
+                .bind(dc)
+                .fetch_optional(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
+        }
+        if effective_rep_uid.is_none() {
+            if let Some(tg) = rep_tg {
+                effective_rep_uid = sqlx::query_scalar(
+                    "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
+                )
+                .bind(tg)
+                .fetch_optional(&pool)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
+        }
         let mut allowed = false;
         if let Some(tg_id) = input.telegram_id.filter(|id| *id > 0) {
             if rep_tg == Some(tg_id) {
                 allowed = true;
-            } else if let Some(uid) = rep_user_id {
+            } else if let Some(uid) = effective_rep_uid {
                 let linked: Option<i64> = sqlx::query_scalar(
                     "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
                 )
@@ -22672,7 +22820,7 @@ async fn internal_report_reply(
             if let Some(dc_id) = input.discord_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 if rep_discord.as_deref() == Some(dc_id) {
                     allowed = true;
-                } else if let Some(uid) = rep_user_id {
+                } else if let Some(uid) = effective_rep_uid {
                     let linked: Option<i64> = sqlx::query_scalar(
                         "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
                     )
@@ -22689,7 +22837,7 @@ async fn internal_report_reply(
                 let ulow = uuid.to_lowercase();
                 if rep_uuid.as_deref().map(|s| s.to_lowercase()).as_deref() == Some(ulow.as_str()) {
                     allowed = true;
-                } else if let Some(uid) = rep_user_id {
+                } else if let Some(uid) = effective_rep_uid {
                     let linked: Option<i64> = sqlx::query_scalar(
                         "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
                     )
@@ -22813,16 +22961,28 @@ async fn internal_game_reports_mine(
     if !is_uuid(&uuid) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let linked_uid: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE uuid = $1",
+    )
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
          FROM reports
          WHERE reporter_uuid = $1
-            OR reporter_user_id = (SELECT user_id FROM minecraft_accounts WHERE uuid = $1)
+            OR ($2::bigint IS NOT NULL AND (
+                reporter_user_id = $2
+                OR reporter_discord_id IN (SELECT discord_id FROM discord_accounts WHERE user_id = $2)
+                OR reporter_telegram_id IN (SELECT telegram_id FROM telegram_accounts WHERE user_id = $2)
+            ))
          ORDER BY created_at DESC
          LIMIT 5",
     )
     .bind(&uuid)
+    .bind(linked_uid)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -22885,7 +23045,9 @@ async fn internal_game_report_notifications_pending(
                 r.status,
                 r.status_note
          FROM reports r
-         LEFT JOIN minecraft_accounts ma ON ma.user_id = r.reporter_user_id
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN minecraft_accounts ma ON ma.user_id = COALESCE(r.reporter_user_id, da_rep.user_id, ta_rep.user_id)
          WHERE r.status <> 'open'
            AND r.updated_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_uuid, ma.uuid) = ANY($1::text[])
@@ -22925,7 +23087,9 @@ async fn internal_game_report_notifications_pending(
                 rc.body
          FROM report_comments rc
          JOIN reports r ON r.id = rc.report_id
-         LEFT JOIN minecraft_accounts ma ON ma.user_id = r.reporter_user_id
+         LEFT JOIN discord_accounts da_rep ON da_rep.discord_id = r.reporter_discord_id
+         LEFT JOIN telegram_accounts ta_rep ON ta_rep.telegram_id = r.reporter_telegram_id
+         LEFT JOIN minecraft_accounts ma ON ma.user_id = COALESCE(r.reporter_user_id, da_rep.user_id, ta_rep.user_id)
          WHERE rc.author_role = 'staff'
            AND rc.created_at > now() - interval '24 hours'
            AND COALESCE(r.reporter_uuid, ma.uuid) = ANY($1::text[])
