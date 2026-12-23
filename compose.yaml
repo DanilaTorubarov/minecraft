@@ -87,7 +87,8 @@ services:
       VELOCITY_FORWARDING_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       PUID: "1000"
       PGID: "1000"
-      # Geyser + Floodgate for Minecraft Bedrock (crossplay on UDP 19132).
+      # Geyser + Floodgate for Minecraft Bedrock (NetherNet crossplay:
+      # TCP 19132 for built-in HTTP signaling + UDP 19132 for WebRTC traffic).
       # Note: Sonar 2.1.54 is temporarily removed because it only supports up to
       # Minecraft 26.4 and kicks 26.4.1 clients with "unsupported version".
       # Pinned by build: a `latest` URL re-downloads whenever upstream publishes,
@@ -98,6 +99,7 @@ services:
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/143/downloads/velocity
     ports:
       - "25565:25565"
+      - "19132:19132/tcp"
       - "19132:19132/udp"
     volumes:
       - ./mc/velocity:/server
