@@ -117,7 +117,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
       volatility: 'medium',
       title: t('games.chest.title'),
       desc: t('games.chest.cardDesc'),
-      tag: locale === 'en' ? '3×3 slot · 3 paylines' : 'Слот 3×3 · 3 линии',
+      tag: locale === 'en' ? '1×3 ocean slot' : 'Океанский слот 1×3',
       playLabel: t('games.chest.playBtn'),
     },
     {
