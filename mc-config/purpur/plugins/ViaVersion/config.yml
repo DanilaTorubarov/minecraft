@@ -1,0 +1,11 @@
+# ViaVersion configuration (installed on Purpur so GrimAC/PacketEvents sees true
+# client protocol versions and Orebfuscator obfuscates chunks before translation).
+check-for-updates: false
+# Disable ViaVersion's built-in packet limiter to avoid false kicks alongside
+# Paper's packet-limiter (paper-global.yml) and GrimAC's packet-spam-threshold.
+max-pps: -1
+tracking-period: -1
+# Do not artificially block older protocols supported by ViaBackwards.
+block-protocols: []
+1_13-tab-complete-delay: 0
+fix-infested-block-breaking: true

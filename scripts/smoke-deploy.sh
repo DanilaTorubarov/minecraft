@@ -114,7 +114,7 @@ if ! grep -Fq "Enabling LinkBridge v${version}" "$purpur_log"; then
 fi
 pass "Purpur enabled LinkBridge v${version}"
 
-for plug in AuthMe BlueMap GrimAC SkinsRestorer floodgate; do
+for plug in AuthMe BlueMap GrimAC SkinsRestorer floodgate ViaVersion ViaBackwards; do
   if ! grep -Fq "$plug" "$purpur_log"; then
     fail "Expected plugin '${plug}' not mentioned in ${purpur_log}"
   fi

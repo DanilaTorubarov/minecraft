@@ -1,0 +1,6 @@
+# ViaBackwards configuration for older Java clients connecting to Purpur 26.4.1.
+always-show-original-mob-name: true
+fix-formatted-text: true
+# Required for GrimAC transaction/ping checks on pre-1.17 clients.
+handle-pings-as-inv-acknowledgements: true
+add-custom-enchants-into-lore: true
