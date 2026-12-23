@@ -274,6 +274,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String reportNotifPendingUrl = "";
     private String reportNotifAckUrl = "";
     private String reportsReplyUrl = "";
+    private String authResetsPendingUrl = "";
+    private String authResetsAckUrl = "";
     /** Player UUID to the epoch millisecond of their last /report send. */
     private final Map<UUID, Long> lastReport = new ConcurrentHashMap<>();
     private long reportCooldownMillis;
@@ -476,6 +478,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::pollReportNotifications, 300L, 300L);
+        getServer().getScheduler()
+            .runTaskTimerAsynchronously(this, this::pollAuthPasswordResets, 100L, 100L);
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
@@ -585,6 +589,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         reportNotifPendingUrl = base + "/internal/reports/notifications/pending";
         reportNotifAckUrl = base + "/internal/reports/notifications/ack";
         reportsReplyUrl = base + "/internal/reports/reply";
+        authResetsPendingUrl = base + "/internal/auth/resets/pending";
+        authResetsAckUrl = base + "/internal/auth/resets/ack";
 
         String panel = getConfig().getString("panel-url", "");
         panelUrl = panel == null ? "" : panel.trim();
@@ -1241,6 +1247,94 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             ackBody.add("dedupe_keys", ackKeys);
             post(reportNotifAckUrl, ackBody.toString(), requestTimeout);
         }
+    }
+
+    private void pollAuthPasswordResets() {
+        if (!isEnabled() || authResetsPendingUrl.isBlank() || authResetsAckUrl.isBlank()
+                || serviceToken.isBlank() || serviceToken.contains("${")) {
+            return;
+        }
+        HttpResponse<String> response = get(authResetsPendingUrl, requestTimeout);
+        if (response == null || response.statusCode() != 200 || response.body() == null) {
+            return;
+        }
+        com.google.gson.JsonArray items;
+        try {
+            var root = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            items = root.has("resets") && root.get("resets").isJsonArray()
+                ? root.getAsJsonArray("resets") : new com.google.gson.JsonArray();
+        } catch (Exception e) {
+            return;
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        for (var elem : items) {
+            if (!elem.isJsonObject()) continue;
+            var obj = elem.getAsJsonObject();
+            if (!obj.has("id") || obj.get("id").isJsonNull()) continue;
+            long id = obj.get("id").getAsLong();
+            String uuidStr = obj.has("uuid") && !obj.get("uuid").isJsonNull()
+                ? obj.get("uuid").getAsString() : "";
+            String username = obj.has("username") && !obj.get("username").isJsonNull()
+                ? obj.get("username").getAsString().trim() : "";
+            if (username.isEmpty()) {
+                ackAuthPasswordReset(id, false, "empty_username");
+                continue;
+            }
+            getServer().getScheduler().runTask(this, () -> {
+                boolean ok = false;
+                String err = null;
+                try {
+                    AuthMeApi authMe = AuthMeApi.getInstance();
+                    Player online = null;
+                    if (!uuidStr.isBlank()) {
+                        try {
+                            online = getServer().getPlayer(UUID.fromString(uuidStr));
+                        } catch (IllegalArgumentException ignored) {
+                            online = null;
+                        }
+                    }
+                    if (online == null) {
+                        online = getServer().getPlayerExact(username);
+                    }
+                    if (online != null && online.isOnline()) {
+                        String targetName = online.getName();
+                        if (authMe.isRegistered(targetName)) {
+                            authMe.forceUnregister(online);
+                        }
+                        boolean en = isEnglish(online);
+                        online.kick(Component.text(en
+                            ? "Your Minecraft password was reset from the website. Rejoin and set a new password with /register."
+                            : "Пароль вашего аккаунта сброшен через сайт. Перезайдите и задайте новый пароль командой /register."));
+                    } else if (authMe.isRegistered(username)) {
+                        authMe.forceUnregister(username);
+                    }
+                    ok = true;
+                } catch (Exception ex) {
+                    err = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                    getLogger().warning("Failed to reset AuthMe password for " + username + ": " + err);
+                }
+                final boolean finalOk = ok;
+                final String finalErr = err;
+                getServer().getScheduler().runTaskAsynchronously(this,
+                    () -> ackAuthPasswordReset(id, finalOk, finalErr));
+            });
+        }
+    }
+
+    private void ackAuthPasswordReset(long id, boolean ok, String error) {
+        var result = new com.google.gson.JsonObject();
+        result.addProperty("id", id);
+        result.addProperty("ok", ok);
+        if (error != null && !error.isBlank()) {
+            result.addProperty("error", error.length() > 240 ? error.substring(0, 240) : error);
+        }
+        var results = new com.google.gson.JsonArray();
+        results.add(result);
+        var body = new com.google.gson.JsonObject();
+        body.add("results", results);
+        post(authResetsAckUrl, body.toString(), requestTimeout);
     }
 
     private void reportReplyCommand(Player player, String text) {

@@ -92,6 +92,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/link", get(list_links))
         .route("/api/link/start", post(start_link))
         .route("/api/link/{uuid}", delete(unlink_account))
+        .route("/api/link/{uuid}/reset-password/start", post(start_mc_password_reset).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
+        .route("/api/link/{uuid}/reset-password/confirm", post(confirm_mc_password_reset).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/discord/link", get(get_discord_link).delete(unlink_discord))
         .route("/api/discord/oauth/start", post(start_discord_oauth))
         .route("/api/discord/oauth/callback", get(discord_oauth_callback))
@@ -261,6 +263,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/link/claim", claim)
         .route("/internal/link/status", post(link_status))
         .route("/internal/link/email", post(link_email))
+        .route("/internal/auth/resets/pending", get(internal_auth_resets_pending))
+        .route("/internal/auth/resets/ack", post(internal_auth_resets_ack))
         .route("/internal/locale", post(internal_get_locale))
         .route("/internal/locale/set", post(internal_set_locale))
         .route("/internal/stats/report", post(report_stats))
@@ -1764,6 +1768,51 @@ fn mail_recovery(locale: &str, code: &str) -> (String, String, String) {
                 "Введите 6-значный код ниже на сайте Oasis Aero, чтобы войти в аккаунт и задать новый пароль.".to_owned(),
                 "Код действует 15 минут и подходит для одного использования. Актуален только последний отправленный код.".to_owned(),
                 "Если вы не запрашивали восстановление пароля, просто проигнорируйте это письмо.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    }
+}
+
+fn mail_mc_password_reset(locale: &str, username: &str, code: &str) -> (String, String, String) {
+    let loc = normalize_locale(Some(locale));
+    if loc == "en" {
+        let subject = format!("Oasis Aero - Minecraft password reset code for {username}");
+        let text = format!(
+            "You requested a Minecraft password reset for {username} on Oasis Aero.\n\n\
+             Verification code: {code}\n\n\
+             This code expires in 15 minutes and can be used once. After confirmation, your current in-game password will be cleared so you can set a new one with /register the next time you join.\n\n\
+             If you did not request this, change your website password immediately."
+        );
+        let html = wrap_account_html_for(
+            "en",
+            "Minecraft password reset code",
+            &[
+                format!("Enter the 6-digit code below on Oasis Aero to reset the in-game password for {username}."),
+                "This code expires in 15 minutes and works once. After confirmation, you will be asked to set a new password with /register the next time you join.".to_owned(),
+                "If you did not request this, change your website password immediately.".to_owned(),
+            ],
+            Some(code),
+            None,
+        );
+        (subject, text, html)
+    } else {
+        let subject = format!("Oasis Aero — Код сброса пароля Minecraft для {username}");
+        let text = format!(
+            "Вы запросили сброс игрового пароля Minecraft для аккаунта {username} на Oasis Aero.\n\n\
+             Код подтверждения: {code}\n\n\
+             Код действует 15 минут и подходит для одного использования. После подтверждения старый пароль в игре будет сброшен, и при следующем заходе вы сможете задать новый через /register.\n\n\
+             Если это были не вы, срочно смените пароль от сайта."
+        );
+        let html = wrap_account_html_for(
+            "ru",
+            "Код сброса пароля Minecraft",
+            &[
+                format!("Введите 6-значный код ниже на сайте Oasis Aero, чтобы сбросить игровой пароль для аккаунта {username}."),
+                "Код действует 15 минут и работает один раз. После подтверждения при следующем заходе в игру введите новый пароль командой /register.".to_owned(),
+                "Если вы не запрашивали сброс пароля, срочно смените пароль от сайта.".to_owned(),
             ],
             Some(code),
             None,
@@ -6229,6 +6278,348 @@ async fn link_status(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .is_some();
     if linked { Ok(StatusCode::OK) } else { Err(StatusCode::NOT_FOUND) }
+}
+
+#[derive(serde::Deserialize)]
+struct McPasswordResetStart {
+    password: String,
+}
+
+#[derive(serde::Deserialize)]
+struct McPasswordResetConfirm {
+    challenge: String,
+    code: String,
+}
+
+#[derive(serde::Serialize)]
+struct McPasswordResetQueued {
+    id: i64,
+    uuid: String,
+    username: String,
+    status: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalAuthResetItem {
+    id: i64,
+    uuid: String,
+    username: String,
+}
+
+#[derive(serde::Serialize)]
+struct InternalAuthResetsResponse {
+    resets: Vec<InternalAuthResetItem>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalAuthResetAckItem {
+    id: i64,
+    ok: bool,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalAuthResetsAckRequest {
+    results: Vec<InternalAuthResetAckItem>,
+}
+
+async fn start_mc_password_reset(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    session: SessionUser,
+    Path(raw_uuid): Path<String>,
+    Json(input): Json<McPasswordResetStart>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let ip = client_ip(&headers);
+    let uuid = raw_uuid.trim().to_lowercase();
+    if !is_uuid(&uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if input.password.is_empty() || input.password.len() > 1024 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if smtp_mode() == "unavailable" {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    let linked_username: Option<String> = sqlx::query_scalar(
+        "SELECT username FROM minecraft_accounts WHERE user_id = $1 AND uuid = $2",
+    )
+    .bind(session.user_id)
+    .bind(&uuid)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(username) = linked_username else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let user_row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1")
+        .bind(session.user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let password_hash: String = user_row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_locale: String = user_row
+        .try_get::<Option<String>, _>("locale")
+        .unwrap_or(None)
+        .unwrap_or_else(|| "ru".to_owned());
+
+    if !password_matches(&input.password, &password_hash) {
+        let _ = audit(&pool, "mc_password_reset_bad_password", Some(session.user_id), Some(&uuid), Some(&ip)).await;
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    // 5-minute cooldown per Minecraft UUID (including pending requests).
+    let recent: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM mc_password_resets
+             WHERE uuid = $1
+               AND (status = 'pending' OR requested_at > now() - interval '5 minutes')
+         )",
+    )
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if recent {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let challenge = new_session_token()?;
+    let code = registration_code()?;
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("DELETE FROM mc_password_reset_codes WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let updated = sqlx::query(
+        "INSERT INTO mc_password_reset_codes (user_id, uuid, username, challenge_hash, code_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '15 minutes')
+         ON CONFLICT (user_id) DO UPDATE
+           SET uuid = EXCLUDED.uuid,
+               username = EXCLUDED.username,
+               challenge_hash = EXCLUDED.challenge_hash,
+               code_hash = EXCLUDED.code_hash,
+               created_at = now(),
+               expires_at = EXCLUDED.expires_at,
+               failed_attempts = 0
+         WHERE mc_password_reset_codes.created_at <= now() - interval '60 seconds'",
+    )
+    .bind(session.user_id)
+    .bind(&uuid)
+    .bind(&username)
+    .bind(hash_token(&challenge))
+    .bind(hash_token(&format!("{challenge}:{code}")))
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if updated.rows_affected() == 0 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    if ip_limit_exceeded(&pool, "mc_reset_email", 5, 3600, &hash_token(&email))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .is_some()
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let (subject, text_body, html_body) = mail_mc_password_reset(&user_locale, &username, &code);
+    send_account_mail(&email, &subject, text_body, html_body).await?;
+
+    let expires_in: i64 = sqlx::query_scalar(
+        "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
+         FROM mc_password_reset_codes WHERE user_id = $1",
+    )
+    .bind(session.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "mc_password_reset_code_sent", Some(session.user_id), Some(&uuid), Some(&ip)).await;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(RegistrationChallenge {
+            challenge,
+            expires_in: expires_in.min(900) as u32,
+            email_delivery: smtp_mode(),
+        }),
+    ))
+}
+
+async fn confirm_mc_password_reset(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    session: SessionUser,
+    Path(raw_uuid): Path<String>,
+    Json(input): Json<McPasswordResetConfirm>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let ip = client_ip(&headers);
+    let uuid = raw_uuid.trim().to_lowercase();
+    if !is_uuid(&uuid)
+        || input.challenge.len() != 64
+        || !input.challenge.bytes().all(|b| b.is_ascii_hexdigit())
+        || input.code.len() != 6
+        || !input.code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let row = sqlx::query(
+        "SELECT username, code_hash, failed_attempts
+         FROM mc_password_reset_codes
+         WHERE user_id = $1 AND uuid = $2 AND challenge_hash = $3 AND expires_at > now()
+         FOR UPDATE",
+    )
+    .bind(session.user_id)
+    .bind(&uuid)
+    .bind(hash_token(&input.challenge))
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(row) = row else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    let failed_attempts: i32 = row.try_get("failed_attempts").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if failed_attempts >= 5 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let stored_hash: String = row.try_get("code_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let expected_hash = hash_token(&format!("{}:{}", input.challenge, input.code));
+    if !constant_time_eq(stored_hash.as_bytes(), expected_hash.as_bytes()) {
+        sqlx::query(
+            "UPDATE mc_password_reset_codes SET failed_attempts = failed_attempts + 1 WHERE user_id = $1",
+        )
+        .bind(session.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    sqlx::query("DELETE FROM mc_password_reset_codes WHERE user_id = $1")
+        .bind(session.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let current_username: Option<String> = sqlx::query_scalar(
+        "SELECT username FROM minecraft_accounts WHERE user_id = $1 AND uuid = $2",
+    )
+    .bind(session.user_id)
+    .bind(&uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let Some(username) = current_username else {
+        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(StatusCode::NOT_FOUND);
+    };
+
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO mc_password_resets (user_id, uuid, username, status)
+         VALUES ($1, $2, $3, 'pending')
+         RETURNING id",
+    )
+    .bind(session.user_id)
+    .bind(&uuid)
+    .bind(&username)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, "mc_password_reset_requested", Some(session.user_id), Some(&uuid), Some(&ip)).await;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(McPasswordResetQueued {
+            id,
+            uuid,
+            username,
+            status: "pending".to_owned(),
+        }),
+    ))
+}
+
+async fn internal_auth_resets_pending(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+) -> Result<Json<InternalAuthResetsResponse>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query(
+        "SELECT id, uuid, username
+         FROM mc_password_resets
+         WHERE status = 'pending'
+         ORDER BY requested_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut resets = Vec::with_capacity(rows.len());
+    for row in rows {
+        resets.push(InternalAuthResetItem {
+            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            username: row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        });
+    }
+    Ok(Json(InternalAuthResetsResponse { resets }))
+}
+
+async fn internal_auth_resets_ack(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalAuthResetsAckRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if body.results.len() > 50 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for item in body.results {
+        let next_status = if item.ok { "done" } else { "failed" };
+        let clean_error = item
+            .error
+            .as_deref()
+            .map(|s| s.trim().chars().take(240).collect::<String>())
+            .filter(|s| !s.is_empty());
+        let updated = sqlx::query(
+            "UPDATE mc_password_resets
+             SET status = $2, error = $3, completed_at = now()
+             WHERE id = $1 AND status = 'pending'
+             RETURNING user_id, uuid",
+        )
+        .bind(item.id)
+        .bind(next_status)
+        .bind(clean_error.as_deref())
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let Some(row) = updated {
+            let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let event = if item.ok { "mc_password_reset_done" } else { "mc_password_reset_failed" };
+            let _ = audit(&pool, event, Some(user_id), Some(&uuid), None).await;
+        }
+    }
+    Ok(StatusCode::OK)
 }
 
 // Only the trusted game plugin may request this, for its authenticated player's

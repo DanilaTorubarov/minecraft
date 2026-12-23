@@ -292,6 +292,36 @@ export async function unlink(uuid: string): Promise<void> {
   }
 }
 
+export type McPasswordResetQueued = {
+  id: number
+  uuid: string
+  username: string
+  status: string
+}
+
+export async function startMcPasswordReset(uuid: string, password: string): Promise<RegistrationChallenge> {
+  const response = await send('POST', `/api/link/${encodeURIComponent(uuid)}/reset-password/start`, { password })
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as RegistrationChallenge
+}
+
+export async function confirmMcPasswordReset(
+  uuid: string,
+  challenge: string,
+  code: string,
+): Promise<McPasswordResetQueued> {
+  const response = await send('POST', `/api/link/${encodeURIComponent(uuid)}/reset-password/confirm`, {
+    challenge,
+    code,
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status)
+  }
+  return (await response.json()) as McPasswordResetQueued
+}
+
 export type DiscordAccount = {
   discord_id: string
   discord_username: string
