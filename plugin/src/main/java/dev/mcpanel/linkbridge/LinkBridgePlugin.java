@@ -6034,7 +6034,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!(event.getEntity() instanceof Player victim) || !isAuthenticated(victim)) {
             return;
         }
-        if (event.getFinalDamage() <= 0.0) {
+        // Use raw damage (not finalDamage): enchanted golden apples (Absorption/Resistance),
+        // shields, and high Protection can reduce finalDamage to 0.0 even on real uncancelled PvP hits.
+        if (event.getDamage() <= 0.0) {
             return;
         }
         Player attacker = resolvePlayerAttacker(event.getDamager());
