@@ -6091,11 +6091,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 "§cYou are not permitted to modify operator status."));
             return;
         }
-        if (isStaffCharacter(player) && isGameModeCommand(event.getMessage())) {
+        if (isStaffCharacter(player) && !isStaffAdmin(player) && isGameModeCommand(event.getMessage())) {
             event.setCancelled(true);
             player.sendMessage(tr(player,
-                "§c[Staff] Служебный персонаж может находиться только в режиме Spectator.",
-                "§c[Staff] Staff characters are locked to Spectator mode."));
+                "§c[Staff] Служебный персонаж модератора может находиться только в режиме Spectator.",
+                "§c[Staff] Moderator staff characters are locked to Spectator mode."));
         }
     }
 
@@ -18186,6 +18186,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return uuid != null && staffRanks.containsKey(uuid);
     }
 
+    private boolean isStaffAdmin(Player player) {
+        return player != null && "admin".equalsIgnoreCase(staffRanks.get(player.getUniqueId()));
+    }
+
     private static boolean isGameModeCommand(String rawCommand) {
         if (rawCommand == null) return false;
         String trimmed = rawCommand.trim();
@@ -18219,7 +18223,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (staffDemoteResetKey != null) {
             player.getPersistentDataContainer().remove(staffDemoteResetKey);
         }
-        if (player.getGameMode() != GameMode.SPECTATOR) {
+        if (!isAdmin && player.getGameMode() != GameMode.SPECTATOR) {
             player.setGameMode(GameMode.SPECTATOR);
         }
         clearStaffAttachment(uuid);
@@ -18262,11 +18266,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             att.setPermission("minecraft.command.clear", true);
             att.setPermission("essentials.clearinventory", true);
             att.setPermission("minecraft.command.whitelist", true);
+            att.setPermission("minecraft.command.gamemode", true);
+            att.setPermission("bukkit.command.gamemode", true);
+            att.setPermission("essentials.gamemode", true);
+            att.setPermission("essentials.gamemode.survival", true);
+            att.setPermission("essentials.gamemode.creative", true);
+            att.setPermission("essentials.gamemode.adventure", true);
+            att.setPermission("essentials.gamemode.spectator", true);
+        } else {
+            // Explicitly deny gamemode for Moderators
+            att.setPermission("minecraft.command.gamemode", false);
+            att.setPermission("bukkit.command.gamemode", false);
+            att.setPermission("essentials.gamemode", false);
         }
-        // Explicitly deny gamemode and op commands for both ranks
-        att.setPermission("minecraft.command.gamemode", false);
-        att.setPermission("bukkit.command.gamemode", false);
-        att.setPermission("essentials.gamemode", false);
+        // Explicitly deny op commands for both ranks
         att.setPermission("minecraft.command.op", false);
         att.setPermission("minecraft.command.deop", false);
         att.setPermission("minecraft.command.op.give", false);
@@ -18333,7 +18346,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (prevRank == null) {
                     vanishedStaff.add(uuid);
                 }
-                if (!nextRank.equals(prevRank) || !staffAttachments.containsKey(uuid) || player.getGameMode() != GameMode.SPECTATOR) {
+                boolean needsModeLock = !"admin".equalsIgnoreCase(nextRank) && player.getGameMode() != GameMode.SPECTATOR;
+                if (!nextRank.equals(prevRank) || !staffAttachments.containsKey(uuid) || needsModeLock) {
                     applyStaffState(player, nextRank);
                 } else {
                     applyStaffVisibility(player);
@@ -18385,11 +18399,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onStaffGameModeChange(PlayerGameModeChangeEvent event) {
         Player player = event.getPlayer();
-        if (isStaffCharacter(player) && event.getNewGameMode() != GameMode.SPECTATOR) {
+        if (isStaffCharacter(player) && !isStaffAdmin(player) && event.getNewGameMode() != GameMode.SPECTATOR) {
             event.setCancelled(true);
             player.sendMessage(tr(player,
-                "§c[Staff] Служебный персонаж зафиксирован в режиме Spectator.",
-                "§c[Staff] Staff characters are locked to Spectator mode."));
+                "§c[Staff] Служебный персонаж модератора зафиксирован в режиме Spectator.",
+                "§c[Staff] Moderator staff characters are locked to Spectator mode."));
         }
     }
 
@@ -18397,7 +18411,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onStaffWorldChange(PlayerChangedWorldEvent event) {
         Player player = event.getPlayer();
         if (isStaffCharacter(player)) {
-            if (player.getGameMode() != GameMode.SPECTATOR) {
+            if (!isStaffAdmin(player) && player.getGameMode() != GameMode.SPECTATOR) {
                 player.setGameMode(GameMode.SPECTATOR);
             }
             applyStaffVisibility(player);
@@ -18410,7 +18424,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (isStaffCharacter(player)) {
             getServer().getScheduler().runTask(this, () -> {
                 if (player.isOnline() && isStaffCharacter(player)) {
-                    player.setGameMode(GameMode.SPECTATOR);
+                    if (!isStaffAdmin(player)) {
+                        player.setGameMode(GameMode.SPECTATOR);
+                    }
                     applyStaffVisibility(player);
                 }
             });
