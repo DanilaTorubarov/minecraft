@@ -1458,6 +1458,7 @@ export type AdminSecurityUserSummary = {
   locked_until: string | null
   failed_count: number
   minecraft_accounts: AdminSecurityMinecraftAccount[]
+  staff_character?: AdminSecurityMinecraftAccount | null
   web_ban: AdminSecurityWebBan | null
 }
 
@@ -2212,5 +2213,43 @@ export async function updateAdminNewsPost(id: string, input: NewsPostInput): Pro
 
 export async function deleteAdminNewsPost(id: string): Promise<void> {
   const response = await send('DELETE', `/api/admin/news/${encodeURIComponent(id)}`)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export type StaffCharacterInfo = {
+  uuid: string
+  username: string
+  linked_at: string
+}
+
+export type StaffCharacterResponse = {
+  rank: 'admin' | 'moderator'
+  character: StaffCharacterInfo | null
+}
+
+export type StaffLinkStartResponse = {
+  code: string
+  expires_in: number
+}
+
+export async function getMyStaffCharacter(): Promise<StaffCharacterResponse> {
+  const response = await send('GET', '/api/staff/character')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as StaffCharacterResponse
+}
+
+export async function startStaffCharacterLink(): Promise<StaffLinkStartResponse> {
+  const response = await send('POST', '/api/staff/character/link/start')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as StaffLinkStartResponse
+}
+
+export async function unlinkMyStaffCharacter(): Promise<void> {
+  const response = await send('DELETE', '/api/staff/character')
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function adminRevokeStaffCharacter(userId: number): Promise<void> {
+  const response = await send('DELETE', `/api/admin/security/users/${userId}/staff-character`)
   if (!response.ok) throw new ApiError(response.status)
 }

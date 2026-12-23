@@ -131,6 +131,11 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.permissions.PermissionAttachment;
+import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -240,6 +245,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private HttpClient http;
     private String claimUrl = "";
+    private String staffLinkUrl = "";
+    private final Map<UUID, String> staffRanks = new ConcurrentHashMap<>();
+    private final Set<UUID> vanishedStaff = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, PermissionAttachment> staffAttachments = new ConcurrentHashMap<>();
+    private NamespacedKey staffActiveKey;
+    private NamespacedKey staffDemoteResetKey;
     private String statusUrl = "";
     private String emailUrl = "";
     private String localeUrl = "";
@@ -427,7 +438,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!(sender instanceof Player player) || !isAuthenticated(player) || !player.hasPermission("linkbridge.inspect")) return List.of();
                 if (args.length == 1) {
                     String prefix = args[0].toLowerCase(Locale.ROOT);
+                    boolean viewerStaff = isStaffCharacter(player);
                     return getServer().getOnlinePlayers().stream()
+                        .filter(p -> viewerStaff || !vanishedStaff.contains(p.getUniqueId()))
                         .map(Player::getName)
                         .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
                         .sorted(String.CASE_INSENSITIVE_ORDER)
@@ -439,6 +452,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 return List.of();
             });
+        }
+        if (getCommand("stafflink") != null) {
+            getCommand("stafflink").setExecutor(this);
+            getCommand("stafflink").setTabCompleter((sender, command, alias, args) -> List.of());
+        }
+        if (getCommand("vanish") != null) {
+            getCommand("vanish").setExecutor(this);
+            getCommand("vanish").setTabCompleter((sender, command, alias, args) -> List.of());
         }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
@@ -479,6 +500,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         setupAdminLogCapture();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
+        staffActiveKey = new NamespacedKey(this, "staff_active");
+        staffDemoteResetKey = new NamespacedKey(this, "staff_demote_reset");
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
@@ -563,6 +586,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String base = getConfig().getString("api-base", "http://app:8080");
         base = base == null ? "" : base.trim().replaceAll("/+$", "");
         claimUrl = base + "/internal/link/claim";
+        staffLinkUrl = base + "/internal/staff/link/claim";
         statusUrl = base + "/internal/link/status";
         emailUrl = base + "/internal/link/email";
         localeUrl = base + "/internal/locale";
@@ -760,6 +784,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("inspect")) {
             inspectCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("stafflink")) {
+            staffLinkCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("vanish")) {
+            vanishCommand(player);
             return true;
         }
         if (command.getName().equalsIgnoreCase("tell")) {
@@ -3595,6 +3627,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (player.isOp() && !ConsoleGuardRules.isAllowedOpName(player.getName())) {
             player.setOp(false);
         }
+        if (handleStaffJoin(player, event)) {
+            return;
+        }
+        // Hide currently vanished staff from regular joining players.
+        for (UUID staffId : vanishedStaff) {
+            Player staffPlayer = getServer().getPlayer(staffId);
+            if (staffPlayer != null && staffPlayer.isOnline() && !staffId.equals(player.getUniqueId())) {
+                player.hidePlayer(this, staffPlayer);
+            }
+        }
         setupAnticheatPermissions(player);
         updateBlueMapPlayerVisibility(player, isAuthenticated(player));
         if (playerLangKey != null) {
@@ -3625,6 +3667,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
      */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onLogin(LoginEvent event) {
+        if (isStaffCharacter(event.getPlayer())) {
+            applyStaffState(event.getPlayer(), staffRanks.getOrDefault(event.getPlayer().getUniqueId(), "moderator"));
+            return;
+        }
         setupAnticheatPermissions(event.getPlayer());
         updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
@@ -3640,6 +3686,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRegister(RegisterEvent event) {
+        if (isStaffCharacter(event.getPlayer())) {
+            applyStaffState(event.getPlayer(), staffRanks.getOrDefault(event.getPlayer().getUniqueId(), "moderator"));
+            return;
+        }
         setupAnticheatPermissions(event.getPlayer());
         updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
@@ -3695,7 +3745,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
      * world under the identity the panel will be told about.
      */
     private void countLogin(Player player) {
-        if (player != null && isAuthenticated(player)) {
+        if (player != null && isAuthenticated(player) && !isStaffCharacter(player)) {
             addCapped(countersFor(player).logins, 1);
             economyLogin(player);
         }
@@ -5458,7 +5508,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
         for (Player player : getServer().getOnlinePlayers()) {
-            if (isAuthenticated(player)) {
+            if (isAuthenticated(player) && !isStaffCharacter(player)) {
                 addCapped(countersFor(player).playSeconds, seconds);
             }
         }
@@ -5866,6 +5916,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage(tr(player,
                 "§cУ вас нет прав изменять статус оператора.",
                 "§cYou are not permitted to modify operator status."));
+            return;
+        }
+        if (isStaffCharacter(player) && isGameModeCommand(event.getMessage())) {
+            event.setCancelled(true);
+            player.sendMessage(tr(player,
+                "§c[Staff] Служебный персонаж может находиться только в режиме Spectator.",
+                "§c[Staff] Staff characters are locked to Spectator mode."));
         }
     }
 
@@ -6206,7 +6263,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        UUID uuid = event.getPlayer().getUniqueId();
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        if (isStaffCharacter(player)) {
+            event.quitMessage(null);
+            clearStaffAttachment(uuid);
+            vanishedStaff.remove(uuid);
+            return;
+        }
         repairQuotes.remove(uuid);
         contracts.remove(uuid);
         autoQuestInFlight.remove(uuid);
@@ -6647,7 +6711,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void snapshotInventories() {
         long now = System.currentTimeMillis();
         for (Player player : getServer().getOnlinePlayers()) {
-            if (!isAuthenticated(player)) {
+            if (!isAuthenticated(player) || isStaffCharacter(player)) {
                 continue;
             }
             UUID uuid = player.getUniqueId();
@@ -10048,6 +10112,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         tabTick++;
         net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
         int online = players.size();
+        int visibleOnline = (int) players.stream()
+            .filter(pl -> !vanishedStaff.contains(pl.getUniqueId()))
+            .count();
+        int hiddenOnline = Math.max(0, online - visibleOnline);
         int max = getServer().getMaxPlayers();
 
         // 1. Shifting animated title gradient
@@ -10090,11 +10158,15 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         for (Player p : players) {
             boolean en = isEnglish(p);
             String motd = en ? motdEn : motdRu;
+            boolean viewerIsStaff = isStaffCharacter(p);
+            String onlineDisplay = (viewerIsStaff && hiddenOnline > 0)
+                ? visibleOnline + " <color:#94a3b8>(+" + hiddenOnline + ")</color>"
+                : String.valueOf(visibleOnline);
             String headerText = "<newline>"
                     + "<gradient:" + titleColor1 + ":" + titleColor2 + "><bold>" + sparkL + " OASIS AERO " + sparkR + "</bold></gradient><newline>"
                     + "<color:" + motdColor + "><i>✦ " + motd + " ✦</i></color><newline>"
                     + divider + "<newline>"
-                    + "<color:#94a3b8>" + (en ? "Online Players:" : "Онлайн:") + "</color> " + pulseDot + " <color:#38bdf8><bold>" + online + "</bold></color><color:#475569>/</color><color:#94a3b8>" + max + "</color><newline>";
+                    + "<color:#94a3b8>" + (en ? "Online Players:" : "Онлайн:") + "</color> " + pulseDot + " <color:#38bdf8><bold>" + onlineDisplay + "</bold></color><color:#475569>/</color><color:#94a3b8>" + max + "</color><newline>";
 
             int ping = p.getPing();
             String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
@@ -10120,7 +10192,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
             PlayerPrefixInfo pfx = playerPrefixes.get(p.getName().toLowerCase(Locale.ROOT));
             String prefixTag = "";
-            if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
+            if (isStaffCharacter(p)) {
+                boolean isAdm = "admin".equalsIgnoreCase(staffRanks.get(p.getUniqueId()));
+                String rankTag = isAdm
+                    ? "<color:#ef4444><bold>[Admin]</bold></color> "
+                    : "<color:#38bdf8><bold>[Moder]</bold></color> ";
+                String hiddenTag = vanishedStaff.contains(p.getUniqueId())
+                    ? "<color:#94a3b8>[Скрыт]</color> "
+                    : "";
+                prefixTag = rankTag + hiddenTag;
+            } else if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
                 String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
                 String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
                 prefixTag = "<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> ";
@@ -15853,6 +15934,25 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onPlayerChatModeration(io.papermc.paper.event.player.AsyncChatEvent event) {
         if (event.getPlayer() == null) return;
         Player player = event.getPlayer();
+        if (isStaffCharacter(player)) {
+            if (vanishedStaff.contains(player.getUniqueId())) {
+                event.setCancelled(true);
+                player.sendMessage(tr(player,
+                    "§c[Staff] Вы находитесь в /vanish — чат заблокирован, чтобы не раскрыться. Используйте /vanish для выхода.",
+                    "§c[Staff] Chat is blocked while in /vanish. Use /vanish to unhide first."));
+                return;
+            }
+            boolean isAdm = "admin".equalsIgnoreCase(staffRanks.get(player.getUniqueId()));
+            Component badge = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(
+                isAdm ? "<color:#ef4444><bold>[Admin]</bold></color> " : "<color:#38bdf8><bold>[Moder]</bold></color> "
+            );
+            event.renderer((source, sourceDisplayName, message, viewer) ->
+                badge.append(sourceDisplayName)
+                    .append(Component.text(": ", net.kyori.adventure.text.format.NamedTextColor.GRAY))
+                    .append(message)
+            );
+            return;
+        }
         String nameKey = player.getName().toLowerCase(Locale.ROOT);
         MuteInfo mute = activeMutes.get(nameKey);
         if (mute != null) {
@@ -15942,6 +16042,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             pObj.addProperty("is_sleeping", isSleeping);
             String playerStatus = isSleeping ? "sleeping" : (p.isDead() || p.getHealth() <= 0.0 ? "dead" : "in_game");
             pObj.addProperty("status", playerStatus);
+            pObj.addProperty("is_vanished", vanishedStaff.contains(p.getUniqueId()));
+            pObj.addProperty("is_staff_char", isStaffCharacter(p));
             playersJson.add(pObj);
         }
 
@@ -16020,6 +16122,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     }
                     playerPrefixes.keySet().retainAll(nextPrefixes.keySet());
                     playerPrefixes.putAll(nextPrefixes);
+                }
+                if (resObj.has("staff_characters") && resObj.get("staff_characters").isJsonArray()) {
+                    Map<UUID, String> nextStaff = new HashMap<>();
+                    for (com.google.gson.JsonElement el : resObj.getAsJsonArray("staff_characters")) {
+                        if (!el.isJsonObject()) continue;
+                        com.google.gson.JsonObject obj = el.getAsJsonObject();
+                        if (!obj.has("uuid") || !obj.has("rank")) continue;
+                        try {
+                            UUID u = UUID.fromString(obj.get("uuid").getAsString().trim());
+                            String rank = obj.get("rank").getAsString().trim().toLowerCase(Locale.ROOT);
+                            if (rank.equals("admin") || rank.equals("moderator")) {
+                                nextStaff.put(u, rank);
+                            }
+                        } catch (IllegalArgumentException ignored) {}
+                    }
+                    getServer().getScheduler().runTask(this, () -> applySyncedStaffCharacters(nextStaff));
                 }
                 if (resObj.has("pending_commands") || resObj.has("pending_moderations")) {
                     com.google.gson.JsonArray commandsArr = resObj.has("pending_commands") ? resObj.getAsJsonArray("pending_commands") : new com.google.gson.JsonArray();
@@ -17643,5 +17761,363 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 Files.move(staged,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
             } finally { Files.deleteIfExists(staged); }
         }
+    }
+
+    // --- Dedicated In-Game Staff Characters (Admin / Moderator) ----------------
+
+    private boolean isStaffCharacter(Player player) {
+        return player != null && staffRanks.containsKey(player.getUniqueId());
+    }
+
+    private boolean isStaffCharacter(UUID uuid) {
+        return uuid != null && staffRanks.containsKey(uuid);
+    }
+
+    private static boolean isGameModeCommand(String rawCommand) {
+        if (rawCommand == null) return false;
+        String trimmed = rawCommand.trim();
+        while (trimmed.startsWith("/")) {
+            trimmed = trimmed.substring(1).trim();
+        }
+        if (trimmed.isEmpty()) return false;
+        String cmd = trimmed.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+        return cmd.equals("gamemode") || cmd.equals("gm") || cmd.equals("gmc")
+            || cmd.equals("gms") || cmd.equals("gma") || cmd.equals("gmsp")
+            || cmd.equals("minecraft:gamemode") || cmd.equals("essentials:gamemode")
+            || cmd.equals("essentials:gm");
+    }
+
+    private void clearStaffAttachment(UUID uuid) {
+        PermissionAttachment existing = staffAttachments.remove(uuid);
+        if (existing != null) {
+            try {
+                existing.remove();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void applyStaffState(Player player, String rank) {
+        if (player == null || !player.isOnline()) return;
+        UUID uuid = player.getUniqueId();
+        boolean isAdmin = "admin".equalsIgnoreCase(rank);
+        if (staffActiveKey != null) {
+            player.getPersistentDataContainer().set(staffActiveKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        }
+        if (staffDemoteResetKey != null) {
+            player.getPersistentDataContainer().remove(staffDemoteResetKey);
+        }
+        if (player.getGameMode() != GameMode.SPECTATOR) {
+            player.setGameMode(GameMode.SPECTATOR);
+        }
+        clearStaffAttachment(uuid);
+        PermissionAttachment att = player.addAttachment(this);
+        // Base Moderator permissions
+        att.setPermission("linkbridge.staff", true);
+        att.setPermission("linkbridge.inspect", true);
+        att.setPermission("grim.alerts", true);
+        att.setPermission("coreprotect.inspect", true);
+        att.setPermission("coreprotect.lookup", true);
+        att.setPermission("coreprotect.near", true);
+        att.setPermission("minecraft.command.teleport", true);
+        att.setPermission("bukkit.command.teleport", true);
+        att.setPermission("essentials.tp", true);
+        att.setPermission("essentials.tpo", true);
+        att.setPermission("essentials.tppos", true);
+        att.setPermission("essentials.kick", true);
+        att.setPermission("bukkit.command.kick", true);
+        att.setPermission("essentials.mute", true);
+        att.setPermission("essentials.invsee", true);
+        att.setPermission("essentials.enderchest", true);
+        // Additional Admin permissions
+        if (isAdmin) {
+            att.setPermission("minecraft.command.ban", true);
+            att.setPermission("minecraft.command.pardon", true);
+            att.setPermission("essentials.ban", true);
+            att.setPermission("essentials.tempban", true);
+            att.setPermission("essentials.unban", true);
+            att.setPermission("coreprotect.rollback", true);
+            att.setPermission("coreprotect.restore", true);
+            att.setPermission("essentials.broadcast", true);
+            att.setPermission("minecraft.command.say", true);
+            att.setPermission("minecraft.command.weather", true);
+            att.setPermission("essentials.weather", true);
+            att.setPermission("minecraft.command.time", true);
+            att.setPermission("essentials.time", true);
+            att.setPermission("essentials.time.set", true);
+            att.setPermission("minecraft.command.kill", true);
+            att.setPermission("essentials.kill", true);
+            att.setPermission("minecraft.command.clear", true);
+            att.setPermission("essentials.clearinventory", true);
+            att.setPermission("minecraft.command.whitelist", true);
+        }
+        // Explicitly deny gamemode and op commands for both ranks
+        att.setPermission("minecraft.command.gamemode", false);
+        att.setPermission("bukkit.command.gamemode", false);
+        att.setPermission("essentials.gamemode", false);
+        att.setPermission("minecraft.command.op", false);
+        att.setPermission("minecraft.command.deop", false);
+        att.setPermission("minecraft.command.op.give", false);
+        att.setPermission("minecraft.command.op.take", false);
+        staffAttachments.put(uuid, att);
+        player.recalculatePermissions();
+        applyStaffVisibility(player);
+    }
+
+    private void applyStaffVisibility(Player staff) {
+        if (staff == null || !staff.isOnline()) return;
+        UUID staffId = staff.getUniqueId();
+        boolean hidden = vanishedStaff.contains(staffId);
+        for (Player other : getServer().getOnlinePlayers()) {
+            if (other.getUniqueId().equals(staffId)) continue;
+            if (hidden && !isStaffCharacter(other)) {
+                other.hidePlayer(this, staff);
+            } else {
+                other.showPlayer(this, staff);
+            }
+            // Staff members always see all other staff (including vanished colleagues).
+            if (isStaffCharacter(staff)) {
+                staff.showPlayer(this, other);
+            }
+        }
+        updateBlueMapPlayerVisibility(staff, !hidden);
+    }
+
+    private void revokeOnlineStaff(Player player) {
+        UUID uuid = player.getUniqueId();
+        if (staffDemoteResetKey != null) {
+            player.getPersistentDataContainer().set(staffDemoteResetKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        }
+        if (staffActiveKey != null) {
+            player.getPersistentDataContainer().remove(staffActiveKey);
+        }
+        clearStaffAttachment(uuid);
+        vanishedStaff.remove(uuid);
+        for (Player other : getServer().getOnlinePlayers()) {
+            if (!other.getUniqueId().equals(uuid)) {
+                other.showPlayer(this, player);
+            }
+        }
+        updateBlueMapPlayerVisibility(player, true);
+        player.recalculatePermissions();
+        player.kick(Component.text(tr(player,
+            "§cВаши служебные права отозваны на сайте.",
+            "§cYour staff privileges have been revoked on the website.")));
+    }
+
+    private void applySyncedStaffCharacters(Map<UUID, String> nextStaff) {
+        Map<UUID, String> previous = new HashMap<>(staffRanks);
+        staffRanks.keySet().retainAll(nextStaff.keySet());
+        staffRanks.putAll(nextStaff);
+
+        for (Player player : getServer().getOnlinePlayers()) {
+            UUID uuid = player.getUniqueId();
+            String nextRank = nextStaff.get(uuid);
+            String prevRank = previous.get(uuid);
+            boolean hadActiveKey = staffActiveKey != null
+                && player.getPersistentDataContainer().has(staffActiveKey, org.bukkit.persistence.PersistentDataType.BYTE);
+
+            if (nextRank != null) {
+                if (prevRank == null) {
+                    vanishedStaff.add(uuid);
+                }
+                if (!nextRank.equals(prevRank) || !staffAttachments.containsKey(uuid) || player.getGameMode() != GameMode.SPECTATOR) {
+                    applyStaffState(player, nextRank);
+                } else {
+                    applyStaffVisibility(player);
+                }
+            } else if (prevRank != null || hadActiveKey) {
+                revokeOnlineStaff(player);
+            }
+        }
+    }
+
+    private boolean handleStaffJoin(Player player, PlayerJoinEvent event) {
+        UUID uuid = player.getUniqueId();
+        boolean needsReset = staffDemoteResetKey != null
+            && player.getPersistentDataContainer().has(staffDemoteResetKey, org.bukkit.persistence.PersistentDataType.BYTE);
+        boolean hadActiveKey = staffActiveKey != null
+            && player.getPersistentDataContainer().has(staffActiveKey, org.bukkit.persistence.PersistentDataType.BYTE);
+        String rank = staffRanks.get(uuid);
+
+        if (rank != null) {
+            event.joinMessage(null);
+            vanishedStaff.add(uuid);
+            applyStaffState(player, rank);
+            boolean isAdm = "admin".equalsIgnoreCase(rank);
+            player.sendMessage(tr(player,
+                "§b[Staff] §7Вы вошли как служебный персонаж (" + (isAdm ? "§c[Admin]" : "§b[Moder]") + "§7) в режиме §fSpectator §7и §f/vanish§7. Вход скрыт.",
+                "§b[Staff] §7Joined as staff (" + (isAdm ? "§c[Admin]" : "§b[Moder]") + "§7) in §fSpectator §7and §f/vanish§7. Join hidden."));
+            return true;
+        }
+        if (needsReset || hadActiveKey) {
+            if (staffDemoteResetKey != null) {
+                player.getPersistentDataContainer().remove(staffDemoteResetKey);
+            }
+            if (staffActiveKey != null) {
+                player.getPersistentDataContainer().remove(staffActiveKey);
+            }
+            clearStaffAttachment(uuid);
+            vanishedStaff.remove(uuid);
+            player.setGameMode(GameMode.SURVIVAL);
+            if (!getServer().getWorlds().isEmpty()) {
+                player.teleport(getServer().getWorlds().get(0).getSpawnLocation());
+            }
+            player.sendMessage(tr(player,
+                "§e[Staff] Служебный статус снят — вы возвращены в Survival на спавне.",
+                "§e[Staff] Staff status removed — returned to Survival at spawn."));
+        }
+        return false;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onStaffGameModeChange(PlayerGameModeChangeEvent event) {
+        Player player = event.getPlayer();
+        if (isStaffCharacter(player) && event.getNewGameMode() != GameMode.SPECTATOR) {
+            event.setCancelled(true);
+            player.sendMessage(tr(player,
+                "§c[Staff] Служебный персонаж зафиксирован в режиме Spectator.",
+                "§c[Staff] Staff characters are locked to Spectator mode."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onStaffWorldChange(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        if (isStaffCharacter(player)) {
+            if (player.getGameMode() != GameMode.SPECTATOR) {
+                player.setGameMode(GameMode.SPECTATOR);
+            }
+            applyStaffVisibility(player);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onStaffRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+        if (isStaffCharacter(player)) {
+            getServer().getScheduler().runTask(this, () -> {
+                if (player.isOnline() && isStaffCharacter(player)) {
+                    player.setGameMode(GameMode.SPECTATOR);
+                    applyStaffVisibility(player);
+                }
+            });
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPaperServerListPing(PaperServerListPingEvent event) {
+        if (vanishedStaff.isEmpty()) return;
+        event.getListedPlayers().removeIf(info -> info.id() != null && vanishedStaff.contains(info.id()));
+        int visible = (int) getServer().getOnlinePlayers().stream()
+            .filter(p -> !vanishedStaff.contains(p.getUniqueId()))
+            .count();
+        event.setNumPlayers(visible);
+    }
+
+    private void vanishCommand(Player player) {
+        if (!isStaffCharacter(player)) {
+            player.sendMessage(tr(player,
+                "§cЭта команда доступна только служебным персонажам.",
+                "§cThis command is only available to staff characters."));
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        boolean nowHidden;
+        if (vanishedStaff.contains(uuid)) {
+            vanishedStaff.remove(uuid);
+            nowHidden = false;
+        } else {
+            vanishedStaff.add(uuid);
+            nowHidden = true;
+        }
+        applyStaffVisibility(player);
+        if (nowHidden) {
+            player.sendMessage(tr(player,
+                "§b[Staff] §7Режим §f/vanish §aВКЛЮЧЁН§7: вы скрыты из таба, /list, BlueMap и счётчика онлайна. Обычный чат заблокирован.",
+                "§b[Staff] §7Vanish §aENABLED§7: hidden from tablist, /list, BlueMap, and online counters. Chat blocked."));
+        } else {
+            String rankTag = "admin".equalsIgnoreCase(staffRanks.get(uuid)) ? "§c[Admin]" : "§b[Moder]";
+            player.sendMessage(tr(player,
+                "§b[Staff] §7Режим §f/vanish §cВЫКЛЮЧЕН§7: вы видны в табе и чате как " + rankTag + "§7.",
+                "§b[Staff] §7Vanish §cDISABLED§7: visible in tablist and chat as " + rankTag + "§7."));
+        }
+    }
+
+    private void staffLinkCommand(Player player, String[] args) {
+        if (args.length != 1 || args[0].trim().isEmpty()) {
+            player.sendMessage(tr(player,
+                "§e[Staff] Использование: §f/stafflink <КОД> §7(код берётся в Админ/Модер-панели сайта)",
+                "§e[Staff] Usage: §f/stafflink <CODE> §7(generate a code in the web Admin/Mod panel)"));
+            return;
+        }
+        if (staffLinkUrl.isBlank() || serviceToken.isBlank()) {
+            player.sendMessage(tr(player,
+                "§c[Staff] Привязка служебных персонажей отключена на сервере.",
+                "§c[Staff] Staff character linking is disabled on this server."));
+            return;
+        }
+        if (!allowAttempt(player.getUniqueId())) {
+            player.sendMessage(tr(player,
+                "§e[Staff] Подождите пару секунд и повторите.",
+                "§e[Staff] Wait a few seconds and try again."));
+            return;
+        }
+        String code = args[0].trim().toUpperCase(Locale.ROOT);
+        UUID uuid = player.getUniqueId();
+        String username = player.getName();
+        String body = "{\"code\":\"" + jsonEscape(code)
+            + "\",\"uuid\":\"" + jsonEscape(uuid.toString())
+            + "\",\"username\":\"" + jsonEscape(username) + "\"}";
+
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            try {
+                HttpResponse<String> resp = post(staffLinkUrl, body, requestTimeout);
+                int status = resp == null ? 0 : resp.statusCode();
+                String respBody = resp == null ? "" : resp.body();
+                getServer().getScheduler().runTask(this, () -> {
+                    if (!player.isOnline()) return;
+                    if (status == 200) {
+                        String rank = "moderator";
+                        try {
+                            var obj = com.google.gson.JsonParser.parseString(respBody).getAsJsonObject();
+                            if (obj.has("rank")) {
+                                rank = obj.get("rank").getAsString().trim().toLowerCase(Locale.ROOT);
+                            }
+                        } catch (Exception ignored) {}
+                        staffRanks.put(uuid, rank);
+                        vanishedStaff.add(uuid);
+                        applyStaffState(player, rank);
+                        boolean isAdm = "admin".equalsIgnoreCase(rank);
+                        player.sendMessage(tr(player,
+                            "§a[Staff] Служебный персонаж привязан! Ранг: " + (isAdm ? "§c[Admin]" : "§b[Moder]") + "§a. Вы переведены в Spectator и /vanish.",
+                            "§a[Staff] Staff character linked! Rank: " + (isAdm ? "§c[Admin]" : "§b[Moder]") + "§a. Switched to Spectator and /vanish."));
+                    } else if (status == 404) {
+                        player.sendMessage(tr(player,
+                            "§c[Staff] Код недействителен, уже использован или истёк.",
+                            "§c[Staff] Code is invalid, already used, or expired."));
+                    } else if (status == 403) {
+                        player.sendMessage(tr(player,
+                            "§c[Staff] У аккаунта на сайте нет прав администратора или модератора.",
+                            "§c[Staff] The website account does not have admin or moderator permissions."));
+                    } else if (status == 409) {
+                        player.sendMessage(tr(player,
+                            "§c[Staff] Этот игровой аккаунт уже привязан как обычный игрок или другой служебный персонаж. Используйте отдельный аккаунт.",
+                            "§c[Staff] This Minecraft account is already linked as a regular player or another staff character. Use a separate account."));
+                    } else {
+                        player.sendMessage(tr(player,
+                            "§c[Staff] Ошибка привязки (HTTP " + status + "). Попробуйте позже.",
+                            "§c[Staff] Linking failed (HTTP " + status + "). Try again later."));
+                    }
+                });
+            } catch (Exception e) {
+                getServer().getScheduler().runTask(this, () -> {
+                    if (player.isOnline()) {
+                        player.sendMessage(tr(player,
+                            "§c[Staff] Не удалось связаться с панелью.",
+                            "§c[Staff] Could not reach the web panel."));
+                    }
+                });
+            }
+        });
     }
 }

@@ -117,7 +117,17 @@ commands:
     inspect:
         description: Inspect another player's inventory or ender chest (read-only).
         usage: /inspect <player> [inv|ec]
+        aliases: [invsee]
         permission: linkbridge.inspect
+    stafflink:
+        description: Link a dedicated in-game staff character using a one-time code from the web panel.
+        usage: /stafflink <code>
+        permission: linkbridge.link
+    vanish:
+        description: Toggle staff invisibility in tablist, online counters, BlueMap, and for players.
+        usage: /vanish
+        aliases: [v, stafftab]
+        permission: linkbridge.staff
     casino:
         description: Open Roulette (Lucky Chest) or Minesweeper inside the spawn casino zone.
         usage: /casino [roulette|mines]
@@ -130,6 +140,9 @@ permissions:
     linkbridge.inspect:
         description: Inspect player inventories and ender chests in read-only mode.
         default: op
+    linkbridge.staff:
+        description: Dedicated in-game staff character controls (/vanish).
+        default: false
     linkbridge.lang:
         description: Choose personal server message language (RU/EN).
         default: true

@@ -38,6 +38,7 @@ import AdminMarketMailTab from '../components/AdminMarketMailTab'
 import AdminRolesTab from '../components/AdminRolesTab'
 import AdminNewsTab from '../components/AdminNewsTab'
 import AdminServerControlTab from '../components/AdminServerControlTab'
+import StaffCharacterCard from '../components/StaffCharacterCard'
 import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
@@ -1072,6 +1073,7 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {activeTab === 'metrics' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <StaffCharacterCard visible={visible} />
           {/* Telemetry Cards Row */}
           <div
             style={{
