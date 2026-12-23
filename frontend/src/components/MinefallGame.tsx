@@ -55,11 +55,11 @@ const TIERS: PickaxeTier[] = ['wooden', 'stone', 'iron', 'diamond']
 const REEL_STRIP: ReelOutcome[] = ['cross', 'wooden', 'cross', 'stone', 'cross', 'iron', 'cross', 'diamond']
 const AUTO_COUNTS = [10, 25, 50, 100, -1] as const // -1 = Infinite
 const CANVAS_W = 880
-const CANVAS_H = 560
-const TILE = 40
+const CANVAS_H = 520
+const TILE = 60
 const SHAFT_TILES_W = MINEFALL_COLS * TILE
-const SHAFT_LEFT = (CANVAS_W - SHAFT_TILES_W) / 2 // 240px
-const SURFACE_Y = 236 // y of row 0 grass surface when cameraY = 0
+const SHAFT_LEFT = (CANVAS_W - SHAFT_TILES_W) / 2 // 140px
+const SURFACE_Y = 200 // y of row 0 grass surface when cameraY = 0
 
 type GamePhase = 'idle' | 'spinning' | 'miss' | 'dropping' | 'result'
 
@@ -1302,15 +1302,6 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             <span>{locale === 'en' ? 'Mult' : 'Множ.'}</span>
             <strong className="tabular-nums">{formatMultiplier(displayedMult)}</strong>
           </div>
-        </aside>
-        <aside className="minefall-side-rail is-right" aria-hidden="true">
-          <span className="minefall-rail-title">{locale === 'en' ? 'Ores' : 'Руды'}</span>
-          {(['coal_ore', 'gold_ore', 'redstone_ore', 'diamond_ore', 'emerald_ore'] as const).map((ore) => (
-            <div className="minefall-rail-ore" key={ore}>
-              <i className={`minefall-ore-dot is-${ore}`} />
-              <span>{t(`games.minefall.block.${ore}`).split(' ')[0]}</span>
-            </div>
-          ))}
         </aside>
 
         {/* Result Win/End Plaque */}

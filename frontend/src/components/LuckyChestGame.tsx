@@ -181,7 +181,6 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         {pending && !accounts.some((account) => account.uuid === pending.uuid) ? <span>{t('games.chest.recoverUnlinked')}</span> : <PayerSelect payer={selectedPayer} accounts={accounts} onChoose={onChoosePayer} disabled={busy || pending !== null} />}
       </div>
-      <button className="btn btn-quiet" aria-expanded={showTable} onClick={() => setShowTable(!showTable)}>{t('games.chest.paytableBtn')}</button>
     </div>
     <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.chest.title')}</h1><p className="page-sub">{t('games.chest.subtitle')}</p></div></div>
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
@@ -238,11 +237,40 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         )}
       </div>
     </div>
-    {showTable && <section className="game-paytable"><h2>{t('games.chest.paytableTitle')}</h2><p className="page-sub">{t('games.chest.paytableSub')}</p>
-      <table><thead><tr><th>{t('games.chest.colTreasure')}</th><th>{t('games.chest.colThree')}</th><th>{t('games.chest.colPair')}</th></tr></thead><tbody>
-        {rules.chest.symbols.map((item) => <tr key={item.id}><th><img src={ITEMS[item.id]} alt="" />{t(`games.chest.sym.${item.id}`)}</th><td>{formatMultiplier(item.triple_x100)}</td><td>{formatMultiplier(item.pair_x100)}</td></tr>)}
-        <tr><th>{t('games.chest.oneDiamond')}</th><td colSpan={2}>{formatMultiplier(rules.chest.single_diamond_x100)}</td></tr>
-      </tbody></table>
-    </section>}
+    {showTable && (
+      <div className="aero-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('games.chest.paytableBtn')} onClick={() => setShowTable(false)}>
+        <div className="aero-modal chest-paytable-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="aero-card-head">
+            <h3>{t('games.chest.paytableBtn')}</h3>
+            <button type="button" className="btn btn-sm" onClick={() => setShowTable(false)}>
+              {locale === 'en' ? 'Close' : 'Закрыть'}
+            </button>
+          </div>
+          <p className="page-sub" style={{ marginTop: 4, marginBottom: 10 }}>{t('games.chest.paytableSub')}</p>
+          <table className="chest-paytable-table">
+            <thead>
+              <tr>
+                <th>{t('games.chest.colTreasure')}</th>
+                <th>{t('games.chest.colThree')}</th>
+                <th>{t('games.chest.colPair')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rules.chest.symbols.map((item) => (
+                <tr key={item.id}>
+                  <th><img src={ITEMS[item.id]} alt="" />{t(`games.chest.sym.${item.id}`)}</th>
+                  <td>{formatMultiplier(item.triple_x100)}</td>
+                  <td>{formatMultiplier(item.pair_x100)}</td>
+                </tr>
+              ))}
+              <tr>
+                <th>{t('games.chest.oneDiamond')}</th>
+                <td colSpan={2}>{formatMultiplier(rules.chest.single_diamond_x100)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
   </div>
 }

@@ -32,7 +32,6 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [showTable, setShowTable] = useState(false)
   const [history, setHistory] = useState<MinesRound[]>([])
   const sending = useRef(false)
   const playing = round?.status === 'active'
@@ -121,7 +120,6 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         <PayerSelect payer={wallet} accounts={roundAccount || !playing ? accounts : [wallet, ...accounts]} onChoose={onChoosePayer} disabled={playing || busy} />
       </div>
-      <button className="btn btn-quiet" aria-expanded={showTable} onClick={() => setShowTable(!showTable)}>{t('games.mines.oreRewardsBtn')}</button>
     </div>
     <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.mines.title')}</h1><p className="page-sub">{t('games.mines.subtitle')}</p></div></div>
     {error && <p className="note" data-tone="error" role="alert">{t('games.mines.errorSuffix', { error })}</p>}
@@ -217,9 +215,5 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
         </div>}
       </div>
     </div>
-    {showTable && <section className="game-paytable"><h2>{t('games.mines.tableTitle', { mines: preset.mines })}</h2><p className="page-sub">{t('games.mines.tableSub', { min: rules.mines.min_safe })}</p><table><thead><tr><th>{t('games.mines.colFind')}</th><th>{t('games.mines.colReward')}</th></tr></thead><tbody>
-      {(['iron', 'gold', 'diamond'] as const).map((ore) => <tr key={ore}><th><img src={ITEMS[ore]} alt="" />{t(`games.mines.ore.${ore}`)}</th><td>{formatBoost(boost(ore))}</td></tr>)}
-      <tr><th><img src={tnt} alt="" />{t('games.mines.tntHeader')}</th><td>{t('games.mines.tntRowLoss')}</td></tr>
-    </tbody></table></section>}
   </div>
 }
