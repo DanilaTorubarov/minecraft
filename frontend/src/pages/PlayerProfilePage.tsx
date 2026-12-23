@@ -277,6 +277,7 @@ export default function PlayerProfilePage({
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <input
             type="search"
+            className="players-search-input"
             placeholder={t('profile.searchPlaceholder')}
             value={query}
             onChange={(e) => {
@@ -337,10 +338,10 @@ export default function PlayerProfilePage({
                     ))}
                   </div>
                   <select
+                    className="players-sort-select"
                     value={directorySort}
                     onChange={(e) => setDirectorySort(e.target.value as 'online' | 'playtime' | 'name')}
                     aria-label={locale === 'en' ? 'Sort players' : 'Сортировка игроков'}
-                    style={{ fontSize: 12.5, padding: '5px 8px' }}
                   >
                     <option value="online">{locale === 'en' ? 'Sort: Online' : 'Сортировка: онлайн'}</option>
                     <option value="playtime">{locale === 'en' ? 'Sort: Playtime' : 'Сортировка: время'}</option>
@@ -463,7 +464,7 @@ export default function PlayerProfilePage({
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
+                  <div className="profile-hero-actions">
                   {profile.is_self ? (
                     !embedded && (
                       <button
