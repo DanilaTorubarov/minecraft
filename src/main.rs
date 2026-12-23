@@ -20476,6 +20476,56 @@ async fn user_is_chat_restricted(pool: &sqlx::PgPool, user_id: i64) -> Result<bo
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+struct WebChatSpamState {
+    last_sent_ms: u64,
+    recent_ms: std::collections::VecDeque<u64>,
+    muted_until_ms: u64,
+    strikes: u32,
+}
+
+static WEB_CHAT_ANTISPAM: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<i64, WebChatSpamState>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Mirrors in-game chat anti-spam: 1 msg / 2s + max 5 msgs / 12s -> escalating mute (5m, 10m, 20m...).
+fn check_web_chat_antispam(user_id: i64) -> Result<(), StatusCode> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let mut guard = WEB_CHAT_ANTISPAM.lock().unwrap_or_else(|e| e.into_inner());
+    let state = guard.entry(user_id).or_insert_with(|| WebChatSpamState {
+        last_sent_ms: 0,
+        recent_ms: std::collections::VecDeque::new(),
+        muted_until_ms: 0,
+        strikes: 0,
+    });
+    if now_ms < state.muted_until_ms {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    while let Some(&front) = state.recent_ms.front() {
+        if now_ms.saturating_sub(front) > 12_000 {
+            state.recent_ms.pop_front();
+        } else {
+            break;
+        }
+    }
+    state.recent_ms.push_back(now_ms);
+    if state.recent_ms.len() >= 5 {
+        state.recent_ms.clear();
+        state.strikes = state.strikes.saturating_add(1);
+        let mult = 1u64 << (state.strikes.saturating_sub(1).min(8));
+        let mute_ms = (5 * 60_000 * mult).min(24 * 60 * 60_000);
+        state.muted_until_ms = now_ms.saturating_add(mute_ms);
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    if state.last_sent_ms > 0 && now_ms.saturating_sub(state.last_sent_ms) < 2_000 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    state.last_sent_ms = now_ms;
+    Ok(())
+}
+
 async fn send_chat_message(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -20485,6 +20535,7 @@ async fn send_chat_message(
     if user_is_chat_restricted(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    check_web_chat_antispam(user_id)?;
     let (sender_name, sender_uuid) = resolve_chat_sender(&pool, user_id).await?;
 
     let row = sqlx::query(
@@ -21205,6 +21256,7 @@ async fn send_conversation_message(
     if user_is_chat_restricted(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
+    check_web_chat_antispam(user_id)?;
     if !is_uuid(&id) {
         return Err(StatusCode::NOT_FOUND);
     }
