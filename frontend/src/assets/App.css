@@ -5457,3 +5457,241 @@ html[data-low-performance='true'] .notification-dropdown {
     grid-column: 1 / -1;
   }
 }
+
+/* ==========================================================================
+   Audit Pass: Web Bank/Pocket Hierarchy, No-Scroll Minigames & Mobile Grids
+   ========================================================================== */
+
+.casino-payer-pill {
+  min-height: 36px;
+  padding: 4px 10px;
+  gap: 6px;
+  border-radius: 9px;
+  align-items: center;
+}
+
+.casino-payer-pill .chest-coin-icon {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.casino-payer-select {
+  height: 26px;
+  min-height: 26px;
+  padding: 1px 22px 1px 7px;
+  font-size: 12.5px;
+  border-radius: 6px;
+}
+
+.web-bank-pill {
+  border-color: var(--primary-bottom);
+  background:
+    linear-gradient(155deg, var(--reflection) 0%, transparent 55%),
+    var(--surface);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 2px 6px rgb(13 54 80 / 9%);
+}
+
+.web-bank-pill .chest-balance-num {
+  font-weight: 700;
+  color: var(--link);
+}
+
+@media (min-width: 761px) {
+  .minefall-cabinet,
+  .minefall-toolbar {
+    max-width: min(880px, calc((100dvh - 235px) * 880 / 560));
+  }
+}
+
+.mines-workspace .game-toolbar {
+  padding-bottom: 10px;
+}
+
+.mines-workspace .game-heading {
+  margin-bottom: 6px;
+}
+
+.mine-machine.mine-machine-aero {
+  padding: 12px 14px;
+}
+
+.mine-machine-aero .mine-scoreboard {
+  margin-bottom: 10px;
+  padding: 7px 8px;
+}
+
+.mine-machine-aero .mine-board {
+  gap: 5px;
+  padding: 6px;
+}
+
+.mine-machine-aero .mine-cell {
+  min-height: 40px;
+}
+
+.mine-machine-aero .game-result {
+  min-height: 34px;
+  padding: 6px 4px;
+}
+
+.mine-side-card {
+  margin-top: 8px;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.mine-ore-mini-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mine-ore-chip {
+  padding: 5px 6px;
+  gap: 5px;
+}
+
+.mine-ore-chip img {
+  width: 16px;
+  height: 16px;
+}
+
+.mine-ore-chip span {
+  font-size: 10px;
+}
+
+.mine-ore-chip strong {
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  nav[role='tablist'].aero-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+
+  nav[role='tablist'].aero-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  nav[role='tablist'].aero-tabs .aero-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .leaderboard-tables-grid .aero-table {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .leaderboard-tables-grid .td-rank {
+    width: 42px;
+    padding: 6px 4px;
+  }
+
+  .leaderboard-tables-grid .td-score {
+    width: 82px;
+    padding: 6px 6px 6px 4px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .leaderboard-tables-grid .player-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .leaderboard-tables-grid .player-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .leaderboard-tables-grid .player-meta .aero-badge {
+    padding: 1px 5px;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .stats-tile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stats-tile {
+    padding: 9px 10px;
+  }
+
+  .stats-tile-value {
+    font-size: 16px;
+  }
+
+  .profile-badges-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .profile-badge-card {
+    padding: 9px 10px;
+  }
+
+  .games-hero {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .games-hero-controls {
+    width: 100%;
+  }
+
+  .games-hero-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .games-hero-actions .btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+  }
+
+  .games-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .games-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .games-filter-bar .stats-filter-pill {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .mine-ore-mini-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .casino-payer-pill {
+    font-size: 12px;
+    padding: 4px 8px;
+    min-height: 34px;
+  }
+
+  .minefall-hud-bar {
+    gap: 6px;
+    padding: 8px;
+  }
+}

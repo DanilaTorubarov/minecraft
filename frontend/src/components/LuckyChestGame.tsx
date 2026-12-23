@@ -8,6 +8,7 @@ import shard from '../assets/items/prismarine_shard.png'
 import pufferfish from '../assets/items/pufferfish.png'
 import fish from '../assets/items/tropical_fish.png'
 import icon from '../assets/icons/game-lucky-chest.png'
+import coinIcon from '../assets/icons/coin.png'
 import PayerSelect from './PayerSelect'
 import { displayPlayerName } from '../lib/playerName'
 import GameBetControls from './GameBetControls'
@@ -170,7 +171,8 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
   return <div className="minigame-workspace">
     <div className="game-toolbar">
       <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
-      <div className="chest-balance-pill casino-payer-pill" title={t('games.bankPillTitle')}>
+      <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={t('games.bankPillTitle')}>
+        <img src={coinIcon} alt="" className="chest-coin-icon" />
         <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
         <span className="chest-balance-num">{formatCoins(balance, locale)}</span>
         <span className="chest-balance-label">{bankCoinWord}</span>

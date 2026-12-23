@@ -4,6 +4,7 @@ import iron from '../assets/items/iron_ingot.png'
 import gold from '../assets/items/gold_ingot.png'
 import diamond from '../assets/items/diamond.png'
 import icon from '../assets/icons/game-minesweeper.png'
+import coinIcon from '../assets/icons/coin.png'
 import PayerSelect from './PayerSelect'
 import GameBetControls from './GameBetControls'
 import { ApiError, cashOutMines, getMinigameState, revealMines, startMines } from '../lib/api'
@@ -110,7 +111,8 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   return <div className="minigame-workspace mines-workspace">
     <div className="game-toolbar">
       <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
-      <div className="chest-balance-pill casino-payer-pill" title={t('games.bankPillTitle')}>
+      <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={t('games.bankPillTitle')}>
+        <img src={coinIcon} alt="" className="chest-coin-icon" />
         <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
         <span className="chest-balance-num">{formatCoins(shownBalance, locale)}</span>
         <span className="chest-balance-label">{shownCoinWord}</span>

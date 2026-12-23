@@ -2,6 +2,7 @@ import { useState } from 'react'
 import chestIcon from '../assets/icons/game-lucky-chest.png'
 import minesIcon from '../assets/icons/game-minesweeper.png'
 import minefallIcon from '../assets/icons/game-minefall.png'
+import coinIcon from '../assets/icons/coin.png'
 import LuckyChestGame from '../components/LuckyChestGame'
 import MinesweeperGame from '../components/MinesweeperGame'
 import MinefallGame from '../components/MinefallGame'
@@ -158,7 +159,8 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
         <p className="page-sub">{t('games.hubSub')}</p>
       </div>
       <div className="games-hero-controls">
-        <div className="chest-balance-pill casino-payer-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
+        <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
+          <img src={coinIcon} alt="" className="chest-coin-icon" />
           <span className="bank-pill-label">{isDemo ? t('games.demo.balanceLabel') : (locale === 'en' ? 'Web Bank:' : 'Web Bank:')}</span>
           <span className="chest-balance-num">{formatCoins(bankCoins, locale)}</span>
           <span className="chest-balance-label">{bankCoinWord}</span>

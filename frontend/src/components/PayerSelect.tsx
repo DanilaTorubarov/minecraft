@@ -1,4 +1,3 @@
-import coinIcon from '../assets/icons/coin.png'
 import { plural } from '../lib/i18n'
 import { formatCoins, type Payer } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
@@ -27,7 +26,6 @@ export default function PayerSelect({ payer, accounts, onChoose, disabled = fals
   })
   return (
     <div className="chest-balance-pill casino-payer-pill">
-      <img src={coinIcon} alt="" className="chest-coin-icon" />
       <span className="chest-balance-num">{formatCoins(payer.coins, locale)}</span>
       <span className="chest-balance-label">{coinWord}</span>
       {accounts.length > 1 ? (
