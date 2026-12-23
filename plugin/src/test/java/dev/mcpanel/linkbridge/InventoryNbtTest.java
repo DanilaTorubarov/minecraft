@@ -346,7 +346,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(1) == 200L, "Tier 1 pickaxe price is 200");
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(2) == 1800L, "Tier 2 pickaxe price is 1800");
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(3) == 9500L, "Tier 3 pickaxe price is 9500");
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 45000L, "Tier 4 pickaxe price is 45000");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 24000L, "Tier 4 pickaxe price is 24000");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(1) == 0L, "Tier 1 pickaxe has no reserve requirement");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(2) == 1000L, "Tier 2 pickaxe requires 1000 reserve");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(4) == 1000L, "Tier 4 pickaxe requires 1000 reserve");

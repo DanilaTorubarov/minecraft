@@ -13558,7 +13558,7 @@ async fn report_economy_task(
 // --- Private blocks and mining dimension -----------------------------------
 
 const PRIVATE_BLOCK_PRICES: [i64; 3] = [400, 12_000, 30_000];
-const MINER_PICKAXE_PRICES: [i64; 4] = [200, 1_800, 9_500, 45_000];
+const MINER_PICKAXE_PRICES: [i64; 4] = [200, 1_800, 9_500, 24_000];
 const BREACH_CHARGE_PRICE: i64 = 10_000;
 const RAID_TNT_PRICE: i64 = 4_000;
 const fn private_block_reserve(block_index: i32) -> i64 {
@@ -33712,7 +33712,7 @@ mod test {
         let pick4 = body_json(post_internal(&pool, "/internal/minershop/buy", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro", "tier": 4
         }), &ip).await?).await?;
-        assert_eq!(pick4["price"], 45000);
+        assert_eq!(pick4["price"], 24000);
 
         let charge_res = post_internal(&pool, "/internal/raid/buy", Some(&token), serde_json::json!({
             "uuid": uuid, "username": "MinerPro"
@@ -37142,7 +37142,7 @@ mod economy_simulation {
                         }
                     }
 
-                    // 2. Prospector Pickaxes (Tier 1: 200 [no reserve], Tier 2: 1.8k, Tier 3: 9.5k, Tier 4: 45k)
+                    // 2. Prospector Pickaxes (Tier 1: 200 [no reserve], Tier 2: 1.8k, Tier 3: 9.5k, Tier 4: 24k)
                     if agents[id].pickaxe_tier < 4 {
                         let pick_tier = agents[id].pickaxe_tier;
                         let price = PICKAXE_PRICES[pick_tier];

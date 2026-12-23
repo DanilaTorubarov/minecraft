@@ -128,13 +128,13 @@ const FEATURE_CARDS: readonly FeatureCard[] = [
     ruPoints: [
       'До 3 ядер с бесконечной высотой Y: 1-е — 400, 2-е — 12 000, 3-е — 30 000 монет.',
       'Топливо хранится до 72ч (кристаллы тира 1-4: +2/3/4/6ч). Подсветка: /ps border.',
-      'Шахта /mine (5 мин, кулдаун 4ч) с возвратом на исходную точку. Кирки: 200 / 1 800 / 9 500 / 45 000.',
+      'Шахта /mine (5 мин, кулдаун 4ч) с возвратом на исходную точку. Кирки: 200 / 1 800 / 9 500 / 24 000.',
       'Рейды /raid: Пробивной заряд — 10 000, Рейд-TNT — 4 000 монет. Уведомления breach приходят на сайт.',
     ],
     enPoints: [
       'Up to 3 infinite-height cores: 1st — 400, 2nd — 12,000, 3rd — 30,000 coins.',
       'Fuel stores up to 72h (Tier 1-4 crystals: +2/3/4/6h). Borders: /ps border.',
-      'Fuel Mine /mine (5 min, 4h cooldown) returns you to your entry spot. Pickaxes: 200 / 1,800 / 9,500 / 45,000.',
+      'Fuel Mine /mine (5 min, 4h cooldown) returns you to your entry spot. Pickaxes: 200 / 1,800 / 9,500 / 24,000.',
       'Raids /raid: Breach Charge — 10,000, Raid TNT — 4,000 coins. Breach alerts appear on the website.',
     ],
   },
