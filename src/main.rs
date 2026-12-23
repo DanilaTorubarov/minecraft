@@ -32735,6 +32735,112 @@ mod test {
         assert!(casino_pool_dynamic_rtp_x10000(150_000) > 10_000);
     }
 
+    #[test]
+    fn web_chat_antispam_enforces_cooldown_and_escalating_burst_mute() {
+        let user_id = -900_123i64;
+        {
+            let mut guard = WEB_CHAT_ANTISPAM.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(&user_id);
+        }
+        assert_eq!(check_web_chat_antispam(user_id), Ok(()));
+        assert_eq!(
+            check_web_chat_antispam(user_id),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        for _ in 0..3 {
+            assert_eq!(
+                check_web_chat_antispam(user_id),
+                Err(StatusCode::TOO_MANY_REQUESTS)
+            );
+        }
+        {
+            let mut guard = WEB_CHAT_ANTISPAM.lock().unwrap_or_else(|e| e.into_inner());
+            let state = guard.get(&user_id).expect("spam state recorded");
+            assert_eq!(state.strikes, 1);
+            assert!(state.muted_until_ms > 0);
+            guard.remove(&user_id);
+        }
+    }
+
+    #[test]
+    fn newcomer_min_allowance_floor_prevents_zero_funded_reward() {
+        assert_eq!(ECONOMY_NEWCOMER_MIN_ALLOWANCE, 500);
+        assert_eq!(0i64.max(ECONOMY_NEWCOMER_MIN_ALLOWANCE), 500);
+        assert_eq!(1_200i64.max(ECONOMY_NEWCOMER_MIN_ALLOWANCE), 1_200);
+    }
+
+    #[test]
+    fn rebalanced_pickaxe_and_repair_prices_match_spec() {
+        assert_eq!(MINER_PICKAXE_PRICES, [200, 1_800, 9_500, 24_000]);
+        assert_eq!(ECONOMY_REPAIR_PRICE, 35);
+        assert_eq!(ECONOMY_GOLD_REPAIR_PRICE, 50);
+        assert_eq!(ECONOMY_DIAMOND_REPAIR_PRICE, 200);
+        assert_eq!(ECONOMY_NETHERITE_REPAIR_PRICE, 600);
+        assert_eq!(ECONOMY_NETHERITE_REPAIR_PRICE * 4, 2_400);
+    }
+
+    #[test]
+    fn casino_pool_rtp_scale_is_monotonic_and_bounded() {
+        let balances = [0, 10_000, 25_000, 50_000, 75_000, 100_000, 150_000, 500_000];
+        let mut prev_scale = i64::MIN;
+        let mut prev_rtp = i64::MIN;
+        for b in balances {
+            let scale = casino_pool_rtp_scale_bps(b);
+            let rtp = casino_pool_dynamic_rtp_x10000(b);
+            assert!(scale >= prev_scale, "scale dropped at pool={b}");
+            assert!(rtp >= prev_rtp, "rtp dropped at pool={b}");
+            prev_scale = scale;
+            prev_rtp = rtp;
+        }
+        assert!(casino_pool_dynamic_rtp_x10000(0) >= 8_000);
+        assert!(casino_pool_dynamic_rtp_x10000(500_000) <= 10_500);
+    }
+
+    #[tokio::test]
+    async fn internal_anticheat_alert_validates_token_payload_and_logs_audit() -> TestResult {
+        let pool = connect().await?;
+        let token = test_service_token();
+        let ip = random_ip();
+
+        let missing = post_internal(
+            &pool,
+            "/internal/anticheat/alert",
+            None,
+            serde_json::json!({"username":"TestCheater99","check_name":"AirStuck","action":"kick","vl":4}),
+            &ip,
+        )
+        .await?;
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+
+        let bad_payload = post_internal(
+            &pool,
+            "/internal/anticheat/alert",
+            Some(&token),
+            serde_json::json!({"username":"","check_name":"AirStuck","action":"kick","vl":4}),
+            &ip,
+        )
+        .await?;
+        assert_eq!(bad_payload.status(), StatusCode::BAD_REQUEST);
+
+        let ok = post_internal(
+            &pool,
+            "/internal/anticheat/alert",
+            Some(&token),
+            serde_json::json!({"username":"TestCheater99","check_name":"AirStuck","action":"kick","vl":4,"detail":"hover 2s"}),
+            &ip,
+        )
+        .await?;
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE event = 'anticheat_kick' AND detail LIKE 'TestCheater99 · AirStuck%'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert!(count >= 1);
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "economy test"]
     async fn economy_grants_and_contract_reports_are_atomic_and_idempotent() -> TestResult {
