@@ -181,6 +181,8 @@ services:
         https://cdn.modrinth.com/data/Z35SBdyF/versions/bbo1DhVZ/GravesSystem.jar
         https://cdn.modrinth.com/data/ayRaM8J7/versions/m3BBeOb5/VaultUnlocked-2.21.0.jar
         https://cdn.modrinth.com/data/O3VQnhG2/versions/Iv7993pf/MinerTrack-2.1.2.0%2Bbukkit.jar
+        https://cdn.modrinth.com/data/P1OZGk5p/versions/P9tEU4or/ViaVersion-5.13.3-SNAPSHOT.jar
+        https://cdn.modrinth.com/data/NpvuJQoq/versions/y6v93a85/ViaBackwards-5.13.3-SNAPSHOT.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       # Consumed by the link plugin's config.yml placeholder.

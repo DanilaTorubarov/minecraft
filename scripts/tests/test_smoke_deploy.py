@@ -27,7 +27,7 @@ class SmokeDeployTests(unittest.TestCase):
         logs_dir = self.project / 'mc/purpur/logs'
         logs_dir.mkdir(parents=True)
         (logs_dir / 'latest.log').write_text(
-            "[20:00:00 INFO]: Loading server plugins: AuthMe, BlueMap, GrimAC, SkinsRestorer, floodgate\n"
+            "[20:00:00 INFO]: Loading server plugins: AuthMe, BlueMap, GrimAC, SkinsRestorer, floodgate, ViaVersion, ViaBackwards\n"
             "[20:00:01 INFO]: [LinkBridge] Enabling LinkBridge v1.16.11\n"
         )
 
