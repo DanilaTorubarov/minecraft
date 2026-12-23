@@ -4462,7 +4462,7 @@ html[data-low-performance='true'] .notification-dropdown {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 10px 5px 6px;
+  padding: 4px 10px 4px 5px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: linear-gradient(180deg, var(--surface), var(--surface-soft));
@@ -4471,6 +4471,16 @@ html[data-low-performance='true'] .notification-dropdown {
   font-weight: 600;
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stats-acct-chip img,
+.stats-acct-chip .player-head {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  object-fit: cover;
+  image-rendering: pixelated;
 }
 
 .stats-acct-chip:hover {

@@ -80,7 +80,6 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   const currentUserId = user?.id ?? null
   const [seenUserId, setSeenUserId] = useState<number | null>(currentUserId)
   const [trout, setTrout] = useState<TroutProgress | null>(null)
-  const [activeGroup, setActiveGroup] = useState<string>('all')
 
   if (currentUserId !== seenUserId) {
     setSeenUserId(currentUserId)
@@ -225,32 +224,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
       {loadError !== '' && retry}
 
       {hasActivity ? (
-        <>
-          <div className="stats-filter-bar" role="tablist" aria-label={t('stats.combinedTotals')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeGroup === 'all'}
-              className={`stats-filter-pill${activeGroup === 'all' ? ' is-active' : ''}`}
-              onClick={() => setActiveGroup('all')}
-            >
-              {locale === 'en' ? 'All' : 'Все'}
-            </button>
-            {STAT_GROUPS.map((group) => (
-              <button
-                key={group.id}
-                type="button"
-                role="tab"
-                aria-selected={activeGroup === group.id}
-                className={`stats-filter-pill${activeGroup === group.id ? ' is-active' : ''}`}
-                onClick={() => setActiveGroup(group.id)}
-              >
-                {t(`stats.group.${group.id}`)}
-              </button>
-            ))}
-          </div>
-          <MetricCards values={countersOf(summary)} activeGroup={activeGroup} />
-        </>
+        <MetricCards values={countersOf(summary)} />
       ) : (
         <div className="note">
           <p>{t('stats.noActivityAll')}</p>
