@@ -101,7 +101,7 @@ commands:
         permission: linkbridge.tell
     help:
         description: Show the interactive server newcomer guide and command reference.
-        usage: /help [basics|privates|economy|clans|chat]
+        usage: /help [basics|travel|spawn|privates|economy|clans|chat]
         aliases: [guide, start, newbie]
         permission: linkbridge.help
     lang:

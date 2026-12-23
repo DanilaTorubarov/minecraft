@@ -403,7 +403,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
                 if (args.length != 1) return List.of();
                 String prefix = args[0].toLowerCase(Locale.ROOT);
-                return List.of("basics", "privates", "economy", "clans", "chat").stream()
+                return List.of("basics", "travel", "spawn", "privates", "economy", "clans", "chat").stream()
                         .filter(topic -> topic.startsWith(prefix))
                         .toList();
             });
@@ -10383,10 +10383,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private void helpCommand(Player player, String[] args) {
         String topic = args.length == 0 ? "overview" : args[0].toLowerCase(Locale.ROOT);
-        if (!List.of("overview", "basics", "privates", "economy", "clans", "chat").contains(topic)) {
+        if (!List.of("overview", "basics", "travel", "spawn", "privates", "economy", "clans", "chat").contains(topic)) {
             player.sendMessage(Component.text(tr(player, "[Гайд Oasis] ", "[Oasis Guide] "), NamedTextColor.AQUA, TextDecoration.BOLD)
                     .append(Component.text(
-                            tr(player, "Неизвестный раздел. Используйте: /help [basics|privates|economy|clans|chat]", "Unknown section. Use: /help [basics|privates|economy|clans|chat]"),
+                            tr(player,
+                                    "Неизвестный раздел. Используйте: /help [basics|travel|spawn|privates|economy|clans|chat]",
+                                    "Unknown section. Use: /help [basics|travel|spawn|privates|economy|clans|chat]"),
                             NamedTextColor.RED)));
             return;
         }
@@ -10399,64 +10401,103 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         switch (topic) {
             case "basics" -> {
-                player.sendMessage(Component.text(en ? "Basics · Account, Quests & HUD:" : "Основы · Аккаунт, квесты и HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/website link", en ? "link this Minecraft account using your web panel code" : "привязать аккаунт к сайту по одноразовому коду", false));
-                player.sendMessage(helpCmdLine(player, "/quests", en ? "open daily contracts and starter quests GUI" : "открыть стартовые главы и ежедневные квесты", true));
-                player.sendMessage(helpCmdLine(player, "/sb", en ? "toggle the compact Aero HUD sidebar on or off" : "включить или скрыть компактный HUD справа", true));
-                player.sendMessage(helpCmdLine(player, "/lang", en ? "switch server language (RU / EN)" : "переключить язык сообщений сервера (RU / EN)", true));
-                player.sendMessage(helpCmdLine(player, "/report", en ? "send a bug or player report to moderators" : "отправить жалобу на игрока или баг-репорт", false));
+                player.sendMessage(Component.text(en ? "Basics · Account, Quests & Reports:" : "Основы · Аккаунт, квесты и репорты:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/website link", en ? "link Minecraft to your web account (up to 3)" : "привязать аккаунт к сайту по коду (до 3)", false));
+                player.sendMessage(helpCmdLine(player, "/website email", en ? "privately view your linked website email" : "приватно узнать привязанную почту сайта", true));
+                player.sendMessage(helpCmdLine(player, "/lang", en ? "switch server language & spawn holograms (RU / EN)" : "сменить язык сервера и голограмм (RU / EN)", true));
+                player.sendMessage(helpCmdLine(player, "/quests", en ? "starter chapters & daily contracts for coins" : "стартовые главы и ежедневные квесты за монеты", true));
+                player.sendMessage(helpCmdLine(player, "/services repair", en ? "repair iron/gold/diamond/netherite gear (3/day)" : "ремонт снаряжения (железо/золото/алмаз/незерит)", false));
+                player.sendMessage(helpCmdLine(player, "/report", en ? "send bug/player report (synced with Web/Discord/TG)" : "жалоба/баг-репорт (сайт, Discord и Telegram)", false));
+                player.sendMessage(helpCmdLine(player, "/report reply", en ? "reply to your latest report thread" : "ответить в ветку своего репорта", false));
+                player.sendMessage(helpCmdLine(player, "/sb", en ? "toggle the Oasis Aero HUD sidebar" : "включить или скрыть HUD справа", true));
+            }
+            case "travel" -> {
+                player.sendMessage(Component.text(en ? "Travel · Teleports & Shrek Portal:" : "Телепорты · RTP, спавн и портал Шрека:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/spawn", en ? "teleport to spawn (5s warmup, 1m cooldown)" : "на спавн (5с стоять, кулдаун 1м, блок в PvP)", true));
+                player.sendMessage(helpCmdLine(player, "/bed", en ? "teleport to bed/anchor (5s warmup, 1m cooldown)" : "к кровати/якорю (5с стоять, кулдаун 1м, блок в PvP)", true));
+                player.sendMessage(helpCmdLine(player, "/rtp", en ? "random TP inside map (200-950, 1h cooldown)" : "случайный ТП по карте (200-950, кулдаун 1ч)", true));
+                player.sendMessage(helpCmdLine(player, "/rtp far", en ? "random TP outside map (1100-4800, 1h shared CD)" : "дальний ТП за карту (1100-4800, общий КД 1ч)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Shrek Portal at spawn (-24,157,-3 → -19,158,3) launches /rtp far."
+                        : "  • Портал Шрека на спавне (-24,157,-3 → -19,158,3) запускает /rtp far.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • All teleports require standing still for 5s and are blocked during 30s PvP combat."
+                        : "  • Все ТП требуют стоять 5с на месте и блокируются в 30с PvP-бою.", NamedTextColor.GRAY));
+            }
+            case "spawn" -> {
+                player.sendMessage(Component.text(en ? "Spawn, PvP Arena & Casino:" : "Спавн, PvP-арена и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(Component.text(en
+                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory (no graves), no mobs."
+                        : "  • Зона 200×200: без урона от падения, снег, keepInventory (без могил), без мобов.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • PvP combat (30s): BossBar timer; barrier knocks fighting players back outside spawn."
+                        : "  • PvP-бой (30с): BossBar-таймер; барьер отталкивает бойцов от входа на спавн.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Spawn PvP Arena (-62,150,-46 → -14,170,-14): enter/exit alerts & keepInventory."
+                        : "  • PvP-арена (-62,150,-46 → -14,170,-14): уведомления входа/выхода и keepInventory.", NamedTextColor.GRAY));
+                player.sendMessage(helpCmdLine(player, "/casino", en ? "Lucky Chest & Minesweeper inside spawn casino (or RMB machines)" : "Сундук удачи и Сапёр в казино на спавне (или ПКМ по автоматам)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • NPCs: Auction, Pickaxes, Mail, Quests, Mine + Starter House."
+                        : "  • NPC: Аукцион, Кирки, Почта, Квесты, Шахта + Стартовый домик.", NamedTextColor.GRAY));
             }
             case "privates" -> {
-                player.sendMessage(Component.text(en ? "Privates · Territory Cores, Fuel & Raids:" : "Приваты · Ядра защиты, топливо и рейды:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "unlock a Protection Core (up to 3 cores, 1x1..30x30 chunks)" : "купить Ядро привата (до 3 ядер, кластеры до 30x30 чанков)", true));
-                player.sendMessage(helpCmdLine(player, "/ps gui", en ? "open the Protection Core & members manager" : "открыть меню управления ядрами привата", true));
-                player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter with particles" : "подсветить границы вашего привата частицами на 20с", true));
-                player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled Protection Core" : "телепорт к активному ядру привата", true));
-                player.sendMessage(helpCmdLine(player, "/mine", en ? "enter the 5-min Mining Dimension to mine fuel crystals" : "шахта на 5 минут для добычи кристаллов топлива", true));
-                player.sendMessage(helpCmdLine(player, "/minershop", en ? "buy Prospector Pickaxes for tiered crystals" : "купить кирки для добычи кристаллов разных уровней", true));
-                player.sendMessage(helpCmdLine(player, "/raid", en ? "view siege Breach Charges & Raid TNT rules" : "информация о рейдах и пробойных зарядах", true));
+                player.sendMessage(Component.text(en ? "Privates · Cores, Fuel Mine & Raids:" : "Приваты · Ядра, шахта и рейды:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "buy core (400 / 12,000 / 30,000 coins; infinite Y)" : "купить ядро (400 / 12 000 / 30 000; высота ∞)", true));
+                player.sendMessage(helpCmdLine(player, "/ps gui", en ? "manage cores, members & fuel (up to 72h)" : "управление ядрами, участниками и топливом (до 72ч)", true));
+                player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter" : "подсветить границы привата частицами", true));
+                player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled core" : "телепорт к активному ядру привата", true));
+                player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine (4h CD, returns to entry spot)" : "шахта топлива 5 мин (КД 4ч, возврат на точку входа)", true));
+                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/45k)" : "кирки старателя (200 / 1 800 / 9 500 / 45 000)", true));
+                player.sendMessage(helpCmdLine(player, "/raid", en ? "Breach Charge (10,000) & Raid TNT (4,000)" : "Пробивной заряд (10 000) и Рейд-TNT (4 000)", true));
             }
             case "economy" -> {
-                player.sendMessage(Component.text(en ? "Economy · Coins, Marketplace & Mail:" : "Экономика · Монеты, маркетплейс и почта:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/bal", en ? "check your in-game coin balance" : "проверить текущий баланс монет", true));
-                player.sendMessage(helpCmdLine(player, "/bank", en ? "open the Web Bank to move coins safely" : "открыть Web-банк для хранения и перевода монет", true));
-                player.sendMessage(helpCmdLine(player, "/ah", en ? "open the cross-server Marketplace auction house" : "открыть аукцион / маркетплейс сервера", true));
-                player.sendMessage(helpCmdLine(player, "/sell", en ? "list the item in your hand (/sell <price>)" : "выставить предмет из руки на маркет (/sell <цена>)", false));
+                player.sendMessage(Component.text(en ? "Economy · Coins, Market, Mail & Casino:" : "Экономика · Монеты, рынок, почта и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/bal", en ? "check your current coin balance" : "проверить текущий баланс монет", true));
+                player.sendMessage(helpCmdLine(player, "/bank", en ? "open the Web Bank to deposit/withdraw coins" : "открыть Web-банк (вклад/вывод монет)", true));
+                player.sendMessage(helpCmdLine(player, "/ah", en ? "browse & buy Marketplace listings (/market)" : "открыть аукцион / маркетплейс сервера", true));
+                player.sendMessage(helpCmdLine(player, "/sell", en ? "list held item (/sell <price> [stack])" : "выставить предмет из руки (/sell <цена> [стак])", false));
                 player.sendMessage(helpCmdLine(player, "/mail", en ? "open offline mail & web parcel deliveries" : "проверить и забрать посылки с сайта (/mail)", true));
+                player.sendMessage(helpCmdLine(player, "/casino", en ? "roulette & minesweeper at spawn (10-100k bets)" : "рулетка и сапёр на спавне (ставки 10-100 000)", true));
             }
             case "clans" -> {
                 player.sendMessage(Component.text(en ? "Clans · Factions, Diplomacy & Treasury:" : "Кланы · Фракции, дипломатия и казна:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/clan create", en ? "found a new clan (/clan create <tag> <name>)" : "создать свой клан (/clan create <тег> <название>)", false));
-                player.sendMessage(helpCmdLine(player, "/clan invite", en ? "invite an online player (/clan invite <player>)" : "пригласить игрока в клан (/clan invite <ник>)", false));
-                player.sendMessage(helpCmdLine(player, "/clan home", en ? "teleport to your clan base" : "телепорт на клановую базу", true));
-                player.sendMessage(helpCmdLine(player, "/clan bank", en ? "deposit coins into the clan treasury" : "пополнить казну клана", true));
-                player.sendMessage(helpCmdLine(player, "/clan info", en ? "inspect members, allies, enemies & stats" : "информация о клане, союзниках и врагах", true));
+                player.sendMessage(helpCmdLine(player, "/clan create", en ? "found a clan (/clan create <tag> <name>)" : "создать клан (/clan create <тег> <название>)", false));
+                player.sendMessage(helpCmdLine(player, "/clan invite", en ? "invite an online player (/clan invite <player>)" : "пригласить игрока (/clan invite <ник>)", false));
+                player.sendMessage(helpCmdLine(player, "/clan home", en ? "teleport to clan base (/clan sethome to set)" : "телепорт на базу клана (/clan sethome)", true));
+                player.sendMessage(helpCmdLine(player, "/clan bank", en ? "deposit/view clan treasury" : "открыть/пополнить казну клана", true));
+                player.sendMessage(helpCmdLine(player, "/clan info", en ? "view members, allies & enemies" : "состав клана, союзники и враги", true));
             }
             case "chat" -> {
-                player.sendMessage(Component.text(en ? "Chat · Cross-Platform DMs & HUD:" : "Чат · Личные сообщения и HUD:", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/tell", en ? "whisper a player or web user (/tell <player> <msg>)" : "написать ЛС игроку в игру или на сайт (/tell <ник> <текст>)", false));
-                player.sendMessage(helpCmdLine(player, "/r", en ? "reply to your latest in-game or web DM (/r <msg>)" : "быстро ответить на последнее ЛС (/r <текст>)", false));
+                player.sendMessage(Component.text(en ? "Chat · Web, Discord & Telegram Bridge:" : "Чат · Мост с сайтом, Discord и Telegram:", NamedTextColor.WHITE, TextDecoration.BOLD));
+                player.sendMessage(helpCmdLine(player, "/tell", en ? "private DM to player or web user (/tell <name> <msg>)" : "ЛС игроку или на сайт (/tell <ник> <текст>)", false));
+                player.sendMessage(helpCmdLine(player, "/r", en ? "reply to your latest DM (/r <msg>)" : "ответить на последнее ЛС (/r <текст>)", false));
                 player.sendMessage(helpCmdLine(player, "/sb", en ? "toggle the sidebar scoreboard" : "переключить боковой HUD", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Global chat bridges Game ↔ Web ↔ Discord ↔ Telegram. DMs stay private."
+                        : "  • Общий чат связан: Игра ↔ Сайт ↔ Discord ↔ Telegram. ЛС приватны.", NamedTextColor.GRAY));
                 if (!panelUrl.isBlank() && !panelUrl.contains("${")) {
-                    player.sendMessage(Component.text(en ? "  • Web Panel & Map: " : "  • Сайт и 3D-карта: ", NamedTextColor.GRAY)
+                    player.sendMessage(Component.text(en ? "  • Web Panel, News & 3D Map: " : "  • Сайт, новости и 3D-карта: ", NamedTextColor.GRAY)
                             .append(Component.text(panelUrl, NamedTextColor.AQUA)));
                 }
             }
             default -> {
                 player.sendMessage(Component.text(en ? "Quick Start (click any highlighted command):" : "Быстрый старт (нажмите на любую команду):", NamedTextColor.WHITE, TextDecoration.BOLD));
-                player.sendMessage(helpCmdLine(player, "/website link", en ? "1. Link your web account & claim 10% web bonuses" : "1. Привяжите аккаунт к сайту и получите бонусы", false));
-                player.sendMessage(helpCmdLine(player, "/quests", en ? "2. Complete starter quests for early coins & gear" : "2. Выполните стартовые квесты для монет и ресурсов", true));
-                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "3. Claim a Protection Core & fuel crystals via /mine" : "3. Купите ядро привата и добудьте кристаллы в /mine", true));
-                player.sendMessage(helpCmdLine(player, "/ah", en ? "4. Trade items on the web/in-game Marketplace" : "4. Торгуйте предметами на маркетплейсе", true));
-                player.sendMessage(helpCmdLine(player, "/tell", en ? "5. Message players between game and website" : "5. Общайтесь между игрой и сайтом через ЛС", false));
+                player.sendMessage(helpCmdLine(player, "/website link", en ? "1. Link your web account (stats, bank, mail, bots)" : "1. Привяжите аккаунт к сайту (банк, почта, боты)", false));
+                player.sendMessage(helpCmdLine(player, "/quests", en ? "2. Complete starter quests for early coins" : "2. Выполните стартовые квесты для монет", true));
+                player.sendMessage(helpCmdLine(player, "/ps buy", en ? "3. Claim a core (400c) & mine fuel in /mine" : "3. Купите ядро (400 монет) и добудьте топливо в /mine", true));
+                player.sendMessage(helpCmdLine(player, "/rtp", en ? "4. Explore the world or jump in Shrek's mouth!" : "4. Исследуйте мир или прыгайте в рот Шреку!", true));
+                player.sendMessage(helpCmdLine(player, "/ah", en ? "5. Trade on Marketplace & visit /casino at spawn" : "5. Торгуйте на рынке и заходите в /casino", true));
+                player.sendMessage(helpCmdLine(player, "/lang", en ? "6. Switch personal language & holograms (RU/EN)" : "6. Выберите язык и голограммы (RU/EN)", true));
             }
         }
 
         Component nav = Component.text(en ? "Sections: " : "Разделы: ", NamedTextColor.DARK_GRAY)
                 .append(helpTabButton(player, en ? "Overview" : "Обзор", null, "overview".equals(topic)))
                 .append(helpTabButton(player, en ? "Basics" : "Основы", "basics", "basics".equals(topic)))
+                .append(helpTabButton(player, en ? "Travel" : "ТП", "travel", "travel".equals(topic)))
+                .append(helpTabButton(player, en ? "Spawn" : "Спавн", "spawn", "spawn".equals(topic)))
                 .append(helpTabButton(player, en ? "Privates" : "Приваты", "privates", "privates".equals(topic)))
-                .append(helpTabButton(player, en ? "Economy" : "Экономика", "economy", "economy".equals(topic)))
+                .append(helpTabButton(player, en ? "Economy" : "Экон.", "economy", "economy".equals(topic)))
                 .append(helpTabButton(player, en ? "Clans" : "Кланы", "clans", "clans".equals(topic)))
                 .append(helpTabButton(player, en ? "Chat" : "Чат", "chat", "chat".equals(topic)));
         player.sendMessage(nav);
