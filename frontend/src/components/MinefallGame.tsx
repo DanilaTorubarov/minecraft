@@ -343,6 +343,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const pityStreakRef = useRef(pityStreak)
   const balanceRef = useRef(balance)
   const tRef = useRef(t)
+  const applySettledRef = useRef(applySettled)
 
   useEffect(() => { phaseRef.current = phase }, [phase])
   useEffect(() => { turboRef.current = turbo }, [turbo])
@@ -351,6 +352,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   useEffect(() => { pityStreakRef.current = pityStreak }, [pityStreak])
   useEffect(() => { balanceRef.current = balance }, [balance])
   useEffect(() => { tRef.current = t }, [t])
+  useEffect(() => { applySettledRef.current = applySettled }, [applySettled])
 
   useEffect(() => {
     unmountedRef.current = false
@@ -365,7 +367,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       unmountedRef.current = true
       if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current)
     }
-  }, [])
+  }, [demo])
 
   const playSfx = useCallback((kind: 'spin' | 'miss' | 'hit' | 'break' | 'ore' | 'tnt' | 'workbench' | 'arrow' | 'win' | 'wall' | 'slime', rank = 1) => {
     if (mutedRef.current || !soundEnabled()) return
@@ -618,7 +620,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     } finally {
       if (!unmountedRef.current) setBusy(false)
     }
-  }, [applySettled, bankCoins, busy, clampedBet, locale, payer.uuid, playSfx, rules.economy.level])
+  }, [applySettled, bankCoins, busy, clampedBet, demo, locale, onDemoBalanceChange, payer.uuid, playSfx, rules])
 
   // Auto-spin scheduler
   useEffect(() => {
@@ -726,7 +728,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             const pending = pendingSettlementRef.current
             if (pending) {
               pendingSettlementRef.current = null
-              applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+              applySettledRef.current(pending.balance, pending.payerUuid, pending.bankCoins)
               invalidateServerData('stats')
             }
             playSfx('miss')
@@ -833,7 +835,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               const pending = pendingSettlementRef.current
               if (pending) {
                 pendingSettlementRef.current = null
-                applySettled(pending.balance, pending.payerUuid, pending.bankCoins)
+                applySettledRef.current(pending.balance, pending.payerUuid, pending.bankCoins)
                 invalidateServerData('stats')
               }
               if ((activeRoundRef.current?.payout ?? 0) > 0) playSfx('win')
