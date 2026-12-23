@@ -17,11 +17,11 @@ Punishments:
       - "TimerLimit"
       - "NoFall"
     commands:
-      - "80:40 [alert]"
+      - "15:10 [alert]"
       - "1:1 [log]"
-      - "100:100 [webhook]"
-      - "100:100 [proxy]"
-      - "150:0 kick %player% Подозрительная активность (Movement / Timer)"
+      - "25:15 [webhook]"
+      - "25:15 [proxy]"
+      - "40:0 kick %player% Подозрительная активность (Movement / AirStuck / Timer)"
   Knockback:
     remove-violations-after: 300
     checks:

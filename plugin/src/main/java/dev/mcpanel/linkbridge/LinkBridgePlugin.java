@@ -516,6 +516,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimer(this, this::refreshInspectGuis, 20L, 20L);
         getServer().getScheduler()
+            .runTaskTimer(this, this::checkAirStuckPlayers, 20L, 10L);
+        getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::refreshScoreboardBalances, 40L, 40L);
         getServer().getScheduler()
             .runTaskTimer(this, this::tickPvpCombat, 5L, 5L);
@@ -6190,6 +6192,88 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> lastXpBottleThrowAt = new ConcurrentHashMap<>();
     private final Map<UUID, java.util.Deque<Long>> xpBottleThrowWindow = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> xpBottleViolations = new ConcurrentHashMap<>();
+    private record AirHoverInfo(double y, int checks) {}
+    private final Map<UUID, AirHoverInfo> airHoverState = new ConcurrentHashMap<>();
+
+    private void checkAirStuckPlayers() {
+        for (Player player : getServer().getOnlinePlayers()) {
+            if (!player.isOnline() || !isAuthenticated(player) || player.isDead()) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            if (isStaffCharacter(player)
+                    || player.getGameMode() == GameMode.CREATIVE
+                    || player.getGameMode() == GameMode.SPECTATOR
+                    || player.isFlying()
+                    || player.getAllowFlight()
+                    || player.isGliding()
+                    || player.isInsideVehicle()
+                    || player.isInWater()
+                    || player.isSwimming()
+                    || player.isClimbing()
+                    || player.hasPotionEffect(org.bukkit.potion.PotionEffectType.LEVITATION)
+                    || player.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOW_FALLING)
+                    || player.getUniqueId().getMostSignificantBits() == 0L
+                    || player.getName().startsWith(".")) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            Location loc = player.getLocation();
+            if (loc.getWorld() == null || !isSuspendedInAir(loc)) {
+                airHoverState.remove(player.getUniqueId());
+                continue;
+            }
+            UUID uuid = player.getUniqueId();
+            double y = loc.getY();
+            AirHoverInfo prev = airHoverState.get(uuid);
+            if (prev != null && Math.abs(y - prev.y()) < 0.05) {
+                int count = prev.checks() + 1;
+                if (count >= 4) {
+                    airHoverState.remove(uuid);
+                    player.kick(Component.text(tr(player,
+                        "Подозрительная активность (зависание в воздухе / AirStuck).",
+                        "Suspicious activity (mid-air hover / AirStuck).")));
+                } else {
+                    airHoverState.put(uuid, new AirHoverInfo(y, count));
+                }
+            } else {
+                airHoverState.put(uuid, new AirHoverInfo(y, 1));
+            }
+        }
+    }
+
+    private boolean isSuspendedInAir(Location loc) {
+        org.bukkit.World world = loc.getWorld();
+        int bx = loc.getBlockX();
+        int by = loc.getBlockY();
+        int bz = loc.getBlockZ();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    org.bukkit.block.Block b = world.getBlockAt(bx + dx, by + dy, bz + dz);
+                    if (!b.isPassable() || b.isLiquid()) {
+                        return false;
+                    }
+                    org.bukkit.Material type = b.getType();
+                    if (type == org.bukkit.Material.COBWEB
+                            || type == org.bukkit.Material.HONEY_BLOCK
+                            || type == org.bukkit.Material.SLIME_BLOCK
+                            || type == org.bukkit.Material.SCAFFOLDING
+                            || type == org.bukkit.Material.POWDER_SNOW
+                            || type == org.bukkit.Material.LADDER
+                            || type == org.bukkit.Material.VINE
+                            || type == org.bukkit.Material.TWISTING_VINES
+                            || type == org.bukkit.Material.TWISTING_VINES_PLANT
+                            || type == org.bukkit.Material.WEEPING_VINES
+                            || type == org.bukkit.Material.WEEPING_VINES_PLANT
+                            || type == org.bukkit.Material.SWEET_BERRY_BUSH) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onXpBottleFastThrow(ProjectileLaunchEvent event) {
@@ -9228,6 +9312,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         lastXpBottleThrowAt.remove(id);
         xpBottleThrowWindow.remove(id);
         xpBottleViolations.remove(id);
+        airHoverState.remove(id);
         org.bukkit.scheduler.BukkitTask t = activeWarmups.remove(id);
         if (t != null) t.cancel();
     }
