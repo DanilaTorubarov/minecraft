@@ -100,25 +100,41 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
     other: locale === 'en' ? 'coins' : 'монет',
   })
 
+  const openedTotal = cells.size
+  const remainingCells = Math.max(0, rules.mines.cells - openedTotal)
+  const activeMines = round?.mines ?? mines
+  const remainingSafe = Math.max(0, rules.mines.cells - activeMines - opened)
+  const nextTntPct = playing && remainingCells > 0 ? Math.round((activeMines / remainingCells) * 100) : Math.round((activeMines / rules.mines.cells) * 100)
+  const riskTier = (count: number) => (count <= 8 ? 'low' : count <= 10 ? 'mid' : count <= 13 ? 'high' : 'extreme')
+
   return <div className="minigame-workspace mines-workspace">
     <div className="game-toolbar">
       <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
       <div className="chest-balance-pill casino-payer-pill" title={t('games.bankPillTitle')}>
-        <span className="bank-pill-label">{t('games.bankPillLabel')}</span>
+        <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
         <span className="chest-balance-num">{formatCoins(shownBalance, locale)}</span>
         <span className="chest-balance-label">{shownCoinWord}</span>
       </div>
-      <PayerSelect payer={wallet} accounts={roundAccount || !playing ? accounts : [wallet, ...accounts]} onChoose={onChoosePayer} disabled={playing || busy} />
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
+        <PayerSelect payer={wallet} accounts={roundAccount || !playing ? accounts : [wallet, ...accounts]} onChoose={onChoosePayer} disabled={playing || busy} />
+      </div>
       <button className="btn btn-quiet" aria-expanded={showTable} onClick={() => setShowTable(!showTable)}>{t('games.mines.oreRewardsBtn')}</button>
     </div>
     <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.mines.title')}</h1><p className="page-sub">{t('games.mines.subtitle')}</p></div></div>
     {error && <p className="note" data-tone="error" role="alert">{t('games.mines.errorSuffix', { error })}</p>}
     <div className="game-layout mines-layout">
-      <section className="mine-machine" aria-label={t('games.mines.gameAria')}>
+      <section className="mine-machine mine-machine-aero" aria-label={t('games.mines.gameAria')}>
         <div className="mine-scoreboard">
-          <div><span>{t('games.mines.tntHeader')}</span><strong>{String(round?.mines ?? mines).padStart(2, '0')}</strong></div>
-          <div className="mine-center-status"><strong>{playing ? formatMultiplier(round.multiplier_x100) : round ? round.outcome === 'paid' ? t('games.mines.cleared') : round.outcome === 'expired' ? t('games.mines.expired') : t('games.mines.tntHit') : t('games.mines.ready')}</strong><span>{playing ? t('games.mines.oresFound', { count: opened }) : t('games.mines.gridSize')}</span></div>
-          <div><span>{playing ? t('games.mines.cashoutHeader') : t('games.mines.payoutHeader')}</span><strong>{formatCoins(playing ? round.cashout : round?.payout ?? 0, locale)}</strong></div>
+          <div className="mine-score-pill is-tnt"><span>{t('games.mines.tntHeader')}</span><strong>{String(activeMines).padStart(2, '0')}</strong></div>
+          <div className="mine-center-status">
+            <strong>{playing ? formatMultiplier(round.multiplier_x100) : round ? round.outcome === 'paid' ? t('games.mines.cleared') : round.outcome === 'expired' ? t('games.mines.expired') : t('games.mines.tntHit') : t('games.mines.ready')}</strong>
+            <span>{playing
+              ? (locale === 'en' ? `${opened} found · ${nextTntPct}% TNT next` : `Найдено: ${opened} · TNT: ${nextTntPct}%`)
+              : (locale === 'en' ? `5×5 · ${nextTntPct}% TNT chance` : `5×5 · шанс TNT ${nextTntPct}%`)}
+            </span>
+          </div>
+          <div className={`mine-score-pill is-payout${(playing ? round.cashout : round?.payout ?? 0) > 0 ? ' has-value' : ''}`}><span>{playing ? t('games.mines.cashoutHeader') : t('games.mines.payoutHeader')}</span><strong>{formatCoins(playing ? round.cashout : round?.payout ?? 0, locale)}</strong></div>
         </div>
         {round ? <div className="mine-board" role="group" aria-label={t('games.mines.boardAria')} aria-busy={busy}>
           {Array.from({ length: rules.mines.cells }, (_, index) => {
@@ -132,9 +148,22 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
               {content && <><img src={ITEMS[content]} alt="" draggable={false} />{content !== 'tnt' && <span>{formatBoost(boost(content))}</span>}</>}
             </button>
           })}
-        </div> : <div className="mine-ready"><img src={icon} alt="" /><h2>{t('games.mines.readyTitle')}</h2><p>{t('games.mines.readySub', { min: rules.mines.min_safe })}</p></div>}
+        </div> : <div className="mine-board-preview-wrap" aria-hidden="true">
+          <div className="mine-board mine-board-preview">
+            {Array.from({ length: rules.mines.cells }, (_, index) => (
+              <div key={index} className="mine-cell covered is-preview" />
+            ))}
+          </div>
+          <div className="mine-preview-overlay">
+            <img src={icon} alt="" />
+            <strong>{t('games.mines.readyTitle')}</strong>
+            <span>{t('games.mines.readySub', { min: rules.mines.min_safe })}</span>
+          </div>
+        </div>}
         <div className="game-result" role="status">
-          {playing ? <p>{opened < round.min_safe ? t('games.mines.needMoreOre', { count: round.min_safe - opened }) : t('games.mines.canCashOut', { amount: formatCoinsLabel(round.cashout, locale) })}</p>
+          {playing ? <p>{opened < round.min_safe
+            ? t('games.mines.needMoreOre', { count: round.min_safe - opened })
+            : `${t('games.mines.canCashOut', { amount: formatCoinsLabel(round.cashout, locale) })} · ${locale === 'en' ? `${remainingSafe} safe left` : `осталось безопасных: ${remainingSafe}`}`}</p>
             : round ? <p>{round.outcome === 'paid' ? t('games.mines.paidDesc', { payout: formatCoinsLabel(round.payout, locale) }) : round.outcome === 'expired' ? t('games.mines.expiredDesc') : t('games.mines.lostDesc', { bet: formatCoinsLabel(round.bet, locale) })}</p>
               : <p>{t('games.mines.idleRule')}</p>}
         </div>
@@ -142,16 +171,53 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
           : <button className="btn btn-primary game-primary" disabled={busy || !validBet} onClick={() => { void act(async () => { if (demo) { const next = demoStartMines(rules, bet, mines, balance); demoStateRef.current = next; return next.round } return startMines({ uuid: payer.uuid, bet, mines, economy_level: rules.economy.level }) }) }}>{busy ? t('games.mines.dealingBtn') : round ? t('games.mines.playAgainBtn', { bet: formatCoinsLabel(bet, locale) }) : t('games.mines.startRoundBtn', { bet: formatCoinsLabel(bet, locale) })}</button>}
       </section>
       <div className="game-options">
-        <fieldset className="game-difficulty" disabled={playing || busy}><legend>{t('games.mines.difficultyLegend')}</legend><div>{rules.mines.presets.map((value) => <button key={value.mines} className="btn btn-quiet" aria-pressed={mines === value.mines} onClick={() => setMines(value.mines)}>{t(`games.mines.preset.${value.mines}`)}<small>{t('games.mines.presetTnt', { count: value.mines })}</small></button>)}</div></fieldset>
+        <fieldset className="game-difficulty mine-difficulty" disabled={playing || busy}><legend>{t('games.mines.difficultyLegend')}</legend><div>{rules.mines.presets.map((value) => <button key={value.mines} className="btn btn-quiet mine-diff-btn" data-risk={riskTier(value.mines)} aria-pressed={mines === value.mines} onClick={() => setMines(value.mines)}><strong>{t(`games.mines.preset.${value.mines}`)}</strong><small>{t('games.mines.presetTnt', { count: value.mines })}</small></button>)}</div></fieldset>
         <GameBetControls id="mines-stake" bet={bet} balance={balance} rules={rules} disabled={playing || busy} onChange={setBet} />
         <p className="game-rules">{t('games.mines.rtpRules', { rtp: formatReturn(playing && round ? round.rtp_x10000 : preset.rtp_x10000) })}</p>
+        <div className="mine-side-card">
+          <div className="mine-side-card-head">
+            <strong>{t('games.mines.tableTitle', { mines: preset.mines })}</strong>
+            <span>{locale === 'en' ? `Min ${rules.mines.min_safe} ores` : `Мин. ${rules.mines.min_safe} руды`}</span>
+          </div>
+          <div className="mine-ore-mini-grid">
+            {(['iron', 'gold', 'diamond'] as const).map((ore) => (
+              <div className={`mine-ore-chip is-${ore}`} key={ore}>
+                <img src={ITEMS[ore]} alt="" draggable={false} />
+                <div>
+                  <span>{t(`games.mines.ore.${ore}`)}</span>
+                  <strong>{formatBoost(boost(ore))}</strong>
+                </div>
+              </div>
+            ))}
+            <div className="mine-ore-chip is-tnt">
+              <img src={tnt} alt="" draggable={false} />
+              <div>
+                <span>{t('games.mines.tntHeader')}</span>
+                <strong>{locale === 'en' ? 'Loss' : 'Проигрыш'}</strong>
+              </div>
+            </div>
+          </div>
+          {!playing && <p className="mine-side-note">{t('games.mines.adjustPrefix', { dist: preset.ore_adjustment === 'none' ? t('games.mines.adjustStandard') : t(preset.ore_adjustment === 'iron_to_gold' ? 'games.mines.adjustIronToGold' : 'games.mines.adjustGoldToIron', { chance: formatReturn(preset.ore_adjustment_chance_x10000) }) })}</p>}
+        </div>
+        {history.length > 0 && <div className="mine-side-card">
+          <div className="mine-side-card-head">
+            <strong>{t('games.mines.recentRounds')}</strong>
+            <span>{history.length}</span>
+          </div>
+          <ul className="mine-history-mini">
+            {history.map((entry) => (
+              <li key={entry.round_id} className={entry.payout > 0 ? 'is-win' : 'is-loss'}>
+                <span>{t('games.mines.stakeSummary', { bet: formatCoins(entry.bet, locale), mines: entry.mines })}</span>
+                <strong>{entry.payout > 0 ? `+${formatCoins(entry.payout, locale)}` : `0`}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>}
       </div>
     </div>
-    {!playing && <p className="game-rules">{t('games.mines.adjustPrefix', { dist: preset.ore_adjustment === 'none' ? t('games.mines.adjustStandard') : t(preset.ore_adjustment === 'iron_to_gold' ? 'games.mines.adjustIronToGold' : 'games.mines.adjustGoldToIron', { chance: formatReturn(preset.ore_adjustment_chance_x10000) }) })}</p>}
     {showTable && <section className="game-paytable"><h2>{t('games.mines.tableTitle', { mines: preset.mines })}</h2><p className="page-sub">{t('games.mines.tableSub', { min: rules.mines.min_safe })}</p><table><thead><tr><th>{t('games.mines.colFind')}</th><th>{t('games.mines.colReward')}</th></tr></thead><tbody>
       {(['iron', 'gold', 'diamond'] as const).map((ore) => <tr key={ore}><th><img src={ITEMS[ore]} alt="" />{t(`games.mines.ore.${ore}`)}</th><td>{formatBoost(boost(ore))}</td></tr>)}
       <tr><th><img src={tnt} alt="" />{t('games.mines.tntHeader')}</th><td>{t('games.mines.tntRowLoss')}</td></tr>
     </tbody></table></section>}
-    {history.length > 0 && <section className="game-history"><h2>{t('games.mines.recentRounds')}</h2><ul className="rows">{history.map((entry) => <li className="row" key={entry.round_id}><span>{t('games.mines.stakeSummary', { bet: formatCoins(entry.bet, locale), mines: entry.mines })}</span><strong>{t('games.chest.returned', { payout: formatCoinsLabel(entry.payout, locale) })}</strong></li>)}</ul></section>}
   </div>
 }
