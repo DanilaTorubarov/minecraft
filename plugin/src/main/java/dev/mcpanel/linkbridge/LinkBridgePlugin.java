@@ -16364,7 +16364,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     long mult = 1L << Math.min(strikes - 2, 8);
                     long muteMs = Math.min(5L * 60_000L * mult, 24L * 60L * 60_000L);
                     String reason = en ? "Chat spam (auto-mute)" : "Спам в чате (автомут)";
-                    activeMutes.put(nameKey, new MuteInfo(now + muteMs, reason));
+                    activeMutes.put(nameKey, new MuteInfo(player.getName(), reason, now + muteMs));
                     String dur = formatMuteDuration(muteMs, en);
                     player.sendMessage(Component.text(en
                         ? "§c[Anti-Spam] You have been muted for §e" + dur + " §cfor repeated spam."
