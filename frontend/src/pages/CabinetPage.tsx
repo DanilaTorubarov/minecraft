@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router'
 import {
   ApiError,
+  confirmMcPasswordReset,
   formatCountdown,
   formatDate,
   getDiscordLink,
@@ -12,6 +13,7 @@ import {
   sharedMessage,
   startDiscordOAuth,
   startLink,
+  startMcPasswordReset,
   startTelegramLink,
   unlink,
   unlinkDiscord,
@@ -72,6 +74,14 @@ function CabinetPage() {
   const [copyFailed, setCopyFailed] = useState(false)
   const [linking, setLinking] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
+  const [mcResetTarget, setMcResetTarget] = useState<string | null>(null)
+  const [mcResetPassword, setMcResetPassword] = useState('')
+  const [mcResetChallenge, setMcResetChallenge] = useState('')
+  const [mcResetExpiresAt, setMcResetExpiresAt] = useState(0)
+  const [mcResetCode, setMcResetCode] = useState('')
+  const [mcResetBusy, setMcResetBusy] = useState(false)
+  const [mcResetError, setMcResetError] = useState('')
+  const [mcResetSuccess, setMcResetSuccess] = useState<{ uuid: string; username: string } | null>(null)
   const [discord, setDiscord] = useState<DiscordLinkStatus | null>(null)
   const [discordNotice, setDiscordNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(() => {
     const status = new URLSearchParams(window.location.search).get('discord')
@@ -87,6 +97,79 @@ function CabinetPage() {
   const [telegramError, setTelegramError] = useState('')
   const [telegramBusy, setTelegramBusy] = useState(false)
   const accountsBeforeCode = useRef(new Set<string>())
+
+  function closeMcReset() {
+    setMcResetTarget(null)
+    setMcResetPassword('')
+    setMcResetChallenge('')
+    setMcResetExpiresAt(0)
+    setMcResetCode('')
+    setMcResetError('')
+  }
+
+  function openMcReset(uuid: string) {
+    if (mcResetTarget === uuid) {
+      closeMcReset()
+      return
+    }
+    setMcResetTarget(uuid)
+    setMcResetPassword('')
+    setMcResetChallenge('')
+    setMcResetExpiresAt(0)
+    setMcResetCode('')
+    setMcResetError('')
+    setMcResetSuccess(null)
+  }
+
+  async function handleMcResetStart(event: React.FormEvent, uuid: string) {
+    event.preventDefault()
+    if (!mcResetPassword || mcResetBusy) return
+    setMcResetBusy(true)
+    setMcResetError('')
+    try {
+      const res = await startMcPasswordReset(uuid, mcResetPassword)
+      setMcResetChallenge(res.challenge)
+      setMcResetExpiresAt(Date.now() + res.expires_in * 1000)
+      setNow(Date.now())
+      setMcResetPassword('')
+      setMcResetCode('')
+      playSound('open')
+    } catch (problem) {
+      if (problem instanceof ApiError) {
+        if (problem.status === 401) setMcResetError(t('cabinet.mcResetBadPassword'))
+        else if (problem.status === 429) setMcResetError(t('cabinet.mcResetCooldown'))
+        else if (problem.status === 503) setMcResetError(t('cabinet.mcResetSmtpError'))
+        else setMcResetError(messageFor(problem, t('cabinet.mcResetError')))
+      } else {
+        setMcResetError(t('cabinet.mcResetError'))
+      }
+    } finally {
+      setMcResetBusy(false)
+    }
+  }
+
+  async function handleMcResetConfirm(event: React.FormEvent, uuid: string) {
+    event.preventDefault()
+    if (!mcResetChallenge || mcResetCode.trim().length !== 6 || mcResetBusy) return
+    setMcResetBusy(true)
+    setMcResetError('')
+    try {
+      const queued = await confirmMcPasswordReset(uuid, mcResetChallenge, mcResetCode.trim())
+      setMcResetSuccess({ uuid: queued.uuid, username: queued.username })
+      closeMcReset()
+      playSound('done')
+    } catch (problem) {
+      if (problem instanceof ApiError) {
+        if (problem.status === 400) setMcResetError(t('cabinet.mcResetBadCode'))
+        else if (problem.status === 429) setMcResetError(t('cabinet.mcResetCooldown'))
+        else setMcResetError(messageFor(problem, t('cabinet.mcResetError')))
+      } else {
+        setMcResetError(t('cabinet.mcResetError'))
+      }
+    } finally {
+      setMcResetBusy(false)
+    }
+  }
 
   function messageFor(problem: unknown, fallback: string): string {
     if (problem instanceof ApiError) {
@@ -397,8 +480,11 @@ function CabinetPage() {
                     const accPresence = presence?.accounts.find(
                       (a) => a.uuid.toLowerCase() === account.uuid.toLowerCase(),
                     )
+                    const isResetOpen = mcResetTarget === account.uuid
+                    const isResetDone = mcResetSuccess?.uuid === account.uuid
+                    const resetRemaining = Math.max(0, Math.ceil((mcResetExpiresAt - now) / 1000))
                     return (
-                      <li className="acct-linked-row" key={account.uuid}>
+                      <li className="acct-linked-row" key={account.uuid} style={{ flexWrap: 'wrap' }}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <button
@@ -420,8 +506,16 @@ function CabinetPage() {
                             {account.uuid}
                           </span>
                         </div>
-                        <div className="acct-linked-actions">
+                        <div className="acct-linked-actions" style={{ flexWrap: 'wrap' }}>
                           <span className="acct-linked-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
+                          <button
+                            type="button"
+                            className="btn btn-quiet btn-sm"
+                            onClick={() => openMcReset(account.uuid)}
+                            disabled={removing === account.uuid}
+                          >
+                            {isResetOpen ? t('cabinet.mcResetCancel') : t('cabinet.mcResetBtn')}
+                          </button>
                           <button
                             type="button"
                             className="btn btn-quiet btn-danger btn-sm"
@@ -431,6 +525,103 @@ function CabinetPage() {
                             {removing === account.uuid ? t('cabinet.unlinking') : t('cabinet.unlink')}
                           </button>
                         </div>
+
+                        {isResetDone && !isResetOpen && (
+                          <div
+                            role="status"
+                            style={{
+                              flexBasis: '100%',
+                              marginTop: 10,
+                              padding: '10px 12px',
+                              borderRadius: 10,
+                              background: 'var(--status-ok-bg, rgba(34, 197, 94, 0.12))',
+                              border: '1px solid var(--status-ok-border, rgba(34, 197, 94, 0.35))',
+                              fontSize: '0.88rem',
+                            }}
+                          >
+                            {t('cabinet.mcResetSuccess', { name: displayPlayerName(mcResetSuccess.username) })}
+                          </div>
+                        )}
+
+                        {isResetOpen && (
+                          <div
+                            style={{
+                              flexBasis: '100%',
+                              marginTop: 12,
+                              padding: 14,
+                              borderRadius: 12,
+                              background: 'var(--surface-well, rgba(255, 255, 255, 0.45))',
+                              border: '1px solid var(--border-subtle, rgba(0, 0, 0, 0.1))',
+                            }}
+                          >
+                            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                              {t('cabinet.mcResetTitle', { name: displayPlayerName(account.username) })}
+                            </div>
+                            {!mcResetChallenge ? (
+                              <form onSubmit={(e) => void handleMcResetStart(e, account.uuid)}>
+                                <p style={{ margin: '0 0 10px', fontSize: '0.85rem', opacity: 0.85 }}>
+                                  {t('cabinet.mcResetStep1Hint')}
+                                </p>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                                  <input
+                                    type="password"
+                                    className="input"
+                                    value={mcResetPassword}
+                                    onChange={(e) => setMcResetPassword(e.target.value)}
+                                    placeholder={t('cabinet.mcResetPasswordLabel')}
+                                    aria-label={t('cabinet.mcResetPasswordLabel')}
+                                    autoComplete="current-password"
+                                    required
+                                    style={{ flex: '1 1 200px', minWidth: 0 }}
+                                  />
+                                  <button type="submit" className="btn btn-primary btn-sm" disabled={mcResetBusy || !mcResetPassword}>
+                                    {mcResetBusy ? t('cabinet.mcResetSending') : t('cabinet.mcResetSendCode')}
+                                  </button>
+                                  <button type="button" className="btn btn-quiet btn-sm" onClick={closeMcReset} disabled={mcResetBusy}>
+                                    {t('cabinet.mcResetCancel')}
+                                  </button>
+                                </div>
+                              </form>
+                            ) : (
+                              <form onSubmit={(e) => void handleMcResetConfirm(e, account.uuid)}>
+                                <p style={{ margin: '0 0 10px', fontSize: '0.85rem', opacity: 0.85 }}>
+                                  {t('cabinet.mcResetStep2Hint', { time: formatCountdown(resetRemaining) })}
+                                </p>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]{6}"
+                                    maxLength={6}
+                                    className="input"
+                                    value={mcResetCode}
+                                    onChange={(e) => setMcResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                    placeholder="000000"
+                                    aria-label={t('cabinet.mcResetCodeLabel')}
+                                    autoComplete="one-time-code"
+                                    required
+                                    style={{ flex: '0 1 140px', letterSpacing: '0.2em', textAlign: 'center' }}
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="btn btn-primary btn-sm"
+                                    disabled={mcResetBusy || mcResetCode.length !== 6}
+                                  >
+                                    {mcResetBusy ? t('cabinet.mcResetConfirming') : t('cabinet.mcResetConfirm')}
+                                  </button>
+                                  <button type="button" className="btn btn-quiet btn-sm" onClick={closeMcReset} disabled={mcResetBusy}>
+                                    {t('cabinet.mcResetCancel')}
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                            {mcResetError && (
+                              <div className="field-error" role="alert" style={{ marginTop: 8 }}>
+                                {mcResetError}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </li>
                     )
                   })}
