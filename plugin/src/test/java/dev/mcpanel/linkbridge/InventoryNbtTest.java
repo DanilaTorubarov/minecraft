@@ -194,7 +194,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.RepairRules.isIronEquipment("IRON_PICKAXE"), "Iron pickaxe qualifies");
         check(LinkBridgePlugin.RepairRules.isIronEquipment("IRON_CHESTPLATE"), "Iron chestplate qualifies");
         check(LinkBridgePlugin.RepairRules.isRepairableMaterial("IRON_HELMET"), "Iron helmet is repairable");
-        check(LinkBridgePlugin.RepairRules.unitPrice("IRON_SWORD") == 10L, "Iron repair price is 10 coins");
+        check(LinkBridgePlugin.RepairRules.unitPrice("IRON_SWORD") == 35L, "Iron repair price is 35 coins");
 
         // 2. Golden armor
         check(LinkBridgePlugin.RepairRules.isGoldenArmor("GOLDEN_HELMET"), "Golden helmet qualifies");
@@ -205,7 +205,7 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.RepairRules.isGoldenArmor("GOLDEN_PICKAXE"), "Golden pickaxe is not armor");
         check(LinkBridgePlugin.RepairRules.isRepairableMaterial("GOLDEN_CHESTPLATE"), "Golden chestplate is repairable");
         check(!LinkBridgePlugin.RepairRules.isRepairableMaterial("GOLDEN_AXE"), "Golden axe is not repairable");
-        check(LinkBridgePlugin.RepairRules.unitPrice("GOLDEN_CHESTPLATE") == 15L, "Golden armor repair price is 15 coins");
+        check(LinkBridgePlugin.RepairRules.unitPrice("GOLDEN_CHESTPLATE") == 50L, "Golden armor repair price is 50 coins");
 
         // 3. Diamond armor
         check(LinkBridgePlugin.RepairRules.isDiamondArmor("DIAMOND_HELMET"), "Diamond helmet qualifies");
@@ -216,7 +216,7 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.RepairRules.isDiamondArmor("DIAMOND_SHOVEL"), "Diamond shovel is not armor");
         check(LinkBridgePlugin.RepairRules.isRepairableMaterial("DIAMOND_BOOTS"), "Diamond boots is repairable");
         check(!LinkBridgePlugin.RepairRules.isRepairableMaterial("DIAMOND_HOE"), "Diamond hoe is not repairable");
-        check(LinkBridgePlugin.RepairRules.unitPrice("DIAMOND_LEGGINGS") == 60L, "Diamond armor repair price is 60 coins");
+        check(LinkBridgePlugin.RepairRules.unitPrice("DIAMOND_LEGGINGS") == 200L, "Diamond armor repair price is 200 coins");
 
         // 4. Netherite armor
         check(LinkBridgePlugin.RepairRules.isNetheriteArmor("NETHERITE_HELMET"), "Netherite helmet qualifies");
@@ -227,7 +227,7 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.RepairRules.isNetheriteArmor("NETHERITE_PICKAXE"), "Netherite pickaxe is not armor");
         check(LinkBridgePlugin.RepairRules.isRepairableMaterial("NETHERITE_HELMET"), "Netherite helmet is repairable");
         check(!LinkBridgePlugin.RepairRules.isRepairableMaterial("NETHERITE_SWORD"), "Netherite sword is not repairable");
-        check(LinkBridgePlugin.RepairRules.unitPrice("NETHERITE_HELMET") == 175L, "Netherite armor repair price is 175 coins");
+        check(LinkBridgePlugin.RepairRules.unitPrice("NETHERITE_HELMET") == 600L, "Netherite armor repair price is 600 coins");
 
         // 5. Other unrepairable materials
         check(!LinkBridgePlugin.RepairRules.isRepairableMaterial("LEATHER_CHESTPLATE"), "Leather chestplate is not repairable");
@@ -346,7 +346,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(1) == 200L, "Tier 1 pickaxe price is 200");
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(2) == 1800L, "Tier 2 pickaxe price is 1800");
         check(LinkBridgePlugin.PickaxeRules.pickaxePrice(3) == 9500L, "Tier 3 pickaxe price is 9500");
-        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 45000L, "Tier 4 pickaxe price is 45000");
+        check(LinkBridgePlugin.PickaxeRules.pickaxePrice(4) == 24000L, "Tier 4 pickaxe price is 24000");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(1) == 0L, "Tier 1 pickaxe has no reserve requirement");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(2) == 1000L, "Tier 2 pickaxe requires 1000 reserve");
         check(LinkBridgePlugin.PickaxeRules.requiredReserve(4) == 1000L, "Tier 4 pickaxe requires 1000 reserve");

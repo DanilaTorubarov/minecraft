@@ -1664,10 +1664,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         public static Long unitPrice(String materialName) {
-            if (isIronEquipment(materialName)) return 10L;
-            if (isGoldenArmor(materialName)) return 15L;
-            if (isDiamondArmor(materialName)) return 60L;
-            if (isNetheriteArmor(materialName)) return 175L;
+            if (isIronEquipment(materialName)) return 35L;
+            if (isGoldenArmor(materialName)) return 50L;
+            if (isDiamondArmor(materialName)) return 200L;
+            if (isNetheriteArmor(materialName)) return 600L;
             return null;
         }
     }
@@ -2021,7 +2021,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     public static final class PickaxeRules {
-        public static final long[] PRICES = {200L, 1800L, 9500L, 45000L};
+        public static final long[] PRICES = {200L, 1800L, 9500L, 24000L};
 
         public static long requiredReserve(int tier) {
             return tier <= 1 ? 0L : 1000L;
@@ -5338,7 +5338,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void serviceCommand(Player player,String[] args) {
         if(args.length==0) {
             player.sendMessage(tr(player,
-                "§b[Услуги] §7/services repair оценивает починку железной экипировки или золотой/алмазной/незеритовой брони (10/15/60/175 монет за 25% прочности, до 3 единиц в сутки UTC; резерв 1 000 монет).",
+                "§b[Услуги] §7/services repair оценивает починку железной экипировки или золотой/алмазной/незеритовой брони (35/50/200/600 монет за 25% прочности, до 3 единиц в сутки UTC; резерв 1 000 монет).",
                 "[Economy] /services repair shows a quote for the held iron equipment or golden/diamond/netherite armor. Repairs cost 10 coins (iron), 15 coins (gold), 60 coins (diamond), or 175 coins (netherite) per quarter durability, at most three units per UTC day; keep 1,000 coins."));
             return;
         }
@@ -10541,7 +10541,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter" : "подсветить границы привата частицами", true));
                 player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled core" : "телепорт к активному ядру привата", true));
                 player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine (4h CD, returns to entry spot)" : "шахта топлива 5 мин (КД 4ч, возврат на точку входа)", true));
-                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/45k)" : "кирки старателя (200 / 1 800 / 9 500 / 45 000)", true));
+                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/24k)" : "кирки старателя (200 / 1 800 / 9 500 / 24 000)", true));
                 player.sendMessage(helpCmdLine(player, "/raid", en ? "Breach Charge (10,000) & Raid TNT (4,000)" : "Пробивной заряд (10 000) и Рейд-TNT (4 000)", true));
             }
             case "economy" -> {

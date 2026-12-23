@@ -55,7 +55,7 @@ export const GUIDE_COMMANDS: readonly GuideCommandEntry[] = [
   { id: 'ps_border', command: '/ps border [1-3]', category: 'privates', summary: 'Highlight your private zone boundary with particles' },
   { id: 'home', command: '/home [1|2|3]', category: 'privates', summary: 'Fast-travel teleport to one of your placed, fueled Protection Cores' },
   { id: 'mine', command: '/mine [enter|time|leave|shop]', category: 'privates', summary: 'Enter the 5-minute Mining Dimension expedition (4h cooldown)' },
-  { id: 'minershop', command: '/minershop', category: 'privates', summary: 'Buy Prospector Pickaxes (200 / 1,800 / 9,500 / 45,000 coins)' },
+  { id: 'minershop', command: '/minershop', category: 'privates', summary: 'Buy Prospector Pickaxes (200 / 1,800 / 9,500 / 24,000 coins)' },
   { id: 'raid', command: '/raid', category: 'privates', summary: 'Buy Breach Charge (10,000) & Raid TNT (4,000) and view siege rules' },
 
   // Economy, Market & Mail
