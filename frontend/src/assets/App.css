@@ -4013,7 +4013,7 @@ html[data-low-performance='true'] .notification-dropdown {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .sec-card {
@@ -4026,8 +4026,21 @@ html[data-low-performance='true'] .notification-dropdown {
   box-shadow: inset 0 1px 0 var(--glass-edge), 0 4px 16px rgb(13 54 80 / 9%);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
+  height: 100%;
+}
+
+.sec-card .form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 12px;
+}
+
+.sec-card-actions {
+  margin-top: auto;
+  padding-top: 4px;
 }
 
 .sec-icon-well {
@@ -4049,20 +4062,23 @@ html[data-low-performance='true'] .notification-dropdown {
 }
 
 .sec-rules {
-  display: grid;
-  gap: 4px;
-  padding: 9px 11px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface-soft);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
 .sec-rule {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
+  white-space: nowrap;
 }
 
 .sec-rule[data-ok='true'] {

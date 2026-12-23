@@ -4,7 +4,6 @@ import { ApiError, changePassword, getSecurity, requestEmailConfirmation, shared
 import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
 
 function LockGlyph() {
@@ -105,30 +104,31 @@ export default function SecurityPage() {
         <p className="page-sub">{t('security.subtitle')}</p>
       </div>
 
-      {/* Security Status Overview Banner */}
-      <section className="sec-status-card">
-        <img
-          className="status-icon"
-          src={verified ? firewallOnIcon : firewallWarningIcon}
-          alt=""
-          aria-hidden="true"
-        />
-        <div style={{ minWidth: 0 }}>
-          <h2 className="acct-status-title" style={{ fontSize: 17 }}>
-            {security
-              ? verified
-                ? (ru ? 'Почта подтверждена — аккаунт защищён' : 'Email verified — account protected')
-                : (ru ? 'Подтвердите электронную почту' : 'Please verify your email address')
-              : loadError || t('security.checkingVerification')}
-          </h2>
-          <p className="acct-status-sub">
-            {t('security.currentEmail')} <strong>{user?.email}</strong>
-          </p>
-        </div>
-        <span className="acct-pill" data-tone={security ? (verified ? 'success' : 'warn') : undefined}>
-          {security ? (verified ? t('security.verified') : t('security.notVerified')) : '…'}
-        </span>
-      </section>
+      {/* Show top warning banner ONLY when email is NOT verified (no redundant banner when verified) */}
+      {security !== null && !verified && (
+        <section className="sec-status-card">
+          <img
+            className="status-icon"
+            src={firewallWarningIcon}
+            alt=""
+            aria-hidden="true"
+          />
+          <div style={{ minWidth: 0 }}>
+            <h2 className="acct-status-title" style={{ fontSize: 17 }}>
+              {ru ? 'Подтвердите электронную почту' : 'Please verify your email address'}
+            </h2>
+            <p className="acct-status-sub">
+              {t('security.currentEmail')} <strong>{user?.email}</strong>
+            </p>
+          </div>
+          <span className="acct-pill" data-tone="warn">
+            {t('security.notVerified')}
+          </span>
+        </section>
+      )}
+      {security === null && loadError !== '' && (
+        <p className="note" data-tone="error" role="alert">{loadError}</p>
+      )}
 
       <div className="sec-grid">
         {/* Password Change Card */}
@@ -177,16 +177,16 @@ export default function SecurityPage() {
             </div>
             <div className="sec-rules" aria-live="polite">
               <span className="sec-rule" data-ok={ruleLength || undefined}>
-                {ruleLength ? '✓' : '○'} {ru ? 'Минимум 6 символов' : 'At least 6 characters'}
+                {ruleLength ? '✓' : '○'} {ru ? '≥ 6 символов' : '≥ 6 chars'}
               </span>
               <span className="sec-rule" data-ok={ruleMatch || undefined}>
-                {ruleMatch ? '✓' : '○'} {ru ? 'Пароли совпадают' : 'Passwords match'}
+                {ruleMatch ? '✓' : '○'} {ru ? 'Совпадают' : 'Matches'}
               </span>
               <span className="sec-rule" data-ok={ruleDifferent || undefined}>
-                {ruleDifferent ? '✓' : '○'} {ru ? 'Отличается от текущего' : 'Different from current'}
+                {ruleDifferent ? '✓' : '○'} {ru ? 'Новый' : 'Different'}
               </span>
             </div>
-            <div className="btn-row">
+            <div className="btn-row sec-card-actions">
               <button className="btn btn-primary" disabled={busy !== null}>
                 {busy === 'password' ? t('security.changing') : t('security.changePasswordBtn')}
               </button>
@@ -249,7 +249,7 @@ export default function SecurityPage() {
                 required
               />
             </div>
-            <div className="btn-row">
+            <div className="btn-row sec-card-actions">
               <button
                 className="btn btn-primary"
                 disabled={busy !== null || security === null || security.email_delivery === 'unavailable'}
