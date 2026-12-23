@@ -69,6 +69,7 @@ commands:
     mail:
         description: Check and claim deliveries and parcels sent from the website or other players.
         usage: /mail (opens GUI) or /mail [claim|list]
+        aliases: [parcels, почта]
         permission: linkbridge.mail
     clan:
         description: Manage your clan, allies, wars, clan home, and shared treasury.
@@ -109,11 +110,6 @@ commands:
         usage: /lang [ru|en]
         aliases: [language, язык]
         permission: linkbridge.lang
-    mail:
-        description: Open your parcel mailbox GUI to view and claim incoming parcels.
-        usage: /mail
-        aliases: [parcels, почта]
-        permission: linkbridge.mail
     inspect:
         description: Inspect another player's inventory or ender chest (read-only).
         usage: /inspect <player> [inv|ec]
@@ -150,9 +146,6 @@ permissions:
         default: true
     linkbridge.clan:
         description: Create, join, and manage your clan after authentication.
-        default: true
-    linkbridge.mail:
-        description: Check and claim deliveries after authentication.
         default: true
     linkbridge.ps:
         description: Use private block protection commands after authentication.

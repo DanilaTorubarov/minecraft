@@ -9192,8 +9192,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             "<gradient:#38bdf8:#a5f3fc><bold>✉ MAIL & PARCELS ✉</bold></gradient>\n<color:#e2e8f0>Receive items & coins</color>\n<color:#e2e8f0>from players and the website</color>\n<color:#7dd3fc>▸ Right-click NPC</color> <color:#94a3b8>— open mailbox</color>\n<color:#7dd3fc>▸ /mail</color> <color:#94a3b8>— claim parcels</color>\n<color:#94a3b8>Send parcels at </color><color:#38bdf8>oasisaero.ru</color>"),
         new LocalizedHoloSpec(-14.4433, 157.1165, 38.5677, 50.61f, 8.35f, 1.1f, true,
             org.bukkit.entity.Display.Billboard.CENTER,
-            "<gradient:#f59e0b:#fde047><bold>★ КВЕСТЫ И КОНТРАКТЫ ★</bold></gradient>\n<color:#e2e8f0>Выполняй задания и зарабатывай</color>\n<color:#e2e8f0>монеты на приваты и кирки</color>\n<color:#7dd3fc>▸ ПКМ по NPC</color> <color:#94a3b8>— открыть меню квестов</color>\n<color:#7dd3fc>▸ /quests</color> <color:#94a3b8>— стартовые и ежедневные</color>\n<color:#4ade80>До 1 000 монет в день на контрактах!</color>",
-            "<gradient:#f59e0b:#fde047><bold>★ QUESTS & CONTRACTS ★</bold></gradient>\n<color:#e2e8f0>Complete quests and earn</color>\n<color:#e2e8f0>coins for privates & pickaxes</color>\n<color:#7dd3fc>▸ Right-click NPC</color> <color:#94a3b8>— open quests menu</color>\n<color:#7dd3fc>▸ /quests</color> <color:#94a3b8>— starter & daily contracts</color>\n<color:#4ade80>Up to 1,000 coins/day from contracts!</color>"),
+            "<gradient:#f59e0b:#fde047><bold>★ КВЕСТЫ И КОНТРАКТЫ ★</bold></gradient>\n<color:#e2e8f0>Выполняй задания и зарабатывай</color>\n<color:#e2e8f0>монеты на приваты и кирки</color>\n<color:#7dd3fc>▸ ПКМ по NPC</color> <color:#94a3b8>— открыть меню квестов</color>\n<color:#7dd3fc>▸ /quests</color> <color:#94a3b8>— стартовые и ежедневные</color>\n<color:#4ade80>До 1 200 монет в день на контрактах!</color>",
+            "<gradient:#f59e0b:#fde047><bold>★ QUESTS & CONTRACTS ★</bold></gradient>\n<color:#e2e8f0>Complete quests and earn</color>\n<color:#e2e8f0>coins for privates & pickaxes</color>\n<color:#7dd3fc>▸ Right-click NPC</color> <color:#94a3b8>— open quests menu</color>\n<color:#7dd3fc>▸ /quests</color> <color:#94a3b8>— starter & daily contracts</color>\n<color:#4ade80>Up to 1,200 coins/day from contracts!</color>"),
         new LocalizedHoloSpec(11.4613, 160.1165, 36.2321, -84.09f, 35.27f, 1.1f, true,
             org.bukkit.entity.Display.Billboard.CENTER,
             "<gradient:#06b6d4:#67e8f9><bold>◆ ШАХТА ТОПЛИВА ◆</bold></gradient>\n<color:#e2e8f0>Добывай кристаллы топлива</color>\n<color:#e2e8f0>для своих приватов (5 минут)</color>\n<color:#7dd3fc>▸ ПКМ по NPC</color> <color:#94a3b8>— войти в шахту</color>\n<color:#7dd3fc>▸ /mine</color> <color:#94a3b8>— статус и кулдаун (4 часа)</color>\n<color:#f59e0b>Нужна кирка старателя (/minershop)</color>",
@@ -11629,6 +11629,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
 
+        if (isInPvpCombat(player)) {
+            player.sendMessage(en
+                ? "§c[Private] You cannot teleport while in PvP combat!"
+                : "§c[Приват] Нельзя телепортироваться в режиме PvP!");
+            return;
+        }
         long lastCombat = lastCombatMillis.getOrDefault(player.getUniqueId(), 0L);
         long now = System.currentTimeMillis();
         if (now - lastCombat < 10_000L) {
@@ -13458,6 +13464,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void mineCommand(Player player, String[] args) {
         boolean en = isEnglish(getPlayerLang(player));
         if (args.length == 0 || args[0].equalsIgnoreCase("enter")) {
+            if (isInPvpCombat(player)) {
+                player.sendMessage(en
+                    ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
+                    : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
+                return;
+            }
             UUID uuid = player.getUniqueId();
             if (activeMineExpeditions.containsKey(uuid)) {
                 player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
@@ -13470,6 +13482,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\"}", requestTimeout);
                 getServer().getScheduler().runTask(this, () -> {
                     boolean enNow = isEnglish(getPlayerLang(player));
+                    if (!player.isOnline() || isInPvpCombat(player)) {
+                        if (player.isOnline()) {
+                            player.sendMessage(enNow
+                                ? "§c[Mine] Teleport cancelled: you entered PvP combat!"
+                                : "§c[Шахта] Телепорт отменён: вы вступили в PvP-бой!");
+                        }
+                        return;
+                    }
                     if (response == null || response.statusCode() != 200) {
                         player.sendMessage(enNow ? "[Mine] Cannot enter the mine right now. Try again shortly." : "[Шахта] Сейчас не удаётся войти в шахту. Попробуйте чуть позже.");
                         return;
@@ -16559,6 +16579,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             case "home" -> {
                 if ("mine_world".equals(player.getWorld().getName())) {
                     player.sendMessage(en ? "§c[Clan] You cannot use /clan home inside the Mining Dimension. Leave first or use /mine leave." : "§c[Клан] Нельзя использовать /clan home в шахте. Сначала выйдите (/mine leave).");
+                    return;
+                }
+                if (isInPvpCombat(player)) {
+                    player.sendMessage(en
+                        ? "§c[Clan] You cannot teleport to clan home while in PvP combat!"
+                        : "§c[Клан] Нельзя телепортироваться на базу клана в режиме PvP!");
                     return;
                 }
                 long lastCombat = lastCombatMillis.getOrDefault(playerUuid, 0L);
