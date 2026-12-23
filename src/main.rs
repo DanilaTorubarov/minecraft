@@ -27766,6 +27766,10 @@ mod test {
     async fn api_ddos_rate_limiter_blocks_abusive_bursts() -> TestResult {
         let pool = connect().await?;
         let ip = random_ip();
+        // Wait for the start of a fresh 10-second window so the burst never rolls over mid-loop.
+        while (now_unix() as u64) % API_DDOS_WINDOW_SECONDS >= 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
         let mut response = None;
         for _ in 0..=(API_DDOS_MAX_REQUESTS + 1) {
             response = Some(

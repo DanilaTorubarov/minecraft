@@ -59,6 +59,9 @@
 - **Миниигры**: **Lucky Chest**, **Minesweeper** и **Minefall** (с общим балансом монет сервера).
 - **Единые репорты и ответы (`0059_unified_reports.sql`, `0061_report_comments.sql`)**: двусторонняя переписка (`report_comments`) синхронизирована между сайтом, игрой (`/report reply <text>`), Discord-ботом (`bot/`) и Telegram-ботом (`tg-bot/`).
 - **Лента новостей и синдикация (`0060_news_posts.sql`)**: окно новостей (`NewsPage.tsx`, `AdminNewsTab.tsx`) с Markdown-разметкой, категориями (`update`/`event`/`maintenance`/`announcement`), закреплением, изображениями и автопубликацией в Discord (`DISCORD_CHANNEL_NEWS_ID`) и отдельный Telegram-канал (`TELEGRAM_NEWS_CHANNEL_ID`).
+- **Экономика и гайд**: цены на приваты снижены до **`400 / 12 000 / 30 000`** монет (~2 недели на новое ядро), цены на рейды — **`10 000`** (Пробивной заряд) и **`4 000`** (Рейд-TNT) (~10–20 дней на рейд). Полностью обновлены гайд на сайте (`GuidePage.tsx` с поиском и карточками всех функций) и интерактивный `/help` в игре (`basics|travel|spawn|privates|economy|clans|chat`).
+- **Обновлённый UI Oasis Aero**: переработаны просмотр инвентаря в админке и стеклянные ячейки, меню «Аккаунт» (`CabinetPage`) и «Безопасность» (`SecurityPage`).
+- **Логи плагинов**: отключены апдейтеры `GrimAC` (`check-for-updates: false`) и `ProtocolLib` (`notify: false`).
 
 ## Быстрый старт
 
@@ -91,7 +94,7 @@
 ## Бекапы и эталонный снимок запуска
 
 - Боевые бекапы на сервере `46.138.249.160` хранятся на HDD `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, симлинк `/home/cyclicoff/backups`).
-- Чистый эталонный снимок для запуска **25 декабря в 18:30**: `/mnt/hdd250_back-1/release-25dec/` (`db-clean.dump`, `world/`, `luckperms-h2-v2.mv.db`), а также `restic`-снимок `036144c4` с тегом `release-clean-25dec`.
+- Чистый эталонный снимок для запуска **25 декабря в 18:30**: `/mnt/hdd250_back-1/release-25dec/` (`db-clean.dump`, `world/`, `luckperms-h2-v2.mv.db`), `restic`-снимок `036144c4` (тег `release-clean-25dec`) и архив на Google Диске `gdrive:oasis-backups/release-25dec.tar.gz` (`4.0G`, проверен `gzip -t`).
 
 ## Повседневные команды
 

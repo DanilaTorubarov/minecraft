@@ -206,9 +206,11 @@
 - `FancyHolograms` and `FancyNpcs` overwrite their `.yml` files on server shutdown — stop `purpur` before editing them on disk, or use live console commands.
 - `CoreProtect-CE-25.0` disables itself on Purpur `26.4.1` until upstream supports `26.4.1`.
 - `coin_ledger` has an append-only trigger (`immutable_coin_ledger()`). Intentional full wipes require `SET LOCAL session_replication_role = 'replica'` inside the `TRUNCATE` transaction.
-- Production HDD backups live on `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, symlinked at `/home/cyclicoff/backups`). `/dev/sdc` has hardware I/O errors. The Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (also `restic` snapshot `036144c4`, tag `release-clean-25dec`, and verified archive `/mnt/hdd250_back-1/release-25dec.tar.gz`).
+- Production HDD backups live on `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, symlinked at `/home/cyclicoff/backups`). `/dev/sdc` has hardware I/O errors. The Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (also `restic` snapshot `036144c4`, tag `release-clean-25dec`, verified archive `/mnt/hdd250_back-1/release-25dec.tar.gz`, and Google Drive mirror `gdrive:oasis-backups/release-25dec.tar.gz`).
 - `db` in `compose.yaml` sets `restart: unless-stopped` so PostgreSQL comes back automatically after a host reboot (previously missing, which left `app` crash-looping on DNS lookup for `db`).
 - Keep `VIEW_DISTANCE` aligned between `compose.yaml` and any host-local `compose.override.yaml` (`"16"`) — Compose overrides silently revert `server.properties` on container boot.
+- Economy pricing constants (`PRIVATE_BLOCK_PRICES = [400, 12_000, 30_000]`, `BREACH_CHARGE_PRICE = 10_000`, `RAID_TNT_PRICE = 4_000`) are mirrored in `src/main.rs`, `LinkBridgePlugin.java`, and `frontend/src/lib/fuel.ts`.
+- `api_ddos_rate_limiter_blocks_abusive_bursts` must wait for the start of a fresh 10s window (`now_unix() % API_DDOS_WINDOW_SECONDS < 2`) before sending 252 requests; do not pass `10` to `wait_for_fresh_rate_window` (its `HEADROOM_SECONDS` is `15`).
 
 ## Coins
 - Migration `0007` adds `player_stats.coins` (zero initially; no historical backfill) and permanent `stats_reports` deduplication receipts. Migration `0016` removes test block-break income. Use the append-only ledger, one-time 100-coin grant, bounded `/quests` contracts and gradual economy policy described in `ECONOMY.md`; statistics reports create no coins.

@@ -1,5 +1,16 @@
 # Project checkpoint — 2026-12-23
 
+## UI polish, price rebalance, full guide & CI fix — 2026-12-23
+
+- **Google Drive golden snapshot**: `/mnt/hdd250_back-1/release-25dec.tar.gz` (`4 200 598 349` bytes, `ARCHIVE_OK`) uploaded to `gdrive:oasis-backups/release-25dec.tar.gz`.
+- **Merged features (`main` @ `a0a0f18`)**:
+  - `feat/oasis-aero-inventory-ui`: Oasis Aero restyle of Admin Inventory Inspector and `.inv-bubble` glass tiles; disabled `GrimAC` (`check-for-updates: false`) and `ProtocolLib` (`auto updater.notify: false`) update checkers.
+  - `feat/aero-account-security-ux`: Compact, user-friendly Oasis Aero redesign of `CabinetPage.tsx` (step-by-step MC linking, side-by-side Discord/Telegram cards, profile summary) and `SecurityPage.tsx` (status shield banner, live password rules, email card).
+  - `feat/rebalance-private-raid-prices`: `PRIVATE_BLOCK_PRICES = [400, 12_000, 30_000]`, `BREACH_CHARGE_PRICE = 10_000`, `RAID_TNT_PRICE = 4_000` across `src/main.rs`, `LinkBridgePlugin.java`, `frontend/src/lib/fuel.ts`, and unit tests.
+  - `feat/full-guide-update`: Complete bilingual `GuidePage.tsx` (6 feature cards + searchable command reference with `travel` and `spawn` categories) and upgraded in-game `/help [basics|travel|spawn|privates|economy|clans|chat]` with updated prices.
+- **CI fix (`fix/ddos-limiter-test-window`)**: Fixed flaky `api_ddos_rate_limiter_blocks_abusive_bursts` test in `src/main.rs` by waiting for the start of a fresh 10s window before sending the 252-request burst (`cargo check --tests` green).
+- **Pending live rebuild**: rebuild `app` (`docker compose up --build -d app proxy`) and `LinkBridge` (`./scripts/build-plugin.sh` + restart `purpur`) to activate the new UI, prices, and `/help`.
+
 ## News feed, two-way report replies & live server audit — 2026-12-23
 
 - **New upstream PRs deployed on server (`main` @ `e5a8cf1`)**:
