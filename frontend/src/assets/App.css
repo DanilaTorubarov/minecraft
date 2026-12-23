@@ -2102,15 +2102,109 @@ html[data-low-performance='true'] .entry:hover {
 .minefall-cabinet {
   position: relative;
   width: 100%;
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--frame);
   background: var(--glass);
   backdrop-filter: blur(24px) saturate(145%);
   -webkit-backdrop-filter: blur(24px) saturate(145%);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 12px 30px rgb(13 54 80 / 16%);
+}
+
+.minefall-toolbar {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  justify-content: space-between;
+}
+
+.minefall-toolbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.minefall-toolbar-title strong {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.minefall-side-rail {
+  position: absolute;
+  bottom: 72px;
+  width: 112px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  background: rgb(11 26 38 / 58%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e9f5fc;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 6px 16px rgb(0 0 0 / 22%);
+}
+
+.minefall-side-rail.is-left {
+  left: 12px;
+}
+
+.minefall-side-rail.is-right {
+  right: 12px;
+}
+
+.minefall-rail-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.minefall-rail-stat span,
+.minefall-rail-title {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(208 232 246 / 74%);
+}
+
+.minefall-rail-stat strong {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #fff;
+}
+
+.minefall-rail-ore {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: rgb(232 244 252 / 90%);
+}
+
+.minefall-ore-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%);
+}
+
+.minefall-ore-dot.is-coal_ore { background: #64748b; }
+.minefall-ore-dot.is-gold_ore { background: #facc15; }
+.minefall-ore-dot.is-redstone_ore { background: #f87171; }
+.minefall-ore-dot.is-diamond_ore { background: #38bdf8; }
+.minefall-ore-dot.is-emerald_ore { background: #4ade80; }
+
+@media (max-width: 780px) {
+  .minefall-side-rail {
+    display: none;
+  }
 }
 
 @supports not (backdrop-filter: blur(1px)) {

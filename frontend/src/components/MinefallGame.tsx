@@ -929,12 +929,14 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.closePath()
             ctx.fill()
 
-            // Crisp Aero clouds
-            ctx.fillStyle = 'rgba(248, 254, 255, 0.88)'
-            ctx.fillRect(46, 52, 86, 18)
-            ctx.fillRect(66, 40, 48, 14)
-            ctx.fillRect(710, 68, 102, 20)
-            ctx.fillRect(732, 54, 58, 14)
+            // Soft rounded Aero clouds
+            ctx.fillStyle = 'rgba(250, 254, 255, 0.86)'
+            ctx.beginPath()
+            ctx.roundRect(42, 50, 96, 20, 10)
+            ctx.roundRect(58, 38, 56, 20, 10)
+            ctx.roundRect(704, 66, 112, 22, 11)
+            ctx.roundRect(724, 52, 66, 22, 11)
+            ctx.fill()
 
             // Floating glossy Frutiger Aero bubbles
             const bubbleSeeds = [
@@ -995,11 +997,24 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             const leftBankW = SHAFT_LEFT - TILE
             const rightBankX = SHAFT_LEFT + SHAFT_TILES_W + TILE
             ctx.fillStyle = '#489d3b'
-            ctx.fillRect(0, SURFACE_Y, leftBankW, 380)
-            ctx.fillRect(rightBankX, SURFACE_Y, CANVAS_W - rightBankX, 380)
-            ctx.fillStyle = '#1e2c3a'
-            ctx.fillRect(0, SURFACE_Y + 26, leftBankW, 420)
-            ctx.fillRect(rightBankX, SURFACE_Y + 26, CANVAS_W - rightBankX, 420)
+            ctx.fillRect(0, SURFACE_Y, leftBankW, 24)
+            ctx.fillRect(rightBankX, SURFACE_Y, CANVAS_W - rightBankX, 24)
+            ctx.fillStyle = '#60c14b'
+            ctx.fillRect(0, SURFACE_Y, leftBankW, 6)
+            ctx.fillRect(rightBankX, SURFACE_Y, CANVAS_W - rightBankX, 6)
+            const bankGrad = ctx.createLinearGradient(0, SURFACE_Y + 24, 0, SURFACE_Y + 420)
+            bankGrad.addColorStop(0, '#274052')
+            bankGrad.addColorStop(0.35, '#1b2f3f')
+            bankGrad.addColorStop(1, '#0e1d29')
+            ctx.fillStyle = bankGrad
+            ctx.fillRect(0, SURFACE_Y + 24, leftBankW, 420)
+            ctx.fillRect(rightBankX, SURFACE_Y + 24, CANVAS_W - rightBankX, 420)
+            // Subtle strata lines for texture
+            ctx.fillStyle = 'rgba(130, 210, 240, 0.05)'
+            for (let sy = SURFACE_Y + 56; sy < SURFACE_Y + 400; sy += 44) {
+              ctx.fillRect(0, sy, leftBankW, 2)
+              ctx.fillRect(rightBankX, sy, CANVAS_W - rightBankX, 2)
+            }
             ctx.restore()
           } else {
             ctx.fillStyle = '#091826'
@@ -1240,17 +1255,27 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   }, [assets, playSfx])
 
   const isActionBusy = busy || phase === 'spinning' || phase === 'dropping'
+  const currentDepth = activeRound ? activeRound.max_depth : 0
+  const displayedMult = phase === 'dropping' ? liveMultiplierX100 : (phase === 'result' && activeRound ? activeRound.multiplier_x100 : 100)
+  const cheapestBonusCost = Math.min(...TIERS.map((tier) => bonusBuyCost(clampedBet, PICKAXE_CONFIGS[tier].buyMultiplierX100)))
 
   return (
     <div className="minigame-workspace minefall-workspace">
-      <div className="game-top">
-        <button className="btn" onClick={onBack}>{t('games.allMinigamesBtn')}</button>
+      <div className="game-toolbar minefall-toolbar">
+        <button className="btn btn-quiet" onClick={onBack}>{t('games.allMinigamesBtn')}</button>
+        <div className="minefall-toolbar-title">
+          <strong>{t('games.minefall.title')}</strong>
+          <span className="game-risk-badge is-low">{locale === 'en' ? 'Low risk' : 'Низкий риск'}</span>
+        </div>
         <div className="minefall-top-right">
           <div className={`aero-badge ${pityStreak >= MINEFALL_PITY_LIMIT ? 'minefall-pity-ready' : ''}`} data-tone={pityStreak >= MINEFALL_PITY_LIMIT ? 'ok' : 'info'}>
             <span>{t('games.minefall.pityStreak')}</span>
             <strong className="tabular-nums">{pityStreak} / {MINEFALL_PITY_LIMIT}</strong>
           </div>
-          <PayerSelect payer={payer} accounts={accounts} onChoose={onChoosePayer} />
+          <div className="games-pocket-wrap">
+            <span className="muted">{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
+            <PayerSelect payer={payer} accounts={accounts} onChoose={onChoosePayer} />
+          </div>
         </div>
       </div>
 
@@ -1264,6 +1289,27 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           className="minefall-canvas"
           aria-label={t('games.minefall.canvasAria')}
         />
+
+        {/* Compact side HUD rails filling the dark shaft margins */}
+        <aside className="minefall-side-rail is-left" aria-hidden="true">
+          <div className="minefall-rail-stat">
+            <span>{locale === 'en' ? 'Depth' : 'Глубина'}</span>
+            <strong className="tabular-nums">{currentDepth}m</strong>
+          </div>
+          <div className="minefall-rail-stat">
+            <span>{locale === 'en' ? 'Mult' : 'Множ.'}</span>
+            <strong className="tabular-nums">{formatMultiplier(displayedMult)}</strong>
+          </div>
+        </aside>
+        <aside className="minefall-side-rail is-right" aria-hidden="true">
+          <span className="minefall-rail-title">{locale === 'en' ? 'Ores' : 'Руды'}</span>
+          {(['coal_ore', 'gold_ore', 'redstone_ore', 'diamond_ore', 'emerald_ore'] as const).map((ore) => (
+            <div className="minefall-rail-ore" key={ore}>
+              <i className={`minefall-ore-dot is-${ore}`} />
+              <span>{t(`games.minefall.block.${ore}`).split(' ')[0]}</span>
+            </div>
+          ))}
+        </aside>
 
         {/* Result Win/End Plaque */}
         {phase === 'result' && activeRound ? (
@@ -1300,6 +1346,11 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               type="button"
               className={`minefall-bonus-btn ${bonusTier ? 'is-armed' : ''}`}
               disabled={isActionBusy}
+              title={bonusTier
+                ? undefined
+                : (locale === 'en'
+                  ? `Guaranteed pickaxe from ${formatCoinsLabel(cheapestBonusCost, locale)}`
+                  : `Гарантированная кирка от ${formatCoinsLabel(cheapestBonusCost, locale)}`)}
               onClick={() => {
                 if (bonusTier) setBonusTier(null)
                 else setShowBonusModal(true)
@@ -1339,7 +1390,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
           <div className="minefall-hud-center">
             <div className="minefall-stat-cell">
-              <span>{t('games.minefall.hudBank')}</span>
+              <span>{locale === 'en' ? 'WEB BANK' : 'WEB BANK'}</span>
               <strong className="tabular-nums">{formatCoins(balance, locale)}</strong>
             </div>
             <div className="minefall-stat-cell">
