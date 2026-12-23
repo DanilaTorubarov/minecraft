@@ -7,7 +7,7 @@
 - `PRODUCT.md` — product intent and constraints (never show a number the server does not know).
 
 ## Project
-- Rust (edition 2024) auth/panel API (`src/main.rs`, 233 Axum routes, `migrations/0001`–`0059`, 68 Postgres tables) + React 19 / Vite 8 desktop frontend (`frontend/`, 21 pages) + companion Discord (`bot/`) and Telegram (`tg-bot/`) bots.
+- Rust (edition 2024) auth/panel API (`src/main.rs`, 244 Axum routes, `migrations/0001`–`0061`, 70 Postgres tables) + React 19 / Vite 8 desktop frontend (`frontend/`, 22 pages) + companion Discord (`bot/`) and Telegram (`tg-bot/`) bots.
 - All backend code lives in `src/main.rs` (no lib/module split). sqlx uses **runtime** queries, not `query!` macros — so there is no compile-time DB dependency.
 - Everything else falls through to the static React build at `frontend/dist` (single `ServeDir` fallback route).
 - A Caddy reverse proxy (`proxy` service, config in `Caddyfile`) terminates TLS and is the **only** published web service (host 80/443 → container 8080/8443). `app` publishes no ports — reach it through the proxy.
@@ -206,7 +206,9 @@
 - `FancyHolograms` and `FancyNpcs` overwrite their `.yml` files on server shutdown — stop `purpur` before editing them on disk, or use live console commands.
 - `CoreProtect-CE-25.0` disables itself on Purpur `26.4.1` until upstream supports `26.4.1`.
 - `coin_ledger` has an append-only trigger (`immutable_coin_ledger()`). Intentional full wipes require `SET LOCAL session_replication_role = 'replica'` inside the `TRUNCATE` transaction.
-- Production HDD backups live on `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, symlinked at `/home/cyclicoff/backups`). `/dev/sdc` has hardware I/O errors. The Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (also `restic` snapshot `036144c4`, tag `release-clean-25dec`).
+- Production HDD backups live on `/mnt/hdd250_back-1/backups` (`/dev/sdb1`, symlinked at `/home/cyclicoff/backups`). `/dev/sdc` has hardware I/O errors. The Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (also `restic` snapshot `036144c4`, tag `release-clean-25dec`, and verified archive `/mnt/hdd250_back-1/release-25dec.tar.gz`).
+- `db` in `compose.yaml` currently lacks `restart: unless-stopped`, so a host reboot leaves PostgreSQL exited (`255`) and `app` crash-looping on DNS lookup for `db` until `db` is manually started.
+- Production's gitignored `compose.override.yaml` sets `VIEW_DISTANCE: "32"` (overriding `compose.yaml`'s `16`) and has a stale `PLUGINS` list (jars already on disk still load).
 
 ## Coins
 - Migration `0007` adds `player_stats.coins` (zero initially; no historical backfill) and permanent `stats_reports` deduplication receipts. Migration `0016` removes test block-break income. Use the append-only ledger, one-time 100-coin grant, bounded `/quests` contracts and gradual economy policy described in `ECONOMY.md`; statistics reports create no coins.
@@ -272,5 +274,5 @@
 
 ## Discord & Telegram bots (`bot/`, `tg-bot/`)
 - Optional Compose profiles `bot` and `tg-bot` run alongside the web stack using `.env.docker`.
-- Migrations `0054`–`0059` add Discord/Telegram account linking, bot KV state, DM/notification queues, audit polling, realm chat bridging (source-tagged in `chat_messages`), and **unified reports** synced across Web, Minecraft, Discord, and Telegram.
-- `tg-bot` provides `/stats` (redesigned), balance, privates, clan, mail, and market search in addition to linking, chat bridge, and reports.
+- Migrations `0054`–`0061` add Discord/Telegram account linking, bot KV state, DM/notification queues, audit polling, realm chat bridging (source-tagged in `chat_messages`), **unified reports** (`0059`) with **two-way replies** (`0061_report_comments.sql`, `/api/reports/{id}/reply`, `/internal/reports/reply`, `/api/admin/reports/{id}/reply`, `/internal/telegram/reports/by-message`, and in-game `/report reply <text>`), and the **rich-formatted News Feed** (`0060_news_posts.sql`, `NewsPage.tsx`, `AdminNewsTab.tsx`, `/api/news`, `/api/admin/news`, `/internal/{discord,telegram}/news/{pending,ack}`, env knobs `DISCORD_CHANNEL_NEWS_ID` and `TELEGRAM_NEWS_CHANNEL_ID`).
+- `tg-bot` provides `/stats` (redesigned), balance, privates, clan, mail, and market search in addition to linking, chat bridge, news channel syndication, and reports/replies.
