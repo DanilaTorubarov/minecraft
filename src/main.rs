@@ -299,6 +299,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/reports/status", post(internal_discord_reports_status))
         .route("/internal/reports/reply", post(internal_report_reply))
         .route("/internal/reports/notifications/pending", get(internal_game_report_notifications_pending))
+        .route("/internal/anticheat/alert", post(internal_anticheat_alert))
         .route("/internal/reports/notifications/ack", post(internal_game_report_notifications_ack))
         .route("/api/admin/reports", get(admin_list_reports))
         .route("/api/admin/reports/{id}/status", post(admin_set_report_status))
@@ -23832,6 +23833,55 @@ struct InternalGameReportNotification {
 #[derive(serde::Serialize)]
 struct InternalGameReportNotificationsResponse {
     notifications: Vec<InternalGameReportNotification>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalAntiCheatAlertRequest {
+    username: String,
+    check_name: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    vl: i32,
+}
+
+async fn internal_anticheat_alert(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(body): Json<InternalAntiCheatAlertRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let username: String = body.username.trim().chars().take(32).collect();
+    let check_name: String = body.check_name.trim().chars().take(64).collect();
+    if username.is_empty() || check_name.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let detail_raw: String = body.detail.trim().chars().take(240).collect();
+    let action = body.action.trim().to_ascii_lowercase();
+    let event = if action == "kick" {
+        "anticheat_kick"
+    } else if action == "mute" {
+        "anticheat_mute"
+    } else {
+        "anticheat_flag"
+    };
+    let summary = if detail_raw.is_empty() {
+        format!("{username} · {check_name} (VL {})", body.vl.max(0))
+    } else {
+        format!("{username} · {check_name} (VL {}) — {detail_raw}", body.vl.max(0))
+    };
+    // Optional lookup of the website user linked to this Minecraft nickname.
+    let linked_user_id: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM minecraft_accounts WHERE lower(username) = lower($1) LIMIT 1",
+    )
+    .bind(&username)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let _ = audit(&pool, event, linked_user_id, Some(&summary), None).await;
+    Ok(StatusCode::OK)
 }
 
 async fn internal_game_report_notifications_pending(
