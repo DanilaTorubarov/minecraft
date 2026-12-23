@@ -10,6 +10,7 @@ import {
   elevateAdminSession,
   executeAdminConsoleCommand,
   getAdminAccounts,
+  getAdminCasinoPool,
   getAdminChatLogs,
   getAdminConsoleHistory,
   getAdminConsoleLogs,
@@ -22,6 +23,7 @@ import {
   replyToAdminReport,
   setAdminReportStatus,
   type AdminAccount,
+  type AdminCasinoPool,
   type AdminConsoleHistoryEntry,
   type AdminInventorySummary,
   type AdminMetrics,
@@ -156,6 +158,7 @@ export default function AdminPage({ visible }: Props) {
 
   // --- Economy & Transactions State ---
   const [accounts, setAccounts] = useState<AdminAccount[]>([])
+  const [casinoPool, setCasinoPool] = useState<AdminCasinoPool | null>(null)
   const [selectedUuid, setSelectedUuid] = useState<string>('')
   const [economyLoading, setEconomyLoading] = useState(false)
   const [transactions, setTransactions] = useState<AdminTransactionEntry[]>([])
@@ -486,12 +489,14 @@ export default function AdminPage({ visible }: Props) {
       setTransactionsLoading(true)
       if (isFullAdmin) setEconomyLoading(true)
       try {
-        const [txData, accData] = await Promise.all([
+        const [txData, accData, poolData] = await Promise.all([
           getAdminTransactions(onlyAdminGrants, 120),
           isFullAdmin ? getAdminAccounts() : Promise.resolve<AdminAccount[] | null>(null),
+          isFullAdmin ? getAdminCasinoPool().catch(() => null) : Promise.resolve<AdminCasinoPool | null>(null),
         ])
         if (!active) return
         setTransactions(txData)
+        if (poolData) setCasinoPool(poolData)
         if (accData) {
           setAccounts(accData)
           setSelectedUuid((current) => {
@@ -2554,6 +2559,50 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {activeTab === 'economy' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {isFullAdmin && casinoPool && (
+            <section
+              style={{
+                padding: '16px 20px',
+                background: 'var(--surface)',
+                border: '1px solid var(--frame)',
+                borderRadius: 8,
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.15)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+                  {locale === 'en' ? 'Casino Dynamic Pool (read-only)' : 'Динамический пул казино (только чтение)'}
+                </span>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  {locale === 'en'
+                    ? `Max bet: ${formatNumber(locale, casinoPool.effective_max_bet)} / ${formatNumber(locale, casinoPool.hard_max_bet)}`
+                    : `Макс. ставка: ${formatNumber(locale, casinoPool.effective_max_bet)} / ${formatNumber(locale, casinoPool.hard_max_bet)}`}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+                <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-soft)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{locale === 'en' ? 'Pool balance' : 'Баланс пула'}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>{formatNumber(locale, casinoPool.balance)}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-soft)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{locale === 'en' ? 'Dynamic RTP' : 'Динамический RTP'}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>{(casinoPool.dynamic_rtp_x10000 / 100).toFixed(2)}%</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-soft)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{locale === 'en' ? 'Total burned (5%)' : 'Сожжено (5%)'}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>{formatNumber(locale, casinoPool.total_burned)}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-soft)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{locale === 'en' ? 'Total wagered' : 'Всего ставок'}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>{formatNumber(locale, casinoPool.total_wagered)}</div>
+                </div>
+                <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-soft)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{locale === 'en' ? 'Total paid' : 'Всего выплачено'}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>{formatNumber(locale, casinoPool.total_paid)}</div>
+                </div>
+              </div>
+            </section>
+          )}
           {isFullAdmin && (
             economyLoading && accounts.length === 0 ? (
               <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 32 }}>{t('admin.econ.loadingAccounts')}</p>

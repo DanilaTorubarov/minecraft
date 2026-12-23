@@ -99,7 +99,7 @@ export const minigames: LocaleDict = {
     'games.chest.recoverBtn': 'Recover spin',
     'games.chest.openBtn': 'Open chest · {bet}',
     'games.chest.rtpRules':
-      'Expected return: {rtp} over many rounds. Each spin is independent; a win is never guaranteed.',
+      'Medium volatility · 3 paylines. Bets are limited dynamically.',
     'games.chest.paytableTitle': 'Paytable',
     'games.chest.paytableSub':
       'Multipliers include the stake. Any pair counts, wherever it lands.',
@@ -159,7 +159,7 @@ export const minigames: LocaleDict = {
     'games.mines.preset.13': 'Hard',
     'games.mines.preset.16': 'Expert',
     'games.mines.rtpRules':
-      'Expected return at earliest cash-out: {rtp}. A round expires 15 minutes after it starts. Leaving this page keeps it available until then.',
+      'High volatility. Bigger ore spikes and higher risk. A round expires 15 minutes after it starts.',
     'games.mines.adjustPrefix': 'For new fields: {dist}. TNT count and ore rewards stay as shown. Each field keeps its dealt rules.',
     'games.mines.adjustStandard': 'standard ore distribution',
     'games.mines.adjustIronToGold': '{chance} chance to replace one iron with gold',
@@ -221,7 +221,7 @@ export const minigames: LocaleDict = {
     'games.minefall.specArrowDesc': '+0.5× size (3s, max 2.5×)',
     'games.minefall.specSlime': 'Slime Block',
     'games.minefall.specSlimeDesc': 'High vertical bounce',
-    'games.minefall.publishedRtp': 'Published RTP: {rtp}',
+    'games.minefall.publishedRtp': 'Low volatility · frequent hits and steady payouts',
     'games.minefall.recentSpins': 'Recent Session Spins',
     'games.minefall.modeBuy': 'Buy',
     'games.minefall.modeSpin': 'Spin',
@@ -342,7 +342,7 @@ export const minigames: LocaleDict = {
     'games.chest.recoverBtn': 'Восстановить бросок',
     'games.chest.openBtn': 'Открыть сундук · {bet}',
     'games.chest.rtpRules':
-      'Ожидаемый возврат: {rtp} на длинной дистанции. Каждый бросок независим, выигрыш не гарантирован.',
+      'Средняя волатильность · 3 линии выплат. Максимальная ставка ограничена динамически.',
     'games.chest.paytableTitle': 'Таблица выплат',
     'games.chest.paytableSub':
       'Множители уже включают вашу ставку. Пара считается в любом порядке.',
@@ -402,7 +402,7 @@ export const minigames: LocaleDict = {
     'games.mines.preset.13': 'Сложно',
     'games.mines.preset.16': 'Эксперт',
     'games.mines.rtpRules':
-      'Возврат на минимальном выводе: {rtp}. На раунд даётся 15 минут; при закрытии окна игра сохраняется.',
+      'Высокая волатильность. Более крупные пики руд и выше риск. На раунд даётся 15 минут.',
     'games.mines.adjustPrefix': 'Для новых полей: {dist}. Количество TNT и множители показаны актуальные.',
     'games.mines.adjustStandard': 'стандартное распределение руды',
     'games.mines.adjustIronToGold': 'шанс {chance} заменить одно железо на золото',
@@ -464,7 +464,7 @@ export const minigames: LocaleDict = {
     'games.minefall.specArrowDesc': '+0.5× размер (3с, до 2.5×)',
     'games.minefall.specSlime': 'Блок слизи',
     'games.minefall.specSlimeDesc': 'Высокий отскок вверх',
-    'games.minefall.publishedRtp': 'Заявленный RTP: {rtp}',
+    'games.minefall.publishedRtp': 'Низкая волатильность · частые выпадения и плавные выплаты',
     'games.minefall.recentSpins': 'Недавние раунды сессии',
     'games.minefall.modeBuy': 'Бонус',
     'games.minefall.modeSpin': 'Спин',

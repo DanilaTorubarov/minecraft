@@ -70,6 +70,8 @@ export type ChestSpin = {
   round_id: string
   bet: number
   reels: string[]
+  lines?: string[][]
+  line_multipliers_x100?: number[]
   multiplier_x100: number
   payout: number
   balance: number

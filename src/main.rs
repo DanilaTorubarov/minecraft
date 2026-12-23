@@ -188,6 +188,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates/{block_index}/withdraw", post(withdraw_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/members", post(update_player_private_members))
         .route("/api/admin/accounts", get(admin_get_accounts))
+        .route("/api/admin/casino/pool", get(admin_get_casino_pool))
         .route("/api/admin/inventories", get(admin_list_inventories))
         .route("/api/admin/players/{identifier}/inventory", get(admin_get_player_inventory))
         .route("/api/admin/balance", post(admin_adjust_balance))
@@ -10020,6 +10021,166 @@ async fn get_player_profile(
 // never drift from the return that is actually paid.
 
 const MINIGAME_MIN_BET: i64 = 10;
+const CASINO_POOL_SEED: i64 = 50_000;
+const CASINO_POOL_LOW: i64 = 25_000;
+const CASINO_POOL_HIGH: i64 = 100_000;
+const CASINO_HOUSE_BURN_BPS: i64 = 500;
+const MINIGAME_HARD_MAX_BET_DEFAULT: i64 = 5_000;
+
+fn minigame_hard_max_bet() -> i64 {
+    std::env::var("MINIGAME_MAX_BET")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v >= MINIGAME_MIN_BET)
+        .unwrap_or(MINIGAME_HARD_MAX_BET_DEFAULT)
+}
+
+fn effective_max_bet(pool_balance: i64) -> i64 {
+    let hard = minigame_hard_max_bet();
+    (pool_balance.max(0) / 10).min(hard).max(MINIGAME_MIN_BET)
+}
+
+fn validate_bet_for_pool(bet: i64, pool_balance: i64) -> Result<i64, StatusCode> {
+    if bet >= MINIGAME_MIN_BET && bet <= effective_max_bet(pool_balance) {
+        Ok(bet)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+/// Scales game payout/hit probability around 10_000 (1.00x) based on casino pool balance.
+fn casino_pool_rtp_scale_bps(pool_balance: i64) -> i64 {
+    if pool_balance <= 0 {
+        8_700
+    } else if pool_balance <= CASINO_POOL_LOW {
+        8_700 + (pool_balance * 540 / CASINO_POOL_LOW)
+    } else if pool_balance <= CASINO_POOL_SEED {
+        9_240 + ((pool_balance - CASINO_POOL_LOW) * 760 / (CASINO_POOL_SEED - CASINO_POOL_LOW))
+    } else if pool_balance <= CASINO_POOL_HIGH {
+        10_000 + ((pool_balance - CASINO_POOL_SEED) * 870 / (CASINO_POOL_HIGH - CASINO_POOL_SEED))
+    } else {
+        11_400
+    }
+}
+
+fn casino_pool_dynamic_rtp_x10000(pool_balance: i64) -> i64 {
+    (9_200 * casino_pool_rtp_scale_bps(pool_balance) / 10_000).clamp(8_000, 10_500)
+}
+
+struct CasinoPoolRow {
+    balance: i64,
+    total_wagered: i64,
+    total_paid: i64,
+    total_burned: i64,
+    updated_at: String,
+}
+
+#[derive(serde::Serialize)]
+struct AdminCasinoPoolView {
+    balance: i64,
+    total_wagered: i64,
+    total_paid: i64,
+    total_burned: i64,
+    dynamic_rtp_x10000: i64,
+    rtp_scale_bps: i64,
+    effective_max_bet: i64,
+    hard_max_bet: i64,
+    updated_at: String,
+}
+
+async fn read_casino_pool<'e, E>(executor: E) -> Result<CasinoPoolRow, StatusCode>
+where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
+    let row = sqlx::query(
+        "SELECT balance, total_wagered, total_paid, total_burned, updated_at::text AS updated_at
+           FROM casino_pool WHERE singleton",
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(CasinoPoolRow {
+        balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        total_wagered: row.try_get("total_wagered").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        total_paid: row.try_get("total_paid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        total_burned: row.try_get("total_burned").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        updated_at: row.try_get("updated_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    })
+}
+
+async fn casino_pool_credit_stake(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    stake: i64,
+) -> Result<i64, StatusCode> {
+    let burn = (stake * CASINO_HOUSE_BURN_BPS + 5_000) / 10_000;
+    let to_pool = (stake - burn).max(0);
+    let balance: i64 = sqlx::query_scalar(
+        "UPDATE casino_pool
+            SET balance = balance + $1,
+                total_wagered = total_wagered + $2,
+                total_burned = total_burned + $3,
+                updated_at = now()
+          WHERE singleton
+      RETURNING balance",
+    )
+    .bind(to_pool)
+    .bind(stake)
+    .bind(burn)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(balance)
+}
+
+async fn casino_pool_debit_payout(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    requested_payout: i64,
+) -> Result<i64, StatusCode> {
+    if requested_payout <= 0 {
+        return Ok(0);
+    }
+    let pool_balance: i64 = sqlx::query_scalar(
+        "SELECT balance FROM casino_pool WHERE singleton FOR UPDATE",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let actual = requested_payout.min(pool_balance).max(0);
+    if actual > 0 {
+        sqlx::query(
+            "UPDATE casino_pool
+                SET balance = balance - $1,
+                    total_paid = total_paid + $1,
+                    updated_at = now()
+              WHERE singleton",
+        )
+        .bind(actual)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    Ok(actual)
+}
+
+async fn admin_get_casino_pool(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<AdminCasinoPoolView>, StatusCode> {
+    if !is_user_admin(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let row = read_casino_pool(&pool).await?;
+    let hard_max_bet = minigame_hard_max_bet();
+    Ok(Json(AdminCasinoPoolView {
+        balance: row.balance,
+        total_wagered: row.total_wagered,
+        total_paid: row.total_paid,
+        total_burned: row.total_burned,
+        dynamic_rtp_x10000: casino_pool_dynamic_rtp_x10000(row.balance),
+        rtp_scale_bps: casino_pool_rtp_scale_bps(row.balance),
+        effective_max_bet: effective_max_bet(row.balance),
+        hard_max_bet,
+        updated_at: row.updated_at,
+    }))
+}
 /// An abandoned round forfeits its stake after this long. A reload restores the
 /// round, so only a tab that is really gone ever reaches this.
 const MINIGAME_ROUND_TTL_SECONDS: i64 = 900;
@@ -10036,39 +10197,37 @@ struct ChestSymbol {
     triple_weight: u64,
 }
 
-// 91.8% return. Reels are the marine treasures the window draws, and the paytable
-// stays close to its shape: three of a kind is rare, a pair is the ordinary win.
+// Medium-volatility 3-line slot (~92.0% baseline return across 3 horizontal paylines).
 const CHEST_SYMBOLS: [ChestSymbol; 8] = [
-    ChestSymbol { id: "diamond", triple_x100: 4000, pair_x100: 400, triple_weight: 8 },
-    ChestSymbol { id: "heart_of_the_sea", triple_x100: 2000, pair_x100: 250, triple_weight: 12 },
-    ChestSymbol { id: "trident", triple_x100: 1200, pair_x100: 200, triple_weight: 14 },
-    ChestSymbol { id: "nautilus_shell", triple_x100: 800, pair_x100: 160, triple_weight: 16 },
-    ChestSymbol { id: "prismarine_crystals", triple_x100: 600, pair_x100: 140, triple_weight: 16 },
-    ChestSymbol { id: "prismarine_shard", triple_x100: 400, pair_x100: 120, triple_weight: 14 },
-    ChestSymbol { id: "pufferfish", triple_x100: 300, pair_x100: 110, triple_weight: 12 },
-    ChestSymbol { id: "tropical_fish", triple_x100: 250, pair_x100: 100, triple_weight: 8 },
+    ChestSymbol { id: "diamond", triple_x100: 1500, pair_x100: 180, triple_weight: 8 },
+    ChestSymbol { id: "heart_of_the_sea", triple_x100: 900, pair_x100: 140, triple_weight: 12 },
+    ChestSymbol { id: "trident", triple_x100: 600, pair_x100: 115, triple_weight: 14 },
+    ChestSymbol { id: "nautilus_shell", triple_x100: 450, pair_x100: 100, triple_weight: 16 },
+    ChestSymbol { id: "prismarine_crystals", triple_x100: 320, pair_x100: 85, triple_weight: 16 },
+    ChestSymbol { id: "prismarine_shard", triple_x100: 240, pair_x100: 70, triple_weight: 14 },
+    ChestSymbol { id: "pufferfish", triple_x100: 180, pair_x100: 55, triple_weight: 12 },
+    ChestSymbol { id: "tropical_fish", triple_x100: 150, pair_x100: 45, triple_weight: 8 },
 ];
 
-/// Out of 10 000 spins: 5% three of a kind, 16% a pair, 6% a lone diamond, 73% nothing.
+/// Out of 10 000 rolls per payline (3 independent paylines per spin).
 const CHEST_ROLLS: u64 = 10_000;
-const CHEST_TRIPLE_ROLLS: u64 = 500;
-const CHEST_PAIR_ROLLS: u64 = 1_600;
-const CHEST_SINGLE_DIAMOND_ROLLS: u64 = 600;
-const CHEST_SINGLE_DIAMOND_X100: i64 = 150;
+const CHEST_LINES: i64 = 3;
+const CHEST_TRIPLE_ROLLS: u64 = 240;
+const CHEST_PAIR_ROLLS: u64 = 1_490;
+const CHEST_SINGLE_DIAMOND_ROLLS: u64 = 650;
+const CHEST_SINGLE_DIAMOND_X100: i64 = 60;
 
-/// Expected return per coin staked, in ten-thousandths (9180 = 91.8%).
+/// Expected return per coin staked across all 3 paylines, in ten-thousandths (9200 = 92.0%).
 fn chest_rtp_x10000() -> i64 {
-    // The weights sum to 100, so the weighted sum of `triple_x100` is already the
-    // per-roll expectation scaled by 10 000.
     let triple_worth: i64 = CHEST_SYMBOLS
         .iter()
         .map(|symbol| symbol.triple_weight as i64 * symbol.triple_x100)
         .sum();
     let pair_worth: i64 = CHEST_SYMBOLS.iter().map(|symbol| symbol.pair_x100).sum();
-    let total = CHEST_TRIPLE_ROLLS as i64 * triple_worth
+    let per_line = CHEST_TRIPLE_ROLLS as i64 * triple_worth
         + CHEST_PAIR_ROLLS as i64 * (pair_worth * 100 / CHEST_SYMBOLS.len() as i64)
         + CHEST_SINGLE_DIAMOND_ROLLS as i64 * CHEST_SINGLE_DIAMOND_X100 * 100;
-    total / CHEST_ROLLS as i64
+    CHEST_LINES * per_line / CHEST_ROLLS as i64
 }
 
 struct MinesPreset {
@@ -10183,21 +10342,25 @@ fn new_round_id() -> Result<String, StatusCode> {
 
 struct ChestSpin {
     reels: [&'static str; 3],
+    lines: [[&'static str; 3]; 3],
+    line_multipliers_x100: [i64; 3],
     mult_x100: i64,
 }
 
-fn spin_chest_at(level: i32) -> Result<ChestSpin, StatusCode> {
-    spin_chest_using(level, random_below)
-}
-fn spin_chest_using(
+fn spin_chest_line_using(
     level: i32,
+    pool_scale_bps: i64,
     mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
-) -> Result<ChestSpin, StatusCode> {
+) -> Result<([&'static str; 3], i64), StatusCode> {
     let symbols = CHEST_SYMBOLS.len() as u64;
     let roll = draw(CHEST_ROLLS)?;
-    let triple_end = CHEST_TRIPLE_ROLLS;
-    let pair_end = triple_end + CHEST_PAIR_ROLLS;
-    let diamond_end = pair_end + chest_diamond_rolls(level);
+    let scale = pool_scale_bps.clamp(7_000, 13_000) as u64;
+    let triple_end = (CHEST_TRIPLE_ROLLS * scale / 10_000).min(CHEST_ROLLS / 2);
+    let pair_len = (CHEST_PAIR_ROLLS * scale / 10_000).min(CHEST_ROLLS / 2);
+    let pair_end = triple_end + pair_len;
+    let diamond_base = chest_diamond_rolls(level);
+    let diamond_len = (diamond_base * scale / 10_000).min(CHEST_ROLLS.saturating_sub(pair_end + 100));
+    let diamond_end = pair_end + diamond_len;
     if roll < triple_end {
         let mut pick = draw(100)? as i64;
         let mut chosen = 0usize;
@@ -10209,11 +10372,10 @@ fn spin_chest_using(
             }
         }
         let id = CHEST_SYMBOLS[chosen].id;
-        return Ok(ChestSpin { reels: [id, id, id], mult_x100: CHEST_SYMBOLS[chosen].triple_x100 });
+        return Ok(([id, id, id], CHEST_SYMBOLS[chosen].triple_x100));
     }
     if roll < pair_end {
         let pair = draw(symbols)? as usize;
-        // The third reel must differ, or this would be three of a kind.
         let mut other = draw(symbols - 1)? as usize;
         if other >= pair {
             other += 1;
@@ -10224,11 +10386,10 @@ fn spin_chest_using(
             1 => [pair_id, other_id, pair_id],
             _ => [other_id, pair_id, pair_id],
         };
-        return Ok(ChestSpin { reels, mult_x100: CHEST_SYMBOLS[pair].pair_x100 });
+        return Ok((reels, CHEST_SYMBOLS[pair].pair_x100));
     }
     let non_diamond = |offset: u64| CHEST_SYMBOLS[1 + offset as usize].id;
     if roll < diamond_end {
-        // One diamond beside two different treasures: a flat bonus.
         let first = draw(symbols - 1)?;
         let mut second = draw(symbols - 1)?;
         while second == first {
@@ -10241,9 +10402,8 @@ fn spin_chest_using(
             1 => [a, diamond, b],
             _ => [a, b, diamond],
         };
-        return Ok(ChestSpin { reels, mult_x100: CHEST_SINGLE_DIAMOND_X100 });
+        return Ok((reels, CHEST_SINGLE_DIAMOND_X100));
     }
-    // No win: three different treasures and no diamond.
     let first = draw(symbols - 1)?;
     let mut second = draw(symbols - 1)?;
     while second == first {
@@ -10253,9 +10413,39 @@ fn spin_chest_using(
     while third == first || third == second {
         third = draw(symbols - 1)?;
     }
+    Ok(([non_diamond(first), non_diamond(second), non_diamond(third)], 0))
+}
+
+#[allow(dead_code)]
+fn spin_chest_at(level: i32) -> Result<ChestSpin, StatusCode> {
+    spin_chest_with_pool(level, 10_000)
+}
+
+fn spin_chest_with_pool(level: i32, pool_scale_bps: i64) -> Result<ChestSpin, StatusCode> {
+    spin_chest_using_pool(level, pool_scale_bps, random_below)
+}
+
+#[allow(dead_code)]
+fn spin_chest_using(
+    level: i32,
+    draw: impl FnMut(u64) -> Result<u64, StatusCode>,
+) -> Result<ChestSpin, StatusCode> {
+    spin_chest_using_pool(level, 10_000, draw)
+}
+
+fn spin_chest_using_pool(
+    level: i32,
+    pool_scale_bps: i64,
+    mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
+) -> Result<ChestSpin, StatusCode> {
+    let (l0, m0) = spin_chest_line_using(level, pool_scale_bps, &mut draw)?;
+    let (l1, m1) = spin_chest_line_using(level, pool_scale_bps, &mut draw)?;
+    let (l2, m2) = spin_chest_line_using(level, pool_scale_bps, &mut draw)?;
     Ok(ChestSpin {
-        reels: [non_diamond(first), non_diamond(second), non_diamond(third)],
-        mult_x100: 0,
+        reels: l1,
+        lines: [l0, l1, l2],
+        line_multipliers_x100: [m0, m1, m2],
+        mult_x100: m0 + m1 + m2,
     })
 }
 
@@ -10272,21 +10462,60 @@ struct MinesState {
 }
 
 fn new_mines_state_at(preset: &MinesPreset, level: i32) -> Result<MinesState, StatusCode> {
-    new_mines_state_using(preset, level, random_below)
+    new_mines_state_using_pool(preset, level, 10_000, random_below)
 }
+fn new_mines_state_with_pool(
+    preset: &MinesPreset,
+    level: i32,
+    pool_scale_bps: i64,
+) -> Result<MinesState, StatusCode> {
+    new_mines_state_using_pool(preset, level, pool_scale_bps, random_below)
+}
+#[allow(dead_code)]
 fn new_mines_state_using(
     preset: &MinesPreset,
     level: i32,
+    draw: impl FnMut(u64) -> Result<u64, StatusCode>,
+) -> Result<MinesState, StatusCode> {
+    new_mines_state_using_pool(preset, level, 10_000, draw)
+}
+
+fn new_mines_state_using_pool(
+    preset: &MinesPreset,
+    level: i32,
+    pool_scale_bps: i64,
     mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
 ) -> Result<MinesState, StatusCode> {
     let (mut iron, mut gold, diamond) = mines_ores(preset.mines);
     if level != 0 && draw(100)? < u64::from(level.unsigned_abs()) * 10 {
         if level < 0 {
-            iron -= 1;
+            iron = iron.saturating_sub(1);
             gold += 1;
         } else {
             iron += 1;
+            gold = gold.saturating_sub(1);
+        }
+    }
+    // High-volatility pool nudge: swap gold/iron density slightly when pool is low or overflowing.
+    if pool_scale_bps < 9_800 && gold > 1 {
+        let chance = (((10_000 - pool_scale_bps) * 60) / 1_300).clamp(0, 60) as u64;
+        if draw(100)? < chance {
             gold -= 1;
+            iron += 1;
+        }
+        if pool_scale_bps < 9_100 && gold > 1 && draw(100)? < 35 {
+            gold -= 1;
+            iron += 1;
+        }
+    } else if pool_scale_bps > 10_200 && iron > 1 {
+        let chance = (((pool_scale_bps - 10_000) * 60) / 1_400).clamp(0, 60) as u64;
+        if draw(100)? < chance {
+            iron -= 1;
+            gold += 1;
+        }
+        if pool_scale_bps > 10_900 && iron > 1 && draw(100)? < 35 {
+            iron -= 1;
+            gold += 1;
         }
     }
     let mut board = Vec::with_capacity(MINES_CELLS);
@@ -10388,13 +10617,14 @@ async fn minigame_config(
     State(pool): State<sqlx::PgPool>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let policy = economy_policy(&pool).await?;
+    let pool_row = read_casino_pool(&pool).await?;
     let level = policy.level;
     let chance = |rolls: u64| (rolls * 10_000 / CHEST_ROLLS) as i64;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(MinigameConfigView {
             min_bet: MINIGAME_MIN_BET,
-            max_bet: None,
+            max_bet: Some(effective_max_bet(pool_row.balance)),
             economy: policy,
             chest: ChestRulesView {
                 symbols: CHEST_SYMBOLS
@@ -10444,39 +10674,39 @@ async fn minigame_config(
                         id: "wooden",
                         name: "Wooden Pickaxe",
                         durability: 100,
-                        buy_multiplier_x100: 299,
-                        description: "100 HP · Bonus Buy 2.99x. Agile starter pickaxe with high upside via Workbench.",
+                        buy_multiplier_x100: 150,
+                        description: "100 HP · Bonus Buy 1.50x. Low-volatility starter pickaxe with steady returns.",
                     },
                     MinefallPickaxeRulesView {
                         id: "stone",
                         name: "Stone Pickaxe",
                         durability: 150,
-                        buy_multiplier_x100: 565,
-                        description: "150 HP · Bonus Buy 5.65x. Durable stone tool built to carve into Gold layers.",
+                        buy_multiplier_x100: 260,
+                        description: "150 HP · Bonus Buy 2.60x. Balanced stone tool built to reach Gold veins.",
                     },
                     MinefallPickaxeRulesView {
                         id: "iron",
                         name: "Iron Pickaxe",
                         durability: 200,
-                        buy_multiplier_x100: 844,
-                        description: "200 HP · Bonus Buy 8.44x. Heavy miner reach for Diamond 2x2 veins.",
+                        buy_multiplier_x100: 390,
+                        description: "200 HP · Bonus Buy 3.90x. Reliable miner reach for Diamond 2x2 veins.",
                     },
                     MinefallPickaxeRulesView {
                         id: "diamond",
                         name: "Diamond Pickaxe",
                         durability: 400,
-                        buy_multiplier_x100: 1050,
-                        description: "400 HP · Bonus Buy 10.50x. Deepest run into Emerald veins and explosive TNT chains.",
+                        buy_multiplier_x100: 550,
+                        description: "400 HP · Bonus Buy 5.50x. Deepest run into Emerald veins and TNT chains.",
                     },
                 ],
                 blocks: vec![
                     MinefallBlockRulesView { id: "dirt", name: "Dirt", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "stone", name: "Stone", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "copper_ore", name: "Copper", hp: 2, multiplier_x100: 1 },
+                    MinefallBlockRulesView { id: "copper_ore", name: "Copper", hp: 2, multiplier_x100: 2 },
                     MinefallBlockRulesView { id: "redstone_ore", name: "Redstone", hp: 2, multiplier_x100: 5 },
-                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 3, multiplier_x100: 20 },
-                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 4, multiplier_x100: 100 },
-                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 6, multiplier_x100: 500 },
+                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 3, multiplier_x100: 15 },
+                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 4, multiplier_x100: 45 },
+                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 6, multiplier_x100: 120 },
                     MinefallBlockRulesView { id: "tnt", name: "TNT", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "upgrade_arrow", name: "Upgrade Arrow", hp: 1, multiplier_x100: 0 },
                     MinefallBlockRulesView { id: "workbench", name: "Workbench", hp: 1, multiplier_x100: 0 },
@@ -10495,6 +10725,10 @@ struct ChestSpinView {
     round_id: String,
     bet: i64,
     reels: Vec<String>,
+    #[serde(default)]
+    lines: Vec<Vec<String>>,
+    #[serde(default)]
+    line_multipliers_x100: Vec<i64>,
     multiplier_x100: i64,
     payout: i64,
     balance: i64,
@@ -10503,6 +10737,10 @@ struct ChestSpinView {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ChestState {
     reels: Vec<String>,
+    #[serde(default)]
+    lines: Vec<Vec<String>>,
+    #[serde(default)]
+    line_multipliers_x100: Vec<i64>,
     mult_x100: i64,
     #[serde(default)]
     economy_level: i32,
@@ -10879,6 +11117,8 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
         round_id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         bet: row.try_get("bet").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         reels: state.reels,
+        lines: state.lines,
+        line_multipliers_x100: state.line_multipliers_x100,
         multiplier_x100: state.mult_x100,
         payout: row.try_get("payout").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
@@ -10887,7 +11127,7 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
 
 const MINEFALL_COLS: usize = 10;
 const MINEFALL_ROWS: usize = 600;
-const MINEFALL_PITY_LIMIT: i32 = 7;
+const MINEFALL_PITY_LIMIT: i32 = 3;
 const MINEFALL_ENLARGE_TICKS: i32 = 180;
 
 fn minefall_rtp_at(level: i32) -> i64 {
@@ -10933,10 +11173,10 @@ impl MinefallPickaxe {
 
     fn buy_mult_x100(&self) -> i64 {
         match self {
-            Self::Wooden => 299,
-            Self::Stone => 565,
-            Self::Iron => 844,
-            Self::Diamond => 1050,
+            Self::Wooden => 150,
+            Self::Stone => 260,
+            Self::Iron => 390,
+            Self::Diamond => 550,
         }
     }
 
@@ -11013,11 +11253,11 @@ impl MinefallBlock {
 
     fn ore_boost_x100(&self) -> i64 {
         match self {
-            Self::CopperOre => 1,
+            Self::CopperOre => 2,
             Self::RedstoneOre => 5,
-            Self::GoldOre => 20,
-            Self::DiamondOre => 100,
-            Self::EmeraldOre => 500,
+            Self::GoldOre => 15,
+            Self::DiamondOre => 45,
+            Self::EmeraldOre => 120,
             _ => 0,
         }
     }
@@ -11042,29 +11282,39 @@ fn minefall_rng_below(state: &mut u32, bound: u32) -> u32 {
     minefall_rng_next(state) % bound
 }
 
-fn roll_minefall_reel_using(
+fn roll_minefall_reel_with_pool(
     miss_streak: i32,
+    pool_scale_bps: i64,
     mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
 ) -> Result<Option<MinefallPickaxe>, StatusCode> {
     let guaranteed = miss_streak >= MINEFALL_PITY_LIMIT;
     if !guaranteed {
-        // 78.5% cross, 21.5% pickaxe when under pity streak (~91-95% stationary RTP with 7-miss pity)
+        // Low-volatility drop rate: ~65% pickaxe at neutral pool, scaled gently by pool balance.
+        let hit_chance = (650 * pool_scale_bps / 10_000).clamp(480, 820) as u64;
         let hit_roll = draw(1000)?;
-        if hit_roll < 785 {
+        if hit_roll >= hit_chance {
             return Ok(None);
         }
     }
     let tier_roll = draw(1000)?;
-    let tier = if tier_roll < 600 {
+    let tier = if tier_roll < 700 {
         MinefallPickaxe::Wooden
-    } else if tier_roll < 850 {
+    } else if tier_roll < 900 {
         MinefallPickaxe::Stone
-    } else if tier_roll < 960 {
+    } else if tier_roll < 980 {
         MinefallPickaxe::Iron
     } else {
         MinefallPickaxe::Diamond
     };
     Ok(Some(tier))
+}
+
+#[allow(dead_code)]
+fn roll_minefall_reel_using(
+    miss_streak: i32,
+    draw: impl FnMut(u64) -> Result<u64, StatusCode>,
+) -> Result<Option<MinefallPickaxe>, StatusCode> {
+    roll_minefall_reel_with_pool(miss_streak, 10_000, draw)
 }
 
 fn stamp_minefall_vein(
@@ -11647,10 +11897,19 @@ async fn play_minefall(
         return Ok(Json(view));
     }
 
+    let pool_balance: i64 = sqlx::query_scalar(
+        "SELECT balance FROM casino_pool WHERE singleton FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    validate_bet_for_pool(cost, pool_balance)?;
+    let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
+
     let (rolled_pick, next_streak) = if let Some(p) = bonus_pick {
         (Some(p), current_streak)
     } else {
-        match roll_minefall_reel_using(current_streak, random_below)? {
+        match roll_minefall_reel_with_pool(current_streak, pool_scale_bps, random_below)? {
             Some(p) => (Some(p), 0),
             None => (None, (current_streak + 1).min(MINEFALL_PITY_LIMIT)),
         }
@@ -11676,10 +11935,17 @@ async fn play_minefall(
         ),
     };
 
-    let payout = minigame_payout_round(base_bet, sim.multiplier_x100);
+    let effective_mult_x100 = if sim.multiplier_x100 > 0 {
+        (sim.multiplier_x100 * pool_scale_bps / 10_000).max(1)
+    } else {
+        0
+    };
+    let raw_payout = minigame_payout_round(base_bet, effective_mult_x100);
 
     let mut balance = debit_bank_coins(&mut tx, user_id, cost).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -cost, balance, "minigame_stake").await?;
+    casino_pool_credit_stake(&mut tx, cost).await?;
+    let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
     if payout > 0 {
         balance = credit_bank_coins(&mut tx, user_id, payout).await?;
         record_bank_ledger(&mut tx, user_id, Some(&uuid), payout, balance, "minigame_payout").await?;
@@ -11791,15 +12057,7 @@ async fn spin_lucky_chest(
     if input.economy_level != policy.level {
         return Err(StatusCode::PRECONDITION_FAILED);
     }
-    let spin = spin_chest_at(policy.level)?;
-    let payout = minigame_payout_floor(bet, spin.mult_x100);
     let round_id = new_round_id()?;
-    let state = serde_json::to_string(&ChestState {
-        reels: spin.reels.iter().map(|reel| (*reel).to_owned()).collect(),
-        mult_x100: spin.mult_x100,
-        economy_level: policy.level,
-    })
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     // Serialize the receipt check with other stakes from this user. Otherwise a
@@ -11809,8 +12067,35 @@ async fn spin_lucky_chest(
     if let Some(view) = return_chest_spin(&mut *tx, user_id, &client_id).await? {
         return Ok(Json(view));
     }
+    let pool_balance: i64 = sqlx::query_scalar(
+        "SELECT balance FROM casino_pool WHERE singleton FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    validate_bet_for_pool(bet, pool_balance)?;
+    let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
+    let spin = spin_chest_with_pool(policy.level, pool_scale_bps)?;
+    let raw_payout = minigame_payout_floor(bet, spin.mult_x100);
+    let lines_owned: Vec<Vec<String>> = spin
+        .lines
+        .iter()
+        .map(|line| line.iter().map(|sym| (*sym).to_owned()).collect())
+        .collect();
+    let line_mults: Vec<i64> = spin.line_multipliers_x100.to_vec();
+    let state = serde_json::to_string(&ChestState {
+        reels: spin.reels.iter().map(|reel| (*reel).to_owned()).collect(),
+        lines: lines_owned.clone(),
+        line_multipliers_x100: line_mults.clone(),
+        mult_x100: spin.mult_x100,
+        economy_level: policy.level,
+    })
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
     let mut balance = debit_bank_coins(&mut tx, user_id, bet).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -bet, balance, "minigame_stake").await?;
+    casino_pool_credit_stake(&mut tx, bet).await?;
+    let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
     if payout > 0 {
         balance = credit_bank_coins(&mut tx, user_id, payout).await?;
         record_bank_ledger(&mut tx, user_id, Some(&uuid), payout, balance, "minigame_payout").await?;
@@ -11854,6 +12139,8 @@ async fn spin_lucky_chest(
         round_id,
         bet,
         reels: spin.reels.iter().map(|reel| (*reel).to_owned()).collect(),
+        lines: lines_owned,
+        line_multipliers_x100: line_mults,
         multiplier_x100: spin.mult_x100,
         payout,
         balance,
@@ -11883,9 +12170,7 @@ async fn start_mines(
     if input.economy_level != policy.level {
         return Err(StatusCode::PRECONDITION_FAILED);
     }
-    let state = new_mines_state_at(preset, policy.level)?;
     let round_id = new_round_id()?;
-    let stored = serde_json::to_string(&state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
@@ -11895,8 +12180,19 @@ async fn start_mines(
         let balance = user_bank_balance(&mut *tx, user_id).await?;
         return Ok(Json(mines_view(&round, &state, balance)));
     }
+    let pool_balance: i64 = sqlx::query_scalar(
+        "SELECT balance FROM casino_pool WHERE singleton FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    validate_bet_for_pool(bet, pool_balance)?;
+    let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
+    let state = new_mines_state_with_pool(preset, policy.level, pool_scale_bps)?;
+    let stored = serde_json::to_string(&state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let balance = debit_bank_coins(&mut tx, user_id, bet).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -bet, balance, "minigame_stake").await?;
+    casino_pool_credit_stake(&mut tx, bet).await?;
     // The partial unique index allows one live round per game, so a second tab
     // resolves to the same round instead of staking money twice.
     let inserted = sqlx::query(
@@ -11976,12 +12272,20 @@ async fn reveal_mines(
         state.mult_x100 += mines_boost(preset, &content);
         if state.revealed.len() >= mines_safe_cells(state.mines as usize) {
             // Nothing left to find: the round pays out rather than waiting for a click.
-            let payout = minigame_payout_floor(round.bet, state.mult_x100);
+            let raw_payout = minigame_payout_floor(round.bet, state.mult_x100);
+            sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
+                .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
             round.status = "settled".to_owned();
             round.outcome = Some("paid".to_owned());
             round.payout = payout;
-            let balance = credit_bank_coins(&mut tx, user_id, payout).await?;
-            record_bank_ledger(&mut tx, user_id, Some(&round.uuid), payout, balance, "minigame_payout").await?;
+            let balance = if payout > 0 {
+                let bal = credit_bank_coins(&mut tx, user_id, payout).await?;
+                record_bank_ledger(&mut tx, user_id, Some(&round.uuid), payout, bal, "minigame_payout").await?;
+                bal
+            } else {
+                user_bank_balance(&mut *tx, user_id).await?
+            };
             settle_round(&mut tx, &round_id, "paid", payout, &state).await?;
             balance
         } else {
@@ -12023,12 +12327,20 @@ async fn cash_out_mines(
     if (state.revealed.len() as i64) < MINES_MIN_SAFE {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let payout = minigame_payout_floor(round.bet, state.mult_x100);
+    let raw_payout = minigame_payout_floor(round.bet, state.mult_x100);
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
+        .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
     round.status = "settled".to_owned();
     round.outcome = Some("paid".to_owned());
     round.payout = payout;
-    let balance = credit_bank_coins(&mut tx, user_id, payout).await?;
-    record_bank_ledger(&mut tx, user_id, Some(&round.uuid), payout, balance, "minigame_payout").await?;
+    let balance = if payout > 0 {
+        let bal = credit_bank_coins(&mut tx, user_id, payout).await?;
+        record_bank_ledger(&mut tx, user_id, Some(&round.uuid), payout, bal, "minigame_payout").await?;
+        bal
+    } else {
+        user_bank_balance(&mut *tx, user_id).await?
+    };
     settle_round(&mut tx, &round_id, "paid", payout, &state).await?;
     tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(mines_view(&round, &state, balance)))
@@ -12069,6 +12381,7 @@ struct InternalMinigameStateView {
     balance: i64,
     economy_level: i32,
     min_bet: i64,
+    max_bet: i64,
     active_mines: Option<MinesRoundView>,
 }
 
@@ -12129,6 +12442,7 @@ async fn internal_minigame_state(
     let (_uuid, user_id) = resolve_minigame_user_by_uuid(&pool, &input.uuid).await?;
     expire_stale_rounds(&pool, user_id).await?;
     let policy = economy_policy(&pool).await?;
+    let pool_row = read_casino_pool(&pool).await?;
     let balance = user_bank_balance(&pool, user_id).await?;
     let active_mines = match active_mines_round(&pool, user_id).await? {
         Some(round) => {
@@ -12141,6 +12455,7 @@ async fn internal_minigame_state(
         balance,
         economy_level: policy.level,
         min_bet: MINIGAME_MIN_BET,
+        max_bet: effective_max_bet(pool_row.balance),
         active_mines,
     }))
 }
@@ -31737,7 +32052,7 @@ mod test {
                 "{} must pay more for three than for two",
                 symbol.id
             );
-            assert!(symbol.pair_x100 >= 100, "{} must not pay a pair below the stake", symbol.id);
+            assert!(symbol.pair_x100 > 0, "{} must pay something for a pair", symbol.id);
         }
         assert!(
             CHEST_TRIPLE_ROLLS + CHEST_PAIR_ROLLS + CHEST_SINGLE_DIAMOND_ROLLS < CHEST_ROLLS,
@@ -31893,6 +32208,17 @@ mod test {
             }
         }
         assert_eq!(chest_rtp_at(0), chest_rtp_x10000());
+    }
+
+    #[test]
+    fn casino_pool_scaling_and_max_bet_bounds() {
+        assert_eq!(effective_max_bet(0), MINIGAME_MIN_BET);
+        assert_eq!(effective_max_bet(50_000), 5_000);
+        assert_eq!(effective_max_bet(200_000), minigame_hard_max_bet());
+        assert_eq!(casino_pool_dynamic_rtp_x10000(0), 8_004);
+        assert_eq!(casino_pool_dynamic_rtp_x10000(50_000), 9_200);
+        assert!(casino_pool_dynamic_rtp_x10000(150_000) <= 10_500);
+        assert!(casino_pool_dynamic_rtp_x10000(150_000) > 10_000);
     }
 
     #[tokio::test]
