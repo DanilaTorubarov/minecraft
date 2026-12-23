@@ -64,6 +64,7 @@ export default function PlayerProfilePage({
   const [query, setQuery] = useState('')
   const [directoryFilter, setDirectoryFilter] = useState<'all' | 'online' | 'game'>('all')
   const [directorySort, setDirectorySort] = useState<'online' | 'playtime' | 'name'>('online')
+  const [profileTab, setProfileTab] = useState<'overview' | 'stats'>('overview')
   const [directoryState, setDirectoryState] = useState<{
     loaded: boolean
     players: PlayerSearchEntry[]
@@ -584,19 +585,13 @@ export default function PlayerProfilePage({
 
                 {mailOpen && user && linkedAccounts.length > 0 && (
                   <form
+                    className="profile-mail-form"
                     onSubmit={(e) => { void handleSendMail(e) }}
-                    style={{
-                      marginTop: 12,
-                      paddingTop: 12,
-                      borderTop: '1px solid var(--line)',
-                      display: 'grid',
-                      gap: 10,
-                    }}
                   >
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="profile-mail-fields">
                       {linkedAccounts.length > 1 && (
-                        <label style={{ display: 'grid', gap: 4, flex: '1 1 180px' }}>
-                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.fromAccount')}</span>
+                        <label className="profile-mail-field">
+                          <span>{t('profile.fromAccount')}</span>
                           <select
                             value={effectiveSenderUuid}
                             onChange={(e) => setSenderUuid(e.target.value)}
@@ -609,8 +604,8 @@ export default function PlayerProfilePage({
                           </select>
                         </label>
                       )}
-                      <label style={{ display: 'grid', gap: 4, flex: '1 1 140px' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.coinsLabel')}</span>
+                      <label className="profile-mail-field">
+                        <span>{t('profile.coinsLabel')}</span>
                         <input
                           type="number"
                           min={1}
@@ -621,8 +616,8 @@ export default function PlayerProfilePage({
                           onChange={(e) => setParcelCoins(e.target.value)}
                         />
                       </label>
-                      <label style={{ display: 'grid', gap: 4, flex: '2 1 220px' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('profile.noteLabel')}</span>
+                      <label className="profile-mail-field" style={{ flex: '2 1 220px' }}>
+                        <span>{t('profile.noteLabel')}</span>
                         <input
                           type="text"
                           maxLength={140}
@@ -632,7 +627,7 @@ export default function PlayerProfilePage({
                         />
                       </label>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <div className="profile-mail-actions">
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setMailOpen(false)}>
                         {t('profile.cancel')}
                       </button>
@@ -644,7 +639,28 @@ export default function PlayerProfilePage({
                 )}
               </section>
 
-              {profile.contracts && (
+              <div className="profile-tabs-bar" role="tablist" aria-label={locale === 'en' ? 'Profile sections' : 'Разделы профиля'}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={profileTab === 'overview'}
+                  className={`stats-filter-pill${profileTab === 'overview' ? ' is-active' : ''}`}
+                  onClick={() => setProfileTab('overview')}
+                >
+                  {locale === 'en' ? 'Overview' : 'Обзор'}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={profileTab === 'stats'}
+                  className={`stats-filter-pill${profileTab === 'stats' ? ' is-active' : ''}`}
+                  onClick={() => setProfileTab('stats')}
+                >
+                  {locale === 'en' ? 'Statistics' : 'Статистика'}
+                </button>
+              </div>
+
+              {profileTab === 'overview' && profile.contracts && (
                 <section className="section" aria-label={t('profile.contractsTitle')}>
                   <div className="section-head">
                     <h2>{t('profile.contractsTitle')}</h2>
@@ -683,7 +699,7 @@ export default function PlayerProfilePage({
                 </section>
               )}
 
-              {profile.badges && profile.badges.length > 0 && (
+              {profileTab === 'overview' && profile.badges && profile.badges.length > 0 && (
                 <section className="section" aria-label={t('profile.badgesTitle')}>
                   <div className="section-head">
                     <h2>{t('profile.badgesTitle')}</h2>
@@ -723,7 +739,7 @@ export default function PlayerProfilePage({
                 </section>
               )}
 
-              {profile.activity && (
+              {profileTab === 'overview' && profile.activity && (
                 <section className="section" aria-label={t('profile.activityTitle')}>
                   <div className="section-head"><h2>{t('profile.activityTitle')}</h2></div>
                   {profile.activity.length === 0 ? (
@@ -787,25 +803,30 @@ export default function PlayerProfilePage({
                 </section>
               )}
 
-              {statValues === null ? (
+              {profileTab === 'stats' && (statValues === null ? (
                 <div className="note">
                   <p>{t('profile.noStats', { name: friendlyName })}</p>
                 </div>
               ) : (
-                STAT_GROUPS.map((group) => (
-                  <section className="section" key={group.id}>
-                    <div className="section-head"><h2>{t(`stats.group.${group.id}`)}</h2></div>
-                    <div className="stat-grid">
-                      {group.metrics.map((metric) => (
-                        <div className="stat-card" key={metric.key}>
-                          <span className="stat-value">{metric.format(statValues[metric.key], locale)}</span>
-                          <span className="stat-label">{t(`stats.metric.${metric.key}`)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                ))
-              )}
+                <div className="stats-groups">
+                  {STAT_GROUPS.map((group) => (
+                    <section className="stats-group-card" key={group.id}>
+                      <div className="stats-group-head">
+                        <h2>{t(`stats.group.${group.id}`)}</h2>
+                        <span className="count">{group.metrics.length}</span>
+                      </div>
+                      <div className="stats-tile-grid">
+                        {group.metrics.map((metric) => (
+                          <div className="stats-tile" key={metric.key}>
+                            <span className="stats-tile-value">{metric.format(statValues[metric.key], locale)}</span>
+                            <span className="stats-tile-label">{t(`stats.metric.${metric.key}`)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              ))}
             </>
           ) : null}
     </div>
