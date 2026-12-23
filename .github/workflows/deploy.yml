@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  frontend-and-scripts:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -33,25 +33,12 @@ jobs:
           npm run build
       - name: Check operator scripts
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
-      - name: Log in to hardened images
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
-        run: printf '%s' "$DHI_TOKEN" | docker login dhi.io -u "$DHI_USERNAME" --password-stdin
-      - name: Configure disposable test database
-        run: |
-          cat > .env.docker <<'EOF'
-          POSTGRES_PASSWORD=ci_only_password
-          DATABASE_URL=postgresql://postgres:ci_only_password@db:5432/project_db
-          VELOCITY_SECRET=ci_only_forwarding_secret
-          SITE_ADDRESS=localhost
-          EOF
-      - name: Compile and test backend
-        run: |
-          docker compose -p oasis-ci --env-file .env.docker run --rm tests \
-            sh -c 'cargo check --tests && cargo test'
-      - name: Check production image
-        run: docker build -t oasis-ci-app .
+
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
       - name: Cache Minecraft plugin build dependencies
         uses: actions/cache@v6
         with:
@@ -65,6 +52,46 @@ jobs:
             plugin-gradle-${{ runner.os }}-
       - name: Check Minecraft plugin build
         run: ./scripts/build-plugin.sh
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to hardened images
+        env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: printf '%s' "$DHI_TOKEN" | docker login dhi.io -u "$DHI_USERNAME" --password-stdin
+      - name: Cache Cargo dependencies and build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cargo-cache/registry/index
+            .cargo-cache/registry/cache
+            .cargo-cache/git/db
+            target
+          key: cargo-tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-tests-${{ runner.os }}-
+      - name: Configure disposable test database
+        run: |
+          cat > .env.docker <<'EOF'
+          POSTGRES_PASSWORD=ci_only_password
+          DATABASE_URL=postgresql://postgres:ci_only_password@db:5432/project_db
+          VELOCITY_SECRET=ci_only_forwarding_secret
+          SITE_ADDRESS=localhost
+          EOF
+      - name: Compile and test backend
+        run: |
+          docker compose -p oasis-ci --env-file .env.docker run --rm \
+            -e CARGO_HOME=/app/.cargo-cache \
+            tests \
+            sh -c 'cargo check --tests && cargo test'
+      - name: Prepare Cargo cache for saving
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" .cargo-cache target 2>/dev/null || true
+          rm -rf target/debug/project* target/debug/deps/project-*
       - name: Remove disposable test containers and data
         if: always()
         run: |
@@ -72,8 +99,29 @@ jobs:
             docker compose -p oasis-ci --env-file .env.docker --profile tests down
           fi
 
+  docker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to hardened images
+        env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: printf '%s' "$DHI_TOKEN" | docker login dhi.io -u "$DHI_USERNAME" --password-stdin
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Check production image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          tags: oasis-ci-app:ci
+          cache-from: type=gha,scope=app-image
+          cache-to: type=gha,mode=max,scope=app-image
+
   deploy:
-    needs: test
+    needs: [frontend-and-scripts, plugin, backend, docker-image]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45

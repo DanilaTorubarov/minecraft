@@ -55,3 +55,5 @@ __pycache__/
 
 # Agent skills and tooling
 /.agent/
+
+.cargo-cache/
