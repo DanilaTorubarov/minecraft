@@ -16435,6 +16435,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         adminConsoleLogQueue.offer(cleaned);
         maybeForwardGrimAlert(cleaned);
+        maybeForwardMinerTrackAlert(cleaned);
     }
 
     private void maybeForwardGrimAlert(String line) {
@@ -16462,6 +16463,34 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         }
         reportAntiCheatAlertAsync(player, check, clean, "flag", vl);
+    }
+
+    private void maybeForwardMinerTrackAlert(String line) {
+        if (line == null || antiCheatAlertUrl.isBlank()) return;
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.contains("[anticheat]")) return;
+        if (!(lower.contains("minertrack")
+                || lower.contains("x-ray проверку")
+                || lower.contains("использование x-ray"))) {
+            return;
+        }
+        String clean = line.replaceAll("§[0-9a-fk-orA-FK-OR]", "").trim();
+        if (clean.length() > 220) clean = clean.substring(0, 220);
+        java.util.regex.Matcher kickMatcher = java.util.regex.Pattern
+            .compile("([A-Za-z0-9_.]{2,17})\\s+(?:был исключён|was kicked).*?x-ray", java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE)
+            .matcher(clean);
+        if (kickMatcher.find()) {
+            reportAntiCheatAlertAsync(kickMatcher.group(1), "MinerTrack/X-Ray", clean, "kick", 0);
+            return;
+        }
+        java.util.regex.Matcher flagMatcher = java.util.regex.Pattern
+            .compile("([A-Za-z0-9_.]{2,17})\\s+(?:не прошёл|failed)\\s+x-ray.*?vl[:\\s]*(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE)
+            .matcher(clean);
+        if (flagMatcher.find()) {
+            int vl = 0;
+            try { vl = Integer.parseInt(flagMatcher.group(2)); } catch (NumberFormatException ignored) {}
+            reportAntiCheatAlertAsync(flagMatcher.group(1), "MinerTrack/X-Ray", clean, "flag", vl);
+        }
     }
 
     private void reportAntiCheatAlertAsync(String username, String checkName, String detail, String action, int vl) {
