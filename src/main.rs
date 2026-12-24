@@ -370,6 +370,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         // status to 404, which would serve the shell with a 404 and break the promise
         // that this route exists.
         .fallback_service(ServeDir::new("frontend/dist").fallback(get(spa_fallback)))
+        .layer(middleware::from_fn(log_server_errors))
         .layer(middleware::from_fn(rate_limit_global_api))
         .layer(middleware::from_fn(enforce_csrf_origin))
         .with_state(pool)
@@ -508,8 +509,8 @@ fn rate_limited(retry_after_seconds: i64) -> Response {
 
 // Fixed-window counter. Returns `Some(retry_after_seconds)` when `subject` is over
 // `limit` for the current window, or `None` when the request is allowed.
-async fn ip_limit_exceeded(
-    pool: &sqlx::PgPool,
+async fn ip_limit_exceeded<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    executor: E,
     scope: &str,
     limit: i64,
     window_seconds: i64,
@@ -528,7 +529,7 @@ async fn ip_limit_exceeded(
         .bind(scope)
         .bind(subject)
         .bind(window_index)
-        .fetch_one(pool).await?;
+        .fetch_one(executor).await?;
     let count: i32 = row.try_get("count")?;
     if (count as i64) > limit {
         Ok(Some(window_seconds - now_unix() % window_seconds))
@@ -782,7 +783,7 @@ async fn register_user(
         .bind(&email)
         .bind(&login)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     match existing {
         Some(_) => {
             return Err(StatusCode::CONFLICT);
@@ -796,16 +797,16 @@ async fn register_user(
             .map(|h| h.to_string())
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?
+    .map_err(|e| internal_error(e))?;
     let challenge = new_session_token()?;
     // Bind the short code to an unguessable browser challenge. Neither the
     // challenge nor the code is stored in plaintext or written to logs.
     let code = registration_code()?;
     let reg_locale = normalize_locale(input.locale.as_deref());
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM pending_registrations WHERE expires_at <= now()")
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
     let updated = sqlx::query("INSERT INTO pending_registrations
         (email, challenge_hash, code_hash, displayed_nickname, login, login_displayed, password_hash, locale, expires_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '15 minutes')
@@ -817,18 +818,18 @@ async fn register_user(
         WHERE pending_registrations.created_at <= now() - interval '60 seconds'")
         .bind(&email).bind(hash_token(&challenge)).bind(hash_token(&format!("{challenge}:{code}")))
         .bind(&displayed_nickname).bind(&login).bind(input.login.trim()).bind(password_hash).bind(reg_locale)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
     if updated.rows_affected() == 0 { return Err(StatusCode::TOO_MANY_REQUESTS); }
     // A persistent mailbox budget also applies across changing client IPs.
-    if ip_limit_exceeded(&pool, "register_email", 5, 3600, &hash_token(&email)).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
+    if ip_limit_exceeded(&mut *tx, "register_email", 5, 3600, &hash_token(&email)).await
+        .map_err(|e| internal_error(e))?.is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let (subject, text_body, html_body) = mail_registration(reg_locale, &code);
-    send_account_mail(&email, &subject, text_body, html_body).await?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    send_code_mail(&pool, vec![(email.clone(), mail_registration(reg_locale, &code))],
+        "DELETE FROM pending_registrations WHERE challenge_hash = $1", hash_token(&challenge)).await?;
     let expires_in: i64 = sqlx::query_scalar("SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint FROM pending_registrations WHERE email = $1")
-        .bind(&email).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&email).fetch_one(&pool).await.map_err(|e| internal_error(e))?;
     Ok((StatusCode::ACCEPTED, [(header::CACHE_CONTROL, "no-store")], Json(RegistrationChallenge {
         challenge, expires_in: expires_in.min(900) as u32, email_delivery: smtp_mode(),
     })))
@@ -844,7 +845,7 @@ struct RegistrationChallenge {
 fn registration_code() -> Result<String, StatusCode> {
     loop {
         let mut bytes = [0u8; 4];
-        getrandom::fill(&mut bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        getrandom::fill(&mut bytes).map_err(|e| internal_error(e))?;
         let value = u32::from_le_bytes(bytes);
         // Rejection sampling keeps all six-digit codes equally likely.
         if value < 4_294_000_000 { return Ok(format!("{:06}", value % 1_000_000)); }
@@ -862,46 +863,46 @@ async fn confirm_registration(
         || input.code.len() != 6 || !input.code.bytes().all(|b| b.is_ascii_digit()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query("SELECT email, code_hash, displayed_nickname, login, login_displayed, password_hash, locale
         FROM pending_registrations WHERE challenge_hash = $1 AND expires_at > now()
         AND failed_attempts < 5 FOR UPDATE")
         .bind(hash_token(&input.challenge)).fetch_optional(&mut *tx).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.ok_or(StatusCode::BAD_REQUEST)?;
-    let stored: String = row.try_get("code_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?.ok_or(StatusCode::BAD_REQUEST)?;
+    let stored: String = row.try_get("code_hash").map_err(|e| internal_error(e))?;
     let supplied = hash_token(&format!("{}:{}", input.challenge, input.code));
     if !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
         sqlx::query("UPDATE pending_registrations SET failed_attempts = failed_attempts + 1 WHERE challenge_hash = $1")
-            .bind(hash_token(&input.challenge)).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .bind(hash_token(&input.challenge)).execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::BAD_REQUEST);
     }
-    let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let email: String = row.try_get("email").map_err(|e| internal_error(e))?;
+    let login: String = row.try_get("login").map_err(|e| internal_error(e))?;
     let reg_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
         .map(|s| normalize_locale(Some(&s)).to_owned())
         .unwrap_or_else(|| "ru".to_owned());
     // The early check improves feedback; the unique constraints arbitrate races.
     if sqlx::query("SELECT 1 FROM users WHERE email = $1 OR login = $2")
         .bind(&email).bind(&login).fetch_optional(&mut *tx).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.is_some() {
+        .map_err(|e| internal_error(e))?.is_some() {
         return Err(StatusCode::CONFLICT);
     }
     sqlx::query("INSERT INTO users (displayed_nickname, login, login_displayed, email, password_hash, locale, email_verified_at)
         VALUES ($1, $2, $3, $4, $5, $6, now())")
-        .bind(row.try_get::<String, _>("displayed_nickname").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        .bind(row.try_get::<String, _>("displayed_nickname").map_err(|e| internal_error(e))?)
         .bind(&login)
-        .bind(row.try_get::<String, _>("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        .bind(row.try_get::<String, _>("login_displayed").map_err(|e| internal_error(e))?)
         .bind(&email)
-        .bind(row.try_get::<String, _>("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        .bind(row.try_get::<String, _>("password_hash").map_err(|e| internal_error(e))?)
         .bind(&reg_locale)
         .execute(&mut *tx).await.map_err(|error| match error {
             sqlx::Error::Database(db) if db.is_unique_violation() => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })?;
     sqlx::query("DELETE FROM pending_registrations WHERE email = $1").bind(email)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::CREATED)
 }
 
@@ -936,21 +937,21 @@ async fn start_password_reset(
     .bind(&identifier)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut expires_in = 900_i64;
     if let Some(user_row) = row {
-        let user_id: i64 = user_row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let user_id: i64 = user_row.try_get("id").map_err(|e| internal_error(e))?;
+        let email: String = user_row.try_get("email").map_err(|e| internal_error(e))?;
         let user_locale: String = user_row.try_get::<Option<String>, _>("locale").unwrap_or(None)
             .unwrap_or_else(|| "ru".to_owned());
         let code = registration_code()?;
 
-        let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
         sqlx::query("DELETE FROM password_reset_codes WHERE expires_at <= now()")
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         let updated = sqlx::query(
             "INSERT INTO password_reset_codes (user_id, challenge_hash, code_hash, expires_at)
@@ -968,33 +969,33 @@ async fn start_password_reset(
         .bind(hash_token(&format!("{challenge}:{code}")))
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         if updated.rows_affected() == 0 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
 
-        if ip_limit_exceeded(&pool, "reset_email", 5, 3600, &hash_token(&email))
+        if ip_limit_exceeded(&mut *tx, "reset_email", 5, 3600, &hash_token(&email))
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .is_some()
         {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
 
-        let (subject, text_body, html_body) = mail_recovery(&user_locale, &code);
-        send_account_mail(&email, &subject, text_body, html_body).await?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
+        send_code_mail(&pool, vec![(email, mail_recovery(&user_locale, &code))],
+            "DELETE FROM password_reset_codes WHERE challenge_hash = $1", hash_token(&challenge)).await?;
 
         expires_in = sqlx::query_scalar(
             "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
              FROM password_reset_codes WHERE user_id = $1",
         )
         .bind(user_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
     Ok((
@@ -1028,7 +1029,7 @@ async fn confirm_password_reset(
     }
 
     let challenge_hash = hash_token(&input.challenge);
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT user_id, code_hash, expires_at <= now() AS expired, failed_attempts
          FROM password_reset_codes
@@ -1038,13 +1039,13 @@ async fn confirm_password_reset(
     .bind(&challenge_hash)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::BAD_REQUEST)?;
 
-    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let stored: String = row.try_get("code_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let expired: bool = row.try_get("expired").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let failed_attempts: i16 = row.try_get("failed_attempts").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
+    let stored: String = row.try_get("code_hash").map_err(|e| internal_error(e))?;
+    let expired: bool = row.try_get("expired").map_err(|e| internal_error(e))?;
+    let failed_attempts: i16 = row.try_get("failed_attempts").map_err(|e| internal_error(e))?;
 
     if expired || failed_attempts >= 5 {
         return Err(StatusCode::BAD_REQUEST);
@@ -1056,8 +1057,8 @@ async fn confirm_password_reset(
             .bind(user_id)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -1065,19 +1066,19 @@ async fn confirm_password_reset(
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     sqlx::query("DELETE FROM password_reset_codes WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     sqlx::query("DELETE FROM login_failures WHERE email = $1")
         .bind(&email)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     if let Some(pw) = next_password {
         let next_pw = pw.to_owned();
@@ -1085,15 +1086,15 @@ async fn confirm_password_reset(
             Argon2::default().hash_password(next_pw.as_bytes()).map(|h| h.to_string())
         })
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?
+        .map_err(|e| internal_error(e))?;
 
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
             .bind(new_hash)
             .bind(user_id)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         revoke_account_credentials(&mut tx, user_id).await?;
     }
@@ -1111,9 +1112,9 @@ async fn confirm_password_reset(
     .bind(SESSION_TTL_HOURS)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let audit_event = if next_password.is_some() { "password_reset" } else { "password_reset_login" };
     let _ = audit(&pool, audit_event, Some(user_id), None, None).await;
@@ -1131,37 +1132,37 @@ async fn login_user(
         ::query("SELECT id, email, password_hash FROM users WHERE email = $1 OR login = $1 ORDER BY (email = $1) DESC LIMIT 1")
         .bind(&identifier)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let Some(row) = row else {
         return Err(StatusCode::UNAUTHORIZED);
     };
     // Both identifiers share the same canonical account lockout and failure log.
-    let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if account_is_locked(&pool, &email).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? {
+    let email: String = row.try_get("email").map_err(|e| internal_error(e))?;
+    if account_is_locked(&pool, &email).await.map_err(|e| internal_error(e))? {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let user_id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: i64 = row.try_get("id").map_err(|e| internal_error(e))?;
     let password_hash: String = row
         .try_get("password_hash")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if input.password.chars().count() > 128 {
-        record_login_failure(&pool, &email).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        record_login_failure(&pool, &email).await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::UNAUTHORIZED);
     }
     let pw = input.password.clone();
     let hash_for_verify = password_hash.clone();
-    let verified = tokio::task::spawn_blocking(move || -> Result<bool, ()> {
-        let parsed = PasswordHash::new(&hash_for_verify).map_err(|_| ())?;
+    let verified = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let parsed = PasswordHash::new(&hash_for_verify).map_err(|e| e.to_string())?;
         Ok(Argon2::default().verify_password(pw.as_bytes(), &parsed).is_ok())
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?
+    .map_err(|e| internal_error(e))?;
     if !verified {
-        record_login_failure(&pool, &email).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        record_login_failure(&pool, &email).await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::UNAUTHORIZED);
     }
-    clear_login_failures(&pool, &email).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    clear_login_failures(&pool, &email).await.map_err(|e| internal_error(e))?;
     if let Some(ban) = active_web_ban(&pool, user_id).await? {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -1174,12 +1175,12 @@ async fn login_user(
             .into_response());
     }
     let token = new_session_token()?;
-    let mut login_tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut login_tx = pool.begin().await.map_err(|e| internal_error(e))?;
     // Serialize session issuance with password/email changes. A password verified
     // before a concurrent change must not create a fresh session afterwards.
     sqlx::query("SELECT id FROM users WHERE id = $1 AND password_hash = $2 AND email = $3 FOR UPDATE")
         .bind(user_id).bind(&password_hash).bind(&email).fetch_optional(&mut *login_tx).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.ok_or(StatusCode::UNAUTHORIZED)?;
+        .map_err(|e| internal_error(e))?.ok_or(StatusCode::UNAUTHORIZED)?;
     sqlx
         ::query(
             "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))"
@@ -1188,8 +1189,8 @@ async fn login_user(
         .bind(hash_token(&token))
         .bind(SESSION_TTL_HOURS)
         .execute(&mut *login_tx).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    login_tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
+    login_tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(([(header::SET_COOKIE, session_cookie(&token))], StatusCode::OK).into_response())
 }
 
@@ -1204,7 +1205,7 @@ async fn logout_user(
             ::query("DELETE FROM sessions WHERE token_hash = $1")
             .bind(token_hash)
             .execute(&pool).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::OK))
 }
@@ -1273,7 +1274,7 @@ async fn is_user_owner_eligible(pool: &sqlx::PgPool, user_id: i64) -> Result<boo
         .bind(user_id)
         .fetch_optional(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(login.is_some_and(|l| is_owner_login(&l)))
 }
 
@@ -1306,7 +1307,7 @@ async fn is_user_admin(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
         .bind(user_id)
         .fetch_optional(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Ok(false); };
     let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
     if db_admin {
@@ -1330,7 +1331,7 @@ async fn resolve_staff_display_name(
     .bind(user_id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(name
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -1342,7 +1343,7 @@ async fn is_user_staff(pool: &sqlx::PgPool, user_id: i64) -> Result<bool, Status
         .bind(user_id)
         .fetch_optional(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Ok(false); };
     let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
     let db_mod: bool = row.try_get("is_moderator").unwrap_or(false);
@@ -1374,7 +1375,7 @@ async fn is_target_staff(
     .bind(&clean_name)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for row in rows {
         let is_adm: bool = row.try_get("is_admin").unwrap_or(false);
@@ -1397,12 +1398,12 @@ async fn current_user(
         ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, is_moderator, login, bank_coins, locale FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let db_admin: bool = row.try_get("is_admin").unwrap_or(false);
     let is_moderator: bool = row.try_get("is_moderator").unwrap_or(false);
-    let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let login: String = row.try_get("login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let email: String = row.try_get("email").map_err(|e| internal_error(e))?;
+    let login: String = row.try_get("login").map_err(|e| internal_error(e))?;
     let is_admin = db_admin || check_admin_env(&email, &login);
     let owner_eligible = if cfg!(test) { is_admin } else { is_owner_login(&login) };
     let is_full_admin = is_admin && owner_eligible && is_session_elevated(&headers).await;
@@ -1410,12 +1411,12 @@ async fn current_user(
     let locale = normalize_locale(row.try_get::<Option<String>, _>("locale").unwrap_or(None).as_deref()).to_owned();
     Ok(
         Json(Me {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            displayed_nickname: row.try_get("displayed_nickname").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            displayed_nickname: row.try_get("displayed_nickname").map_err(|e| internal_error(e))?,
             email,
             login_displayed: row
                 .try_get("login_displayed")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
             is_admin,
             is_moderator,
             is_full_admin,
@@ -1436,7 +1437,7 @@ async fn update_my_locale(
         .bind(user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1484,11 +1485,11 @@ impl FromRequestParts<sqlx::PgPool> for SessionUser {
             )
             .bind(hash_token(&token))
             .fetch_optional(pool).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .ok_or(StatusCode::UNAUTHORIZED)?;
         let user_id: i64 = row
             .try_get("user_id")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         record_web_presence(user_id).await;
         Ok(SessionUser { user_id })
     }
@@ -1516,7 +1517,7 @@ async fn optional_session_user_id(pool: &sqlx::PgPool, headers: &HeaderMap) -> O
 // 32 bytes of OS randomness. This is a bearer credential, so it must be a CSPRNG.
 fn new_session_token() -> Result<String, StatusCode> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    getrandom::fill(&mut bytes).map_err(|e| internal_error(e))?;
     Ok(hex::encode(bytes))
 }
 
@@ -1582,7 +1583,7 @@ async fn account_security(
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<SecurityView>, StatusCode> {
     let verified = sqlx::query_scalar::<_, bool>("SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1")
-        .bind(user_id).fetch_one(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).fetch_one(&pool).await.map_err(|e| internal_error(e))?;
     Ok(Json(SecurityView { email_verified: verified, email_delivery: smtp_mode() }))
 }
 
@@ -1949,8 +1950,46 @@ async fn send_account_mail(to: &str, subject: &str, text_body: String, html_body
         builder = builder.credentials(Credentials::new(username, password));
     }
     let message = build_account_mail(&from, to, subject, text_body, html_body)?;
-    builder.build().send(message).await.map_err(|_| unavailable())?;
-    Ok(())
+    // Bounded as a whole: the transport's own timeout restarts with every SMTP step.
+    match tokio::time::timeout(MAIL_SEND_TIMEOUT, builder.build().send(message)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => {
+            // The reply text can quote the recipient's address, so log only its code.
+            eprintln!("[error] email not sent: SMTP status {:?}, timeout {}", error.status(), error.is_timeout());
+            Err(unavailable())
+        }
+        Err(_) => {
+            eprintln!("[error] email not sent: no answer in {} s", MAIL_SEND_TIMEOUT.as_secs());
+            Err(unavailable())
+        }
+    }
+}
+
+/// Shorter than the proxy's 15 s write timeout, so the player sees our error.
+const MAIL_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Sends a one-time code that is already stored and committed, so a slow mail server
+/// never holds a database connection. If it cannot be sent, `undo` deletes the row
+/// whose hash is `key`, which also lifts the resend cooldown. Runs as its own task:
+/// a visitor closing the page must not skip the clean-up.
+async fn send_code_mail(
+    pool: &sqlx::PgPool,
+    mails: Vec<(String, (String, String, String))>,
+    undo: &'static str,
+    key: String,
+) -> Result<(), StatusCode> {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        for (to, (subject, text, html)) in mails {
+            if let Err(status) = send_account_mail(&to, &subject, text, html).await {
+                sqlx::query(undo).bind(&key).execute(&pool).await.map_err(|e| internal_error(e))?;
+                return Err(status);
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| internal_error(e))?
 }
 
 #[derive(serde::Deserialize)]
@@ -1968,34 +2007,37 @@ async fn change_password(
     if !(6..=128).contains(&input.new_password.chars().count()) || input.new_password == input.current_password {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
+    let hash: String = row.try_get("password_hash").map_err(|e| internal_error(e))?;
     let cur_pw = input.current_password.clone();
     let cur_hash = hash.clone();
     let cur_ok = tokio::task::spawn_blocking(move || password_matches(&cur_pw, &cur_hash))
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if !cur_ok { return Err(StatusCode::FORBIDDEN); }
     let next_pw = input.new_password.clone();
     let new_hash = tokio::task::spawn_blocking(move || {
         Argon2::default().hash_password(next_pw.as_bytes()).map(|h| h.to_string())
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?
+    .map_err(|e| internal_error(e))?;
     sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2").bind(new_hash).bind(user_id)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
     revoke_account_credentials(&mut tx, user_id).await?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "password_changed", Some(user_id), None, None).await;
-    let email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let email: String = row.try_get("email").map_err(|e| internal_error(e))?;
     let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
         .unwrap_or_else(|| "ru".to_owned());
     if smtp_mode() != "unavailable" {
-        let (pw_subject, pw_text, pw_html) = mail_password_changed(&user_locale);
-        let _ = send_account_mail(&email, &pw_subject, pw_text, pw_html).await;
+        // The password is already changed; the notice must not delay the answer.
+        tokio::spawn(async move {
+            let (subject, text, html) = mail_password_changed(&user_locale);
+            let _ = send_account_mail(&email, &subject, text, html).await;
+        });
     }
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }
@@ -2006,7 +2048,7 @@ async fn revoke_account_credentials(tx: &mut sqlx::Transaction<'_, sqlx::Postgre
         "DELETE FROM account_email_tokens WHERE user_id = $1",
         "DELETE FROM link_codes WHERE user_id = $1 AND used_at IS NULL",
     ] {
-        sqlx::query(query).bind(user_id).execute(&mut **tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        sqlx::query(query).bind(user_id).execute(&mut **tx).await.map_err(|e| internal_error(e))?;
     }
     Ok(())
 }
@@ -2032,16 +2074,16 @@ async fn request_email_confirmation(
         || uri.query().is_some() || uri.path() != "/" {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query("SELECT email, password_hash, locale FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let hash: String = row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
+    let hash: String = row.try_get("password_hash").map_err(|e| internal_error(e))?;
     if !password_matches(&input.current_password, &hash) { return Err(StatusCode::FORBIDDEN); }
-    let old_email: String = row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let old_email: String = row.try_get("email").map_err(|e| internal_error(e))?;
     let user_locale: String = row.try_get::<Option<String>, _>("locale").unwrap_or(None)
         .unwrap_or_else(|| "ru".to_owned());
     let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND id <> $2)")
-        .bind(&target).bind(user_id).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&target).bind(user_id).fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
     if taken { return Err(StatusCode::CONFLICT); }
     let token = new_session_token()?;
     sqlx::query("INSERT INTO account_email_tokens (user_id, token_hash, current_email, target_email, expires_at)
@@ -2049,15 +2091,14 @@ async fn request_email_confirmation(
         ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
         current_email = EXCLUDED.current_email, target_email = EXCLUDED.target_email, expires_at = EXCLUDED.expires_at")
         .bind(user_id).bind(hash_token(&token)).bind(&old_email).bind(&target)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
     let link = format!("{}/account/confirm-email#token={}", base.trim_end_matches('/'), token);
-    let (confirm_subject, confirm_text, confirm_html) = mail_email_confirm(&user_locale, &link);
-    send_account_mail(&target, &confirm_subject, confirm_text, confirm_html).await?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    let mut mails = vec![(target.clone(), mail_email_confirm(&user_locale, &link))];
     if old_email != target {
-        let (notice_subject, notice_text, notice_html) = mail_email_change_notice(&user_locale);
-        send_account_mail(&old_email, &notice_subject, notice_text, notice_html).await?;
+        mails.push((old_email, mail_email_change_notice(&user_locale)));
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    send_code_mail(&pool, mails, "DELETE FROM account_email_tokens WHERE token_hash = $1", hash_token(&token)).await?;
     let _ = audit(&pool, "email_confirmation_requested", Some(user_id), None, None).await;
     Ok(StatusCode::ACCEPTED)
 }
@@ -2074,28 +2115,28 @@ async fn confirm_email(
     }
     let hash = hash_token(&input.token);
     let user_id: i64 = sqlx::query_scalar("SELECT user_id FROM account_email_tokens WHERE token_hash = $1")
-        .bind(&hash).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .bind(&hash).fetch_optional(&pool).await.map_err(|e| internal_error(e))?
         .ok_or(StatusCode::BAD_REQUEST)?;
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?
         .ok_or(StatusCode::BAD_REQUEST)?;
     let row = sqlx::query("SELECT current_email, target_email FROM account_email_tokens
         WHERE user_id = $1 AND token_hash = $2 AND expires_at > now() FOR UPDATE")
-        .bind(user_id).bind(hash).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .bind(user_id).bind(hash).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?
         .ok_or(StatusCode::BAD_REQUEST)?;
-    let current: String = row.try_get("current_email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let target: String = row.try_get("target_email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let current: String = row.try_get("current_email").map_err(|e| internal_error(e))?;
+    let target: String = row.try_get("target_email").map_err(|e| internal_error(e))?;
     if current != email { return Err(StatusCode::BAD_REQUEST); }
     sqlx::query("DELETE FROM login_failures WHERE email = $1").bind(&email)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
     sqlx::query("UPDATE users SET email = $1, email_verified_at = now() WHERE id = $2")
         .bind(&target).bind(user_id).execute(&mut *tx).await.map_err(|error| match error {
             sqlx::Error::Database(db) if db.is_unique_violation() => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })?;
     revoke_account_credentials(&mut tx, user_id).await?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "email_confirmed", Some(user_id), None, None).await;
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }
@@ -2126,7 +2167,7 @@ fn new_link_code() -> Result<String, StatusCode> {
     let mut code = String::with_capacity(LINK_CODE_LENGTH);
     let mut bytes = [0u8; 64];
     while code.len() < LINK_CODE_LENGTH {
-        getrandom::fill(&mut bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        getrandom::fill(&mut bytes).map_err(|e| internal_error(e))?;
         for byte in bytes.iter() {
             let value = *byte as usize;
             if value < limit {
@@ -2271,15 +2312,15 @@ async fn get_discord_link(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let account = match row {
         Some(r) => Some(DiscordAccountView {
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
             discord_username: r
                 .try_get("discord_username")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            linked_at: r.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
+            linked_at: r.try_get("linked_at").map_err(|e| internal_error(e))?,
         }),
         None => None,
     };
@@ -2318,7 +2359,7 @@ async fn start_discord_oauth(
     .bind(DISCORD_OAUTH_STATE_TTL_SECONDS as f64)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let url = reqwest::Url::parse_with_params(
         "https://discord.com/oauth2/authorize",
@@ -2330,7 +2371,7 @@ async fn start_discord_oauth(
             ("state", state.as_str()),
         ],
     )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .to_string();
 
     Ok(Json(DiscordOAuthStartResponse { url }))
@@ -2499,7 +2540,7 @@ async fn unlink_discord(
         .bind(user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "discord_unlink", Some(user_id), None, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2517,12 +2558,12 @@ async fn internal_discord_linked(
     let rows = sqlx::query("SELECT discord_id FROM discord_accounts")
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let mut discord_ids = Vec::with_capacity(rows.len());
     for row in rows {
         discord_ids.push(
             row.try_get("discord_id")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
         );
     }
     Ok(Json(InternalDiscordLinkedResponse { discord_ids }))
@@ -2561,7 +2602,7 @@ async fn internal_discord_status(
     .bind(&discord_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(row) = row else {
         return Ok(Json(InternalDiscordStatusResponse {
@@ -2572,13 +2613,13 @@ async fn internal_discord_status(
         }));
     };
 
-    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
     let discord_username: String = row
         .try_get("discord_username")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let login: String = row
         .try_get("login_displayed")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let mc_rows = sqlx::query(
         "SELECT uuid, username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at ASC",
@@ -2586,13 +2627,13 @@ async fn internal_discord_status(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut minecraft_accounts = Vec::with_capacity(mc_rows.len());
     for mc in mc_rows {
         minecraft_accounts.push(InternalDiscordMcAccount {
-            uuid: mc.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            username: mc.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: mc.try_get("uuid").map_err(|e| internal_error(e))?,
+            username: mc.try_get("username").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -2701,20 +2742,20 @@ async fn internal_discord_stats(
         .bind(name)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let mut accounts = Vec::with_capacity(rows.len());
         for r in rows {
             accounts.push(InternalDiscordStatsAccount {
-                username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                username: r.try_get("username").map_err(|e| internal_error(e))?,
+                play_seconds: r.try_get("play_seconds").map_err(|e| internal_error(e))?,
+                blocks_placed: r.try_get("blocks_placed").map_err(|e| internal_error(e))?,
+                blocks_broken: r.try_get("blocks_broken").map_err(|e| internal_error(e))?,
+                mobs_killed: r.try_get("mobs_killed").map_err(|e| internal_error(e))?,
+                deaths: r.try_get("deaths").map_err(|e| internal_error(e))?,
+                distance_cm: r.try_get("distance_cm").map_err(|e| internal_error(e))?,
+                items_crafted: r.try_get("items_crafted").map_err(|e| internal_error(e))?,
+                advancements: r.try_get("advancements").map_err(|e| internal_error(e))?,
             });
         }
         return Ok(Json(InternalDiscordStatsResponse {
@@ -2738,7 +2779,7 @@ async fn internal_discord_stats(
     .bind(discord_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(user_id) = linked_exists else {
         return Ok(Json(InternalDiscordStatsResponse {
@@ -2765,20 +2806,20 @@ async fn internal_discord_stats(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut accounts = Vec::with_capacity(rows.len());
     for r in rows {
         accounts.push(InternalDiscordStatsAccount {
-            username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            play_seconds: r.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            blocks_placed: r.try_get("blocks_placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            blocks_broken: r.try_get("blocks_broken").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            mobs_killed: r.try_get("mobs_killed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            deaths: r.try_get("deaths").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            distance_cm: r.try_get("distance_cm").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            items_crafted: r.try_get("items_crafted").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            advancements: r.try_get("advancements").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            username: r.try_get("username").map_err(|e| internal_error(e))?,
+            play_seconds: r.try_get("play_seconds").map_err(|e| internal_error(e))?,
+            blocks_placed: r.try_get("blocks_placed").map_err(|e| internal_error(e))?,
+            blocks_broken: r.try_get("blocks_broken").map_err(|e| internal_error(e))?,
+            mobs_killed: r.try_get("mobs_killed").map_err(|e| internal_error(e))?,
+            deaths: r.try_get("deaths").map_err(|e| internal_error(e))?,
+            distance_cm: r.try_get("distance_cm").map_err(|e| internal_error(e))?,
+            items_crafted: r.try_get("items_crafted").map_err(|e| internal_error(e))?,
+            advancements: r.try_get("advancements").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -2838,7 +2879,7 @@ async fn internal_discord_market(
         .bind(&pattern)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let rows = sqlx::query(
             "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
@@ -2856,7 +2897,7 @@ async fn internal_discord_market(
         .bind(&pattern)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         (total, rows)
     } else {
         let total: i64 = sqlx::query_scalar(
@@ -2864,7 +2905,7 @@ async fn internal_discord_market(
         )
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let rows = sqlx::query(
             "SELECT id, username, item->>'key' AS item_key, item->>'display_name' AS display_name,
@@ -2876,20 +2917,20 @@ async fn internal_discord_market(
         )
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         (total, rows)
     };
 
     let mut listings = Vec::with_capacity(rows.len());
     for r in rows {
         listings.push(InternalDiscordMarketListing {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            seller: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            item_key: r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            display_name: r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            remaining: r.try_get("remaining").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            unit_price: r.try_get("unit_price").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            lot_price: r.try_get("lot_price").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: r.try_get("id").map_err(|e| internal_error(e))?,
+            seller: r.try_get("username").map_err(|e| internal_error(e))?,
+            item_key: r.try_get("item_key").map_err(|e| internal_error(e))?,
+            display_name: r.try_get("display_name").map_err(|e| internal_error(e))?,
+            remaining: r.try_get("remaining").map_err(|e| internal_error(e))?,
+            unit_price: r.try_get("unit_price").map_err(|e| internal_error(e))?,
+            lot_price: r.try_get("lot_price").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -2934,7 +2975,7 @@ async fn internal_discord_kv_get(
     .bind(&key)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(Json(InternalDiscordKvGetResponse { key, value }))
 }
 
@@ -2962,7 +3003,7 @@ async fn internal_discord_kv_set(
     .bind(body.value.trim())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3000,7 +3041,7 @@ async fn internal_discord_audit_poll(
     )
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
         Some(id) => id,
@@ -3009,7 +3050,7 @@ async fn internal_discord_audit_poll(
             let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_log")
                 .fetch_one(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             sqlx::query(
                 "INSERT INTO discord_bot_kv (key, value, updated_at)
                  VALUES ('audit_last_id', $1, now())
@@ -3018,7 +3059,7 @@ async fn internal_discord_audit_poll(
             .bind(max_id.to_string())
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             return Ok(Json(InternalDiscordAuditPollResponse { events: Vec::new() }));
         }
     };
@@ -3036,18 +3077,18 @@ async fn internal_discord_audit_poll(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut events = Vec::with_capacity(rows.len());
     for r in rows {
         events.push(InternalDiscordAuditEvent {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            at: r.try_get("at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            event: r.try_get("event").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            user_id: r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            user_login: r.try_get("user_login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            detail: r.try_get("detail").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            ip: r.try_get("ip").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: r.try_get("id").map_err(|e| internal_error(e))?,
+            at: r.try_get("at").map_err(|e| internal_error(e))?,
+            event: r.try_get("event").map_err(|e| internal_error(e))?,
+            user_id: r.try_get("user_id").map_err(|e| internal_error(e))?,
+            user_login: r.try_get("user_login").map_err(|e| internal_error(e))?,
+            detail: r.try_get("detail").map_err(|e| internal_error(e))?,
+            ip: r.try_get("ip").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -3081,7 +3122,7 @@ async fn internal_discord_audit_ack(
     .bind(body.last_id.to_string())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3131,22 +3172,22 @@ async fn internal_discord_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in alert_rows {
-        let mut msg: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let world: Option<String> = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let x: Option<i32> = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let y: Option<i32> = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let z: Option<i32> = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut msg: String = r.try_get("message").map_err(|e| internal_error(e))?;
+        let world: Option<String> = r.try_get("world").map_err(|e| internal_error(e))?;
+        let x: Option<i32> = r.try_get("x").map_err(|e| internal_error(e))?;
+        let y: Option<i32> = r.try_get("y").map_err(|e| internal_error(e))?;
+        let z: Option<i32> = r.try_get("z").map_err(|e| internal_error(e))?;
         if let (Some(w), Some(cx), Some(cy), Some(cz)) = (world, x, y, z) {
             msg.push_str(&format!("\n📍 Координаты: `{w}` ({cx}, {cy}, {cz})"));
         }
         notifications.push(InternalDiscordDmNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            title: r.try_get("title").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            title: r.try_get("title").map_err(|e| internal_error(e))?,
             message: msg,
             report_id: None,
         });
@@ -3177,19 +3218,19 @@ async fn internal_discord_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in fuel_rows {
-        let block_index: i32 = r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let world: String = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let x: i32 = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let y: i32 = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let z: i32 = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let block_index: i32 = r.try_get("block_index").map_err(|e| internal_error(e))?;
+        let world: String = r.try_get("world").map_err(|e| internal_error(e))?;
+        let x: i32 = r.try_get("x").map_err(|e| internal_error(e))?;
+        let y: i32 = r.try_get("y").map_err(|e| internal_error(e))?;
+        let z: i32 = r.try_get("z").map_err(|e| internal_error(e))?;
+        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|e| internal_error(e))?;
         let mins = (fuel_seconds / 60).max(1);
         notifications.push(InternalDiscordDmNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
             kind: "fuel_low".to_string(),
             title: format!("⛽ Низкий заряд привата #{block_index}"),
             message: format!(
@@ -3222,15 +3263,15 @@ async fn internal_discord_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in parcel_rows {
-        let sender: String = r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let coins: i64 = r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let quantity: i32 = r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let display_name: Option<String> = r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let item_key: Option<String> = r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let note: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let sender: String = r.try_get("sender_username").map_err(|e| internal_error(e))?;
+        let coins: i64 = r.try_get("coins").map_err(|e| internal_error(e))?;
+        let quantity: i32 = r.try_get("quantity").map_err(|e| internal_error(e))?;
+        let display_name: Option<String> = r.try_get("display_name").map_err(|e| internal_error(e))?;
+        let item_key: Option<String> = r.try_get("item_key").map_err(|e| internal_error(e))?;
+        let note: String = r.try_get("message").map_err(|e| internal_error(e))?;
 
         let mut parts = vec![format!("Отправитель: **{sender}**")];
         if coins > 0 {
@@ -3249,8 +3290,8 @@ async fn internal_discord_notifications_pending(
         }
 
         notifications.push(InternalDiscordDmNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
             kind: "parcel".to_string(),
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
@@ -3283,12 +3324,12 @@ async fn internal_discord_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in report_rows {
-        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let status: String = r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let note: Option<String> = r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let subject: String = r.try_get("subject").map_err(|e| internal_error(e))?;
+        let status: String = r.try_get("status").map_err(|e| internal_error(e))?;
+        let note: Option<String> = r.try_get("status_note").map_err(|e| internal_error(e))?;
         let status_ru = match status.as_str() {
             "reviewed" => "на рассмотрении",
             "resolved" => "решён",
@@ -3301,12 +3342,12 @@ async fn internal_discord_notifications_pending(
             .map(|n| format!("\n💬 {n}"))
             .unwrap_or_default();
         notifications.push(InternalDiscordDmNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
             kind: "report_status".to_string(),
             title: "🚨 Статус репорта обновлён".to_string(),
             message: format!("«{subject}»: **{status_ru}**{suffix}"),
-            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -3336,13 +3377,13 @@ async fn internal_discord_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in reply_rows {
-        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let author_name: String = r.try_get("author_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let body: String = r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let subject: String = r.try_get("subject").map_err(|e| internal_error(e))?;
+        let author_name: String = r.try_get("author_name").map_err(|e| internal_error(e))?;
+        let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let body: String = r.try_get("body").map_err(|e| internal_error(e))?;
         let src_label = match source.as_str() {
             "telegram" => "Telegram",
             "discord" => "Discord",
@@ -3350,12 +3391,12 @@ async fn internal_discord_notifications_pending(
             _ => "Сайт",
         };
         notifications.push(InternalDiscordDmNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            discord_id: r.try_get("discord_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
             kind: "report_reply".to_string(),
             title: format!("💬 Ответ по репорту «{subject}»"),
             message: format!("**{author_name}** ({src_label}):\n{body}"),
-            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -3391,7 +3432,7 @@ async fn internal_discord_notifications_ack(
         .bind(key)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
     let _ = sqlx::query("DELETE FROM discord_dm_sent WHERE sent_at < now() - interval '14 days'")
         .execute(&pool)
@@ -3438,7 +3479,7 @@ async fn internal_discord_chat_poll(
     )
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
         Some(id) => id,
@@ -3446,7 +3487,7 @@ async fn internal_discord_chat_poll(
             let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM chat_messages")
                 .fetch_one(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             sqlx::query(
                 "INSERT INTO discord_bot_kv (key, value, updated_at)
                  VALUES ('chat_last_id', $1, now())
@@ -3455,7 +3496,7 @@ async fn internal_discord_chat_poll(
             .bind(max_id.to_string())
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             return Ok(Json(InternalDiscordChatPollResponse {
                 messages: Vec::new(),
                 max_id,
@@ -3483,21 +3524,21 @@ async fn internal_discord_chat_poll(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut max_id = last_id;
     let mut messages = Vec::with_capacity(rows.len());
 
     for r in rows {
-        let id: i64 = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id: i64 = r.try_get("id").map_err(|e| internal_error(e))?;
         max_id = max_id.max(id);
-        let sender_name: String = r.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let text: String = r.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let conversation_kind: Option<String> = r.try_get("conversation_kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let thread_id: Option<String> = r.try_get("thread_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
+        let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
+        let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|e| internal_error(e))?;
+        let conversation_kind: Option<String> = r.try_get("conversation_kind").map_err(|e| internal_error(e))?;
+        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|e| internal_error(e))?;
+        let thread_id: Option<String> = r.try_get("thread_id").map_err(|e| internal_error(e))?;
 
         let (conversation_title, participant_discord_ids) = if let Some(cid) = conversation_id.as_deref() {
             let d_ids: Vec<String> = sqlx::query_scalar(
@@ -3509,7 +3550,7 @@ async fn internal_discord_chat_poll(
             .bind(cid)
             .fetch_all(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if d_ids.is_empty() {
                 continue;
@@ -3528,7 +3569,7 @@ async fn internal_discord_chat_poll(
                 .bind(cid)
                 .fetch_all(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
                 if names.is_empty() {
                     "dm-chat".to_string()
                 } else {
@@ -3583,7 +3624,7 @@ async fn internal_discord_chat_ack(
     .bind(body.last_id.to_string())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3614,7 +3655,7 @@ async fn internal_discord_chat_thread(
     .bind(body.thread_id.trim())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3656,14 +3697,14 @@ async fn internal_discord_chat_send(
     .bind(&body.discord_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (user_id, sender_name, sender_uuid) = match linked {
         Some(r) => {
-            let uid: i64 = r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let login: String = r.try_get("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let mc_name: Option<String> = r.try_get("mc_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let uid: i64 = r.try_get("user_id").map_err(|e| internal_error(e))?;
+            let login: String = r.try_get("login_displayed").map_err(|e| internal_error(e))?;
+            let mc_name: Option<String> = r.try_get("mc_name").map_err(|e| internal_error(e))?;
+            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|e| internal_error(e))?;
             (Some(uid), mc_name.unwrap_or(login), mc_uuid)
         }
         None => {
@@ -3691,7 +3732,7 @@ async fn internal_discord_chat_send(
         .bind(uid)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let Some(conv_id) = conv_id else {
             return Err(StatusCode::FORBIDDEN);
@@ -3710,7 +3751,7 @@ async fn internal_discord_chat_send(
         .bind(body.discord_message_id.trim())
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let _ = sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
             .bind(&conv_id)
@@ -3732,7 +3773,7 @@ async fn internal_discord_chat_send(
     .bind(body.discord_message_id.trim())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::CREATED)
 }
@@ -3884,7 +3925,7 @@ async fn internal_discord_reports_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let new_ids: Vec<String> = rows
         .iter()
@@ -3894,23 +3935,23 @@ async fn internal_discord_reports_pending(
 
     let mut reports = Vec::with_capacity(rows.len());
     for r in rows {
-        let id: String = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id: String = r.try_get("id").map_err(|e| internal_error(e))?;
         let mut comments = new_comments_map.remove(&id).unwrap_or_default();
         if comments.len() > 5 {
             comments = comments.split_off(comments.len() - 5);
         }
         reports.push(InternalDiscordReportItem {
             id,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            body: r.try_get("body").map_err(|e| internal_error(e))?,
+            reporter: r.try_get("reporter").map_err(|e| internal_error(e))?,
+            target_username: r.try_get("target_username").map_err(|e| internal_error(e))?,
+            source: r.try_get("source").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
+            status_note: r.try_get("status_note").map_err(|e| internal_error(e))?,
+            created_at: r.try_get("created_at").map_err(|e| internal_error(e))?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|e| internal_error(e))?,
             comments,
         });
     }
@@ -3939,7 +3980,7 @@ async fn internal_discord_reports_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let update_ids: Vec<String> = update_rows
         .iter()
@@ -3949,24 +3990,24 @@ async fn internal_discord_reports_pending(
 
     let mut updates = Vec::with_capacity(update_rows.len());
     for r in update_rows {
-        let report_id: String = r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let report_id: String = r.try_get("report_id").map_err(|e| internal_error(e))?;
         let mut comments = comments_map.remove(&report_id).unwrap_or_default();
         if comments.len() > 5 {
             comments = comments.split_off(comments.len() - 5);
         }
         updates.push(InternalDiscordReportCardUpdate {
             report_id,
-            channel_id: r.try_get("channel_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            message_id: r.try_get("message_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            channel_id: r.try_get("channel_id").map_err(|e| internal_error(e))?,
+            message_id: r.try_get("message_id").map_err(|e| internal_error(e))?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            body: r.try_get("body").map_err(|e| internal_error(e))?,
+            reporter: r.try_get("reporter").map_err(|e| internal_error(e))?,
+            target_username: r.try_get("target_username").map_err(|e| internal_error(e))?,
+            source: r.try_get("source").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
+            status_note: r.try_get("status_note").map_err(|e| internal_error(e))?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|e| internal_error(e))?,
             comments,
         });
     }
@@ -4024,7 +4065,7 @@ async fn internal_discord_reports_ack(
     .bind(body.last_comment_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -4115,12 +4156,12 @@ async fn internal_discord_reports_create(
         input.target_username.as_deref(),
     )?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("discord_report:{discord_id}"))
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let linked_user_id: Option<i64> = sqlx::query_scalar(
         "SELECT user_id FROM discord_accounts WHERE discord_id = $1",
@@ -4128,7 +4169,7 @@ async fn internal_discord_reports_create(
     .bind(discord_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let on_cooldown: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -4142,7 +4183,7 @@ async fn internal_discord_reports_create(
     .bind(REPORT_COOLDOWN_SECONDS)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if on_cooldown {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -4154,7 +4195,7 @@ async fn internal_discord_reports_create(
         .bind(uid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         None
     };
@@ -4181,9 +4222,9 @@ async fn internal_discord_reports_create(
     .bind(report.target_username.as_deref())
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "report_submitted", linked_user_id, Some(&report.kind), Some("discord")).await;
     Ok((
         StatusCode::CREATED,
@@ -4215,7 +4256,7 @@ async fn internal_discord_reports_mine(
     .bind(discord_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
@@ -4233,7 +4274,7 @@ async fn internal_discord_reports_mine(
     .bind(linked_uid)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
     let mut comments_map = load_report_comments_map(&pool, &ids).await?;
     let mut views = Vec::with_capacity(rows.len());
@@ -4280,15 +4321,15 @@ async fn get_telegram_link(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let account = match row {
         Some(r) => Some(TelegramAccountView {
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
             telegram_username: r
                 .try_get("telegram_username")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            linked_at: r.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
+            linked_at: r.try_get("linked_at").map_err(|e| internal_error(e))?,
         }),
         None => None,
     };
@@ -4314,17 +4355,17 @@ async fn start_telegram_link(
     let code_hash = hash_token(&code);
     let expires_in: i64 = 300;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM telegram_link_codes WHERE user_id = $1 AND used_at IS NULL")
         .bind(user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query(
         "INSERT INTO telegram_link_codes (code_hash, user_id, expires_at)
          VALUES ($1, $2, now() + make_interval(secs => $3))",
@@ -4334,8 +4375,8 @@ async fn start_telegram_link(
     .bind(expires_in as f64)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let deep_link = telegram_bot_username()
         .map(|u| format!("https://t.me/{u}?start={code}"));
@@ -4357,7 +4398,7 @@ async fn unlink_telegram(
         .bind(user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "telegram_unlink", Some(user_id), None, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -4392,7 +4433,7 @@ async fn internal_telegram_link_claim(
         .take(64)
         .collect();
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT user_id FROM telegram_link_codes
          WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
@@ -4401,12 +4442,12 @@ async fn internal_telegram_link_claim(
     .bind(&code_hash)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(row) = row else {
         return Err(StatusCode::NOT_FOUND);
     };
-    let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
 
     let existing_owner: Option<i64> = sqlx::query_scalar(
         "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
@@ -4414,7 +4455,7 @@ async fn internal_telegram_link_claim(
     .bind(body.telegram_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if let Some(owner_id) = existing_owner {
         if owner_id != user_id {
             return Err(StatusCode::CONFLICT);
@@ -4446,15 +4487,15 @@ async fn internal_telegram_link_claim(
         .bind(&code_hash)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let login: String = sqlx::query_scalar("SELECT login_displayed FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let detail = format!("telegram_id={}", body.telegram_id);
     let _ = audit(&pool, "telegram_link", Some(user_id), Some(&detail), Some("telegram")).await;
@@ -4589,7 +4630,7 @@ async fn internal_telegram_stats(
         .bind(name)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let bank_coins: Option<i64> = rows
             .first()
@@ -4615,7 +4656,7 @@ async fn internal_telegram_stats(
     .bind(tg_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(user_id) = user_id else {
         return Ok(Json(InternalTelegramStatsResponse {
@@ -4629,7 +4670,7 @@ async fn internal_telegram_stats(
         .bind(user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or(0);
 
     let rows = sqlx::query(
@@ -4674,7 +4715,7 @@ async fn internal_telegram_stats(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut accounts = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -4734,7 +4775,7 @@ async fn internal_telegram_wallet(
     .bind(query.telegram_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(user_id) = user_id else {
         return Ok(Json(InternalTelegramWalletResponse {
@@ -4749,7 +4790,7 @@ async fn internal_telegram_wallet(
         .bind(user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or(0);
 
     let acc_rows = sqlx::query(
@@ -4762,15 +4803,15 @@ async fn internal_telegram_wallet(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut accounts = Vec::with_capacity(acc_rows.len());
     let mut uuids = Vec::with_capacity(acc_rows.len());
     for r in &acc_rows {
-        uuids.push(r.try_get::<String, _>("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+        uuids.push(r.try_get::<String, _>("uuid").map_err(|e| internal_error(e))?);
         accounts.push(InternalTelegramWalletAccount {
-            username: r.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            coins: r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            username: r.try_get("username").map_err(|e| internal_error(e))?,
+            coins: r.try_get("coins").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -4789,12 +4830,12 @@ async fn internal_telegram_wallet(
         .bind(&uuids)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let mut all_member_uuids = Vec::new();
         let mut parsed_members: Vec<Vec<String>> = Vec::with_capacity(pb_rows.len());
         for r in &pb_rows {
-            let val: serde_json::Value = r.try_get("members").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let val: serde_json::Value = r.try_get("members").map_err(|e| internal_error(e))?;
             let list: Vec<String> = val
                 .as_array()
                 .map(|arr| {
@@ -4817,10 +4858,10 @@ async fn internal_telegram_wallet(
             .bind(&all_member_uuids)
             .fetch_all(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             for nr in name_rows {
-                let u: String = nr.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let n: String = nr.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let u: String = nr.try_get("uuid").map_err(|e| internal_error(e))?;
+                let n: String = nr.try_get("username").map_err(|e| internal_error(e))?;
                 names_map.insert(u.to_lowercase(), n);
             }
         }
@@ -4831,16 +4872,16 @@ async fn internal_telegram_wallet(
                 .map(|m| names_map.get(&m.to_lowercase()).cloned().unwrap_or(m))
                 .collect();
             privates.push(InternalTelegramPrivateBlock {
-                owner: r.try_get("owner").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                block_index: r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                placed: r.try_get("placed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                world: r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                x: r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                y: r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                z: r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                radius: r.try_get("radius").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                fuel_seconds: r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                fuel_tier: r.try_get("fuel_tier").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                owner: r.try_get("owner").map_err(|e| internal_error(e))?,
+                block_index: r.try_get("block_index").map_err(|e| internal_error(e))?,
+                placed: r.try_get("placed").map_err(|e| internal_error(e))?,
+                world: r.try_get("world").map_err(|e| internal_error(e))?,
+                x: r.try_get("x").map_err(|e| internal_error(e))?,
+                y: r.try_get("y").map_err(|e| internal_error(e))?,
+                z: r.try_get("z").map_err(|e| internal_error(e))?,
+                radius: r.try_get("radius").map_err(|e| internal_error(e))?,
+                fuel_seconds: r.try_get("fuel_seconds").map_err(|e| internal_error(e))?,
+                fuel_tier: r.try_get("fuel_tier").map_err(|e| internal_error(e))?,
                 members,
             });
         }
@@ -4897,7 +4938,7 @@ async fn internal_telegram_clan(
     .bind(query.telegram_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(user_id) = user_id else {
         return Ok(Json(InternalTelegramClanResponse {
@@ -4912,7 +4953,7 @@ async fn internal_telegram_clan(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if uuids.is_empty() {
         return Ok(Json(InternalTelegramClanResponse {
@@ -4932,7 +4973,7 @@ async fn internal_telegram_clan(
     .bind(&uuids)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(cr) = clan_row else {
         return Ok(Json(InternalTelegramClanResponse {
@@ -4941,7 +4982,7 @@ async fn internal_telegram_clan(
         }));
     };
 
-    let clan_id: String = cr.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let clan_id: String = cr.try_get("id").map_err(|e| internal_error(e))?;
     let member_rows = sqlx::query(
         "SELECT username, role FROM clan_members
          WHERE clan_id = $1::uuid
@@ -4951,13 +4992,13 @@ async fn internal_telegram_clan(
     .bind(&clan_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut members = Vec::with_capacity(member_rows.len());
     for mr in member_rows {
         members.push(InternalTelegramClanMember {
-            username: mr.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            role: mr.try_get("role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            username: mr.try_get("username").map_err(|e| internal_error(e))?,
+            role: mr.try_get("role").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -4974,26 +5015,26 @@ async fn internal_telegram_clan(
     .bind(&clan_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut relations = Vec::with_capacity(rel_rows.len());
     for rr in rel_rows {
         relations.push(InternalTelegramClanRelation {
-            status: rr.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            other_tag: rr.try_get("other_tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            other_name: rr.try_get("other_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            status: rr.try_get("status").map_err(|e| internal_error(e))?,
+            other_tag: rr.try_get("other_tag").map_err(|e| internal_error(e))?,
+            other_name: rr.try_get("other_name").map_err(|e| internal_error(e))?,
         });
     }
 
     Ok(Json(InternalTelegramClanResponse {
         linked: true,
         clan: Some(InternalTelegramClanInfo {
-            tag: cr.try_get("tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            name: cr.try_get("name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            description: cr.try_get("description").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            leader_username: cr.try_get("leader_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            coins: cr.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            my_role: cr.try_get("my_role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            tag: cr.try_get("tag").map_err(|e| internal_error(e))?,
+            name: cr.try_get("name").map_err(|e| internal_error(e))?,
+            description: cr.try_get("description").map_err(|e| internal_error(e))?,
+            leader_username: cr.try_get("leader_username").map_err(|e| internal_error(e))?,
+            coins: cr.try_get("coins").map_err(|e| internal_error(e))?,
+            my_role: cr.try_get("my_role").map_err(|e| internal_error(e))?,
             members,
             relations,
         }),
@@ -5029,7 +5070,7 @@ async fn internal_telegram_mail(
     .bind(query.telegram_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(user_id) = user_id else {
         return Ok(Json(InternalTelegramMailResponse {
@@ -5044,7 +5085,7 @@ async fn internal_telegram_mail(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if uuids.is_empty() {
         return Ok(Json(InternalTelegramMailResponse {
@@ -5066,18 +5107,18 @@ async fn internal_telegram_mail(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut parcels = Vec::with_capacity(rows.len());
     for r in rows {
         parcels.push(InternalTelegramMailParcel {
-            sender_username: r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            recipient_username: r.try_get("recipient_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            coins: r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            item_name: r.try_get("item_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            quantity: r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            message: r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            sender_username: r.try_get("sender_username").map_err(|e| internal_error(e))?,
+            recipient_username: r.try_get("recipient_username").map_err(|e| internal_error(e))?,
+            coins: r.try_get("coins").map_err(|e| internal_error(e))?,
+            item_name: r.try_get("item_name").map_err(|e| internal_error(e))?,
+            quantity: r.try_get("quantity").map_err(|e| internal_error(e))?,
+            message: r.try_get("message").map_err(|e| internal_error(e))?,
+            created_at: r.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -5133,22 +5174,22 @@ async fn internal_telegram_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in alert_rows {
-        let mut msg: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let world: Option<String> = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let x: Option<i32> = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let y: Option<i32> = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let z: Option<i32> = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut msg: String = r.try_get("message").map_err(|e| internal_error(e))?;
+        let world: Option<String> = r.try_get("world").map_err(|e| internal_error(e))?;
+        let x: Option<i32> = r.try_get("x").map_err(|e| internal_error(e))?;
+        let y: Option<i32> = r.try_get("y").map_err(|e| internal_error(e))?;
+        let z: Option<i32> = r.try_get("z").map_err(|e| internal_error(e))?;
         if let (Some(w), Some(cx), Some(cy), Some(cz)) = (world, x, y, z) {
             msg.push_str(&format!("\n📍 Координаты: {w} ({cx}, {cy}, {cz})"));
         }
         notifications.push(InternalTelegramNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            title: r.try_get("title").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            title: r.try_get("title").map_err(|e| internal_error(e))?,
             message: msg,
             report_id: None,
         });
@@ -5178,19 +5219,19 @@ async fn internal_telegram_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in fuel_rows {
-        let block_index: i32 = r.try_get("block_index").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let world: String = r.try_get("world").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let x: i32 = r.try_get("x").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let y: i32 = r.try_get("y").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let z: i32 = r.try_get("z").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let block_index: i32 = r.try_get("block_index").map_err(|e| internal_error(e))?;
+        let world: String = r.try_get("world").map_err(|e| internal_error(e))?;
+        let x: i32 = r.try_get("x").map_err(|e| internal_error(e))?;
+        let y: i32 = r.try_get("y").map_err(|e| internal_error(e))?;
+        let z: i32 = r.try_get("z").map_err(|e| internal_error(e))?;
+        let fuel_seconds: i64 = r.try_get("fuel_seconds").map_err(|e| internal_error(e))?;
         let mins = (fuel_seconds / 60).max(1);
         notifications.push(InternalTelegramNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
             kind: "fuel_low".to_string(),
             title: format!("⛽ Низкий заряд привата #{block_index}"),
             message: format!("Осталось топлива примерно на {mins} мин.\n📍 {world} ({x}, {y}, {z})"),
@@ -5220,15 +5261,15 @@ async fn internal_telegram_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in parcel_rows {
-        let sender: String = r.try_get("sender_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let coins: i64 = r.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let quantity: i32 = r.try_get("quantity").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let display_name: Option<String> = r.try_get("display_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let item_key: Option<String> = r.try_get("item_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let note: String = r.try_get("message").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let sender: String = r.try_get("sender_username").map_err(|e| internal_error(e))?;
+        let coins: i64 = r.try_get("coins").map_err(|e| internal_error(e))?;
+        let quantity: i32 = r.try_get("quantity").map_err(|e| internal_error(e))?;
+        let display_name: Option<String> = r.try_get("display_name").map_err(|e| internal_error(e))?;
+        let item_key: Option<String> = r.try_get("item_key").map_err(|e| internal_error(e))?;
+        let note: String = r.try_get("message").map_err(|e| internal_error(e))?;
 
         let mut parts = vec![format!("Отправитель: {sender}")];
         if coins > 0 {
@@ -5247,8 +5288,8 @@ async fn internal_telegram_notifications_pending(
         }
 
         notifications.push(InternalTelegramNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
             kind: "parcel".to_string(),
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
@@ -5281,12 +5322,12 @@ async fn internal_telegram_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in report_rows {
-        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let status: String = r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let note: Option<String> = r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let subject: String = r.try_get("subject").map_err(|e| internal_error(e))?;
+        let status: String = r.try_get("status").map_err(|e| internal_error(e))?;
+        let note: Option<String> = r.try_get("status_note").map_err(|e| internal_error(e))?;
         let status_ru = match status.as_str() {
             "reviewed" => "на рассмотрении",
             "resolved" => "решён",
@@ -5299,12 +5340,12 @@ async fn internal_telegram_notifications_pending(
             .map(|n| format!("\n💬 {n}"))
             .unwrap_or_default();
         notifications.push(InternalTelegramNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
             kind: "report_status".to_string(),
             title: "🚨 Статус репорта обновлён".to_string(),
             message: format!("«{subject}»: {status_ru}{suffix}"),
-            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -5334,13 +5375,13 @@ async fn internal_telegram_notifications_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in reply_rows {
-        let subject: String = r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let author_name: String = r.try_get("author_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let body: String = r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let subject: String = r.try_get("subject").map_err(|e| internal_error(e))?;
+        let author_name: String = r.try_get("author_name").map_err(|e| internal_error(e))?;
+        let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let body: String = r.try_get("body").map_err(|e| internal_error(e))?;
         let src_label = match source.as_str() {
             "telegram" => "Telegram",
             "discord" => "Discord",
@@ -5348,12 +5389,12 @@ async fn internal_telegram_notifications_pending(
             _ => "Сайт",
         };
         notifications.push(InternalTelegramNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            telegram_id: r.try_get("telegram_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
             kind: "report_reply".to_string(),
             title: format!("💬 Ответ по репорту «{subject}»"),
             message: format!("{author_name} ({src_label}):\n{body}"),
-            report_id: r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -5384,7 +5425,7 @@ async fn internal_telegram_notifications_ack(
         .bind(key)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
     let _ = sqlx::query("DELETE FROM telegram_dm_sent WHERE sent_at < now() - interval '14 days'")
         .execute(&pool)
@@ -5405,7 +5446,7 @@ async fn internal_telegram_audit_poll(
     )
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
         Some(id) => id,
@@ -5413,7 +5454,7 @@ async fn internal_telegram_audit_poll(
             let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_log")
                 .fetch_one(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             sqlx::query(
                 "INSERT INTO telegram_bot_kv (key, value, updated_at)
                  VALUES ('audit_last_id', $1, now())
@@ -5422,7 +5463,7 @@ async fn internal_telegram_audit_poll(
             .bind(max_id.to_string())
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             return Ok(Json(InternalDiscordAuditPollResponse { events: Vec::new() }));
         }
     };
@@ -5440,18 +5481,18 @@ async fn internal_telegram_audit_poll(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut events = Vec::with_capacity(rows.len());
     for r in rows {
         events.push(InternalDiscordAuditEvent {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            at: r.try_get("at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            event: r.try_get("event").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            user_id: r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            user_login: r.try_get("user_login").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            detail: r.try_get("detail").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            ip: r.try_get("ip").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: r.try_get("id").map_err(|e| internal_error(e))?,
+            at: r.try_get("at").map_err(|e| internal_error(e))?,
+            event: r.try_get("event").map_err(|e| internal_error(e))?,
+            user_id: r.try_get("user_id").map_err(|e| internal_error(e))?,
+            user_login: r.try_get("user_login").map_err(|e| internal_error(e))?,
+            detail: r.try_get("detail").map_err(|e| internal_error(e))?,
+            ip: r.try_get("ip").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -5480,7 +5521,7 @@ async fn internal_telegram_audit_ack(
     .bind(body.last_id.to_string())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -5514,7 +5555,7 @@ async fn internal_telegram_chat_poll(
     )
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let last_id = match stored.and_then(|s| s.parse::<i64>().ok()) {
         Some(id) => id,
@@ -5522,7 +5563,7 @@ async fn internal_telegram_chat_poll(
             let max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM chat_messages")
                 .fetch_one(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             sqlx::query(
                 "INSERT INTO telegram_bot_kv (key, value, updated_at)
                  VALUES ('chat_last_id', $1, now())
@@ -5531,7 +5572,7 @@ async fn internal_telegram_chat_poll(
             .bind(max_id.to_string())
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             return Ok(Json(InternalTelegramChatPollResponse {
                 messages: Vec::new(),
                 max_id,
@@ -5551,19 +5592,19 @@ async fn internal_telegram_chat_poll(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut max_id = last_id;
     let mut messages = Vec::with_capacity(rows.len());
 
     for r in rows {
-        let id: i64 = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id: i64 = r.try_get("id").map_err(|e| internal_error(e))?;
         max_id = max_id.max(id);
-        let sender_name: String = r.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let text: String = r.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let source: String = r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
+        let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
+        let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let conversation_id: Option<String> = r.try_get("conversation_id").map_err(|e| internal_error(e))?;
+        let conversation_name: Option<String> = r.try_get("conversation_name").map_err(|e| internal_error(e))?;
 
         let (conversation_title, participant_telegram_ids) = if let Some(cid) = conversation_id.as_deref() {
             let tg_ids: Vec<i64> = sqlx::query_scalar(
@@ -5575,7 +5616,7 @@ async fn internal_telegram_chat_poll(
             .bind(cid)
             .fetch_all(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             if tg_ids.is_empty() {
                 continue;
             }
@@ -5592,7 +5633,7 @@ async fn internal_telegram_chat_poll(
                 .bind(cid)
                 .fetch_all(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
                 if names.is_empty() {
                     "ЛС".to_string()
                 } else {
@@ -5640,7 +5681,7 @@ async fn internal_telegram_chat_ack(
     .bind(body.last_id.to_string())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -5678,14 +5719,14 @@ async fn internal_telegram_chat_send(
     .bind(body.telegram_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (user_id, sender_name, sender_uuid) = match linked {
         Some(r) => {
-            let uid: i64 = r.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let login: String = r.try_get("login_displayed").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let mc_name: Option<String> = r.try_get("mc_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let uid: i64 = r.try_get("user_id").map_err(|e| internal_error(e))?;
+            let login: String = r.try_get("login_displayed").map_err(|e| internal_error(e))?;
+            let mc_name: Option<String> = r.try_get("mc_name").map_err(|e| internal_error(e))?;
+            let mc_uuid: Option<String> = r.try_get("mc_uuid").map_err(|e| internal_error(e))?;
             (Some(uid), mc_name.unwrap_or(login), mc_uuid)
         }
         None => {
@@ -5713,7 +5754,7 @@ async fn internal_telegram_chat_send(
         .bind(uid)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         if member.is_none() {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -5731,7 +5772,7 @@ async fn internal_telegram_chat_send(
         .bind(body.telegram_message_id.trim())
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let _ = sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
             .bind(cid)
@@ -5753,7 +5794,7 @@ async fn internal_telegram_chat_send(
     .bind(body.telegram_message_id.trim())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::CREATED)
 }
@@ -5809,7 +5850,7 @@ async fn internal_telegram_reports_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let new_ids: Vec<String> = rows
         .iter()
@@ -5819,23 +5860,23 @@ async fn internal_telegram_reports_pending(
 
     let mut reports = Vec::with_capacity(rows.len());
     for r in rows {
-        let id: String = r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id: String = r.try_get("id").map_err(|e| internal_error(e))?;
         let mut comments = new_comments_map.remove(&id).unwrap_or_default();
         if comments.len() > 5 {
             comments = comments.split_off(comments.len() - 5);
         }
         reports.push(InternalDiscordReportItem {
             id,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            body: r.try_get("body").map_err(|e| internal_error(e))?,
+            reporter: r.try_get("reporter").map_err(|e| internal_error(e))?,
+            target_username: r.try_get("target_username").map_err(|e| internal_error(e))?,
+            source: r.try_get("source").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
+            status_note: r.try_get("status_note").map_err(|e| internal_error(e))?,
+            created_at: r.try_get("created_at").map_err(|e| internal_error(e))?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|e| internal_error(e))?,
             comments,
         });
     }
@@ -5864,7 +5905,7 @@ async fn internal_telegram_reports_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let update_ids: Vec<String> = update_rows
         .iter()
@@ -5874,24 +5915,24 @@ async fn internal_telegram_reports_pending(
 
     let mut updates = Vec::with_capacity(update_rows.len());
     for r in update_rows {
-        let report_id: String = r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let report_id: String = r.try_get("report_id").map_err(|e| internal_error(e))?;
         let mut comments = comments_map.remove(&report_id).unwrap_or_default();
         if comments.len() > 5 {
             comments = comments.split_off(comments.len() - 5);
         }
         updates.push(InternalTelegramReportCardUpdate {
             report_id,
-            chat_id: r.try_get("chat_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            message_id: r.try_get("message_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            kind: r.try_get("kind").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reporter: r.try_get("reporter").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            target_username: r.try_get("target_username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            latest_comment_id: r.try_get("latest_comment_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            chat_id: r.try_get("chat_id").map_err(|e| internal_error(e))?,
+            message_id: r.try_get("message_id").map_err(|e| internal_error(e))?,
+            kind: r.try_get("kind").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            body: r.try_get("body").map_err(|e| internal_error(e))?,
+            reporter: r.try_get("reporter").map_err(|e| internal_error(e))?,
+            target_username: r.try_get("target_username").map_err(|e| internal_error(e))?,
+            source: r.try_get("source").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
+            status_note: r.try_get("status_note").map_err(|e| internal_error(e))?,
+            latest_comment_id: r.try_get("latest_comment_id").map_err(|e| internal_error(e))?,
             comments,
         });
     }
@@ -5946,7 +5987,7 @@ async fn internal_telegram_reports_ack(
     .bind(body.last_comment_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -5976,7 +6017,7 @@ async fn internal_telegram_report_by_message(
     .bind(query.message_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(Json(InternalTelegramReportByMessageResponse { report_id }))
 }
 
@@ -6007,12 +6048,12 @@ async fn internal_telegram_reports_create(
         input.target_username.as_deref(),
     )?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("telegram_report:{}", input.telegram_id))
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let linked_user_id: Option<i64> = sqlx::query_scalar(
         "SELECT user_id FROM telegram_accounts WHERE telegram_id = $1",
@@ -6020,7 +6061,7 @@ async fn internal_telegram_reports_create(
     .bind(input.telegram_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let on_cooldown: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -6034,7 +6075,7 @@ async fn internal_telegram_reports_create(
     .bind(REPORT_COOLDOWN_SECONDS)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if on_cooldown {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -6046,7 +6087,7 @@ async fn internal_telegram_reports_create(
         .bind(uid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         None
     };
@@ -6073,9 +6114,9 @@ async fn internal_telegram_reports_create(
     .bind(report.target_username.as_deref())
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "report_submitted", linked_user_id, Some(&report.kind), Some("telegram")).await;
     Ok((
         StatusCode::CREATED,
@@ -6106,7 +6147,7 @@ async fn internal_telegram_reports_mine(
     .bind(query.telegram_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
@@ -6124,7 +6165,7 @@ async fn internal_telegram_reports_mine(
     .bind(linked_uid)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
     let mut comments_map = load_report_comments_map(&pool, &ids).await?;
     let mut views = Vec::with_capacity(rows.len());
@@ -6168,22 +6209,22 @@ async fn start_link(
 ) -> Result<Json<LinkCode>, StatusCode> {
     let code = new_link_code()?;
     let code_hash = hash_token(&code);
-    let mut transaction = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut transaction = pool.begin().await.map_err(|e| internal_error(e))?;
     // Serialize issuance even when there are no existing codes to lock. Under
     // READ COMMITTED the following DELETE then sees the previous issuer's commit.
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_one(&mut *transaction).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let linked: i64 = sqlx::query_scalar("SELECT count(*) FROM minecraft_accounts WHERE user_id=$1")
-        .bind(user_id).fetch_one(&mut *transaction).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).fetch_one(&mut *transaction).await.map_err(|e| internal_error(e))?;
     if linked >= MAX_LINKED_ACCOUNTS { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     // Only the newest code is ever valid.
     sqlx
         ::query("DELETE FROM link_codes WHERE user_id = $1 AND used_at IS NULL")
         .bind(user_id)
         .execute(&mut *transaction).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let row = sqlx
         ::query(
             "INSERT INTO link_codes (user_id, code_hash, expires_at)
@@ -6194,11 +6235,11 @@ async fn start_link(
         .bind(&code_hash)
         .bind(link_code_ttl_seconds())
         .fetch_one(&mut *transaction).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let expires_in: i64 = row
         .try_get("expires_in")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    transaction.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
+    transaction.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "link_code_created", Some(user_id), None, Some(&client_ip(&headers))).await;
     Ok(Json(LinkCode { code, expires_in }))
 }
@@ -6216,14 +6257,14 @@ async fn claim_link(
     if code.is_empty() || !is_uuid(&uuid) || !is_minecraft_username(&username) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut transaction = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut transaction = pool.begin().await.map_err(|e| internal_error(e))?;
     // Match start_link's user -> code lock order, so issuance and claims never
     // deadlock. The user lock serializes distinct claims for the fourth slot.
     let candidate: Option<i64> = sqlx::query_scalar("SELECT user_id FROM link_codes WHERE code_hash=$1 AND used_at IS NULL AND expires_at>now()")
-        .bind(hash_token(&code)).fetch_optional(&mut *transaction).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(hash_token(&code)).fetch_optional(&mut *transaction).await.map_err(|e| internal_error(e))?;
     let candidate = candidate.ok_or(StatusCode::NOT_FOUND)?;
     let exists = sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(candidate).fetch_optional(&mut *transaction).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(candidate).fetch_optional(&mut *transaction).await.map_err(|e| internal_error(e))?;
     if exists.is_none() { return Err(StatusCode::NOT_FOUND); }
     // Marking the code used is the single-use gate: only one claim can win it.
     let claimed = sqlx
@@ -6234,16 +6275,16 @@ async fn claim_link(
         )
         .bind(hash_token(&code))
         .fetch_optional(&mut *transaction).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     // An unknown, used, or expired code is answered identically.
     let Some(claimed) = claimed else {
         return Err(StatusCode::NOT_FOUND);
     };
     let user_id: i64 = claimed
         .try_get("user_id")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let linked: i64 = sqlx::query_scalar("SELECT count(*) FROM minecraft_accounts WHERE user_id=$1")
-        .bind(user_id).fetch_one(&mut *transaction).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).fetch_one(&mut *transaction).await.map_err(|e| internal_error(e))?;
     if linked >= MAX_LINKED_ACCOUNTS { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     let is_staff_char: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM staff_minecraft_accounts WHERE uuid = $1)",
@@ -6251,7 +6292,7 @@ async fn claim_link(
     .bind(&uuid)
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if is_staff_char {
         return Err(StatusCode::CONFLICT);
     }
@@ -6271,7 +6312,7 @@ async fn claim_link(
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
-    transaction.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    transaction.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "link_claimed", Some(user_id), Some(&uuid), Some(&ip)).await;
     Ok(StatusCode::OK)
 }
@@ -6306,7 +6347,7 @@ async fn link_status(
         ::query("SELECT 1 FROM minecraft_accounts WHERE uuid = $1")
         .bind(&uuid)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .is_some();
     if linked { Ok(StatusCode::OK) } else { Err(StatusCode::NOT_FOUND) }
 }
@@ -6381,7 +6422,7 @@ async fn start_mc_password_reset(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(username) = linked_username else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -6390,10 +6431,10 @@ async fn start_mc_password_reset(
         .bind(session.user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let email: String = user_row.try_get("email").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let password_hash: String = user_row.try_get("password_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let email: String = user_row.try_get("email").map_err(|e| internal_error(e))?;
+    let password_hash: String = user_row.try_get("password_hash").map_err(|e| internal_error(e))?;
     let user_locale: String = user_row
         .try_get::<Option<String>, _>("locale")
         .unwrap_or(None)
@@ -6415,7 +6456,7 @@ async fn start_mc_password_reset(
     .bind(&uuid)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if recent {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -6423,11 +6464,11 @@ async fn start_mc_password_reset(
     let challenge = new_session_token()?;
     let code = registration_code()?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM mc_password_reset_codes WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let updated = sqlx::query(
         "INSERT INTO mc_password_reset_codes (user_id, uuid, username, challenge_hash, code_hash, expires_at)
@@ -6449,33 +6490,33 @@ async fn start_mc_password_reset(
     .bind(hash_token(&format!("{challenge}:{code}")))
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if updated.rows_affected() == 0 {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
 
-    if ip_limit_exceeded(&pool, "mc_reset_email", 5, 3600, &hash_token(&email))
+    if ip_limit_exceeded(&mut *tx, "mc_reset_email", 5, 3600, &hash_token(&email))
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .is_some()
     {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
 
-    let (subject, text_body, html_body) = mail_mc_password_reset(&user_locale, &username, &code);
-    send_account_mail(&email, &subject, text_body, html_body).await?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    send_code_mail(&pool, vec![(email, mail_mc_password_reset(&user_locale, &username, &code))],
+        "DELETE FROM mc_password_reset_codes WHERE challenge_hash = $1", hash_token(&challenge)).await?;
 
     let expires_in: i64 = sqlx::query_scalar(
         "SELECT greatest(0, floor(extract(epoch FROM expires_at - clock_timestamp())))::bigint
          FROM mc_password_reset_codes WHERE user_id = $1",
     )
     .bind(session.user_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let _ = audit(&pool, "mc_password_reset_code_sent", Some(session.user_id), Some(&uuid), Some(&ip)).await;
 
     Ok((
@@ -6507,7 +6548,7 @@ async fn confirm_mc_password_reset(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT username, code_hash, failed_attempts
          FROM mc_password_reset_codes
@@ -6519,16 +6560,16 @@ async fn confirm_mc_password_reset(
     .bind(hash_token(&input.challenge))
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(row) = row else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    let failed_attempts: i32 = row.try_get("failed_attempts").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let failed_attempts: i32 = row.try_get("failed_attempts").map_err(|e| internal_error(e))?;
     if failed_attempts >= 5 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let stored_hash: String = row.try_get("code_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let stored_hash: String = row.try_get("code_hash").map_err(|e| internal_error(e))?;
     let expected_hash = hash_token(&format!("{}:{}", input.challenge, input.code));
     if !constant_time_eq(stored_hash.as_bytes(), expected_hash.as_bytes()) {
         sqlx::query(
@@ -6537,8 +6578,8 @@ async fn confirm_mc_password_reset(
         .bind(session.user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -6546,7 +6587,7 @@ async fn confirm_mc_password_reset(
         .bind(session.user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let current_username: Option<String> = sqlx::query_scalar(
         "SELECT username FROM minecraft_accounts WHERE user_id = $1 AND uuid = $2",
@@ -6555,9 +6596,9 @@ async fn confirm_mc_password_reset(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(username) = current_username else {
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         return Err(StatusCode::NOT_FOUND);
     };
 
@@ -6571,9 +6612,9 @@ async fn confirm_mc_password_reset(
     .bind(&username)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "mc_password_reset_requested", Some(session.user_id), Some(&uuid), Some(&ip)).await;
 
     Ok((
@@ -6602,14 +6643,14 @@ async fn internal_auth_resets_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut resets = Vec::with_capacity(rows.len());
     for row in rows {
         resets.push(InternalAuthResetItem {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            uuid: row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            username: row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            uuid: row.try_get("uuid").map_err(|e| internal_error(e))?,
+            username: row.try_get("username").map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(InternalAuthResetsResponse { resets }))
@@ -6642,10 +6683,10 @@ async fn internal_auth_resets_ack(
         .bind(clean_error.as_deref())
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         if let Some(row) = updated {
-            let user_id: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let user_id: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
+            let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
             let event = if item.ok { "mc_password_reset_done" } else { "mc_password_reset_failed" };
             let _ = audit(&pool, event, Some(user_id), Some(&uuid), None).await;
         }
@@ -6692,7 +6733,7 @@ async fn link_email(
     )
         .bind(&uuid)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], masked_email(&email)))
 }
@@ -6715,7 +6756,7 @@ async fn internal_get_locale(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], normalize_locale(Some(&locale))))
 }
@@ -6742,7 +6783,7 @@ async fn internal_set_locale(
     .bind(locale)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if updated.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -6760,17 +6801,17 @@ async fn list_links(
         )
         .bind(user_id)
         .fetch_all(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let mut accounts = Vec::with_capacity(rows.len());
     for row in rows {
         accounts.push(LinkedAccount {
-            uuid: row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: row.try_get("uuid").map_err(|e| internal_error(e))?,
             username: row
                 .try_get("username")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
             linked_at: row
                 .try_get("linked_at")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(LinkedAccounts { accounts }))
@@ -6788,20 +6829,20 @@ async fn unlink_account(
     if user_is_chat_restricted(&pool, user_id).await? {
         return Err(StatusCode::FORBIDDEN);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     sqlx::query("SELECT uuid FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2 FOR UPDATE")
-        .bind(&uuid).bind(user_id).fetch_optional(&mut *tx).await.map_err(market_db)?.ok_or(StatusCode::NOT_FOUND)?;
+        .bind(&uuid).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| market_db(e))?.ok_or(StatusCode::NOT_FOUND)?;
     let busy: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM market_listings WHERE uuid=$1 AND status IN ('pending','active'))
              OR EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending')
              OR EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')
              OR EXISTS(SELECT 1 FROM private_fuel_deliveries WHERE uuid=$1 AND status='pending')",
     )
-        .bind(&uuid).fetch_one(&mut *tx).await.map_err(market_db)?;
+        .bind(&uuid).fetch_one(&mut *tx).await.map_err(|e| market_db(e))?;
     if busy { return Err(StatusCode::CONFLICT); }
     sqlx::query("DELETE FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2")
-        .bind(&uuid).bind(user_id).execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .bind(&uuid).bind(user_id).execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     let _ = audit(
         &pool,
         "link_unlinked",
@@ -6957,15 +6998,15 @@ async fn report_stats(
     if !valid_stats_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut transaction = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let payload_hash = hash_token(&serde_json::to_string(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+    let mut transaction = pool.begin().await.map_err(|e| internal_error(e))?;
+    let payload_hash = hash_token(&serde_json::to_string(&report).map_err(|e| internal_error(e))?);
     let inserted = sqlx::query("INSERT INTO stats_reports (report_id, payload_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(&report.report_id).bind(&payload_hash)
-        .execute(&mut *transaction).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *transaction).await.map_err(|e| internal_error(e))?;
     if inserted.rows_affected() == 0 {
         let existing: String = sqlx::query_scalar("SELECT payload_hash FROM stats_reports WHERE report_id = $1")
             .bind(&report.report_id).fetch_one(&mut *transaction).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         return if existing == payload_hash { Ok(StatusCode::OK) } else { Err(StatusCode::CONFLICT) };
     }
     for player in &report.players {
@@ -7054,9 +7095,9 @@ async fn report_stats(
             .bind(player.villager_trades)
             .bind(player.raids_won)
             .execute(&mut *transaction).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
-    transaction.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    transaction.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -7070,7 +7111,7 @@ async fn balance_for_player(
     let uuid = input.uuid.trim().to_lowercase();
     if !is_uuid(&uuid) { return Err(StatusCode::BAD_REQUEST); }
     let coins: Option<i64> = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1")
-        .bind(uuid).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(uuid).fetch_optional(&pool).await.map_err(|e| internal_error(e))?;
     Ok(([(header::CACHE_CONTROL, "no-store")], coins.unwrap_or(0).to_string()))
 }
 
@@ -7259,13 +7300,13 @@ async fn report_inventory(
     if !valid_inventory_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let slots = serde_json::to_string(&report.slots).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let slots = serde_json::to_string(&report.slots).map_err(|e| internal_error(e))?;
     let ender_chest = report
         .ender_chest
         .as_ref()
         .map(serde_json::to_string)
         .transpose()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query(
         "INSERT INTO player_inventory (uuid, username, slots, ender_chest)
          VALUES ($1, $2, $3::jsonb, $4::jsonb)
@@ -7280,7 +7321,7 @@ async fn report_inventory(
         .bind(slots)
         .bind(ender_chest)
         .execute(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -7337,7 +7378,7 @@ async fn attach_slot_icons(
             .bind(&icon_keys)
             .fetch_all(pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         for icon in icon_rows {
             let key: String = icon.get("key");
             let data_url: String = icon.get("data_url");
@@ -7370,7 +7411,7 @@ async fn player_inventory(
                            FROM player_inventory WHERE uuid = $1")
         .bind(&uuid)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let Some(row) = row else {
         return Ok((
             [(header::CACHE_CONTROL, "no-store")],
@@ -7379,13 +7420,13 @@ async fn player_inventory(
     };
     let slots_json: String = row.get("slots");
     let raw: Vec<Option<InventorySlotReport>> =
-        serde_json::from_str(&slots_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        serde_json::from_str(&slots_json).map_err(|e| internal_error(e))?;
     let (slots, _) = attach_slot_icons(&pool, Some(raw), None).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(InventoryView {
             marketplace: sqlx::query("SELECT id,status FROM market_listings WHERE uuid=$1 ORDER BY created_at DESC LIMIT 1")
-                .bind(&uuid).fetch_optional(&pool).await.map_err(market_db)?
+                .bind(&uuid).fetch_optional(&pool).await.map_err(|e| market_db(e))?
                 .map(|r| serde_json::json!({"id":r.get::<String,_>("id"),"status":r.get::<String,_>("status")})),
             deletion: inventory_deletion(&pool, &uuid).await?,
             username: Some(row.get("username")),
@@ -7454,7 +7495,7 @@ async fn admin_list_inventories(
     .bind(&q_bare)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let list: Vec<AdminInventorySummary> = rows
         .into_iter()
@@ -7497,7 +7538,7 @@ async fn admin_get_player_inventory(
         .bind(&lower)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         let dotted = format!(".{}", lower.trim_start_matches('.'));
         sqlx::query(
@@ -7517,7 +7558,7 @@ async fn admin_get_player_inventory(
         .bind(&dotted)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     };
 
     let Some(row) = row else {
@@ -7533,11 +7574,11 @@ async fn admin_get_player_inventory(
     let raw_slots: Option<Vec<Option<InventorySlotReport>>> = slots_json
         .map(|s| serde_json::from_str(&s))
         .transpose()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let raw_ender: Option<Vec<Option<InventorySlotReport>>> = ender_json
         .map(|s| serde_json::from_str(&s))
         .transpose()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let (slots, ender_chest) = attach_slot_icons(&pool, raw_slots, raw_ender).await?;
     Ok((
@@ -7563,14 +7604,14 @@ struct InventoryDeletion { request_id: String, slot: i32, status: String }
 
 async fn inventory_deletion(pool: &sqlx::PgPool, uuid: &str) -> Result<Option<InventoryDeletion>, StatusCode> {
     let row = sqlx::query("SELECT request_id, slot, status FROM inventory_deletions WHERE uuid=$1 ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 1")
-        .bind(uuid).fetch_optional(pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(uuid).fetch_optional(pool).await.map_err(|e| internal_error(e))?;
     Ok(row.map(|r| InventoryDeletion { request_id: r.get("request_id"), slot: r.get("slot"), status: r.get("status") }))
 }
 
 async fn sync_inventory_deletions(State(pool): State<sqlx::PgPool>, headers: HeaderMap)
     -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
     require_service_token(&headers)?;
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let rows = sqlx::query(
         "SELECT a.uuid, a.username, d.request_id, d.slot, d.fingerprint, d.quantity
          FROM minecraft_accounts a
@@ -7586,11 +7627,11 @@ async fn sync_inventory_deletions(State(pool): State<sqlx::PgPool>, headers: Hea
          LIMIT 25
          FOR UPDATE OF a SKIP LOCKED",
     )
-        .fetch_all(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .fetch_all(&mut *tx).await.map_err(|e| internal_error(e))?;
     let uuids: Vec<String> = rows.iter().map(|r| r.get("uuid")).collect();
     sqlx::query("UPDATE minecraft_accounts SET inventory_checked_at=now() WHERE uuid=ANY($1::text[])")
-        .bind(&uuids).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&uuids).execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(rows.into_iter().map(|r| serde_json::json!({
         "uuid": r.get::<String,_>("uuid"),
         "username": r.get::<String,_>("username"),
@@ -7625,11 +7666,11 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
             return Err(StatusCode::BAD_REQUEST);
         }
     }
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "UPDATE inventory_deletions SET status=$3 WHERE uuid=$1 AND request_id=$2 AND status='pending' RETURNING uuid, parcel_id::text AS parcel_id, fuel_block_index, fuel_tier",
     )
-        .bind(&body.uuid).bind(&body.request_id).bind(&body.status).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&body.uuid).bind(&body.request_id).bind(&body.status).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Err(StatusCode::CONFLICT); };
     let parcel_id: Option<String> = row.get("parcel_id");
     let fuel_block_index: Option<i32> = row.get("fuel_block_index");
@@ -7638,7 +7679,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
         if body.status == "deleted" {
             let rows = load_player_cluster_rows_tx(&mut tx, &body.uuid)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             let clusters = compute_player_clusters(&rows);
             let (target_index, core_count) = match rows.iter().find(|r| r.block_index == block_index) {
                 Some(r) if r.placed => match clusters.get(&block_index) {
@@ -7681,7 +7722,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                 .bind(t4)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
 
                 let _ = sqlx::query(
                     "INSERT INTO audit_log (event, user_id, detail)
@@ -7702,7 +7743,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
                     .bind(bytes)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
             }
         } else {
             let cancelled = sqlx::query(
@@ -7711,7 +7752,7 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
             .bind(&pid)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             if let Some(c) = cancelled {
                 let refund_coins: i64 = c.get("coins");
                 let sender_uuid: String = c.get("sender_uuid");
@@ -7723,17 +7764,47 @@ async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>, headers: 
         }
     }
     sqlx::query("UPDATE player_inventory SET slots=$2,updated_at=now() WHERE uuid=$1")
-        .bind(&body.uuid).bind(serde_json::to_value(body.slots).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&body.uuid).bind(serde_json::to_value(body.slots).map_err(|e| internal_error(e))?)
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
 
 // --- Marketplace: confirmed item escrow and atomic coin trades --------------
 
-fn market_db(_: sqlx::Error) -> StatusCode {
+/// Answers `500` and records why, with the source line that failed. Call it from a
+/// closure (`|e| internal_error(e)`) so `track_caller` sees that line.
+#[track_caller]
+fn internal_error(error: impl std::fmt::Display) -> StatusCode {
+    eprintln!("[error] src/main.rs:{}: {error}", std::panic::Location::caller().line());
     StatusCode::INTERNAL_SERVER_ERROR
+}
+
+#[track_caller]
+fn market_db(error: sqlx::Error) -> StatusCode {
+    internal_error(error)
+}
+
+/// Names the route behind every server-side failure. The matched pattern is logged,
+/// not the real path, so ids and query strings stay out of the log.
+async fn log_server_errors(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_owned());
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    if response.status().is_server_error() {
+        eprintln!(
+            "[error] {method} {} -> {} after {} ms",
+            route.as_deref().unwrap_or("(static)"),
+            response.status().as_u16(),
+            started.elapsed().as_millis()
+        );
+    }
+    response
 }
 fn market_header(headers: &HeaderMap) -> Result<(), StatusCode> {
     if headers.get("x-marketplace").and_then(|v| v.to_str().ok()) != Some("trade") {
@@ -7810,7 +7881,7 @@ async fn create_market_listing(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let fee = economy_policy(&mut *tx).await?.commission_bps;
     if body.expected_commission_bps != fee {
         return Err(StatusCode::PRECONDITION_FAILED);
@@ -7822,10 +7893,10 @@ async fn create_market_listing(
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let username = username.ok_or(StatusCode::NOT_FOUND)?;
     let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending') OR EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')")
-        .bind(&uuid).fetch_one(&mut *tx).await.map_err(market_db)?;
+        .bind(&uuid).fetch_one(&mut *tx).await.map_err(|e| market_db(e))?;
     if busy {
         return Err(StatusCode::CONFLICT);
     }
@@ -7835,7 +7906,7 @@ async fn create_market_listing(
     .bind(&uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if count >= 100 {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -7846,7 +7917,7 @@ async fn create_market_listing(
     .bind(body.slot as i32)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let mut item = item.ok_or(StatusCode::CONFLICT)?;
     if item["fingerprint"].as_str() != Some(&body.fingerprint)
         || item["amount"].as_i64().unwrap_or(0) < i64::from(body.quantity)
@@ -7857,11 +7928,11 @@ async fn create_market_listing(
     let id = new_session_token()?;
     sqlx::query("INSERT INTO market_listings(id,user_id,uuid,username,item,quantity,remaining,unit_price,lot_price,commission_bps,status) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,'pending')")
         .bind(&id).bind(user_id).bind(&uuid).bind(&username).bind(item).bind(body.quantity)
-        .bind(body.unit_price).bind(body.lot_price).bind(fee).execute(&mut *tx).await.map_err(market_db)?;
+        .bind(body.unit_price).bind(body.lot_price).bind(fee).execute(&mut *tx).await.map_err(|e| market_db(e))?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,slot,fingerprint) VALUES($1,$2,$3,$4,'withdraw',$5,$6,$7)")
         .bind(new_session_token()?).bind(id).bind(uuid).bind(username).bind(body.quantity).bind(body.slot as i32).bind(body.fingerprint)
-        .execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -7901,13 +7972,13 @@ async fn in_game_market_sell(
     if !(1..=1_000_000_000).contains(&lot_price) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let fee = economy_policy(&mut *tx).await?.commission_bps;
     let account = sqlx::query("SELECT user_id, username FROM minecraft_accounts WHERE uuid=$1 FOR UPDATE")
         .bind(&uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     let Some(row) = account else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -7915,7 +7986,7 @@ async fn in_game_market_sell(
     let username: String = row.get("username");
 
     let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending') OR EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')")
-        .bind(&uuid).fetch_one(&mut *tx).await.map_err(market_db)?;
+        .bind(&uuid).fetch_one(&mut *tx).await.map_err(|e| market_db(e))?;
     if busy {
         return Err(StatusCode::CONFLICT);
     }
@@ -7926,7 +7997,7 @@ async fn in_game_market_sell(
     .bind(&uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if count >= 100 {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -7937,11 +8008,11 @@ async fn in_game_market_sell(
 
     sqlx::query("INSERT INTO market_listings(id,user_id,uuid,username,item,quantity,remaining,unit_price,lot_price,commission_bps,status) VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,'pending')")
         .bind(&id).bind(user_id).bind(&uuid).bind(&username).bind(&item_json).bind(body.quantity)
-        .bind(body.unit_price).bind(lot_price).bind(fee).execute(&mut *tx).await.map_err(market_db)?;
+        .bind(body.unit_price).bind(lot_price).bind(fee).execute(&mut *tx).await.map_err(|e| market_db(e))?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,slot,fingerprint) VALUES($1,$2,$3,$4,'withdraw',$5,$6,$7)")
         .bind(&task_id).bind(&id).bind(&uuid).bind(&username).bind(body.quantity).bind(body.slot as i32).bind(&body.fingerprint)
-        .execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
 
     Ok((
         StatusCode::CREATED,
@@ -7996,7 +8067,7 @@ async fn in_game_marketplace_listings(
                 .bind(&uuid)
                 .fetch_optional(&pool)
                 .await
-                .map_err(market_db)?
+                .map_err(|e| market_db(e))?
                 .unwrap_or(0)
         } else {
             0
@@ -8013,7 +8084,7 @@ async fn in_game_marketplace_listings(
     .bind(query_str)
     .fetch_one(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let rows = sqlx::query(
         "SELECT l.id, l.uuid, l.user_id, l.username, l.item, l.quantity, l.remaining, l.unit_price, l.lot_price, l.commission_bps, l.item_bytes
@@ -8028,7 +8099,7 @@ async fn in_game_marketplace_listings(
     .bind(offset)
     .fetch_all(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let buyer_lower = body.buyer_uuid.as_deref().map(|s| s.to_lowercase());
     let listings: Vec<serde_json::Value> = rows
@@ -8100,14 +8171,14 @@ async fn in_game_marketplace_buy(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let buyer_account = sqlx::query(
         "SELECT user_id, username FROM minecraft_accounts WHERE uuid=$1 FOR UPDATE",
     )
     .bind(&buyer_uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let Some(buyer_row) = buyer_account else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -8120,7 +8191,7 @@ async fn in_game_marketplace_buy(
     .bind(&buyer_uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -8129,7 +8200,7 @@ async fn in_game_marketplace_buy(
         .bind(&body.listing_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
 
     if listing.get::<String, _>("status") != "active" {
@@ -8172,10 +8243,10 @@ async fn in_game_marketplace_buy(
     sqlx::query("INSERT INTO player_stats(uuid,username) SELECT * FROM unnest($1::text[],$2::text[]) AS w(uuid,username) ORDER BY uuid ON CONFLICT(uuid) DO NOTHING")
         .bind(vec![&buyer_uuid, &seller_uuid])
         .bind(vec![buyer_username.clone(), listing.get::<String, _>("username")])
-        .execute(&mut *tx).await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
     sqlx::query("SELECT uuid FROM player_stats WHERE uuid=ANY($1::text[]) ORDER BY uuid FOR UPDATE")
         .bind(vec![&buyer_uuid, &seller_uuid])
-        .fetch_all(&mut *tx).await.map_err(market_db)?;
+        .fetch_all(&mut *tx).await.map_err(|e| market_db(e))?;
 
     let order_id = new_session_token()?;
     coin_reason(&mut tx, "market_purchase", &order_id).await?;
@@ -8184,7 +8255,7 @@ async fn in_game_marketplace_buy(
         .bind(total)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .rows_affected();
     if charged == 0 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -8196,7 +8267,7 @@ async fn in_game_marketplace_buy(
         .bind(total)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .rows_affected();
     if paid == 0 {
         return Err(StatusCode::CONFLICT);
@@ -8209,7 +8280,7 @@ async fn in_game_marketplace_buy(
             .bind(commission)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
     }
 
     sqlx::query("UPDATE market_listings SET gross_sold=gross_sold+$2,fee_paid=fee_paid+$3 WHERE id=$1")
@@ -8218,13 +8289,13 @@ async fn in_game_marketplace_buy(
         .bind(commission)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     sqlx::query("UPDATE market_listings SET remaining=remaining-$2,status=CASE WHEN remaining=$2 THEN 'closed' ELSE 'active' END WHERE id=$1")
         .bind(&body.listing_id)
         .bind(body.quantity)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     let hash = hash_token(&format!("{}:{order_id}", body.listing_id));
     sqlx::query("INSERT INTO market_orders(id,user_id,payload_hash,listing_id,buyer_uuid,quantity,total,commission) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
@@ -8238,7 +8309,7 @@ async fn in_game_marketplace_buy(
         .bind(commission)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     let task_id = new_session_token()?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
@@ -8250,15 +8321,15 @@ async fn in_game_marketplace_buy(
         .bind(bytes)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     let remaining_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid=$1")
         .bind(&buyer_uuid)
         .fetch_one(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
 
     let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
     let (title, msg) = if seller_loc == "en" {
@@ -8302,7 +8373,7 @@ async fn in_game_marketplace_cancel(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let listing = sqlx::query(
         "SELECT item_bytes, username, remaining, status FROM market_listings WHERE id=$1 AND uuid=$2 FOR UPDATE",
     )
@@ -8310,7 +8381,7 @@ async fn in_game_marketplace_cancel(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     if listing.get::<String, _>("status") != "active" {
@@ -8327,7 +8398,7 @@ async fn in_game_marketplace_cancel(
     .bind(&uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -8336,7 +8407,7 @@ async fn in_game_marketplace_cancel(
         .bind(&body.listing_id)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     let task_id = new_session_token()?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
@@ -8348,9 +8419,9 @@ async fn in_game_marketplace_cancel(
         .bind(listing.get::<Option<String>, _>("item_bytes"))
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::json!({
@@ -8384,7 +8455,7 @@ async fn marketplace(
         AND position(lower($3) in lower(coalesce(l.item->>'display_name','') || ' ' || replace(l.item->>'key','_',' ') || ' ' || (l.item->>'key') || ' ' || l.username))>0
         AND ($4::text IS NULL OR (l.created_at,l.id)<(SELECT created_at,id FROM market_listings WHERE id=$4))
         ORDER BY l.created_at DESC,l.id DESC LIMIT 51")
-        .bind(user_id).bind(query.mine).bind(query.q.trim()).bind(query.cursor).fetch_all(&pool).await.map_err(market_db)?;
+        .bind(user_id).bind(query.mine).bind(query.q.trim()).bind(query.cursor).fetch_all(&pool).await.map_err(|e| market_db(e))?;
     let more = rows.len() > 50;
     rows.truncate(50);
     let next_cursor = if more {
@@ -8408,7 +8479,7 @@ async fn marketplace(
     }).collect();
     let deliveries = sqlx::query("SELECT t.id,t.username,t.quantity,t.status,l.item FROM market_tasks t JOIN market_listings l ON l.id=t.listing_id
         JOIN minecraft_accounts a ON a.uuid=t.uuid WHERE a.user_id=$1 AND t.kind='deliver' ORDER BY t.sequence DESC LIMIT 100")
-        .bind(user_id).fetch_all(&pool).await.map_err(market_db)?;
+        .bind(user_id).fetch_all(&pool).await.map_err(|e| market_db(e))?;
     let deliveries: Vec<serde_json::Value> = deliveries.into_iter().map(|r| serde_json::json!({
         "id":r.get::<String,_>("id"),"username":r.get::<String,_>("username"),"quantity":r.get::<i32,_>("quantity"),
         "status":r.get::<String,_>("status"),"item":r.get::<serde_json::Value,_>("item")
@@ -8530,7 +8601,7 @@ async fn marketplace_analytics(
     .bind(period_days)
     .fetch_one(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let total_earned: i64 = summary_row.get("total_earned");
     let total_commission: i64 = summary_row.get("total_commission");
@@ -8573,7 +8644,7 @@ async fn marketplace_analytics(
     .bind(period_days)
     .fetch_all(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let trades: Vec<MarketTradeEntry> = trade_rows
         .into_iter()
@@ -8623,7 +8694,7 @@ async fn marketplace_analytics(
     .bind(period_days)
     .fetch_all(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let top_items: Vec<MarketTopItem> = top_rows
         .into_iter()
@@ -8664,7 +8735,7 @@ async fn marketplace_analytics(
         .bind(period_days)
         .fetch_all(&pool)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
         series_rows
             .into_iter()
@@ -8720,7 +8791,7 @@ async fn buy_market_listing(
         "{id}:{}",
         serde_json::to_string(&body).map_err(|_| StatusCode::BAD_REQUEST)?
     ));
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     // Lock ownership before escrow and balances. The sorted wallet locks also
     // serialize opposing trades without a buyer/seller deadlock.
     let username: Option<String> = sqlx::query_scalar(
@@ -8730,13 +8801,13 @@ async fn buy_market_listing(
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let username = username.ok_or(StatusCode::NOT_FOUND)?;
     let prior = sqlx::query("SELECT user_id,payload_hash FROM market_orders WHERE id=$1")
         .bind(&body.request_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     if let Some(prior) = prior {
         return if prior.get::<i64, _>("user_id") == user_id
             && prior.get::<String, _>("payload_hash") == hash
@@ -8752,7 +8823,7 @@ async fn buy_market_listing(
     .bind(&body.buyer_uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -8760,7 +8831,7 @@ async fn buy_market_listing(
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     let seller_user_id: i64 = listing.get("user_id");
     if seller_user_id == user_id || listing.get::<String, _>("status") != "active"
@@ -8797,14 +8868,14 @@ async fn buy_market_listing(
         .ok_or(StatusCode::CONFLICT)?;
     sqlx::query("INSERT INTO player_stats(uuid,username) SELECT * FROM unnest($1::text[],$2::text[]) AS w(uuid,username) ORDER BY uuid ON CONFLICT(uuid) DO NOTHING")
         .bind(vec![&body.buyer_uuid,&seller]).bind(vec![username.clone(),listing.get::<String,_>("username")])
-        .execute(&mut *tx).await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
     sqlx::query(
         "SELECT uuid FROM player_stats WHERE uuid=ANY($1::text[]) ORDER BY uuid FOR UPDATE",
     )
     .bind(vec![&body.buyer_uuid, &seller])
     .fetch_all(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     coin_reason(&mut tx, "market_purchase", &body.request_id).await?;
     let charged =
         sqlx::query("UPDATE player_stats SET coins=coins-$2 WHERE uuid=$1 AND coins >= $2")
@@ -8812,7 +8883,7 @@ async fn buy_market_listing(
             .bind(total)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?
+            .map_err(|e| market_db(e))?
             .rows_affected();
     if charged == 0 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -8825,7 +8896,7 @@ async fn buy_market_listing(
     .bind(total)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .rows_affected();
     if paid == 0 {
         return Err(StatusCode::CONFLICT);
@@ -8838,7 +8909,7 @@ async fn buy_market_listing(
             .bind(commission)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
     }
     sqlx::query(
         "UPDATE market_listings SET gross_sold=gross_sold+$2,fee_paid=fee_paid+$3 WHERE id=$1",
@@ -8848,16 +8919,16 @@ async fn buy_market_listing(
     .bind(commission)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     sqlx::query("UPDATE market_listings SET remaining=remaining-$2,status=CASE WHEN remaining=$2 THEN 'closed' ELSE 'active' END WHERE id=$1")
-        .bind(&id).bind(body.quantity).execute(&mut *tx).await.map_err(market_db)?;
+        .bind(&id).bind(body.quantity).execute(&mut *tx).await.map_err(|e| market_db(e))?;
     sqlx::query("INSERT INTO market_orders(id,user_id,payload_hash,listing_id,buyer_uuid,quantity,total,commission) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(&body.request_id).bind(user_id).bind(hash).bind(&id).bind(&body.buyer_uuid).bind(body.quantity).bind(total).bind(commission)
         .execute(&mut *tx).await.map_err(|e| if e.as_database_error().is_some_and(|db| db.is_unique_violation()) { StatusCode::CONFLICT } else { market_db(e) })?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
         .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(&username).bind(body.quantity).bind(bytes)
-        .execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
 
     let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
     let (title, msg) = if seller_loc == "en" {
@@ -8883,7 +8954,7 @@ async fn cancel_market_listing(
     headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
     market_header(&headers)?;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     // Same lock order as posting and buying, and unlink must wait for this lock.
     let uuid: Option<String> =
         sqlx::query_scalar("SELECT uuid FROM market_listings WHERE id=$1 AND user_id=$2")
@@ -8891,24 +8962,24 @@ async fn cancel_market_listing(
             .bind(user_id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
     let uuid = uuid.ok_or(StatusCode::NOT_FOUND)?;
     sqlx::query("SELECT uuid FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2 FOR UPDATE")
         .bind(&uuid)
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     let row = sqlx::query("SELECT item_bytes,username,remaining AS returning_quantity FROM market_listings WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE")
-        .bind(&id).bind(user_id).fetch_optional(&mut *tx).await.map_err(market_db)?.ok_or(StatusCode::CONFLICT)?;
+        .bind(&id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| market_db(e))?.ok_or(StatusCode::CONFLICT)?;
     let pending_deliveries: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
     )
     .bind(&uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -8916,12 +8987,12 @@ async fn cancel_market_listing(
         .bind(&id)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
         .bind(new_session_token()?).bind(id).bind(uuid).bind(row.get::<String,_>("username"))
         .bind(row.get::<i32,_>("returning_quantity")).bind(row.get::<Option<String>,_>("item_bytes"))
-        .execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -8938,7 +9009,7 @@ async fn sync_market_tasks(
         ORDER BY last_checked_at NULLS FIRST,sequence LIMIT 25)
         UPDATE market_tasks t SET last_checked_at=clock_timestamp() FROM candidates c
         WHERE t.sequence=c.sequence RETURNING t.*")
-        .fetch_all(&pool).await.map_err(market_db)?;
+        .fetch_all(&pool).await.map_err(|e| market_db(e))?;
     let tasks: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
         "id":r.get::<String,_>("id"),"uuid":r.get::<String,_>("uuid"),"username":r.get::<String,_>("username"),
         "kind":r.get::<String,_>("kind"),"quantity":r.get::<i32,_>("quantity"),"slot":r.get::<Option<i32>,_>("slot"),
@@ -8968,13 +9039,13 @@ async fn complete_market_task(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let row = sqlx::query("SELECT * FROM market_tasks WHERE id=$1 AND uuid=$2 FOR UPDATE")
         .bind(&body.id)
         .bind(&body.uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     if row.get::<String, _>("status") != "pending" {
         return Ok(StatusCode::OK);
@@ -8986,7 +9057,7 @@ async fn complete_market_task(
     .bind(&body.uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if first != body.id {
         return Err(StatusCode::CONFLICT);
     }
@@ -9003,10 +9074,10 @@ async fn complete_market_task(
                 return Err(StatusCode::BAD_REQUEST);
             }
             sqlx::query("UPDATE market_listings SET status='active',item_bytes=$2 WHERE id=$1 AND status='pending'")
-                .bind(row.get::<String,_>("listing_id")).bind(bytes).execute(&mut *tx).await.map_err(market_db)?;
+                .bind(row.get::<String,_>("listing_id")).bind(bytes).execute(&mut *tx).await.map_err(|e| market_db(e))?;
         } else {
             sqlx::query("UPDATE market_listings SET status='conflict',remaining=0 WHERE id=$1 AND status='pending'")
-                .bind(row.get::<String,_>("listing_id")).execute(&mut *tx).await.map_err(market_db)?;
+                .bind(row.get::<String,_>("listing_id")).execute(&mut *tx).await.map_err(|e| market_db(e))?;
         }
     } else if body.status != "done" {
         return Err(StatusCode::BAD_REQUEST);
@@ -9016,14 +9087,14 @@ async fn complete_market_task(
         .bind(body.status)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     sqlx::query("UPDATE player_inventory SET slots=$2,updated_at=now() WHERE uuid=$1")
         .bind(body.uuid)
         .bind(serde_json::to_value(body.slots).map_err(|_| StatusCode::BAD_REQUEST)?)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -9099,7 +9170,7 @@ async fn report_item_icons(
             .bind(&key)
             .bind(data_url)
             .execute(&pool).await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
     Ok(StatusCode::OK)
 }
@@ -9284,7 +9355,7 @@ struct StatsView {
 /// Reads one non-null counter. Every column is `NOT NULL DEFAULT 0` from
 /// migration 0005/0007/0008 on, so a missing value is a real server error.
 fn stat_counter(row: &sqlx::postgres::PgRow, name: &str) -> Result<i64, StatusCode> {
-    row.try_get(name).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    row.try_get(name).map_err(|e| internal_error(e))
 }
 
 fn account_stats_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<AccountStats>, StatusCode> {
@@ -9322,8 +9393,8 @@ fn account_stats_from_row(row: &sqlx::postgres::PgRow) -> Result<Option<AccountS
             items_smelted: stat_counter(row, "items_smelted")?,
             villager_trades: stat_counter(row, "villager_trades")?,
             raids_won: stat_counter(row, "raids_won")?,
-            first_seen_at: row.try_get("first_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            last_seen_at: row.try_get("last_seen_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            first_seen_at: row.try_get("first_seen_at").map_err(|e| internal_error(e))?,
+            last_seen_at: row.try_get("last_seen_at").map_err(|e| internal_error(e))?,
         })),
         Ok(None) => Ok(None),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
@@ -9359,28 +9430,28 @@ async fn stats_for_user(
         )
         .bind(user_id)
         .fetch_all(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let mut accounts = Vec::with_capacity(rows.len());
     let mut summary = StatsSummary::empty();
     for row in &rows {
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let linked_at: String = row.try_get("linked_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
+        let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
+        let linked_at: String = row.try_get("linked_at").map_err(|e| internal_error(e))?;
         // The presence of the joined row is what "the server reported something"
         // means; `play_seconds` is only the cheapest way to ask.
         let stats = account_stats_from_row(row)?;
         if let Some(found) = &stats {
             summary.add(found);
         }
-        let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let coins: i64 = row.try_get("coins").map_err(|e| internal_error(e))?;
         summary.coins += coins;
         summary.accounts += 1;
-        accounts.push(StatsAccount { coins, uuid, username, linked_at, stats, skin_hash: row.try_get("skin_hash").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? });
+        accounts.push(StatsAccount { coins, uuid, username, linked_at, stats, skin_hash: row.try_get("skin_hash").map_err(|e| internal_error(e))? });
     }
     let bank_coins: i64 = sqlx::query_scalar("SELECT bank_coins FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or(0);
     Ok(Json(StatsView { accounts, summary, bank_coins }))
 }
@@ -9518,13 +9589,13 @@ async fn get_leaderboards(
         .bind(limit)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let mut entries = Vec::with_capacity(rows.len());
     for (idx, row) in rows.into_iter().enumerate() {
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let score: i64 = row.try_get("score").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
+        let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
+        let score: i64 = row.try_get("score").map_err(|e| internal_error(e))?;
         let skin_hash: Option<String> = row.try_get("texture_hash").ok().flatten();
 
         let formatted = match cat_key {
@@ -9727,7 +9798,7 @@ async fn search_players(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let online_players = {
         let admin_state = GLOBAL_ADMIN_STATE.read().await;
@@ -9736,11 +9807,11 @@ async fn search_players(
 
     let mut players = Vec::with_capacity(rows.len());
     for row in rows {
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let play_seconds: i64 = row.try_get("play_seconds").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let linked_user_id: Option<i64> = row.try_get("linked_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
+        let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
+        let coins: i64 = row.try_get("coins").map_err(|e| internal_error(e))?;
+        let play_seconds: i64 = row.try_get("play_seconds").map_err(|e| internal_error(e))?;
+        let linked_user_id: Option<i64> = row.try_get("linked_user_id").map_err(|e| internal_error(e))?;
         let skin_hash: Option<String> = row.try_get("skin_hash").ok().flatten();
         let clan_tag: Option<String> = row.try_get("clan_tag").ok().flatten();
         let presence = resolve_player_presence(&uuid, &username, linked_user_id, &online_players).await;
@@ -9790,7 +9861,7 @@ async fn get_player_profile(
     .bind(ident)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (uuid, username) = resolved.ok_or(StatusCode::NOT_FOUND)?;
 
@@ -9812,11 +9883,11 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (coins, stats) = match stats_row {
         Some(ref row) => {
-            let coins: i64 = row.try_get("coins").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let coins: i64 = row.try_get("coins").map_err(|e| internal_error(e))?;
             let stats = account_stats_from_row(row)?;
             (coins, stats)
         }
@@ -9829,7 +9900,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let (skin_hash, skin_model) = match skin_row {
         Some(row) => (
             row.try_get::<Option<String>, _>("texture_hash").ok().flatten(),
@@ -9844,7 +9915,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let viewer_user_id = optional_session_user_id(&pool, &headers).await;
     let is_self = viewer_user_id.is_some() && viewer_user_id == linked_user_id;
@@ -9868,14 +9939,14 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let clan = match clan_row {
         Some(row) => Some(PlayerProfileClan {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            tag: row.try_get("tag").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            name: row.try_get("name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            role: row.try_get("role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            joined_at: row.try_get("joined_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            tag: row.try_get("tag").map_err(|e| internal_error(e))?,
+            name: row.try_get("name").map_err(|e| internal_error(e))?,
+            role: row.try_get("role").map_err(|e| internal_error(e))?,
+            joined_at: row.try_get("joined_at").map_err(|e| internal_error(e))?,
         }),
         None => None,
     };
@@ -9886,7 +9957,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let active_contract_row = sqlx::query(
         "SELECT target, progress, reward, expires_at::text AS expires_at
@@ -9898,7 +9969,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let active_contract = active_contract_row.map(|row| PlayerProfileActiveContract {
         target: row.get("target"),
@@ -9913,7 +9984,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let trades_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)::bigint
@@ -9924,7 +9995,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (play_secs, placed, broken, mobs, advs) = match stats.as_ref() {
         Some(st) => (
@@ -10008,7 +10079,7 @@ async fn get_player_profile(
     .bind(&uuid)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let activity: Vec<PlayerActivityEvent> = activity_rows
         .into_iter()
@@ -10134,13 +10205,13 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     )
     .fetch_one(executor)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(CasinoPoolRow {
-        balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        total_wagered: row.try_get("total_wagered").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        total_paid: row.try_get("total_paid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        total_burned: row.try_get("total_burned").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        updated_at: row.try_get("updated_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        balance: row.try_get("balance").map_err(|e| internal_error(e))?,
+        total_wagered: row.try_get("total_wagered").map_err(|e| internal_error(e))?,
+        total_paid: row.try_get("total_paid").map_err(|e| internal_error(e))?,
+        total_burned: row.try_get("total_burned").map_err(|e| internal_error(e))?,
+        updated_at: row.try_get("updated_at").map_err(|e| internal_error(e))?,
     })
 }
 
@@ -10164,7 +10235,7 @@ async fn casino_pool_credit_stake(
     .bind(burn)
     .fetch_one(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(balance)
 }
 
@@ -10180,7 +10251,7 @@ async fn casino_pool_debit_payout(
     )
     .fetch_one(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let actual = requested_payout.min(pool_balance).max(0);
     if actual > 0 {
         sqlx::query(
@@ -10193,7 +10264,7 @@ async fn casino_pool_debit_payout(
         .bind(actual)
         .execute(&mut **tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
     Ok(actual)
 }
@@ -10349,7 +10420,7 @@ fn mines_rtp_at(preset: &MinesPreset, level: i32) -> i64 {
 /// 8 bytes of OS randomness. The browser must not be able to predict a reel.
 fn random_u64() -> Result<u64, StatusCode> {
     let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    getrandom::fill(&mut bytes).map_err(|e| internal_error(e))?;
     Ok(u64::from_le_bytes(bytes))
 }
 
@@ -10371,7 +10442,7 @@ fn random_below(bound: u64) -> Result<u64, StatusCode> {
 /// A round id the browser can never choose for a spin it did not buy.
 fn new_round_id() -> Result<String, StatusCode> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    getrandom::fill(&mut bytes).map_err(|e| internal_error(e))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex = hex::encode(bytes);
@@ -10878,7 +10949,7 @@ async fn debit_coins(
     .bind(uuid)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     balance.ok_or(StatusCode::CONFLICT)
 }
 
@@ -10892,7 +10963,7 @@ async fn credit_coins(
         .bind(uuid)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::CONFLICT)
 }
 
@@ -10903,7 +10974,7 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
         .bind(uuid)
         .fetch_optional(executor)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(balance.unwrap_or(0))
 }
 
@@ -10919,7 +10990,7 @@ async fn debit_bank_coins(
     .bind(user_id)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     balance.ok_or(StatusCode::CONFLICT)
 }
 
@@ -10933,7 +11004,7 @@ async fn credit_bank_coins(
         .bind(user_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::CONFLICT)
 }
 
@@ -10943,7 +11014,7 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
         .bind(user_id)
         .fetch_optional(executor)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(balance.unwrap_or(0))
 }
 
@@ -10965,7 +11036,7 @@ async fn record_bank_ledger(
     .bind(reason)
     .execute(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(())
 }
 
@@ -10980,7 +11051,7 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     .bind(user_id)
     .fetch_optional(executor)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     match row {
         Some(row) => Ok(Some(stored_round(&row)?)),
         None => Ok(None),
@@ -10999,7 +11070,7 @@ async fn expire_stale_rounds(pool: &sqlx::PgPool, user_id: i64) -> Result<(), St
     .bind(MINIGAME_ROUND_TTL_SECONDS as f64)
     .execute(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(())
 }
 
@@ -11015,19 +11086,19 @@ struct StoredRound {
 
 impl StoredRound {
     fn mines_state(&self) -> Result<MinesState, StatusCode> {
-        serde_json::from_str(&self.state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        serde_json::from_str(&self.state).map_err(|e| internal_error(e))
     }
 }
 
 fn stored_round(row: &sqlx::postgres::PgRow) -> Result<StoredRound, StatusCode> {
     Ok(StoredRound {
-        id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        uuid: row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        bet: row.try_get("bet").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        status: row.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        payout: row.try_get("payout").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        outcome: row.try_get("outcome").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        state: row.try_get("state").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        id: row.try_get("id").map_err(|e| internal_error(e))?,
+        uuid: row.try_get("uuid").map_err(|e| internal_error(e))?,
+        bet: row.try_get("bet").map_err(|e| internal_error(e))?,
+        status: row.try_get("status").map_err(|e| internal_error(e))?,
+        payout: row.try_get("payout").map_err(|e| internal_error(e))?,
+        outcome: row.try_get("outcome").map_err(|e| internal_error(e))?,
+        state: row.try_get("state").map_err(|e| internal_error(e))?,
     })
 }
 
@@ -11083,7 +11154,7 @@ async fn lock_mines_round(
         WHERE id=$1::uuid AND user_id=$2 AND game='minesweeper' AND status='active'
         AND created_at < now() - make_interval(secs => $3)")
         .bind(round_id).bind(user_id).bind(MINIGAME_ROUND_TTL_SECONDS as f64)
-        .execute(&mut **tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut **tx).await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT id::text AS id, uuid, bet, status, payout, outcome, state::text AS state
            FROM minigame_rounds
@@ -11093,7 +11164,7 @@ async fn lock_mines_round(
     .bind(user_id)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
     stored_round(&row)
 }
@@ -11105,7 +11176,7 @@ async fn settle_round(
     payout: i64,
     state: &MinesState,
 ) -> Result<(), StatusCode> {
-    let state = serde_json::to_string(state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let state = serde_json::to_string(state).map_err(|e| internal_error(e))?;
     sqlx::query(
         "UPDATE minigame_rounds
             SET status = 'settled', outcome = $2, payout = $3, settled_at = now(), state = $4::jsonb
@@ -11117,7 +11188,7 @@ async fn settle_round(
     .bind(&state)
     .execute(&mut **tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(())
 }
 
@@ -11138,22 +11209,22 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     .bind(client_id)
     .fetch_optional(executor)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Ok(None) };
-    let state: String = row.try_get("state").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let state: String = row.try_get("state").map_err(|e| internal_error(e))?;
     let state: ChestState =
-        serde_json::from_str(&state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        serde_json::from_str(&state).map_err(|e| internal_error(e))?;
     Ok(Some(ChestSpinView {
         economy_level: state.economy_level,
         rtp_x10000: chest_rtp_at(state.economy_level),
-        round_id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        bet: row.try_get("bet").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        round_id: row.try_get("id").map_err(|e| internal_error(e))?,
+        bet: row.try_get("bet").map_err(|e| internal_error(e))?,
         reels: state.reels,
         lines: state.lines,
         line_multipliers_x100: state.line_multipliers_x100,
         multiplier_x100: state.mult_x100,
-        payout: row.try_get("payout").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        payout: row.try_get("payout").map_err(|e| internal_error(e))?,
+        balance: row.try_get("balance").map_err(|e| internal_error(e))?,
     }))
 }
 
@@ -11369,7 +11440,7 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     .fetch_one(executor)
     .await
     .map(|bet| bet.unwrap_or(0))
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    .map_err(|e| internal_error(e))
 }
 
 fn stamp_minefall_vein(
@@ -11865,16 +11936,16 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
     .bind(client_id)
     .fetch_optional(executor)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Ok(None) };
-    let state_raw: String = row.try_get("state").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let state_raw: String = row.try_get("state").map_err(|e| internal_error(e))?;
     let state: MinefallStoredState = serde_json::from_str(&state_raw)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     Ok(Some(MinefallPlayView {
         economy_level: state.economy_level,
         rtp_x10000: minefall_rtp_at(state.economy_level),
-        round_id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        bet: row.try_get("bet").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        round_id: row.try_get("id").map_err(|e| internal_error(e))?,
+        bet: row.try_get("bet").map_err(|e| internal_error(e))?,
         base_bet: state.base_bet,
         mode: state.mode,
         reel_outcome: state.reel_outcome,
@@ -11883,8 +11954,8 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
         final_pickaxe: state.final_pickaxe,
         ores_collected: state.ores_collected,
         multiplier_x100: state.multiplier_x100,
-        payout: row.try_get("payout").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        payout: row.try_get("payout").map_err(|e| internal_error(e))?,
+        balance: row.try_get("balance").map_err(|e| internal_error(e))?,
         max_depth: state.max_depth,
         hits: state.hits,
         tnt_blasts: state.tnt_blasts,
@@ -11930,21 +12001,21 @@ async fn play_minefall(
     };
 
     let mut raw_seed = [0u8; 4];
-    getrandom::fill(&mut raw_seed).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    getrandom::fill(&mut raw_seed).map_err(|e| internal_error(e))?;
     let mut seed = u32::from_le_bytes(raw_seed);
     if seed == 0 {
         seed = 0x9e37_79b9;
     }
     let round_id = new_round_id()?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let current_streak: i32 = sqlx::query_scalar(
         "SELECT minefall_miss_streak FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if let Some(view) = return_minefall_round(&mut *tx, user_id, &client_id).await? {
         return Ok(Json(view));
@@ -11955,7 +12026,7 @@ async fn play_minefall(
     )
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     validate_bet_for_pool(cost, pool_balance)?;
     let payout_scale_bps =
         minefall_payout_scale_bps(policy.level, casino_pool_rtp_scale_bps(pool_balance));
@@ -12014,7 +12085,7 @@ async fn play_minefall(
             .bind(user_id)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
 
     let outcome = if payout > 0 { "paid" } else { "lost" };
@@ -12035,7 +12106,7 @@ async fn play_minefall(
         workbenches: sim.workbenches,
         arrows: sim.arrows,
     };
-    let state_json = serde_json::to_string(&stored_state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let state_json = serde_json::to_string(&stored_state).map_err(|e| internal_error(e))?;
 
     let inserted = sqlx::query(
         "INSERT INTO minigame_rounds
@@ -12054,7 +12125,7 @@ async fn play_minefall(
     .bind(&state_json)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if inserted.is_none() {
         tx.rollback().await.ok();
@@ -12064,7 +12135,7 @@ async fn play_minefall(
             .ok_or(StatusCode::CONFLICT);
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     Ok(Json(MinefallPlayView {
         economy_level: policy.level,
@@ -12117,11 +12188,11 @@ async fn spin_lucky_chest(
     }
     let round_id = new_round_id()?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     // Serialize the receipt check with other stakes from this user. Otherwise a
     // concurrent retry can fail its debit before discovering the first receipt.
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
-        .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
     if let Some(view) = return_chest_spin(&mut *tx, user_id, &client_id).await? {
         return Ok(Json(view));
     }
@@ -12130,7 +12201,7 @@ async fn spin_lucky_chest(
     )
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     validate_bet_for_pool(bet, pool_balance)?;
     let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
     let spin = spin_chest_with_pool(policy.level, pool_scale_bps)?;
@@ -12148,7 +12219,7 @@ async fn spin_lucky_chest(
         mult_x100: spin.mult_x100,
         economy_level: policy.level,
     })
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut balance = debit_bank_coins(&mut tx, user_id, bet).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -bet, balance, "minigame_stake").await?;
@@ -12178,7 +12249,7 @@ async fn spin_lucky_chest(
     .bind(&state)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if inserted.is_none() {
         // The same spin is already being recorded by this user's other request.
         // Nothing was charged here, and `ON CONFLICT DO NOTHING` waited for that
@@ -12190,7 +12261,7 @@ async fn spin_lucky_chest(
             .map(Json)
             .ok_or(StatusCode::CONFLICT);
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(ChestSpinView {
         economy_level: policy.level,
         rtp_x10000: chest_rtp_at(policy.level),
@@ -12230,9 +12301,9 @@ async fn start_mines(
     }
     let round_id = new_round_id()?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
-        .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
     if let Some(round) = active_mines_round(&mut *tx, user_id).await? {
         let state = round.mines_state()?;
         let balance = user_bank_balance(&mut *tx, user_id).await?;
@@ -12243,11 +12314,11 @@ async fn start_mines(
     )
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     validate_bet_for_pool(bet, pool_balance)?;
     let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
     let state = new_mines_state_with_pool(preset, policy.level, pool_scale_bps)?;
-    let stored = serde_json::to_string(&state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let stored = serde_json::to_string(&state).map_err(|e| internal_error(e))?;
     let balance = debit_bank_coins(&mut tx, user_id, bet).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -bet, balance, "minigame_stake").await?;
     casino_pool_credit_stake(&mut tx, bet).await?;
@@ -12266,7 +12337,7 @@ async fn start_mines(
     .bind(&stored)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if inserted.is_none() {
         tx.rollback().await.ok();
         let round = active_mines_round(&pool, user_id)
@@ -12276,7 +12347,7 @@ async fn start_mines(
         let balance = user_bank_balance(&pool, user_id).await?;
         return Ok(Json(mines_view(&round, &state, balance)));
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let round = StoredRound {
         id: round_id,
@@ -12306,12 +12377,12 @@ async fn reveal_mines(
     }
     let cell = input.cell as usize;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let mut round = lock_mines_round(&mut tx, user_id, &round_id).await?;
     let mut state = round.mines_state()?;
     if round.status == "settled" || state.revealed.contains(&cell) {
         // A retried reveal is not a second reveal, and a settled round cannot change.
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         let balance = user_bank_balance(&pool, user_id).await?;
         return Ok(Json(mines_view(&round, &state, balance)));
     }
@@ -12332,7 +12403,7 @@ async fn reveal_mines(
             // Nothing left to find: the round pays out rather than waiting for a click.
             let raw_payout = minigame_payout_floor(round.bet, state.mult_x100);
             sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
-                .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
             let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
             round.status = "settled".to_owned();
             round.outcome = Some("paid".to_owned());
@@ -12348,17 +12419,17 @@ async fn reveal_mines(
             balance
         } else {
             let stored =
-                serde_json::to_string(&state).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                serde_json::to_string(&state).map_err(|e| internal_error(e))?;
             sqlx::query("UPDATE minigame_rounds SET state = $2::jsonb WHERE id = $1::uuid")
                 .bind(&round_id)
                 .bind(&stored)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             user_bank_balance(&mut *tx, user_id).await?
         }
     };
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(mines_view(&round, &state, balance)))
 }
 
@@ -12374,11 +12445,11 @@ async fn cash_out_mines(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let mut round = lock_mines_round(&mut tx, user_id, &round_id).await?;
     let state = round.mines_state()?;
     if round.status == "settled" {
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         let balance = user_bank_balance(&pool, user_id).await?;
         return Ok(Json(mines_view(&round, &state, balance)));
     }
@@ -12387,7 +12458,7 @@ async fn cash_out_mines(
     }
     let raw_payout = minigame_payout_floor(round.bet, state.mult_x100);
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user_id)
-        .fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
     let payout = casino_pool_debit_payout(&mut tx, raw_payout).await?;
     round.status = "settled".to_owned();
     round.outcome = Some("paid".to_owned());
@@ -12400,7 +12471,7 @@ async fn cash_out_mines(
         user_bank_balance(&mut *tx, user_id).await?
     };
     settle_round(&mut tx, &round_id, "paid", payout, &state).await?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(mines_view(&round, &state, balance)))
 }
 
@@ -12416,7 +12487,7 @@ async fn minigame_state(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .unwrap_or(0);
     let minefall_pity_max_bet = minefall_pity_max_bet(&pool, user_id, minefall_miss_streak).await?;
     let Some(round) = active_mines_round(&pool, user_id).await? else {
@@ -12486,7 +12557,7 @@ async fn resolve_minigame_user_by_uuid(
     .bind(&uuid)
     .fetch_optional(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     match user_id {
         Some(uid) => Ok((uuid, uid)),
         None => Err(StatusCode::NOT_FOUND),
@@ -12610,7 +12681,7 @@ async fn coin_reason(
     .bind(reference)
     .execute(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(())
 }
 
@@ -12629,7 +12700,7 @@ where
     )
     .fetch_one(executor)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(EconomyPolicy {
         level: row.get("level"),
         commission_bps: row.get("commission_bps"),
@@ -12844,7 +12915,7 @@ async fn lock_economy(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<
     sqlx::query("SELECT singleton FROM economy_policy WHERE singleton FOR UPDATE")
         .fetch_one(&mut **tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     Ok(())
 }
 async fn expire_player_contracts(
@@ -12852,7 +12923,7 @@ async fn expire_player_contracts(
     uuid: &str,
 ) -> Result<(), StatusCode> {
     let rows=sqlx::query("UPDATE economy_contracts SET status='expired' WHERE uuid=$1 AND status='active' AND kind NOT LIKE 'starter_%' AND expires_at<=now() RETURNING reward,budget_day::text AS budget_day")
-        .bind(uuid).fetch_all(&mut **tx).await.map_err(market_db)?;
+        .bind(uuid).fetch_all(&mut **tx).await.map_err(|e| market_db(e))?;
     for row in rows {
         if let Some(day) = row.get::<Option<String>, _>("budget_day") {
             let reward: i64 = row.get("reward");
@@ -12864,13 +12935,13 @@ async fn expire_player_contracts(
             .bind(reward)
             .execute(&mut **tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
             sqlx::query("UPDATE economy_budgets SET reserved=reserved-$2 WHERE day=$1::date")
                 .bind(&day)
                 .bind(reward)
                 .execute(&mut **tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
         }
     }
     Ok(())
@@ -12947,15 +13018,15 @@ fn next_economy_control(prior: EconomyControl, players: i64, money: i64) -> Econ
 // UTC day boundaries everywhere, including the plugin. Review at most once per
 // day; missing days are not replayed as invented observations after downtime.
 async fn review_economy(pool: &sqlx::PgPool) -> Result<(), StatusCode> {
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     review_economy_tx(&mut tx).await?;
-    tx.commit().await.map_err(market_db)
+    tx.commit().await.map_err(|e| market_db(e))
 }
 async fn review_economy_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<(), StatusCode> {
     let policy=sqlx::query("SELECT *,reviewed_day=current_date AS reviewed FROM economy_policy WHERE singleton FOR UPDATE")
-        .fetch_one(&mut **tx).await.map_err(market_db)?;
+        .fetch_one(&mut **tx).await.map_err(|e| market_db(e))?;
     if policy.get::<Option<bool>, _>("reviewed") == Some(true) {
         return Ok(());
     }
@@ -12971,7 +13042,7 @@ async fn review_economy_tx(
         .bind(activity_rules.seconds_per_day)
         .bind(activity_rules.days)
         .bind(MINIGAME_ROUND_TTL_SECONDS)
-        .fetch_one(&mut **tx).await.map_err(market_db)?;
+        .fetch_one(&mut **tx).await.map_err(|e| market_db(e))?;
     let players: i64 = measured.get("players");
     let money: i64 = measured.get("money");
     let prior_control = EconomyControl {
@@ -13001,23 +13072,23 @@ async fn review_economy_tx(
     } = next;
     let target = (active as i128 * next.target_per_player as i128 / 1000) as i64;
     sqlx::query("UPDATE economy_policy SET level=$1,commission_bps=$2,active_ema=$3,money_ema=$4,signal=$5,signal_days=$6,reviewed_day=current_date WHERE singleton")
-        .bind(level).bind(fee).bind(active).bind(supply).bind(signal).bind(days).execute(&mut **tx).await.map_err(market_db)?;
+        .bind(level).bind(fee).bind(active).bind(supply).bind(signal).bind(days).execute(&mut **tx).await.map_err(|e| market_db(e))?;
     sqlx::query("INSERT INTO economy_reviews(day,active_players,active_money,active_ema,money_ema,target,level,commission_bps) VALUES(current_date,$1,$2,$3,$4,$5,$6,$7)")
-        .bind(players).bind(money).bind(active).bind(supply).bind(target).bind(level).bind(fee).execute(&mut **tx).await.map_err(market_db)?;
+        .bind(players).bind(money).bind(active).bind(supply).bind(target).bind(level).bind(fee).execute(&mut **tx).await.map_err(|e| market_db(e))?;
     // All grants, allocations, reservations and settlements share the policy lock.
     // Allocate only known identities from completed activity days: logging in
     // earlier cannot claim another player's share. New arrivals earn items/XP
     // immediately and join the next day's coin allocation after five active minutes.
     let cohort=sqlx::query("SELECT p.uuid,p.starter_granted_at::date>current_date-$1::int AS newcomer FROM economy_players p JOIN economy_activity a USING(uuid) WHERE p.starter_granted_at::date<current_date AND a.day BETWEEN current_date-13 AND current_date-1 GROUP BY p.uuid HAVING sum(a.active_seconds)>=300 ORDER BY p.uuid")
-        .bind(ECONOMY_NEWCOMER_DAYS).fetch_all(&mut **tx).await.map_err(market_db)?;
+        .bind(ECONOMY_NEWCOMER_DAYS).fetch_all(&mut **tx).await.map_err(|e| market_db(e))?;
     let burn:i64=sqlx::query_scalar("SELECT coalesce(-sum(delta),0)::bigint FROM coin_ledger WHERE created_at>=current_date-interval '1 day' AND created_at<current_date AND reason IN ('market_commission','economy_service','economy_service_refund')")
-        .fetch_one(&mut **tx).await.map_err(market_db)?;
+        .fetch_one(&mut **tx).await.map_err(|e| market_db(e))?;
     // Committed stakes are not burned. Attribute lazy expiry to its actual TTL,
     // and settled wins/losses to settlement rather than the earlier stake debit.
     let games:i64=sqlx::query_scalar("SELECT coalesce(sum(bet-payout),0)::bigint FROM minigame_rounds WHERE (status='settled' OR created_at+($1*interval '1 second')<=now()) AND (CASE WHEN outcome='expired' OR status='active' THEN created_at+($1*interval '1 second') ELSE settled_at END)>=current_date-interval '1 day' AND (CASE WHEN outcome='expired' OR status='active' THEN created_at+($1*interval '1 second') ELSE settled_at END)<current_date")
-        .bind(MINIGAME_ROUND_TTL_SECONDS).fetch_one(&mut **tx).await.map_err(market_db)?;
+        .bind(MINIGAME_ROUND_TTL_SECONDS).fetch_one(&mut **tx).await.map_err(|e| market_db(e))?;
     let grants:i64=sqlx::query_scalar("SELECT coalesce(sum(delta),0)::bigint FROM coin_ledger WHERE reason='starter_grant' AND created_at>=current_date-interval '1 day' AND created_at<current_date")
-        .fetch_one(&mut **tx).await.map_err(market_db)?;
+        .fetch_one(&mut **tx).await.map_err(|e| market_db(e))?;
     let burn_ema =
         ((i128::from(policy.get::<i64, _>("burn_ema")) * 6 + i128::from(burn) + i128::from(games))
             / 7)
@@ -13038,14 +13109,14 @@ async fn review_economy_tx(
             .min(cohort.len() as i64 * ECONOMY_MAX_ALLOWANCE)
     };
     let inserted=sqlx::query("INSERT INTO economy_budgets(day,budget,eligible,previous_grants,burn_ema) VALUES(current_date,$1,$2,$3,$4) ON CONFLICT DO NOTHING")
-        .bind(budget).bind(cohort.len() as i64).bind(grants).bind(burn_ema).execute(&mut **tx).await.map_err(market_db)?.rows_affected();
+        .bind(budget).bind(cohort.len() as i64).bind(grants).bind(burn_ema).execute(&mut **tx).await.map_err(|e| market_db(e))?.rows_affected();
     if inserted > 0 {
         let newcomers: Vec<bool> = cohort.iter().map(|r| r.get("newcomer")).collect();
         let rotation: i64 =
             sqlx::query_scalar("SELECT (extract(epoch FROM current_date)/86400)::bigint")
                 .fetch_one(&mut **tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
         let allowances = fair_economy_allowances(
             budget,
             &vec![true; cohort.len()],
@@ -13060,7 +13131,7 @@ async fn review_economy_tx(
                 amount
             };
             sqlx::query("INSERT INTO economy_allowances(day,uuid,allowance,newcomer) VALUES(current_date,$1,$2,$3)")
-                .bind(row.get::<String,_>("uuid")).bind(final_amount).bind(is_newcomer).execute(&mut **tx).await.map_err(market_db)?;
+                .bind(row.get::<String,_>("uuid")).bind(final_amount).bind(is_newcomer).execute(&mut **tx).await.map_err(|e| market_db(e))?;
         }
     }
     sqlx::query("UPDATE economy_policy SET issuance_budget=$1,burn_ema=$2 WHERE singleton")
@@ -13068,9 +13139,9 @@ async fn review_economy_tx(
         .bind(burn_ema)
         .execute(&mut **tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     sqlx::query("UPDATE economy_reviews SET issuance_budget=$1,burn_ema=$2,committed_rewards=$3 WHERE day=current_date")
-        .bind(budget).bind(burn_ema).bind(measured.get::<i64,_>("committed")).execute(&mut **tx).await.map_err(market_db)?;
+        .bind(budget).bind(burn_ema).bind(measured.get::<i64,_>("committed")).execute(&mut **tx).await.map_err(|e| market_db(e))?;
     Ok(())
 }
 
@@ -13086,7 +13157,7 @@ async fn ensure_newcomer_allowance(
     .bind(uuid)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if existing.is_some() {
         return Ok(existing);
     }
@@ -13097,7 +13168,7 @@ async fn ensure_newcomer_allowance(
     .bind(ECONOMY_NEWCOMER_DAYS)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .unwrap_or(false);
     if !is_newcomer {
         return Ok(None);
@@ -13111,14 +13182,14 @@ async fn ensure_newcomer_allowance(
     .bind(ECONOMY_NEWCOMER_MIN_ALLOWANCE)
     .execute(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     sqlx::query_scalar(
         "SELECT allowance-reserved-paid FROM economy_allowances WHERE day=current_date AND uuid=$1",
     )
     .bind(uuid)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(market_db)
+    .map_err(|e| market_db(e))
 }
 
 async fn economy_worker(pool: sqlx::PgPool) {
@@ -13154,18 +13225,18 @@ async fn grant_starter(
         .bind(uuid)
         .execute(&mut **tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .rows_affected()
         > 0;
     sqlx::query("SELECT uuid FROM economy_players WHERE uuid=$1 FOR UPDATE")
         .bind(uuid)
         .fetch_one(&mut **tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     if fresh {
         coin_reason(tx, "starter_grant", uuid).await?;
         sqlx::query("INSERT INTO player_stats(uuid,username,coins) VALUES($1,$2,$3) ON CONFLICT(uuid) DO UPDATE SET coins=player_stats.coins+EXCLUDED.coins")
-            .bind(uuid).bind(username).bind(ECONOMY_STARTER_GRANT).execute(&mut **tx).await.map_err(market_db)?;
+            .bind(uuid).bind(username).bind(ECONOMY_STARTER_GRANT).execute(&mut **tx).await.map_err(|e| market_db(e))?;
     }
     Ok(())
 }
@@ -13179,7 +13250,7 @@ async fn reconcile_starter_contract(
     .bind(uuid)
     .fetch_one(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let starter_completed: bool = player.get("starter_completed");
     let starter_step: i32 = player.get("starter_step");
 
@@ -13189,7 +13260,7 @@ async fn reconcile_starter_contract(
     .bind(uuid)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if starter_completed {
         if let Some(row) = active_row {
@@ -13202,7 +13273,7 @@ async fn reconcile_starter_contract(
                 .bind(&active_id)
                 .execute(&mut **tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
             }
         }
         return Ok(());
@@ -13221,7 +13292,7 @@ async fn reconcile_starter_contract(
         .bind(&active_id)
         .execute(&mut **tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     }
 
     let level = economy_policy(&mut **tx).await?.level;
@@ -13236,7 +13307,7 @@ async fn reconcile_starter_contract(
     .bind(desired_kind)
     .execute(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(())
 }
 async fn economy_session(
@@ -13246,13 +13317,13 @@ async fn economy_session(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     require_service_token(&headers)?;
     normalize_economy_player(&mut body)?;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     expire_player_contracts(&mut tx, &body.uuid).await?;
     reconcile_starter_contract(&mut tx, &body.uuid).await?;
     let view = contract_view(&mut tx, &body.uuid).await?;
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(view))
 }
 
@@ -13393,7 +13464,7 @@ async fn report_economy(
         return Err(StatusCode::BAD_REQUEST);
     }
     let hash = hash_token(&serde_json::to_string(&body).map_err(|_| StatusCode::BAD_REQUEST)?);
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let inserted = sqlx::query(
         "INSERT INTO economy_reports(id,payload_hash) VALUES($1,$2) ON CONFLICT DO NOTHING",
     )
@@ -13401,7 +13472,7 @@ async fn report_economy(
     .bind(&hash)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .rows_affected();
     if inserted == 0 {
         let existing: String =
@@ -13409,7 +13480,7 @@ async fn report_economy(
                 .bind(&body.id)
                 .fetch_one(&mut *tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
         return if existing == hash {
             Ok(Json(serde_json::json!({"replayed": true})))
         } else {
@@ -13429,7 +13500,7 @@ async fn report_economy(
             return Err(StatusCode::BAD_REQUEST);
         }
         sqlx::query("INSERT INTO economy_activity(uuid,day,active_seconds) VALUES($1,$2::date,$3) ON CONFLICT(uuid,day) DO UPDATE SET active_seconds=least(86400,economy_activity.active_seconds+EXCLUDED.active_seconds)")
-            .bind(&body.uuid).bind(&day.day).bind(day.active_seconds).execute(&mut *tx).await.map_err(market_db)?;
+            .bind(&body.uuid).bind(&day.day).bind(day.active_seconds).execute(&mut *tx).await.map_err(|e| market_db(e))?;
         if let Some(id) = &day.contract_id {
             // Reports can arrive late, but only kills measured during the accepted
             // contract's UTC day range can advance it. Plugin also checks exact expiry.
@@ -13469,7 +13540,7 @@ async fn report_economy(
             .bind(day.starter_progress)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
             if let Some(row) = row {
                 let kind = row.get::<String, _>("kind");
                 let target = row.get::<i32, _>("target");
@@ -13484,15 +13555,15 @@ async fn report_economy(
                     }
                     if let Some(day) = row.get::<Option<String>, _>("budget_day") {
                         if reward > 0 {
-                            sqlx::query("UPDATE economy_allowances SET reserved=reserved-$3,paid=paid+$3 WHERE day=$1::date AND uuid=$2").bind(&day).bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(market_db)?;
-                            sqlx::query("UPDATE economy_budgets SET reserved=reserved-$2,issued=issued+$2 WHERE day=$1::date").bind(&day).bind(reward).execute(&mut *tx).await.map_err(market_db)?;
+                            sqlx::query("UPDATE economy_allowances SET reserved=reserved-$3,paid=paid+$3 WHERE day=$1::date AND uuid=$2").bind(&day).bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(|e| market_db(e))?;
+                            sqlx::query("UPDATE economy_budgets SET reserved=reserved-$2,issued=issued+$2 WHERE day=$1::date").bind(&day).bind(reward).execute(&mut *tx).await.map_err(|e| market_db(e))?;
                         }
                     }
                     let iron: i32 = row.get("reward_iron");
                     let bread: i32 = row.get("reward_bread");
                     let xp: i32 = row.get("reward_xp");
                     if iron + bread + xp > 0 {
-                        sqlx::query("INSERT INTO economy_tasks(id,uuid,kind,contract_id,iron,bread,xp) VALUES($1,$2,'reward',$1,$3,$4,$5)").bind(id).bind(&body.uuid).bind(iron).bind(bread).bind(xp).execute(&mut *tx).await.map_err(market_db)?;
+                        sqlx::query("INSERT INTO economy_tasks(id,uuid,kind,contract_id,iron,bread,xp) VALUES($1,$2,'reward',$1,$3,$4,$5)").bind(id).bind(&body.uuid).bind(iron).bind(bread).bind(xp).execute(&mut *tx).await.map_err(|e| market_db(e))?;
                     }
                     let (is_starter, next_step, starter_done) = match starter_quest_step_of(&kind) {
                         Some((step, _, _)) => (true, step + 1, step >= STARTER_QUEST_COUNT),
@@ -13513,12 +13584,12 @@ async fn report_economy(
                     .bind(starter_done)
                     .execute(&mut *tx)
                     .await
-                    .map_err(market_db)?;
+                    .map_err(|e| market_db(e))?;
                     sqlx::query("UPDATE economy_contracts SET status='paid' WHERE id=$1")
                         .bind(id)
                         .execute(&mut *tx)
                         .await
-                        .map_err(market_db)?;
+                        .map_err(|e| market_db(e))?;
                     completed_contracts.push(serde_json::json!({
                         "id": id,
                         "kind": kind,
@@ -13536,9 +13607,9 @@ async fn report_economy(
         .bind(&body.uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .unwrap_or(0);
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "completed": completed_contracts,
         "active_contract": active_contract,
@@ -13574,7 +13645,7 @@ async fn contract_view(
     uuid: &str,
 ) -> Result<serde_json::Value, StatusCode> {
     let row=sqlx::query("SELECT id,kind,target,progress,secondary_progress,reward,reward_iron,reward_bread,reward_xp,status,extract(epoch FROM expires_at)::bigint AS expires FROM economy_contracts WHERE uuid=$1 ORDER BY (status = 'active') DESC, created_at DESC, id DESC LIMIT 1")
-        .bind(uuid).fetch_optional(&mut **tx).await.map_err(market_db)?;
+        .bind(uuid).fetch_optional(&mut **tx).await.map_err(|e| market_db(e))?;
     Ok(row.map(|r|serde_json::json!({"id":r.get::<String,_>("id"),"kind":r.get::<String,_>("kind"),"target":r.get::<i32,_>("target"),"progress":r.get::<i32,_>("progress"),"secondary_progress":r.get::<i32,_>("secondary_progress"),"reward":r.get::<i64,_>("reward"),"status":r.get::<String,_>("status"),"expires":r.get::<i64,_>("expires"),"iron":r.get::<i32,_>("reward_iron"),"bread":r.get::<i32,_>("reward_bread"),"xp":r.get::<i32,_>("reward_xp")})).unwrap_or(serde_json::Value::Null))
 }
 #[derive(serde::Deserialize)]
@@ -13602,7 +13673,7 @@ async fn economy_contract(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     expire_player_contracts(&mut tx, &body.uuid).await?;
@@ -13613,7 +13684,7 @@ async fn economy_contract(
     .bind(&body.uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if body.start && !active {
         let player = sqlx::query(
             "SELECT quest_earned,contracts_completed,starter_completed,starter_step FROM economy_players WHERE uuid=$1",
@@ -13621,7 +13692,7 @@ async fn economy_contract(
         .bind(&body.uuid)
         .fetch_one(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
         let starter_completed: bool = player.get("starter_completed");
         if starter_completed {
             let count: i64 = sqlx::query_scalar(
@@ -13630,7 +13701,7 @@ async fn economy_contract(
             .bind(&body.uuid)
             .fetch_one(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
             if count >= ECONOMY_DAILY_CONTRACT_LIMIT {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
@@ -13658,7 +13729,7 @@ async fn economy_contract(
             return Err(StatusCode::PAYMENT_REQUIRED);
         }
         if !kind.starts_with("starter_") && remaining.is_some() && reward > 0 {
-            sqlx::query("UPDATE economy_allowances SET reserved=reserved+$2 WHERE day=current_date AND uuid=$1").bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(market_db)?;
+            sqlx::query("UPDATE economy_allowances SET reserved=reserved+$2 WHERE day=current_date AND uuid=$1").bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(|e| market_db(e))?;
             // The newcomer minimum is promised on top of the day's fair shares, so a
             // small budget grows by exactly what is reserved beyond it. Allowances
             // still bound every player, and with them the day's total issuance.
@@ -13666,18 +13737,18 @@ async fn economy_contract(
                 .bind(reward)
                 .execute(&mut *tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
         }
         if kind.starts_with("starter_") {
             sqlx::query("INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind,expires_at) VALUES($1,$2,$3,$4,$5,NULL,$6,now()+interval '365 days')")
-                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(market_db)?;
+                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(|e| market_db(e))?;
         } else {
             sqlx::query("INSERT INTO economy_contracts(id,uuid,target,reward,policy_level,budget_day,kind) VALUES($1,$2,$3,$4,$5,current_date,$6)")
-                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(market_db)?;
+                .bind(new_round_id()?).bind(&body.uuid).bind(target).bind(reward).bind(level).bind(kind).execute(&mut *tx).await.map_err(|e| market_db(e))?;
         }
     }
     let view = contract_view(&mut tx, &body.uuid).await?;
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(view))
 }
 #[derive(serde::Deserialize)]
@@ -13694,7 +13765,7 @@ async fn economy_quests_overview(
     if !is_uuid(&body.uuid) || !is_minecraft_username(&body.username) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     review_economy_tx(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     expire_player_contracts(&mut tx, &body.uuid).await?;
@@ -13706,13 +13777,13 @@ async fn economy_quests_overview(
     .bind(&body.uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let coins: i64 = sqlx::query_scalar("SELECT coalesce(coins, 0) FROM player_stats WHERE uuid=$1")
         .bind(&body.uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .unwrap_or(0);
     let earned: i64 = player.get("quest_earned");
     let starter_completed: bool = player.get("starter_completed");
@@ -13724,7 +13795,7 @@ async fn economy_quests_overview(
     .bind(&body.uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let level = economy_policy(&mut *tx).await?.level;
     let (hunting_target, base_reward) = contract_terms(earned, level);
@@ -13733,7 +13804,7 @@ async fn economy_quests_overview(
     let funded_reward = base_reward.min(remaining.unwrap_or(0));
     let active_contract = contract_view(&mut tx, &body.uuid).await?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
 
     Ok(Json(serde_json::json!({
         "starter_completed": starter_completed,
@@ -13795,7 +13866,7 @@ async fn repair_used(
     uuid: &str,
 ) -> Result<i32, StatusCode> {
     sqlx::query_scalar("SELECT coalesce(sum(repair_units),0)::int FROM economy_tasks WHERE uuid=$1 AND kind='repair' AND status<>'conflict' AND created_at>=date_trunc('day',now())")
-        .bind(uuid).fetch_one(&mut **tx).await.map_err(market_db)
+        .bind(uuid).fetch_one(&mut **tx).await.map_err(|e| market_db(e))
 }
 async fn repair_quote(
     State(pool): State<sqlx::PgPool>,
@@ -13805,7 +13876,7 @@ async fn repair_quote(
     require_service_token(&headers)?;
     validate_repair(&body)?;
     let unit_price = repair_unit_price(&body.key).ok_or(StatusCode::BAD_REQUEST)?;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     let units = repair_units(
         body.damage,
@@ -13818,8 +13889,8 @@ async fn repair_quote(
     let expires: i64 = sqlx::query_scalar("SELECT extract(epoch FROM now())::bigint+60")
         .fetch_one(&mut *tx)
         .await
-        .map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(
         serde_json::json!({"price":i64::from(units)*unit_price,"unit_price":unit_price,"units":units,"quote_expires":expires,"wallet_reserve":ECONOMY_SERVICE_RESERVE}),
     ))
@@ -13833,7 +13904,7 @@ async fn buy_repair(
     validate_repair(&body)?;
     let unit_price = repair_unit_price(&body.key).ok_or(StatusCode::BAD_REQUEST)?;
     let hash = hash_token(&serde_json::to_string(&body).map_err(|_| StatusCode::BAD_REQUEST)?);
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     // Receipt recovery precedes quote expiry: retry cannot buy another repair.
     if let Some(row) =
@@ -13841,7 +13912,7 @@ async fn buy_repair(
             .bind(&body.id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(market_db)?
+            .map_err(|e| market_db(e))?
     {
         if row.get::<String, _>("uuid") != body.uuid
             || row.get::<String, _>("kind") != "repair"
@@ -13859,7 +13930,7 @@ async fn buy_repair(
     .bind(body.quote_expires)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let units = repair_units(
         body.damage,
         body.max_damage,
@@ -13872,7 +13943,7 @@ async fn buy_repair(
     {
         return Err(StatusCode::PRECONDITION_FAILED);
     }
-    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM economy_tasks WHERE uuid=$1 AND kind='repair' AND status='pending')").bind(&body.uuid).fetch_one(&mut *tx).await.map_err(market_db)? {return Err(StatusCode::CONFLICT);}
+    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM economy_tasks WHERE uuid=$1 AND kind='repair' AND status='pending')").bind(&body.uuid).fetch_one(&mut *tx).await.map_err(|e| market_db(e))? {return Err(StatusCode::CONFLICT);}
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
     coin_reason(&mut tx, "economy_service", &body.id).await?;
     let balance: Option<i64> = sqlx::query_scalar(
@@ -13883,13 +13954,13 @@ async fn buy_repair(
     .bind(ECONOMY_SERVICE_RESERVE)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
     sqlx::query("INSERT INTO economy_tasks(id,uuid,kind,slot,fingerprint,item_key,damage,max_damage,repair_units,price,payload_hash) VALUES($1,$2,'repair',$3,$4,$5,$6,$7,$8,$9,$10)")
-        .bind(&body.id).bind(&body.uuid).bind(body.slot).bind(&body.fingerprint).bind(&body.key).bind(body.damage).bind(body.max_damage).bind(units).bind(body.expected_price).bind(hash).execute(&mut *tx).await.map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .bind(&body.id).bind(&body.uuid).bind(body.slot).bind(&body.fingerprint).bind(&body.key).bind(body.damage).bind(body.max_damage).bind(units).bind(body.expected_price).bind(hash).execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(
         serde_json::json!({"id":body.id,"status":"pending","price":body.expected_price}),
     ))
@@ -13904,9 +13975,9 @@ async fn sync_economy_tasks(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     require_service_token(&headers)?;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let rows=sqlx::query("SELECT * FROM (SELECT DISTINCT ON(uuid) * FROM economy_tasks WHERE status='pending' ORDER BY uuid,sequence) t ORDER BY last_checked_at NULLS FIRST,sequence LIMIT 25")
-        .fetch_all(&mut *tx).await.map_err(market_db)?;
+        .fetch_all(&mut *tx).await.map_err(|e| market_db(e))?;
     let mut tasks = Vec::new();
     for r in rows {
         let id: String = r.get("id");
@@ -13914,10 +13985,10 @@ async fn sync_economy_tasks(
             .bind(&id)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
         tasks.push(serde_json::json!({"id":id,"uuid":r.get::<String,_>("uuid"),"kind":r.get::<String,_>("kind"),"iron":r.get::<i32,_>("iron"),"bread":r.get::<i32,_>("bread"),"xp":r.get::<i32,_>("xp"),"slot":r.get::<Option<i32>,_>("slot"),"fingerprint":r.get::<Option<String>,_>("fingerprint"),"key":r.get::<Option<String>,_>("item_key"),"damage":r.get::<Option<i32>,_>("damage"),"max_damage":r.get::<Option<i32>,_>("max_damage"),"units":r.get::<i32,_>("repair_units")}));
     }
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::Value::Array(tasks)))
 }
 #[derive(serde::Deserialize)]
@@ -13938,7 +14009,7 @@ async fn report_economy_task(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     let row = sqlx::query(
         "SELECT kind,status,price FROM economy_tasks WHERE id=$1 AND uuid=$2 FOR UPDATE",
@@ -13947,7 +14018,7 @@ async fn report_economy_task(
     .bind(&body.uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
     let status: String = row.get("status");
     if status != "pending" {
@@ -13969,8 +14040,8 @@ async fn report_economy_task(
         .bind(&body.status)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -14012,7 +14083,7 @@ async fn buy_private_block(
     if !is_uuid(&body.uuid) || !is_minecraft_username(&body.username) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -14020,7 +14091,7 @@ async fn buy_private_block(
         .bind(&body.uuid)
         .fetch_one(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     if count >= 3 {
         return Err(StatusCode::CONFLICT);
@@ -14038,7 +14109,7 @@ async fn buy_private_block(
     .bind(private_block_reserve(block_index))
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
@@ -14051,9 +14122,9 @@ async fn buy_private_block(
     .bind(block_index)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "id": id,
         "block_index": block_index,
@@ -14079,7 +14150,7 @@ async fn teleport_private_block(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -14110,7 +14181,7 @@ async fn teleport_private_block(
     .bind(body.block_index)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let world: Option<String> = coord_row.get("world");
@@ -14132,13 +14203,13 @@ async fn teleport_private_block(
     .bind(ECONOMY_SERVICE_RESERVE)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "block_index": body.block_index,
         "world": world,
@@ -14174,21 +14245,21 @@ async fn list_private_blocks(
         .bind(target_uuid)
         .fetch_all(&pool)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
     } else if query.all {
         sqlx::query(
             "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid ORDER BY p.uuid, p.block_index ASC",
         )
         .fetch_all(&pool)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
     } else {
         sqlx::query(
             "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.placed=true ORDER BY p.uuid, p.block_index ASC",
         )
         .fetch_all(&pool)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
     };
 
     let mut by_owner = std::collections::HashMap::<String, Vec<PrivateClusterRow>>::new();
@@ -14346,7 +14417,7 @@ async fn sync_private_block(
             .bind(&body.members)
             .execute(&pool)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
 
             if res.rows_affected() == 0 {
                 return Err(StatusCode::NOT_FOUND);
@@ -14365,7 +14436,7 @@ async fn sync_private_block(
             .bind(&body.members)
             .execute(&pool)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
             if res.rows_affected() == 0 {
                 return Err(StatusCode::NOT_FOUND);
             }
@@ -14381,7 +14452,7 @@ async fn sync_private_block(
             {
                 return Err(StatusCode::BAD_REQUEST);
             }
-            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
             let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
             let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
                 return Err(StatusCode::NOT_FOUND);
@@ -14430,16 +14501,16 @@ async fn sync_private_block(
             .bind(t4)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
 
-            tx.commit().await.map_err(market_db)?;
+            tx.commit().await.map_err(|e| market_db(e))?;
             Ok(StatusCode::OK)
         }
         Some("place") => {
             if body.world.trim().is_empty() {
                 return Err(StatusCode::BAD_REQUEST);
             }
-            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
             let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
             let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
                 return Err(StatusCode::NOT_FOUND);
@@ -14461,14 +14532,14 @@ async fn sync_private_block(
             .bind(body.z)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
 
             reconcile_cluster_fuel_in_tx(&mut tx, &body.uuid, &mut rows).await?;
-            tx.commit().await.map_err(market_db)?;
+            tx.commit().await.map_err(|e| market_db(e))?;
             Ok(StatusCode::OK)
         }
         Some("dismantle") => {
-            let mut tx = pool.begin().await.map_err(market_db)?;
+            let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
             let mut rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
             let Some(pos) = rows.iter().position(|r| r.block_index == body.block_index) else {
                 return Err(StatusCode::NOT_FOUND);
@@ -14559,10 +14630,10 @@ async fn sync_private_block(
             .bind(dt4)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
 
             reconcile_cluster_fuel_in_tx(&mut tx, &body.uuid, &mut rows).await?;
-            tx.commit().await.map_err(market_db)?;
+            tx.commit().await.map_err(|e| market_db(e))?;
             Ok(StatusCode::OK)
         }
         Some(_) => Err(StatusCode::BAD_REQUEST),
@@ -14586,7 +14657,7 @@ async fn resolve_member_profiles(
     .bind(member_uuids)
     .fetch_all(pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     for row in rows {
         let mu: String = row.get("member_uuid");
         let uname: String = row.get("username");
@@ -14623,7 +14694,7 @@ async fn get_player_privates(
     .bind(user_id)
     .fetch_one(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if !exists {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -14634,7 +14705,7 @@ async fn get_player_privates(
     .bind(&uuid)
     .fetch_all(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let cluster_rows: Vec<PrivateClusterRow> = rows.iter().map(row_to_cluster_row).collect();
     let clusters = compute_player_clusters(&cluster_rows);
@@ -14723,7 +14794,7 @@ async fn update_player_private_members(
     .bind(user_id)
     .fetch_one(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if !owns_account {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -14746,7 +14817,7 @@ async fn update_player_private_members(
         .bind(&stripped)
         .fetch_optional(&pool)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .map(|s: String| s.to_lowercase())
     };
 
@@ -14765,7 +14836,7 @@ async fn update_player_private_members(
     .bind(block_index)
     .fetch_optional(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let Some(row) = row else {
         return Err(StatusCode::NOT_FOUND);
@@ -14792,7 +14863,7 @@ async fn update_player_private_members(
         members.retain(|m| !m.eq_ignore_ascii_case(&target_uuid));
     }
 
-    let next_json = serde_json::to_value(&members).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let next_json = serde_json::to_value(&members).map_err(|e| internal_error(e))?;
     sqlx::query(
         "UPDATE private_blocks SET members=$1, updated_at=now() WHERE uuid=$2 AND block_index=$3",
     )
@@ -14801,7 +14872,7 @@ async fn update_player_private_members(
     .bind(block_index)
     .execute(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let profiles = resolve_member_profiles(&pool, &members).await?;
     Ok(Json(serde_json::json!({
@@ -14851,7 +14922,7 @@ async fn has_pending_inventory_op(
     .bind(uuid)
     .fetch_one(&mut **tx)
     .await
-    .map_err(market_db)
+    .map_err(|e| market_db(e))
 }
 
 fn fuel_duration(tier: i32) -> i64 {
@@ -15095,7 +15166,7 @@ async fn load_player_cluster_rows_tx(
     .bind(uuid)
     .fetch_all(&mut **tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(rows.iter().map(row_to_cluster_row).collect())
 }
 
@@ -15162,7 +15233,7 @@ async fn reconcile_cluster_fuel_in_tx(
                 .bind(s4)
                 .execute(&mut **tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
             } else {
                 let sec_idx = rows[pos].block_index;
                 rows[pos].t1 = 0;
@@ -15184,7 +15255,7 @@ async fn reconcile_cluster_fuel_in_tx(
                 .bind(rows[pos].radius)
                 .execute(&mut **tx)
                 .await
-                .map_err(market_db)?;
+                .map_err(|e| market_db(e))?;
             }
         }
     }
@@ -15201,7 +15272,7 @@ async fn deposit_player_private_fuel(
     if !is_uuid(&uuid) || !(1..=3).contains(&block_index) || body.slot >= 36 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2)",
     )
@@ -15209,7 +15280,7 @@ async fn deposit_player_private_fuel(
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if !exists {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -15242,7 +15313,7 @@ async fn deposit_player_private_fuel(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if has_pending_inventory_op(&mut tx, &uuid).await? {
         return Err(StatusCode::CONFLICT);
     }
@@ -15298,9 +15369,9 @@ async fn deposit_player_private_fuel(
     .bind(crystal_tier)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "status": "pending",
         "request_id": req_id,
@@ -15343,7 +15414,7 @@ async fn withdraw_player_private_fuel(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2)",
     )
@@ -15351,7 +15422,7 @@ async fn withdraw_player_private_fuel(
     .bind(user_id)
     .fetch_one(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if !exists {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -15405,7 +15476,7 @@ async fn withdraw_player_private_fuel(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     if has_pending_inventory_op(&mut tx, &uuid).await? {
         return Err(StatusCode::CONFLICT);
     }
@@ -15469,7 +15540,7 @@ async fn withdraw_player_private_fuel(
     .bind(t4)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     sqlx::query(
         "INSERT INTO private_fuel_deliveries (uuid, tier, amount, status) VALUES ($1, $2, $3, 'pending')",
@@ -15479,9 +15550,9 @@ async fn withdraw_player_private_fuel(
     .bind(body.amount)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "target_block_index": target_block_index,
         "cluster_core_count": core_count,
@@ -15530,7 +15601,7 @@ async fn internal_private_fuel_deliveries(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(Json(
         rows.into_iter()
             .map(|r| {
@@ -15574,7 +15645,7 @@ async fn internal_private_fuel_deliveries_ack(
     .bind(&valid_ids)
     .execute(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -15598,7 +15669,7 @@ async fn buy_miner_pickaxe(
         return Err(StatusCode::BAD_REQUEST);
     }
     let price = MINER_PICKAXE_PRICES[(body.tier - 1) as usize];
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -15611,13 +15682,13 @@ async fn buy_miner_pickaxe(
     .bind(miner_pickaxe_reserve(body.tier))
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     let name = match body.tier {
         1 => "Apprentice Prospector Pickaxe",
         2 => "Surveyor Prospector Pickaxe",
@@ -15649,7 +15720,7 @@ async fn buy_breach_charge(
         return Err(StatusCode::BAD_REQUEST);
     }
     let price = BREACH_CHARGE_PRICE;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -15662,12 +15733,12 @@ async fn buy_breach_charge(
     .bind(ECONOMY_SERVICE_RESERVE)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "item": "breach_charge",
         "price": price,
@@ -15697,7 +15768,7 @@ async fn buy_raid_tnt(
         return Err(StatusCode::BAD_REQUEST);
     }
     let price = body.amount as i64 * RAID_TNT_PRICE;
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -15710,12 +15781,12 @@ async fn buy_raid_tnt(
     .bind(ECONOMY_SERVICE_RESERVE)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "item": "tnt",
         "amount": body.amount,
@@ -15739,7 +15810,7 @@ async fn enter_mine(
     if !is_uuid(&body.uuid) || !is_minecraft_username(&body.username) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -15749,7 +15820,7 @@ async fn enter_mine(
     .bind(&body.uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     if let Some(r) = row {
         let elapsed: i64 = r.get("elapsed");
@@ -15769,9 +15840,9 @@ async fn enter_mine(
     .bind(&body.uuid)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
         "allowed": true,
         "cooldown_remaining": 0,
@@ -15799,7 +15870,7 @@ async fn mine_status(
     .bind(&query.uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let (allowed, remaining) = match row {
         Some(r) => {
@@ -15866,12 +15937,12 @@ async fn admin_get_accounts(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut accounts = Vec::with_capacity(rows.len());
     for row in rows {
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
+        let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
         let row_user_id: Option<i64> = row.try_get("user_id").ok();
         let coins: i64 = row.try_get("coins").unwrap_or(0);
         let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
@@ -15912,7 +15983,7 @@ async fn admin_adjust_balance(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let _ = sqlx::query("SELECT set_config('economy.reason', 'admin_balance_adjustment', true), set_config('economy.reference', $1, true)")
         .bind(format!("admin:{}", user_id))
@@ -15923,7 +15994,7 @@ async fn admin_adjust_balance(
         .bind(&uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let username = match account {
         Some(row) => row.try_get::<String, _>("username").unwrap_or_else(|_| "Player".to_string()),
@@ -15932,7 +16003,7 @@ async fn admin_adjust_balance(
                 .bind(&uuid)
                 .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             match stat_row {
                 Some(r) => r.try_get::<String, _>("username").unwrap_or_else(|_| "Player".to_string()),
                 None => return Err(StatusCode::NOT_FOUND),
@@ -15944,7 +16015,7 @@ async fn admin_adjust_balance(
         .bind(&uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or(0);
 
     let new_coins = match op.as_str() {
@@ -15964,9 +16035,9 @@ async fn admin_adjust_balance(
     .bind(new_coins)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let ip = client_ip(&headers);
     let _ = audit(
@@ -16016,13 +16087,13 @@ async fn admin_adjust_bank_balance(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let prev_coins: Option<i64> = sqlx::query_scalar("SELECT bank_coins FROM users WHERE id = $1 FOR UPDATE")
         .bind(input.user_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let prev_coins = prev_coins.ok_or(StatusCode::NOT_FOUND)?;
 
@@ -16040,11 +16111,11 @@ async fn admin_adjust_bank_balance(
         .bind(input.user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     record_bank_ledger(&mut tx, input.user_id, None, delta, new_coins, "admin_adjustment").await?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let ip = client_ip(&headers);
     let _ = audit(
@@ -16297,7 +16368,7 @@ async fn admin_list_custom_roles(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut roles = Vec::with_capacity(role_rows.len());
     for row in role_rows {
@@ -16319,7 +16390,7 @@ async fn admin_list_custom_roles(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut assignments = Vec::with_capacity(assign_rows.len());
     for row in assign_rows {
@@ -16365,7 +16436,7 @@ async fn admin_create_custom_role(
     .bind(priority)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let detail = format!("{name} ({prefix}, {color})");
     let _ = audit(&pool, "custom_role_created", Some(user_id), Some(&detail), None).await;
@@ -16384,7 +16455,7 @@ async fn admin_delete_custom_role(
         .bind(id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if res.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -16409,7 +16480,7 @@ async fn admin_assign_custom_role(
         .bind(input.role_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if exists.is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -16425,7 +16496,7 @@ async fn admin_assign_custom_role(
     .bind(&actor)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let detail = format!("{username} -> role_id={}", input.role_id);
     let _ = audit(&pool, "custom_role_assigned", Some(user_id), Some(&detail), None).await;
@@ -16448,7 +16519,7 @@ async fn admin_unassign_custom_role(
         .bind(&clean)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "custom_role_unassigned", Some(user_id), Some(&clean), None).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -16692,7 +16763,7 @@ async fn get_presence(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let admin_state = GLOBAL_ADMIN_STATE.read().await;
     let mut online_map: std::collections::HashMap<String, &AdminOnlinePlayerDto> = std::collections::HashMap::new();
@@ -16707,8 +16778,8 @@ async fn get_presence(
     let mut has_sleeping = false;
 
     for row in linked_rows {
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let username: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
+        let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
 
         let online_entry = online_map.get(&uuid.to_lowercase()).or_else(|| online_map.get(&username.to_lowercase()));
         let acc = if let Some(p) = online_entry {
@@ -17056,15 +17127,15 @@ async fn admin_get_console_history(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut history = Vec::with_capacity(rows.len());
     for row in rows {
         history.push(AdminConsoleHistoryEntry {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            admin_name: row.try_get("admin_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            command: row.try_get("command").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            admin_name: row.try_get("admin_name").map_err(|e| internal_error(e))?,
+            command: row.try_get("command").map_err(|e| internal_error(e))?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(history))
@@ -17138,14 +17209,14 @@ async fn admin_get_transactions(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut entries = Vec::with_capacity(rows.len());
     for row in rows {
-        let ledger: String = row.try_get("ledger").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let row_id: i64 = row.try_get("row_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let delta: i64 = row.try_get("delta").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let reason: String = row.try_get("reason").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let ledger: String = row.try_get("ledger").map_err(|e| internal_error(e))?;
+        let row_id: i64 = row.try_get("row_id").map_err(|e| internal_error(e))?;
+        let delta: i64 = row.try_get("delta").map_err(|e| internal_error(e))?;
+        let reason: String = row.try_get("reason").map_err(|e| internal_error(e))?;
         let is_admin_action = matches!(
             reason.as_str(),
             "admin_balance_adjustment" | "administrative_adjustment" | "admin_adjustment"
@@ -17154,14 +17225,14 @@ async fn admin_get_transactions(
         entries.push(AdminTransactionEntry {
             id: format!("{ledger}-{row_id}"),
             ledger,
-            target_name: row.try_get("target_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            target_name: row.try_get("target_name").map_err(|e| internal_error(e))?,
             delta,
-            balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            balance: row.try_get("balance").map_err(|e| internal_error(e))?,
             reason,
             reference: row.try_get("reference").unwrap_or_default(),
             is_admin_action,
             is_admin_grant,
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(entries))
@@ -17222,7 +17293,7 @@ async fn admin_moderation_teleport(
         .bind(user_id)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         if linked.is_empty() {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -17374,7 +17445,7 @@ async fn admin_moderation_ban(
         .bind(&actor_label)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     } else {
         sqlx::query(
             "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
@@ -17386,7 +17457,7 @@ async fn admin_moderation_ban(
         .bind(&actor_label)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
     let _ = sqlx::query(
@@ -17452,7 +17523,7 @@ async fn admin_moderation_unban(
         .bind(username)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let _ = sqlx::query(
         "INSERT INTO moderation_audit_log (admin_user_id, action, target_username, reason)
@@ -17548,7 +17619,7 @@ async fn admin_moderation_mute(
         .bind(&actor_label)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     } else {
         sqlx::query(
             "INSERT INTO player_mutes (uuid, username, reason, muted_by, expires_at, active)
@@ -17560,7 +17631,7 @@ async fn admin_moderation_mute(
         .bind(&actor_label)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
     let _ = sqlx::query(
@@ -17626,7 +17697,7 @@ async fn admin_moderation_unmute(
         .bind(username)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let _ = sqlx::query(
         "INSERT INTO moderation_audit_log (admin_user_id, action, target_username, reason)
@@ -17695,7 +17766,7 @@ async fn admin_get_moderation_list(
         )
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         for r in ban_rows {
             bans.push(AdminModerationItemView {
@@ -17718,7 +17789,7 @@ async fn admin_get_moderation_list(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut mutes = Vec::new();
     for r in mute_rows {
@@ -17811,7 +17882,7 @@ async fn admin_get_chat_logs(
             .await
         }
     }
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut list = Vec::with_capacity(rows.len());
     for r in rows {
@@ -17950,7 +18021,7 @@ async fn list_public_clans(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let clans = rows.into_iter().map(|r| PublicClanView {
         id: r.get("id"),
@@ -17977,7 +18048,7 @@ async fn get_my_clan(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let uuids: Vec<String> = linked_accounts.iter().map(|(u, _)| u.clone()).collect();
 
@@ -17991,7 +18062,7 @@ async fn get_my_clan(
         .bind(&uuids)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         None
     };
@@ -18010,7 +18081,7 @@ async fn get_my_clan(
         .bind(&clan_id_str)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let clan = PublicClanView {
             id: clan_row.get("id"),
@@ -18050,7 +18121,7 @@ async fn get_my_clan(
         .bind(&clan_id_str)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let admin_state = GLOBAL_ADMIN_STATE.read().await;
         let mut online_map: std::collections::HashMap<String, (bool, String)> = std::collections::HashMap::new();
@@ -18121,7 +18192,7 @@ async fn get_my_clan(
         .bind(&clan_id_str)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let mut allies = Vec::new();
         let mut wars = Vec::new();
@@ -18155,7 +18226,7 @@ async fn get_my_clan(
         .bind(&member_uuids)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let bases = base_rows.into_iter().map(|r| ClanTerritoryBaseView {
             id: r.get("id"),
@@ -18180,7 +18251,7 @@ async fn get_my_clan(
         .bind(&clan_id_str)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let treasury_logs = log_rows.into_iter().map(|r| ClanTreasuryLogView {
             id: r.get("id"),
@@ -18219,7 +18290,7 @@ async fn get_my_clan(
         .bind(&uuids)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         inv_rows.into_iter().map(|r| ClanInviteView {
             id: r.get("id"),
@@ -18276,7 +18347,7 @@ async fn create_clan(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (player_uuid, player_username) = match linked_accounts.first() {
         Some(acc) => acc.clone(),
@@ -18291,13 +18362,13 @@ async fn create_clan(
     .bind(&all_uuids)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if already_in {
         return Err(StatusCode::CONFLICT);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let clan_id: String = sqlx::query_scalar(
         "INSERT INTO clans (tag, name, description, leader_uuid, leader_username, coins)
@@ -18322,9 +18393,9 @@ async fn create_clan(
     .bind(&player_username)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::CREATED)
 }
 
@@ -18349,7 +18420,7 @@ async fn invite_clan_member(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_member = sqlx::query(
         "SELECT cm.clan_id::text AS clan_id, cm.uuid, cm.role, c.tag
@@ -18360,7 +18431,7 @@ async fn invite_clan_member(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (clan_id, inviter_uuid, clan_tag) = match caller_member {
         Some(m) => {
@@ -18387,7 +18458,7 @@ async fn invite_clan_member(
     .bind(target_name)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_uuid = match target_uuid {
         Some(u) => u,
@@ -18401,7 +18472,7 @@ async fn invite_clan_member(
     .bind(&target_uuid)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if already_in {
         return Err(StatusCode::CONFLICT);
@@ -18418,7 +18489,7 @@ async fn invite_clan_member(
     .bind(target_name)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if let Some((target_user_id, target_loc)) =
         resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
@@ -18455,7 +18526,7 @@ async fn accept_clan_invite(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let uuids: Vec<String> = linked.iter().map(|(u, _)| u.clone()).collect();
 
@@ -18468,7 +18539,7 @@ async fn accept_clan_invite(
     .bind(&uuids)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let inv = match inv {
         Some(i) => i,
@@ -18479,7 +18550,7 @@ async fn accept_clan_invite(
     let invited_uuid: String = inv.get("invited_uuid");
     let invited_username: String = inv.get("invited_username");
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     // Neither the invited account nor any other account owned by this user may already be in a clan.
     let already_in: bool = sqlx::query_scalar(
@@ -18488,7 +18559,7 @@ async fn accept_clan_invite(
     .bind(&uuids)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if already_in {
         return Err(StatusCode::CONFLICT);
@@ -18503,15 +18574,15 @@ async fn accept_clan_invite(
     .bind(&invited_username)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     sqlx::query("DELETE FROM clan_invites WHERE id = $1::uuid")
         .bind(&invite_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -18531,7 +18602,7 @@ async fn decline_clan_invite(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let res = sqlx::query(
         "DELETE FROM clan_invites WHERE id = $1::uuid AND invited_uuid = ANY($2::text[])"
@@ -18540,7 +18611,7 @@ async fn decline_clan_invite(
     .bind(&linked)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if res.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
@@ -18564,7 +18635,7 @@ async fn kick_clan_member(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_mem = sqlx::query(
         "SELECT clan_id::text AS clan_id, role FROM clan_members WHERE uuid = ANY($1::text[])"
@@ -18572,7 +18643,7 @@ async fn kick_clan_member(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (clan_id, caller_role) = match caller_mem {
         Some(m) => {
@@ -18593,7 +18664,7 @@ async fn kick_clan_member(
     .bind(&target_uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_role: String = match target_mem {
         Some(tm) => tm.get("role"),
@@ -18612,7 +18683,7 @@ async fn kick_clan_member(
         .bind(&target_uuid)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::OK)
 }
@@ -18627,7 +18698,7 @@ async fn leave_clan(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_mem = sqlx::query(
         "SELECT clan_id::text AS clan_id, uuid, role FROM clan_members WHERE uuid = ANY($1::text[])"
@@ -18635,7 +18706,7 @@ async fn leave_clan(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (clan_id, my_uuid, my_role) = match caller_mem {
         Some(m) => (m.get::<String, _>("clan_id"), m.get::<String, _>("uuid"), m.get::<String, _>("role")),
@@ -18643,13 +18714,13 @@ async fn leave_clan(
     };
 
     if my_role == "leader" {
-        let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
         lock_economy(&mut tx).await?;
         let clan_row = sqlx::query("SELECT coins, leader_username FROM clans WHERE id = $1::uuid FOR UPDATE")
             .bind(&clan_id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         let Some(clan_row) = clan_row else {
             return Err(StatusCode::NOT_FOUND);
         };
@@ -18659,7 +18730,7 @@ async fn leave_clan(
         .bind(&clan_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         if total_members > 1 {
             // Leader must transfer leadership or disband
@@ -18673,7 +18744,7 @@ async fn leave_clan(
                     .bind(&leader_username)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
                 coin_reason(&mut tx, "clan_disband_refund", &clan_id).await?;
                 credit_coins(&mut tx, &my_uuid, treasury).await?;
             }
@@ -18682,8 +18753,8 @@ async fn leave_clan(
                 .bind(&clan_id)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
             return Ok(StatusCode::OK);
         }
     }
@@ -18693,7 +18764,7 @@ async fn leave_clan(
         .bind(&my_uuid)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::OK)
 }
@@ -18708,7 +18779,7 @@ async fn disband_clan(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_mem = sqlx::query(
         "SELECT clan_id::text AS clan_id, role FROM clan_members WHERE uuid = ANY($1::text[])"
@@ -18716,7 +18787,7 @@ async fn disband_clan(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let clan_id = match caller_mem {
         Some(m) => {
@@ -18729,13 +18800,13 @@ async fn disband_clan(
         None => return Err(StatusCode::FORBIDDEN),
     };
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     lock_economy(&mut tx).await?;
     let clan_row = sqlx::query("SELECT coins, leader_uuid, leader_username FROM clans WHERE id = $1::uuid FOR UPDATE")
         .bind(&clan_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if let Some(clan_row) = clan_row {
         let treasury: i64 = clan_row.get("coins");
         let leader_uuid: String = clan_row.get("leader_uuid");
@@ -18746,7 +18817,7 @@ async fn disband_clan(
                 .bind(&leader_username)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             coin_reason(&mut tx, "clan_disband_refund", &clan_id).await?;
             credit_coins(&mut tx, &leader_uuid, treasury).await?;
         }
@@ -18754,9 +18825,9 @@ async fn disband_clan(
             .bind(&clan_id)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -18782,7 +18853,7 @@ async fn promote_clan_member(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_mem = sqlx::query(
         "SELECT clan_id::text AS clan_id, uuid, role FROM clan_members WHERE uuid = ANY($1::text[])"
@@ -18790,7 +18861,7 @@ async fn promote_clan_member(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_uuid = body.uuid.trim().to_lowercase();
     let (clan_id, caller_uuid) = match caller_mem {
@@ -18808,12 +18879,12 @@ async fn promote_clan_member(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT id FROM clans WHERE id = $1::uuid FOR UPDATE")
         .bind(&clan_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let target_mem = sqlx::query(
         "SELECT username FROM clan_members WHERE clan_id = $1::uuid AND uuid = $2"
@@ -18822,7 +18893,7 @@ async fn promote_clan_member(
     .bind(&target_uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_username: String = match target_mem {
         Some(tm) => tm.get("username"),
@@ -18836,14 +18907,14 @@ async fn promote_clan_member(
             .bind(&caller_uuid)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         sqlx::query("UPDATE clan_members SET role = 'leader' WHERE clan_id = $1::uuid AND uuid = $2")
             .bind(&clan_id)
             .bind(&target_uuid)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         sqlx::query("UPDATE clans SET leader_uuid = $2, leader_username = $3 WHERE id = $1::uuid")
             .bind(&clan_id)
@@ -18851,7 +18922,7 @@ async fn promote_clan_member(
             .bind(&target_username)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     } else {
         sqlx::query("UPDATE clan_members SET role = $3 WHERE clan_id = $1::uuid AND uuid = $2")
             .bind(&clan_id)
@@ -18859,10 +18930,10 @@ async fn promote_clan_member(
             .bind(&body.role)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -18887,7 +18958,7 @@ async fn clan_bank_deposit(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let uuids: Vec<String> = linked.iter().map(|(u, _)| u.clone()).collect();
 
@@ -18897,14 +18968,14 @@ async fn clan_bank_deposit(
     .bind(&uuids)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (clan_id, player_uuid, player_username) = match caller_mem {
         Some(m) => (m.get::<String, _>("clan_id"), m.get::<String, _>("uuid"), m.get::<String, _>("username")),
         None => return Err(StatusCode::FORBIDDEN),
     };
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &player_uuid, &player_username).await?;
 
@@ -18917,7 +18988,7 @@ async fn clan_bank_deposit(
     .bind(body.amount)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if new_player_balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
@@ -18931,7 +19002,7 @@ async fn clan_bank_deposit(
     .bind(body.amount)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     // Log to treasury history
     sqlx::query(
@@ -18945,9 +19016,9 @@ async fn clan_bank_deposit(
     .bind(new_clan_balance)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -18967,7 +19038,7 @@ async fn clan_bank_withdraw(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let uuids: Vec<String> = linked.iter().map(|(u, _)| u.clone()).collect();
 
@@ -18977,7 +19048,7 @@ async fn clan_bank_withdraw(
     .bind(&uuids)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let (clan_id, player_uuid, player_username) = match caller_mem {
         Some(m) => {
@@ -18990,7 +19061,7 @@ async fn clan_bank_withdraw(
         None => return Err(StatusCode::FORBIDDEN),
     };
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     lock_economy(&mut tx).await?;
     grant_starter(&mut tx, &player_uuid, &player_username).await?;
 
@@ -19002,7 +19073,7 @@ async fn clan_bank_withdraw(
     .bind(body.amount)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let new_clan_balance = match new_clan_balance {
         Some(b) => b,
@@ -19025,9 +19096,9 @@ async fn clan_bank_withdraw(
     .bind(new_clan_balance)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -19059,19 +19130,19 @@ async fn api_bank_deposit(
     }
     owns_player(&pool, user_id, &uuid).await?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let pocket: Option<i64> = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1 FOR UPDATE")
         .bind(&uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let pocket = pocket.unwrap_or(0);
     if pocket < input.amount {
         return Err(StatusCode::CONFLICT);
@@ -19082,7 +19153,7 @@ async fn api_bank_deposit(
     let bank_coins = credit_bank_coins(&mut tx, user_id, input.amount).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), input.amount, bank_coins, "web_deposit").await?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(BankTransferResponse { pocket_coins, bank_coins }))
 }
 
@@ -19100,13 +19171,13 @@ async fn api_bank_withdraw(
     }
     owns_player(&pool, user_id, &uuid).await?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let bank: Option<i64> = sqlx::query_scalar("SELECT bank_coins FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let bank = bank.unwrap_or(0);
     if bank < input.amount {
         return Err(StatusCode::CONFLICT);
@@ -19116,7 +19187,7 @@ async fn api_bank_withdraw(
         .bind(&uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or_else(|| "Player".to_string());
 
     sqlx::query("INSERT INTO player_stats (uuid, username, coins) VALUES ($1, $2, 0) ON CONFLICT (uuid) DO NOTHING")
@@ -19124,14 +19195,14 @@ async fn api_bank_withdraw(
         .bind(&username)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     coin_reason(&mut tx, "bank_withdraw", &uuid).await?;
     let bank_coins = debit_bank_coins(&mut tx, user_id, input.amount).await?;
     let pocket_coins = credit_coins(&mut tx, &uuid, input.amount).await?;
     record_bank_ledger(&mut tx, user_id, Some(&uuid), -input.amount, bank_coins, "web_withdraw").await?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(BankTransferResponse { pocket_coins, bank_coins }))
 }
 
@@ -19159,17 +19230,17 @@ async fn api_bank_ledger(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut entries = Vec::with_capacity(rows.len());
     for row in rows {
         entries.push(BankLedgerEntryView {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
             player_uuid: row.try_get("player_uuid").ok(),
-            delta: row.try_get("delta").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reason: row.try_get("reason").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            delta: row.try_get("delta").map_err(|e| internal_error(e))?,
+            balance: row.try_get("balance").map_err(|e| internal_error(e))?,
+            reason: row.try_get("reason").map_err(|e| internal_error(e))?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(entries))
@@ -19244,21 +19315,21 @@ async fn economy_history(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut entries = Vec::with_capacity(rows.len());
     for row in rows {
-        let ledger: String = row.try_get("ledger").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let row_id: i64 = row.try_get("row_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let ledger: String = row.try_get("ledger").map_err(|e| internal_error(e))?;
+        let row_id: i64 = row.try_get("row_id").map_err(|e| internal_error(e))?;
         entries.push(EconomyHistoryEntry {
             id: format!("{ledger}-{row_id}"),
             ledger,
-            account_name: row.try_get("account_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            delta: row.try_get("delta").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            balance: row.try_get("balance").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            reason: row.try_get("reason").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            account_name: row.try_get("account_name").map_err(|e| internal_error(e))?,
+            delta: row.try_get("delta").map_err(|e| internal_error(e))?,
+            balance: row.try_get("balance").map_err(|e| internal_error(e))?,
+            reason: row.try_get("reason").map_err(|e| internal_error(e))?,
             reference: row.try_get("reference").unwrap_or_default(),
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -19299,7 +19370,7 @@ async fn internal_bank_status(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     match row {
         Some(r) => {
@@ -19318,7 +19389,7 @@ async fn internal_bank_status(
                 .bind(&uuid)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .map_err(|e| internal_error(e))?
                 .unwrap_or(0);
             Ok(Json(InternalBankStatusResponse {
                 linked: false,
@@ -19364,7 +19435,7 @@ async fn internal_bank_action(
         }));
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let account = sqlx::query(
         "SELECT ma.user_id, ma.username, u.bank_coins, COALESCE(ps.coins, 0) AS pocket_coins
@@ -19377,7 +19448,7 @@ async fn internal_bank_action(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(acc) = account else {
         return Ok(Json(InternalBankActionResponse {
@@ -19388,7 +19459,7 @@ async fn internal_bank_action(
         }));
     };
 
-    let user_id: i64 = acc.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user_id: i64 = acc.try_get("user_id").map_err(|e| internal_error(e))?;
     let username: String = acc.try_get("username").unwrap_or_else(|_| "Player".to_string());
     let current_bank: i64 = acc.try_get("bank_coins").unwrap_or(0);
     let current_pocket: i64 = acc.try_get("pocket_coins").unwrap_or(0);
@@ -19407,7 +19478,7 @@ async fn internal_bank_action(
         let new_pocket = debit_coins(&mut tx, &uuid, input.amount).await?;
         let new_bank = credit_bank_coins(&mut tx, user_id, input.amount).await?;
         record_bank_ledger(&mut tx, user_id, Some(&uuid), input.amount, new_bank, "in_game_deposit").await?;
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         Ok(Json(InternalBankActionResponse {
             success: true,
             message: format!("Deposited {} coins to your Web Bank account.", input.amount),
@@ -19428,13 +19499,13 @@ async fn internal_bank_action(
             .bind(&username)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         coin_reason(&mut tx, "bank_withdraw", &uuid).await?;
         let new_bank = debit_bank_coins(&mut tx, user_id, input.amount).await?;
         let new_pocket = credit_coins(&mut tx, &uuid, input.amount).await?;
         record_bank_ledger(&mut tx, user_id, Some(&uuid), -input.amount, new_bank, "in_game_withdraw").await?;
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         Ok(Json(InternalBankActionResponse {
             success: true,
             message: format!("Withdrew {} coins to your pocket money.", input.amount),
@@ -19469,7 +19540,7 @@ async fn set_clan_relation(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let caller_mem = sqlx::query(
         "SELECT clan_id::text AS clan_id, role FROM clan_members WHERE uuid = ANY($1::text[])"
@@ -19477,7 +19548,7 @@ async fn set_clan_relation(
     .bind(&linked)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let my_clan_id = match caller_mem {
         Some(m) => {
@@ -19496,7 +19567,7 @@ async fn set_clan_relation(
     .bind(&target_tag)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_clan_id = match target_clan_id {
         Some(id) => id,
@@ -19519,7 +19590,7 @@ async fn set_clan_relation(
             .bind(c2)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     } else {
         sqlx::query(
             "INSERT INTO clan_relations (clan_id_1, clan_id_2, status, initiated_by)
@@ -19532,7 +19603,7 @@ async fn set_clan_relation(
         .bind(&my_clan_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
     Ok(StatusCode::OK)
@@ -19574,14 +19645,14 @@ async fn internal_clans_sync(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let member_rows = sqlx::query(
         "SELECT clan_id::text AS clan_id, uuid, username, role FROM clan_members"
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut members_by_clan: std::collections::HashMap<String, Vec<InternalClanMemberDto>> = std::collections::HashMap::new();
     for mr in member_rows {
@@ -19602,7 +19673,7 @@ async fn internal_clans_sync(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut allies_map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut truces_map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
@@ -19728,7 +19799,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_one(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if already_in {
                 return Ok(Json(InternalClanActionResponse {
@@ -19737,7 +19808,7 @@ async fn internal_clan_action(
                 }));
             }
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             let clan_id_opt: Option<String> = sqlx::query_scalar(
                 "INSERT INTO clans (tag, name, leader_uuid, leader_username, coins)
                  VALUES ($1, $2, $3, $4, 0)
@@ -19750,7 +19821,7 @@ async fn internal_clan_action(
             .bind(player_username)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let clan_id = match clan_id_opt {
                 Some(id) => id,
@@ -19771,9 +19842,9 @@ async fn internal_clan_action(
             .bind(player_username)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -19794,7 +19865,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let clan_id = match caller_mem {
                 Some(m) => {
@@ -19828,7 +19899,7 @@ async fn internal_clan_action(
             .bind(body.home_pitch)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -19853,7 +19924,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (clan_id, clan_tag) = match caller_mem {
                 Some(m) => {
@@ -19883,7 +19954,7 @@ async fn internal_clan_action(
             .bind(target_name)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let target_uuid = match target_uuid {
                 Some(u) => u,
@@ -19901,7 +19972,7 @@ async fn internal_clan_action(
             .bind(&target_uuid)
             .fetch_one(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if already_in {
                 return Ok(Json(InternalClanActionResponse {
@@ -19921,7 +19992,7 @@ async fn internal_clan_action(
             .bind(target_name)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if let Some((target_user_id, target_loc)) =
                 resolve_user_id_and_locale_by_uuid(&pool, &target_uuid).await
@@ -19962,7 +20033,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_one(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if already_in {
                 return Ok(Json(InternalClanActionResponse {
@@ -19981,7 +20052,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (invite_id, clan_id, clan_tag) = match inv_row {
                 Some(r) => (r.get::<String, _>("id"), r.get::<String, _>("clan_id"), r.get::<String, _>("tag")),
@@ -19993,7 +20064,7 @@ async fn internal_clan_action(
                 }
             };
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             sqlx::query(
                 "INSERT INTO clan_members (clan_id, uuid, username, role)
                  VALUES ($1::uuid, $2, $3, 'member')"
@@ -20003,15 +20074,15 @@ async fn internal_clan_action(
             .bind(player_username)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query("DELETE FROM clan_invites WHERE id = $1::uuid")
                 .bind(&invite_id)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
 
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -20035,7 +20106,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let my_clan_id = match caller_mem {
                 Some(m) => {
@@ -20062,7 +20133,7 @@ async fn internal_clan_action(
             .bind(&target_tag)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let target_clan_id = match target_clan_id {
                 Some(id) => id,
@@ -20093,7 +20164,7 @@ async fn internal_clan_action(
                     .bind(c2)
                     .execute(&pool)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
             } else {
                 sqlx::query(
                     "INSERT INTO clan_relations (clan_id_1, clan_id_2, status, initiated_by)
@@ -20106,7 +20177,7 @@ async fn internal_clan_action(
                 .bind(&my_clan_id)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
 
             Ok(Json(InternalClanActionResponse {
@@ -20130,7 +20201,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (clan_id, clan_tag) = match caller_mem {
                 Some(m) => (m.get::<String, _>("clan_id"), m.get::<String, _>("tag")),
@@ -20142,7 +20213,7 @@ async fn internal_clan_action(
                 }
             };
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             lock_economy(&mut tx).await?;
             grant_starter(&mut tx, player_uuid, player_username).await?;
 
@@ -20154,7 +20225,7 @@ async fn internal_clan_action(
             .bind(amount)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             if new_player_bal.is_none() {
                 return Ok(Json(InternalClanActionResponse {
@@ -20170,7 +20241,7 @@ async fn internal_clan_action(
             .bind(amount)
             .fetch_one(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query(
                 "INSERT INTO clan_treasury_log (clan_id, player_uuid, player_username, action, amount, balance_after)
@@ -20183,9 +20254,9 @@ async fn internal_clan_action(
             .bind(new_clan_bal)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -20211,7 +20282,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (clan_id, clan_tag) = match caller_mem {
                 Some(m) => {
@@ -20232,7 +20303,7 @@ async fn internal_clan_action(
                 }
             };
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             lock_economy(&mut tx).await?;
             grant_starter(&mut tx, player_uuid, player_username).await?;
 
@@ -20243,7 +20314,7 @@ async fn internal_clan_action(
             .bind(amount)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let new_clan_bal = match new_clan_bal {
                 Some(b) => b,
@@ -20269,9 +20340,9 @@ async fn internal_clan_action(
             .bind(new_clan_bal)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -20286,7 +20357,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (clan_id, role) = match caller_mem {
                 Some(m) => (m.get::<String, _>("clan_id"), m.get::<String, _>("role")),
@@ -20299,13 +20370,13 @@ async fn internal_clan_action(
             };
 
             if role == "leader" {
-                let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
                 lock_economy(&mut tx).await?;
                 let clan_row = sqlx::query("SELECT coins, leader_username FROM clans WHERE id = $1::uuid FOR UPDATE")
                     .bind(&clan_id)
                     .fetch_optional(&mut *tx)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
                 let Some(clan_row) = clan_row else {
                     return Ok(Json(InternalClanActionResponse {
                         success: false,
@@ -20318,7 +20389,7 @@ async fn internal_clan_action(
                 .bind(&clan_id)
                 .fetch_one(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
 
                 if count > 1 {
                     return Ok(Json(InternalClanActionResponse {
@@ -20334,7 +20405,7 @@ async fn internal_clan_action(
                             .bind(&leader_username)
                             .execute(&mut *tx)
                             .await
-                            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                            .map_err(|e| internal_error(e))?;
                         coin_reason(&mut tx, "clan_disband_refund", &clan_id).await?;
                         credit_coins(&mut tx, player_uuid, treasury).await?;
                     }
@@ -20342,8 +20413,8 @@ async fn internal_clan_action(
                         .bind(&clan_id)
                         .execute(&mut *tx)
                         .await
-                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                        .map_err(|e| internal_error(e))?;
+                    tx.commit().await.map_err(|e| internal_error(e))?;
                     return Ok(Json(InternalClanActionResponse {
                         success: true,
                         message: "You left and disbanded the clan.".to_string(),
@@ -20356,7 +20427,7 @@ async fn internal_clan_action(
                 .bind(player_uuid)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -20374,7 +20445,7 @@ async fn internal_clan_action(
             .bind(player_uuid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let (clan_id, clan_tag) = match caller_mem {
                 Some(m) => {
@@ -20395,13 +20466,13 @@ async fn internal_clan_action(
                 }
             };
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             lock_economy(&mut tx).await?;
             let clan_row = sqlx::query("SELECT coins, leader_uuid, leader_username FROM clans WHERE id = $1::uuid FOR UPDATE")
                 .bind(&clan_id)
                 .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             if let Some(clan_row) = clan_row {
                 let treasury: i64 = clan_row.get("coins");
                 let leader_uuid: String = clan_row.get("leader_uuid");
@@ -20412,7 +20483,7 @@ async fn internal_clan_action(
                         .bind(&leader_username)
                         .execute(&mut *tx)
                         .await
-                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                        .map_err(|e| internal_error(e))?;
                     coin_reason(&mut tx, "clan_disband_refund", &clan_id).await?;
                     credit_coins(&mut tx, &leader_uuid, treasury).await?;
                 }
@@ -20420,9 +20491,9 @@ async fn internal_clan_action(
                     .bind(&clan_id)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
             }
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             Ok(Json(InternalClanActionResponse {
                 success: true,
@@ -20532,7 +20603,7 @@ async fn get_chat_messages(
         .bind(limit)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         sqlx::query(
             "SELECT id, sender_name, sender_uuid, text, source, created_at::text AS created_at
@@ -20548,18 +20619,18 @@ async fn get_chat_messages(
         .bind(limit)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     };
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in rows {
         messages.push(ChatMessageView {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            sender_name: row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            sender_name: row.try_get("sender_name").map_err(|e| internal_error(e))?,
             sender_uuid: row.try_get("sender_uuid").ok(),
-            text: row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            text: row.try_get("text").map_err(|e| internal_error(e))?,
+            source: row.try_get("source").map_err(|e| internal_error(e))?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -20576,11 +20647,11 @@ async fn resolve_chat_sender(
         .bind(user_id)
         .fetch_optional(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     if let Some(row) = linked {
-        let name: String = row.try_get("username").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let name: String = row.try_get("username").map_err(|e| internal_error(e))?;
+        let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
         return Ok((name, Some(uuid)));
     }
 
@@ -20588,7 +20659,7 @@ async fn resolve_chat_sender(
         .bind(user_id)
         .fetch_one(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let name: String = user_row.try_get("displayed_nickname")
         .or_else(|_| user_row.try_get("login_displayed"))
         .unwrap_or_else(|_| "User".to_string());
@@ -20618,7 +20689,7 @@ async fn user_is_chat_restricted(pool: &sqlx::PgPool, user_id: i64) -> Result<bo
     .bind(user_id)
     .fetch_one(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    .map_err(|e| internal_error(e))
 }
 
 /// Discord and Telegram relay into the same rooms as the website, so a mute, game
@@ -20707,15 +20778,15 @@ async fn send_chat_message(
     .bind(text)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let msg = ChatMessageView {
-        id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        sender_name: row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        id: row.try_get("id").map_err(|e| internal_error(e))?,
+        sender_name: row.try_get("sender_name").map_err(|e| internal_error(e))?,
         sender_uuid: row.try_get("sender_uuid").ok(),
-        text: row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        source: row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        text: row.try_get("text").map_err(|e| internal_error(e))?,
+        source: row.try_get("source").map_err(|e| internal_error(e))?,
+        created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
     };
 
     Ok((StatusCode::CREATED, Json(msg)))
@@ -20728,7 +20799,7 @@ async fn sync_chat_messages(
 ) -> Result<Json<InternalChatSyncResponse>, StatusCode> {
     require_service_token(&headers)?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     // Store in-game messages
     for msg in input.incoming {
@@ -20773,7 +20844,7 @@ async fn sync_chat_messages(
         .bind(&sender_uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let recipient_uid: Option<i64> = sqlx::query_scalar(
             "SELECT u.id
@@ -20786,7 +20857,7 @@ async fn sync_chat_messages(
         .bind(&recipient_name)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         if let (Some(s_uid), Some(r_uid)) = (sender_uid, recipient_uid) {
             if s_uid == r_uid {
@@ -20803,7 +20874,7 @@ async fn sync_chat_messages(
             .bind(s_uid)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             {
                 inserted_id
             } else {
@@ -20811,7 +20882,7 @@ async fn sync_chat_messages(
                     .bind(&dm_key)
                     .fetch_one(&mut *tx)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .map_err(|e| internal_error(e))?
             };
 
             sqlx::query(
@@ -20824,7 +20895,7 @@ async fn sync_chat_messages(
             .bind(r_uid)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query(
                 "INSERT INTO chat_messages
@@ -20838,13 +20909,13 @@ async fn sync_chat_messages(
             .bind(&conv_id)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
                 .bind(&conv_id)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
         }
     }
 
@@ -20861,16 +20932,16 @@ async fn sync_chat_messages(
     )
     .fetch_all(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut outgoing = Vec::with_capacity(rows.len());
     let mut ids_to_mark = Vec::with_capacity(rows.len());
 
     for row in rows {
-        let id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let sender_name: String = row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let text: String = row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let source: String = row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let id: i64 = row.try_get("id").map_err(|e| internal_error(e))?;
+        let sender_name: String = row.try_get("sender_name").map_err(|e| internal_error(e))?;
+        let text: String = row.try_get("text").map_err(|e| internal_error(e))?;
+        let source: String = row.try_get("source").map_err(|e| internal_error(e))?;
 
         ids_to_mark.push(id);
         outgoing.push(InternalOutgoingChatMessage {
@@ -20886,7 +20957,7 @@ async fn sync_chat_messages(
             .bind(&ids_to_mark)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     }
 
     // Deliver pending website DMs to recipients currently online in Minecraft
@@ -20918,14 +20989,14 @@ async fn sync_chat_messages(
         .bind(&online)
         .fetch_all(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         if !dm_rows.is_empty() {
             let mut dm_ids: Vec<i64> = Vec::with_capacity(dm_rows.len());
             let mut recip_user_ids: Vec<i64> = Vec::with_capacity(dm_rows.len());
             for row in &dm_rows {
-                dm_ids.push(row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
-                recip_user_ids.push(row.try_get("recipient_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+                dm_ids.push(row.try_get("id").map_err(|e| internal_error(e))?);
+                recip_user_ids.push(row.try_get("recipient_user_id").map_err(|e| internal_error(e))?);
             }
 
             let acct_rows = sqlx::query(
@@ -20935,21 +21006,21 @@ async fn sync_chat_messages(
             .bind(&online)
             .fetch_all(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             let mut uuids_by_user: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
             for row in acct_rows {
-                let uid: i64 = row.try_get("user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let uuid: String = row.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let uid: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
+                let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
                 uuids_by_user.entry(uid).or_default().push(uuid);
             }
 
             for row in dm_rows {
-                let id: i64 = row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let sender_name: String = row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let text: String = row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let source: String = row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                let uid: i64 = row.try_get("recipient_user_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let id: i64 = row.try_get("id").map_err(|e| internal_error(e))?;
+                let sender_name: String = row.try_get("sender_name").map_err(|e| internal_error(e))?;
+                let text: String = row.try_get("text").map_err(|e| internal_error(e))?;
+                let source: String = row.try_get("source").map_err(|e| internal_error(e))?;
+                let uid: i64 = row.try_get("recipient_user_id").map_err(|e| internal_error(e))?;
                 if let Some(recips) = uuids_by_user.get(&uid) {
                     if !recips.is_empty() {
                         outgoing_dms.push(InternalOutgoingDm {
@@ -20967,11 +21038,11 @@ async fn sync_chat_messages(
                 .bind(&dm_ids)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
         }
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     Ok(Json(InternalChatSyncResponse { outgoing, outgoing_dms }))
 }
@@ -21061,7 +21132,7 @@ async fn chat_membership(
     .bind(user_id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(row.map(|r| r.get("kind")))
 }
 
@@ -21090,7 +21161,7 @@ async fn chat_conversation_views(
         .bind(viewer_id)
         .fetch_all(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        .map_err(|e| internal_error(e))?,
         None => sqlx::query(
             "SELECT c.id::text AS id, c.kind, c.name, c.updated_at::text AS updated_at,
                     (SELECT count(*)
@@ -21107,7 +21178,7 @@ async fn chat_conversation_views(
         .bind(CHAT_MAX_LISTED_CONVERSATIONS)
         .fetch_all(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        .map_err(|e| internal_error(e))?,
     };
 
     if rows.is_empty() {
@@ -21131,7 +21202,7 @@ async fn chat_conversation_views(
     .bind(&conversation_ids)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let last_rows = sqlx::query(
         "SELECT DISTINCT ON (conversation_id)
@@ -21144,7 +21215,7 @@ async fn chat_conversation_views(
     .bind(&conversation_ids)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut participants: HashMap<String, Vec<ChatParticipantView>> = HashMap::new();
     for row in participant_rows {
@@ -21226,7 +21297,7 @@ async fn create_chat_conversation(
             .bind(&member_ids)
             .fetch_one(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         if found != member_ids.len() as i64 {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -21249,7 +21320,7 @@ async fn create_chat_conversation(
             .bind(user_id)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             let (id, created) = match inserted {
                 Some(row) => (row.get::<String, _>("id"), true),
                 None => {
@@ -21257,7 +21328,7 @@ async fn create_chat_conversation(
                         .bind(&dm_key)
                         .fetch_one(&pool)
                         .await
-                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                        .map_err(|e| internal_error(e))?;
                     (row.get::<String, _>("id"), false)
                 }
             };
@@ -21271,7 +21342,7 @@ async fn create_chat_conversation(
                 .bind(user_id)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             } else {
                 // Re-adding both sides also repairs a DM whose other participant
                 // had left or deleted their account.
@@ -21285,7 +21356,7 @@ async fn create_chat_conversation(
                 .bind(other)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
 
             let view = chat_conversation_views(&pool, Some(&[id]), user_id)
@@ -21308,7 +21379,7 @@ async fn create_chat_conversation(
                 return Err(StatusCode::BAD_REQUEST);
             }
 
-            let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
             let row = sqlx::query(
                 "INSERT INTO chat_conversations (kind, name, created_by)
                  VALUES ('group', $1, $2)
@@ -21318,7 +21389,7 @@ async fn create_chat_conversation(
             .bind(user_id)
             .fetch_one(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             let id: String = row.get("id");
 
             for member in std::iter::once(user_id).chain(member_ids.iter().copied()) {
@@ -21331,9 +21402,9 @@ async fn create_chat_conversation(
                 .bind(member)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
-            tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
 
             let view = chat_conversation_views(&pool, Some(&[id]), user_id)
                 .await?
@@ -21370,7 +21441,7 @@ async fn get_conversation_messages(
         .bind(limit)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         sqlx::query(
             "SELECT id, sender_name, sender_uuid, text, source, created_at::text AS created_at
@@ -21387,18 +21458,18 @@ async fn get_conversation_messages(
         .bind(limit)
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     };
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in rows {
         messages.push(ChatMessageView {
-            id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            sender_name: row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: row.try_get("id").map_err(|e| internal_error(e))?,
+            sender_name: row.try_get("sender_name").map_err(|e| internal_error(e))?,
             sender_uuid: row.try_get("sender_uuid").ok(),
-            text: row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            text: row.try_get("text").map_err(|e| internal_error(e))?,
+            source: row.try_get("source").map_err(|e| internal_error(e))?,
+            created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
     Ok(Json(messages))
@@ -21424,7 +21495,7 @@ async fn send_conversation_message(
     let broadcasted_in_game = kind != "dm";
     let (sender_name, sender_uuid) = resolve_chat_sender(&pool, user_id).await?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "INSERT INTO chat_messages
              (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id)
@@ -21439,22 +21510,22 @@ async fn send_conversation_message(
     .bind(broadcasted_in_game)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
         .bind(&id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     Ok((StatusCode::CREATED, Json(ChatMessageView {
-        id: row.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        sender_name: row.try_get("sender_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        id: row.try_get("id").map_err(|e| internal_error(e))?,
+        sender_name: row.try_get("sender_name").map_err(|e| internal_error(e))?,
         sender_uuid: row.try_get("sender_uuid").ok(),
-        text: row.try_get("text").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        source: row.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        created_at: row.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        text: row.try_get("text").map_err(|e| internal_error(e))?,
+        source: row.try_get("source").map_err(|e| internal_error(e))?,
+        created_at: row.try_get("created_at").map_err(|e| internal_error(e))?,
     })))
 }
 
@@ -21480,7 +21551,7 @@ async fn mark_conversation_read(
     .bind(input.message_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
@@ -21511,12 +21582,12 @@ async fn add_conversation_members(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT id FROM chat_conversations WHERE id = $1::uuid FOR UPDATE")
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
 
     let existing: Vec<i64> = sqlx::query_scalar(
@@ -21525,7 +21596,7 @@ async fn add_conversation_members(
     .bind(&id)
     .fetch_all(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let new_ids: Vec<i64> = member_ids
         .into_iter()
         .filter(|id| !existing.contains(id))
@@ -21541,7 +21612,7 @@ async fn add_conversation_members(
         .bind(&new_ids)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if found != new_ids.len() as i64 {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -21556,9 +21627,9 @@ async fn add_conversation_members(
         .bind(member)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let view = chat_conversation_views(&pool, Some(&[id]), user_id)
         .await?
@@ -21583,7 +21654,7 @@ async fn leave_chat_conversation(
     .bind(user_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
@@ -21628,7 +21699,7 @@ async fn search_chat_users(
     .bind(&pattern)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut users = Vec::with_capacity(rows.len());
     for row in rows {
@@ -21828,7 +21899,7 @@ async fn send_parcel(
         }
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let sender_username: Option<String> = sqlx::query_scalar(
         "SELECT username FROM minecraft_accounts WHERE uuid = $1 AND user_id = $2 FOR UPDATE",
@@ -21837,7 +21908,7 @@ async fn send_parcel(
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let sender_username = sender_username.ok_or(StatusCode::NOT_FOUND)?;
 
@@ -21850,7 +21921,7 @@ async fn send_parcel(
     .bind(recipient_name)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let recipient_row = recipient_row.ok_or(StatusCode::NOT_FOUND)?;
     let recipient_uuid: String = recipient_row.get("uuid");
@@ -21869,7 +21940,7 @@ async fn send_parcel(
         .bind(body.coins)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .rows_affected();
 
         if rows == 0 {
@@ -21896,7 +21967,7 @@ async fn send_parcel(
         .bind(&sender_uuid)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
         let mut inv_slots = inv_row.ok_or(StatusCode::CONFLICT)?;
         let slots_arr = inv_slots.as_array_mut().ok_or(StatusCode::CONFLICT)?;
@@ -21934,7 +22005,7 @@ async fn send_parcel(
             .bind(&inv_slots)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
         deletion_req = Some((slot, expected_fp.to_string(), qty));
     }
@@ -21964,7 +22035,7 @@ async fn send_parcel(
     .bind(parcel_status)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let parcel_id: String = inserted.get("id");
     let created_at: String = inserted.get("created_at");
@@ -21983,10 +22054,10 @@ async fn send_parcel(
         .bind(&parcel_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     if let Some((recipient_user_id, recipient_loc)) =
         resolve_user_id_and_locale_by_uuid(&pool, &recipient_uuid).await
@@ -22074,7 +22145,7 @@ async fn gift_market_listing(
         serde_json::to_string(&body).map_err(|_| StatusCode::BAD_REQUEST)?
     ));
 
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
 
     let buyer_username: Option<String> = sqlx::query_scalar(
         "SELECT username FROM minecraft_accounts WHERE uuid = $1 AND user_id = $2 FOR UPDATE",
@@ -22083,14 +22154,14 @@ async fn gift_market_listing(
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let buyer_username = buyer_username.ok_or(StatusCode::NOT_FOUND)?;
 
     let prior = sqlx::query("SELECT user_id,payload_hash FROM market_orders WHERE id=$1")
         .bind(&body.request_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     if let Some(prior) = prior {
         return if prior.get::<i64, _>("user_id") == user_id
             && prior.get::<String, _>("payload_hash") == hash
@@ -22110,7 +22181,7 @@ async fn gift_market_listing(
     .bind(recipient_name)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
     let recipient_row = recipient_row.ok_or(StatusCode::NOT_FOUND)?;
     let recipient_uuid: String = recipient_row.get("uuid");
     let recipient_canonical_name: String = recipient_row.get("username");
@@ -22119,7 +22190,7 @@ async fn gift_market_listing(
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(market_db)?
+        .map_err(|e| market_db(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
 
     if listing.get::<i64, _>("user_id") == user_id
@@ -22161,12 +22232,12 @@ async fn gift_market_listing(
         .bind(vec![buyer_username.clone(), seller_username])
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
     sqlx::query("SELECT uuid FROM player_stats WHERE uuid=ANY($1::text[]) ORDER BY uuid FOR UPDATE")
         .bind(vec![&buyer_uuid, &seller])
         .fetch_all(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     coin_reason(&mut tx, "market_gift_purchase", &body.request_id).await?;
     let charged =
@@ -22175,7 +22246,7 @@ async fn gift_market_listing(
             .bind(total)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?
+            .map_err(|e| market_db(e))?
             .rows_affected();
     if charged == 0 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -22189,7 +22260,7 @@ async fn gift_market_listing(
     .bind(total)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .rows_affected();
     if paid == 0 {
         return Err(StatusCode::CONFLICT);
@@ -22201,7 +22272,7 @@ async fn gift_market_listing(
             .bind(commission)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
     }
 
     sqlx::query(
@@ -22212,7 +22283,7 @@ async fn gift_market_listing(
     .bind(commission)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let new_remaining = remaining - body.quantity;
     let new_status = if new_remaining == 0 {
@@ -22226,7 +22297,7 @@ async fn gift_market_listing(
         .bind(new_status)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
 
     sqlx::query("INSERT INTO market_orders(id,user_id,payload_hash,listing_id,buyer_uuid,quantity,total,commission) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(&body.request_id)
@@ -22256,9 +22327,9 @@ async fn gift_market_listing(
     .bind(message)
     .execute(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
 
     if let Some((seller_user_id, seller_loc)) =
         resolve_user_id_and_locale_by_uuid(&pool, &seller).await
@@ -22309,7 +22380,7 @@ async fn get_parcels(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if uuids.is_empty() {
         return Ok(Json(ParcelsResponse {
@@ -22329,7 +22400,7 @@ async fn get_parcels(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut received = Vec::new();
     for r in rec_rows {
@@ -22361,7 +22432,7 @@ async fn get_parcels(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut sent = Vec::new();
     for r in sent_rows {
@@ -22422,14 +22493,14 @@ async fn execute_claim_parcels(
             .bind(&recipient_username)
             .execute(&mut **tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query("UPDATE player_stats SET coins = coins + $2 WHERE uuid = $1")
                 .bind(&recipient_uuid)
                 .bind(coins)
                 .execute(&mut **tx)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             coins_claimed += coins;
         }
 
@@ -22447,7 +22518,7 @@ async fn execute_claim_parcels(
             .bind(&bytes)
             .execute(&mut **tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
             items_queued += 1;
         }
 
@@ -22461,7 +22532,7 @@ async fn execute_claim_parcels(
         .bind(&ids)
         .execute(&mut **tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
     Ok(ClaimParcelsResponse {
@@ -22487,13 +22558,13 @@ async fn claim_parcel(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if uuids.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT id::text AS id, recipient_uuid, recipient_username, coins, quantity, item_bytes
          FROM mail_parcels
@@ -22504,7 +22575,7 @@ async fn claim_parcel(
     .bind(&uuids)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let quantity: i32 = row.get("quantity");
@@ -22514,7 +22585,7 @@ async fn claim_parcel(
     }
 
     let result = execute_claim_parcels(&mut tx, &[row]).await?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(result))
 }
 
@@ -22529,7 +22600,7 @@ async fn claim_all_parcels(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let target_uuids = match body.and_then(|Json(b)| b.uuid) {
         Some(requested) => {
@@ -22553,7 +22624,7 @@ async fn claim_all_parcels(
         }));
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let rows = sqlx::query(
         "SELECT id::text AS id, recipient_uuid, recipient_username, coins, quantity, item_bytes
          FROM mail_parcels
@@ -22564,7 +22635,7 @@ async fn claim_all_parcels(
     .bind(&target_uuids)
     .fetch_all(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let claimable: Vec<sqlx::postgres::PgRow> = rows
         .into_iter()
@@ -22576,7 +22647,7 @@ async fn claim_all_parcels(
         .collect();
 
     if claimable.is_empty() {
-        tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        tx.commit().await.map_err(|e| internal_error(e))?;
         return Ok(Json(ClaimParcelsResponse {
             claimed_count: 0,
             coins_claimed: 0,
@@ -22585,7 +22656,7 @@ async fn claim_all_parcels(
     }
 
     let result = execute_claim_parcels(&mut tx, &claimable).await?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(result))
 }
 
@@ -22606,7 +22677,7 @@ async fn internal_mail_pending(
     .bind(&uuid)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let count = rows.len();
     let mut senders = Vec::with_capacity(count);
@@ -22653,7 +22724,7 @@ async fn internal_mail_claim(
         None => None,
     };
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id::text AS id, sender_username, recipient_uuid, recipient_username,
@@ -22668,7 +22739,7 @@ async fn internal_mail_claim(
     .bind(parcel_filter.as_deref())
     .fetch_all(&mut *tx)
     .await
-    .map_err(market_db)?;
+    .map_err(|e| market_db(e))?;
 
     let mut views = Vec::new();
     let mut claimable = Vec::new();
@@ -22700,7 +22771,7 @@ async fn internal_mail_claim(
     // a lost response, a disconnect or a full inventory can neither lose nor
     // repeat them.
     execute_claim_parcels(&mut tx, &claimable).await?;
-    tx.commit().await.map_err(market_db)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(views))
 }
 
@@ -22741,7 +22812,7 @@ async fn internal_mail_pack(
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    let mut tx = pool.begin().await.map_err(market_db)?;
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let row = sqlx::query(
         "SELECT status, coins, quantity, recipient_username, item_bytes, source FROM mail_parcels
          WHERE id = $1::uuid AND recipient_uuid = $2 FOR UPDATE",
@@ -22750,7 +22821,7 @@ async fn internal_mail_pack(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(market_db)?
+    .map_err(|e| market_db(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
     match row.get::<String, _>("status").as_str() {
         "pending" => {}
@@ -22781,7 +22852,7 @@ async fn internal_mail_pack(
             .bind(&stack.item_bytes)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
         }
     }
     let coins: i64 = row.get("coins");
@@ -22792,15 +22863,15 @@ async fn internal_mail_pack(
             .bind(&username)
             .execute(&mut *tx)
             .await
-            .map_err(market_db)?;
+            .map_err(|e| market_db(e))?;
         credit_coins(&mut tx, &uuid, coins).await?;
     }
     sqlx::query("UPDATE mail_parcels SET status = 'claimed', claimed_at = now() WHERE id = $1::uuid")
         .bind(&parcel_id)
         .execute(&mut *tx)
         .await
-        .map_err(market_db)?;
-    tx.commit().await.map_err(market_db)?;
+        .map_err(|e| market_db(e))?;
+    tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::OK)
 }
 
@@ -22848,7 +22919,7 @@ async fn internal_report_territory_alert(
     .bind(actor.as_deref())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::OK)
 }
@@ -22863,7 +22934,7 @@ async fn collect_territory_alerts(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if uuids.is_empty() {
         return Ok(Vec::new());
@@ -22881,7 +22952,7 @@ async fn collect_territory_alerts(
     .bind(&uuids)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for b in low_fuel_blocks {
         let block_index: i32 = b.get("block_index");
@@ -22931,7 +23002,7 @@ async fn collect_territory_alerts(
     .bind(&uuids)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for s in stored {
         alerts.push(TerritoryAlertView {
@@ -22997,7 +23068,7 @@ async fn mark_territory_alerts_read(
             .bind(alert_id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         }
         None => {
             sqlx::query(
@@ -23007,7 +23078,7 @@ async fn mark_territory_alerts_read(
             .bind(user_id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         }
     }
 
@@ -23135,7 +23206,7 @@ async fn get_notifications(
     .bind(user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for row in rows {
         items.push(NotificationItem {
@@ -23185,7 +23256,7 @@ async fn mark_notifications_read(
             .bind(id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query(
                 "UPDATE territory_alerts SET read = true
@@ -23195,7 +23266,7 @@ async fn mark_notifications_read(
             .bind(user_id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         }
         None => {
             sqlx::query(
@@ -23204,7 +23275,7 @@ async fn mark_notifications_read(
             .bind(user_id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
 
             sqlx::query(
                 "UPDATE territory_alerts SET read = true
@@ -23213,7 +23284,7 @@ async fn mark_notifications_read(
             .bind(user_id)
             .execute(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         }
     }
 
@@ -23235,7 +23306,7 @@ async fn delete_notification(
         .bind(id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     sqlx::query(
         "UPDATE territory_alerts SET read = true
@@ -23245,7 +23316,7 @@ async fn delete_notification(
     .bind(user_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -23364,17 +23435,17 @@ async fn load_report_comments_map(
     .bind(report_ids)
     .fetch_all(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in rows {
-        let rid: String = r.try_get("report_id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let rid: String = r.try_get("report_id").map_err(|e| internal_error(e))?;
         map.entry(rid).or_default().push(ReportCommentView {
-            id: r.try_get("id").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            author_role: r.try_get("author_role").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            author_name: r.try_get("author_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            source: r.try_get("source").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            body: r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: r.try_get("created_at").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            id: r.try_get("id").map_err(|e| internal_error(e))?,
+            author_role: r.try_get("author_role").map_err(|e| internal_error(e))?,
+            author_name: r.try_get("author_name").map_err(|e| internal_error(e))?,
+            source: r.try_get("source").map_err(|e| internal_error(e))?,
+            body: r.try_get("body").map_err(|e| internal_error(e))?,
+            created_at: r.try_get("created_at").map_err(|e| internal_error(e))?,
         });
     }
     Ok(map)
@@ -23402,7 +23473,7 @@ async fn insert_report_comment(
     .bind(body)
     .fetch_one(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if author_role == "staff" {
         let clipped_note: String = body.chars().take(REPORT_NOTE_MAX).collect();
@@ -23415,7 +23486,7 @@ async fn insert_report_comment(
         .bind(&clipped_note)
         .fetch_optional(pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         if let Some(rr) = rep {
             let mut target_uid: Option<i64> = rr.get("reporter_user_id");
             if target_uid.is_none() {
@@ -23427,7 +23498,7 @@ async fn insert_report_comment(
                     .bind(uuid)
                     .fetch_optional(pool)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
                 }
             }
             if let Some(uid) = target_uid {
@@ -23512,7 +23583,7 @@ async fn apply_report_status_update(
     .bind(report_id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(updated_row) = updated else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -23526,7 +23597,7 @@ async fn apply_report_status_update(
             .bind(uuid)
             .fetch_optional(pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         }
     }
     if let Some(uid) = target_user_id {
@@ -23565,13 +23636,13 @@ async fn create_report(
 ) -> Result<Json<ReportView>, StatusCode> {
     let report = normalize_report(&input.kind, &input.subject, &input.body, input.target_username.as_deref())?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let on_cooldown: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -23583,7 +23654,7 @@ async fn create_report(
     .bind(REPORT_COOLDOWN_SECONDS)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if on_cooldown {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -23594,7 +23665,7 @@ async fn create_report(
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let row = sqlx::query(
         "INSERT INTO reports
@@ -23612,9 +23683,9 @@ async fn create_report(
     .bind(report.target_username.as_deref())
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "report_submitted", Some(user_id), Some(&report.kind), Some("web")).await;
     Ok(Json(report_view_from_row(&row)))
 }
@@ -23638,7 +23709,7 @@ async fn my_reports(
     .bind(REPORT_LIST_LIMIT)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
     let mut comments_map = load_report_comments_map(&pool, &ids).await?;
     let mut views = Vec::with_capacity(rows.len());
@@ -23681,7 +23752,7 @@ async fn reply_my_report(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(r) = row else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -23695,14 +23766,14 @@ async fn reply_my_report(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let author_name = match mc_name {
         Some(n) => n,
         None => sqlx::query_scalar::<_, String>("SELECT login_displayed FROM users WHERE id = $1")
             .bind(user_id)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .unwrap_or_else(|| "Игрок".to_owned()),
     };
     let comment = insert_report_comment(&pool, rid, "reporter", &author_name, Some(user_id), "web", &body).await?;
@@ -23731,7 +23802,7 @@ async fn admin_reply_report(
         .bind(rid)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if !exists {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -23739,7 +23810,7 @@ async fn admin_reply_report(
         .bind(user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or_else(|| "Модератор".to_owned());
     let comment = insert_report_comment(&pool, rid, "staff", &author_name, Some(user_id), "web", &body).await?;
     let _ = audit(&pool, "report_reply", Some(user_id), Some(rid), Some("web")).await;
@@ -23790,7 +23861,7 @@ async fn internal_report_reply(
             .bind(&ulow)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             sqlx::query_scalar(
                 "SELECT id::text FROM reports
                  WHERE status IN ('open', 'reviewed')
@@ -23808,7 +23879,7 @@ async fn internal_report_reply(
             .bind(linked_uid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .ok_or(StatusCode::NOT_FOUND)?
         } else if let Some(tg_id) = input.telegram_id.filter(|id| *id > 0) {
             let linked_uid: Option<i64> = sqlx::query_scalar(
@@ -23817,7 +23888,7 @@ async fn internal_report_reply(
             .bind(tg_id)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             sqlx::query_scalar(
                 "SELECT id::text FROM reports
                  WHERE status IN ('open', 'reviewed')
@@ -23835,7 +23906,7 @@ async fn internal_report_reply(
             .bind(linked_uid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .ok_or(StatusCode::NOT_FOUND)?
         } else if let Some(dc_id) = input.discord_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let linked_uid: Option<i64> = sqlx::query_scalar(
@@ -23844,7 +23915,7 @@ async fn internal_report_reply(
             .bind(dc_id)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
             sqlx::query_scalar(
                 "SELECT id::text FROM reports
                  WHERE status IN ('open', 'reviewed')
@@ -23862,7 +23933,7 @@ async fn internal_report_reply(
             .bind(linked_uid)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .ok_or(StatusCode::NOT_FOUND)?
         } else {
             return Err(StatusCode::BAD_REQUEST);
@@ -23880,7 +23951,7 @@ async fn internal_report_reply(
     .bind(&resolved_rid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(rr) = rep_row else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -23903,7 +23974,7 @@ async fn internal_report_reply(
                 .bind(ru.to_lowercase())
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
         }
         if effective_rep_uid.is_none() {
@@ -23914,7 +23985,7 @@ async fn internal_report_reply(
                 .bind(dc)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
         }
         if effective_rep_uid.is_none() {
@@ -23925,7 +23996,7 @@ async fn internal_report_reply(
                 .bind(tg)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
         }
         let mut allowed = false;
@@ -23939,7 +24010,7 @@ async fn internal_report_reply(
                 .bind(tg_id)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
                 allowed = linked == Some(uid);
             }
         }
@@ -23954,7 +24025,7 @@ async fn internal_report_reply(
                     .bind(dc_id)
                     .fetch_optional(&pool)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
                     allowed = linked == Some(uid);
                 }
             }
@@ -23971,7 +24042,7 @@ async fn internal_report_reply(
                     .bind(&ulow)
                     .fetch_optional(&pool)
                     .await
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    .map_err(|e| internal_error(e))?;
                     allowed = linked == Some(uid);
                 }
             }
@@ -24022,13 +24093,13 @@ async fn internal_submit_report(
     }
     let report = normalize_report(&input.kind, &input.subject, &input.body, input.target_username.as_deref())?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
 
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(&uuid)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let on_cooldown: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -24040,7 +24111,7 @@ async fn internal_submit_report(
     .bind(REPORT_COOLDOWN_SECONDS)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if on_cooldown {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -24051,7 +24122,7 @@ async fn internal_submit_report(
     .bind(&uuid)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     sqlx::query(
         "INSERT INTO reports (kind, subject, body, source, reporter_user_id, reporter_uuid, reporter_username, target_username)
@@ -24066,9 +24137,9 @@ async fn internal_submit_report(
     .bind(report.target_username.as_deref())
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "report_submitted", linked_user_id, Some(&uuid), Some("game")).await;
     Ok(StatusCode::OK)
 }
@@ -24094,7 +24165,7 @@ async fn internal_game_reports_mine(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let rows = sqlx::query(
         "SELECT id::text AS id, kind, subject, body, status, status_note, target_username,
                 source, created_at::text AS created_at, updated_at::text AS updated_at
@@ -24112,7 +24183,7 @@ async fn internal_game_reports_mine(
     .bind(linked_uid)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
     let mut comments_map = load_report_comments_map(&pool, &ids).await?;
     let mut views = Vec::with_capacity(rows.len());
@@ -24190,7 +24261,7 @@ async fn internal_anticheat_alert(
     .bind(&username)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let _ = audit(&pool, event, linked_user_id, Some(&summary), None).await;
     Ok(StatusCode::OK)
 }
@@ -24237,17 +24308,17 @@ async fn internal_game_report_notifications_pending(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut notifications = Vec::with_capacity(rows.len());
     for r in rows {
         notifications.push(InternalGameReportNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
             kind: "status".to_string(),
-            uuid: r.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status_note: r.try_get("status_note").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: r.try_get("uuid").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
+            status_note: r.try_get("status_note").map_err(|e| internal_error(e))?,
             author_name: None,
             body: None,
         });
@@ -24279,18 +24350,18 @@ async fn internal_game_report_notifications_pending(
     .bind(&uuids)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     for r in reply_rows {
         notifications.push(InternalGameReportNotification {
-            dedupe_key: r.try_get("dedupe_key").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
             kind: "reply".to_string(),
-            uuid: r.try_get("uuid").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            subject: r.try_get("subject").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            status: r.try_get("status").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+            uuid: r.try_get("uuid").map_err(|e| internal_error(e))?,
+            subject: r.try_get("subject").map_err(|e| internal_error(e))?,
+            status: r.try_get("status").map_err(|e| internal_error(e))?,
             status_note: None,
-            author_name: Some(r.try_get("author_name").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?),
-            body: Some(r.try_get("body").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?),
+            author_name: Some(r.try_get("author_name").map_err(|e| internal_error(e))?),
+            body: Some(r.try_get("body").map_err(|e| internal_error(e))?),
         });
     }
 
@@ -24319,7 +24390,7 @@ async fn internal_game_report_notifications_ack(
         .bind(key)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
     let _ = sqlx::query(
         "DELETE FROM game_report_notifications_sent WHERE sent_at < now() - interval '14 days'",
@@ -24385,7 +24456,7 @@ async fn admin_list_reports(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
     let mut comments_map = load_report_comments_map(&pool, &ids).await?;
@@ -24452,7 +24523,7 @@ async fn admin_set_report_status(
             .bind(user_id)
             .fetch_optional(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|e| internal_error(e))?
             .unwrap_or_else(|| "Модератор".to_owned());
         let _ = sqlx::query(
             "INSERT INTO report_comments (report_id, author_role, author_name, author_user_id, source, body)
@@ -24613,7 +24684,7 @@ async fn list_news_posts(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut posts = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -24635,7 +24706,7 @@ async fn admin_create_news_post(
         .bind(user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .unwrap_or_else(|| "Admin".to_owned());
 
     let row = sqlx::query(
@@ -24654,7 +24725,7 @@ async fn admin_create_news_post(
     .bind(&author_name)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let view = news_post_view_from_row(&row)?;
     let _ = audit(&pool, "news_created", Some(user_id), Some(&view.id), Some("web")).await;
@@ -24691,7 +24762,7 @@ async fn admin_update_news_post(
     .bind(post.pinned)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let view = news_post_view_from_row(&row)?;
@@ -24715,7 +24786,7 @@ async fn admin_delete_news_post(
         .bind(pid)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if res.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -24758,7 +24829,7 @@ async fn internal_discord_news_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let e = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let mut posts = Vec::with_capacity(rows.len());
@@ -24810,7 +24881,7 @@ async fn internal_discord_news_ack(
     .bind(body.message_id.trim())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -24849,7 +24920,7 @@ async fn internal_telegram_news_pending(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let e = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let mut posts = Vec::with_capacity(rows.len());
@@ -24898,7 +24969,7 @@ async fn internal_telegram_news_ack(
     .bind(body.message_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -24977,7 +25048,7 @@ async fn admin_get_security_audit(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let entries = rows
         .into_iter()
@@ -24998,7 +25069,7 @@ async fn admin_get_security_audit(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
@@ -25053,7 +25124,7 @@ async fn admin_anticheat_logs(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let entries = rows
         .into_iter()
@@ -25074,7 +25145,7 @@ async fn admin_anticheat_logs(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
@@ -25135,7 +25206,7 @@ async fn active_web_ban(
     .bind(user_id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     Ok(row.map(|r| AdminSecurityWebBan {
         reason: r.get("reason"),
         banned_by_name: r.get("banned_by_name"),
@@ -25219,13 +25290,13 @@ async fn admin_list_security_users(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut users = Vec::with_capacity(rows.len());
     for row in rows {
         let mc_json: String = row.get("mc_json");
         let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
-            serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            serde_json::from_str(&mc_json).map_err(|e| internal_error(e))?;
         let ban_reason: Option<String> = row.get("ban_reason");
         let web_ban = ban_reason.map(|reason| AdminSecurityWebBan {
             reason,
@@ -25327,7 +25398,7 @@ async fn admin_get_security_user_detail(
     .bind(target_user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let email: String = user_row.get("email");
@@ -25349,7 +25420,7 @@ async fn admin_get_security_user_detail(
     .bind(&email)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .map(|row| AdminSecurityLockout {
         failed_count: row.get("failed_count"),
         first_failed_at: row.get("first_failed_at"),
@@ -25365,7 +25436,7 @@ async fn admin_get_security_user_detail(
     .bind(target_user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let minecraft_accounts = mc_rows
         .into_iter()
         .map(|row| AdminSecurityMinecraftAccount {
@@ -25388,7 +25459,7 @@ async fn admin_get_security_user_detail(
     .bind(current_token_hash.as_deref())
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let sessions = session_rows
         .into_iter()
         .map(|row| AdminSecuritySessionInfo {
@@ -25440,14 +25511,14 @@ async fn admin_get_security_user_detail(
     .bind(target_user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut shared_ips: Vec<AdminSecuritySharedIp> = Vec::new();
     for row in shared_rows {
         let ip: String = row.get("ip");
         let mc_names_json: String = row.get("mc_names_json");
         let minecraft_usernames: Vec<String> =
-            serde_json::from_str(&mc_names_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            serde_json::from_str(&mc_names_json).map_err(|e| internal_error(e))?;
         let entry = AdminSecuritySharedIpUser {
             id: row.get("other_user_id"),
             login_displayed: row.get("login_displayed"),
@@ -25474,7 +25545,7 @@ async fn admin_get_security_user_detail(
     .bind(target_user_id)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let recent_audit = audit_rows
         .into_iter()
         .map(|row| AdminSecurityAuditEntry {
@@ -25594,14 +25665,14 @@ async fn admin_get_security_alts(
     .bind(&q)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut groups: Vec<AdminSecurityAltGroup> = Vec::new();
     for row in rows {
         let ip: String = row.get("ip");
         let mc_names_json: String = row.get("mc_names_json");
         let minecraft_usernames: Vec<String> =
-            serde_json::from_str(&mc_names_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            serde_json::from_str(&mc_names_json).map_err(|e| internal_error(e))?;
         let account = AdminSecurityAltAccount {
             user_id: row.get("user_id"),
             login_displayed: row.get("login_displayed"),
@@ -25653,7 +25724,7 @@ async fn admin_revoke_user_session(
     .bind(target_user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(target_hash) = target_hash else {
         return Err(StatusCode::NOT_FOUND);
@@ -25667,7 +25738,7 @@ async fn admin_revoke_user_session(
         .bind(target_user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -25702,7 +25773,7 @@ async fn admin_revoke_all_user_sessions(
         .bind(target_user_id)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     if !exists {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -25716,7 +25787,7 @@ async fn admin_revoke_all_user_sessions(
     .bind(current_token_hash.as_deref())
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let revoked = result.rows_affected();
     let ip = client_ip(&headers);
@@ -25763,7 +25834,7 @@ async fn admin_ban_web_user(
         .bind(target_user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     let target_login: String = target_row.get("login");
     let target_is_admin: bool = target_row.get("is_admin");
@@ -25813,7 +25884,7 @@ async fn admin_ban_web_user(
         .bind(minutes as i32)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     } else {
         sqlx::query_scalar(
             "INSERT INTO user_web_bans (user_id, reason, banned_by, banned_by_name, banned_at, expires_at)
@@ -25832,7 +25903,7 @@ async fn admin_ban_web_user(
         .bind(&banned_by_name)
         .fetch_one(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
     };
 
     let session_hashes: Vec<String> =
@@ -25840,7 +25911,7 @@ async fn admin_ban_web_user(
             .bind(target_user_id)
             .fetch_all(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
     let sessions_revoked = session_hashes.len() as i64;
     if !session_hashes.is_empty() {
         let mut elevated = GLOBAL_ELEVATED_SESSIONS.write().await;
@@ -25855,7 +25926,7 @@ async fn admin_ban_web_user(
             .bind(target_user_id)
             .fetch_all(&pool)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|e| internal_error(e))?;
         for r in mc_rows {
             let uuid: String = r.get("uuid");
             let username: String = r.get("username");
@@ -25871,7 +25942,7 @@ async fn admin_ban_web_user(
                 .bind(minutes as i32)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             } else {
                 sqlx::query(
                     "INSERT INTO player_bans (uuid, username, reason, banned_by, expires_at, active)
@@ -25883,7 +25954,7 @@ async fn admin_ban_web_user(
                 .bind(&banned_by_name)
                 .execute(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                .map_err(|e| internal_error(e))?;
             }
             let _ = queue_server_command(format!("kick {username} {reason}")).await;
             minecraft_banned += 1;
@@ -25938,7 +26009,7 @@ async fn admin_unban_web_user(
         .bind(target_user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let ip = client_ip(&headers);
     let _ = audit(
@@ -25975,7 +26046,7 @@ async fn admin_unlock_user_login(
         .bind(target_user_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let Some(email) = email else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -25984,7 +26055,7 @@ async fn admin_unlock_user_login(
         .bind(&email)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let ip = client_ip(&headers);
     let detail = format!("target_user_id={target_user_id} email={email}");
@@ -26030,7 +26101,7 @@ async fn admin_unlink_user_minecraft(
     .bind(&uuid)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(username) = username else {
         return Err(StatusCode::NOT_FOUND);
@@ -26078,13 +26149,13 @@ async fn admin_list_security_staff(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let mut users = Vec::with_capacity(rows.len());
     for row in rows {
         let mc_json: String = row.get("mc_json");
         let minecraft_accounts: Vec<AdminSecurityMinecraftAccount> =
-            serde_json::from_str(&mc_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            serde_json::from_str(&mc_json).map_err(|e| internal_error(e))?;
         let staff_uuid: Option<String> = row.try_get("staff_uuid").ok().flatten();
         let staff_character = staff_uuid.map(|uuid| AdminSecurityMinecraftAccount {
             uuid,
@@ -26148,7 +26219,7 @@ async fn admin_set_user_moderator(
     .bind(input.is_moderator)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let login_displayed: String = row.get("login_displayed");
@@ -26222,7 +26293,7 @@ async fn get_my_staff_character(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let character = row.map(|r| StaffCharacterInfo {
         uuid: r.get("uuid"),
@@ -26249,17 +26320,17 @@ async fn start_staff_character_link(
     }
     let code = new_link_code()?;
     let code_hash = hash_token(&code);
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM staff_link_codes WHERE user_id = $1 AND used_at IS NULL")
         .bind(user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "INSERT INTO staff_link_codes (user_id, code_hash, expires_at)
          VALUES ($1, $2, now() + make_interval(secs => $3::double precision))
@@ -26270,11 +26341,11 @@ async fn start_staff_character_link(
     .bind(link_code_ttl_seconds())
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let expires_in: i64 = row
         .try_get("expires_in")
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(
         &pool,
         "staff_link_code_created",
@@ -26298,12 +26369,12 @@ async fn unlink_my_staff_character(
         .bind(user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM staff_link_codes WHERE user_id = $1")
         .bind(user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let _ = audit(
         &pool,
         "staff_character_unlinked",
@@ -26328,12 +26399,12 @@ async fn admin_revoke_staff_character(
         .bind(target_user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     sqlx::query("DELETE FROM staff_link_codes WHERE user_id = $1")
         .bind(target_user_id)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     let detail = format!("target_user_id={target_user_id}");
     let _ = audit(
         &pool,
@@ -26360,14 +26431,14 @@ async fn internal_claim_staff_link(
         return Err(StatusCode::BAD_REQUEST);
     }
     let code_hash = hash_token(&code);
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let candidate: Option<i64> = sqlx::query_scalar(
         "SELECT user_id FROM staff_link_codes WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()",
     )
     .bind(&code_hash)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let candidate = candidate.ok_or(StatusCode::NOT_FOUND)?;
     let user_row = sqlx::query(
         "SELECT id, is_admin, is_moderator, email, login FROM users WHERE id = $1 FOR UPDATE",
@@ -26375,7 +26446,7 @@ async fn internal_claim_staff_link(
     .bind(candidate)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     let Some(user_row) = user_row else {
         return Err(StatusCode::NOT_FOUND);
     };
@@ -26398,7 +26469,7 @@ async fn internal_claim_staff_link(
     .bind(&uuid)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if in_normal {
         return Err(StatusCode::CONFLICT);
     }
@@ -26410,7 +26481,7 @@ async fn internal_claim_staff_link(
     .bind(candidate)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if other_staff {
         return Err(StatusCode::CONFLICT);
     }
@@ -26423,7 +26494,7 @@ async fn internal_claim_staff_link(
     .bind(&code_hash)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
     if claimed.is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -26441,9 +26512,9 @@ async fn internal_claim_staff_link(
     .bind(&username)
     .execute(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     let detail = format!("uuid={uuid} username={username} rank={rank}");
     let _ = audit(&pool, "staff_character_linked", Some(candidate), Some(&detail), Some(&ip)).await;
     Ok(Json(StaffLinkClaimResponse {
@@ -26523,7 +26594,7 @@ async fn admin_list_market_listings(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let listings = rows
         .into_iter()
@@ -26591,7 +26662,7 @@ async fn admin_remove_market_listing(
         }
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "SELECT user_id, uuid, username, status, remaining, item_bytes,
                 COALESCE(item->>'display_name', item->>'key', 'item') AS item_label
@@ -26602,7 +26673,7 @@ async fn admin_remove_market_listing(
     .bind(&listing_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| internal_error(e))?
     .ok_or(StatusCode::NOT_FOUND)?;
 
     let seller_user_id: i64 = row.get("user_id");
@@ -26621,7 +26692,7 @@ async fn admin_remove_market_listing(
         .bind(&listing_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
 
     let mut returned_quantity = 0;
     if mode == "return" {
@@ -26638,11 +26709,11 @@ async fn admin_remove_market_listing(
         .bind(item_bytes)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         returned_quantity = remaining;
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let loc = user_locale_or_ru(&pool, seller_user_id).await;
     let (title, msg) = if loc == "en" {
@@ -26736,7 +26807,7 @@ async fn admin_search_mail_items(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let items = rows
         .into_iter()
@@ -26835,7 +26906,7 @@ async fn admin_list_mail_parcels(
     .bind(limit)
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let parcels = rows
         .into_iter()
@@ -27027,7 +27098,7 @@ async fn admin_send_mail_parcel(
         )
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         if rows.is_empty() {
             return Err(StatusCode::NOT_FOUND);
         }
@@ -27049,7 +27120,7 @@ async fn admin_send_mail_parcel(
         .bind(&uuid)
         .fetch_optional(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         {
             vec![(Some(r.get("user_id")), r.get("uuid"), r.get("username"))]
         } else if let Some(r) =
@@ -27057,7 +27128,7 @@ async fn admin_send_mail_parcel(
                 .bind(&uuid)
                 .fetch_optional(&pool)
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .map_err(|e| internal_error(e))?
         {
             vec![(None, r.get("uuid"), r.get("username"))]
         } else {
@@ -27067,7 +27138,7 @@ async fn admin_send_mail_parcel(
 
     let sender_name = resolve_staff_display_name(&pool, admin_user_id, "Admin").await?;
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     for (_, rec_uuid, rec_username) in &recipients {
         sqlx::query(
             "INSERT INTO mail_parcels (
@@ -27088,9 +27159,9 @@ async fn admin_send_mail_parcel(
         .bind(&message)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     let mut notified_users = std::collections::HashSet::new();
     for (uid_opt, _, rec_username) in &recipients {
@@ -27169,7 +27240,7 @@ async fn admin_cancel_mail_parcel(
     .bind(&parcel_id)
     .execute(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
@@ -27257,7 +27328,7 @@ async fn get_server_maintenance(
     )
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let view = match row {
         Some(r) => ServerMaintenanceView {
@@ -27316,7 +27387,7 @@ async fn admin_set_server_maintenance(
     .bind(admin_user_id)
     .fetch_one(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let _ = queue_server_command(if input.enabled {
         "whitelist on".to_string()
@@ -27339,7 +27410,7 @@ async fn admin_set_server_maintenance(
         )
         .fetch_all(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| internal_error(e))?
         .into_iter()
         .collect();
 
@@ -27477,7 +27548,7 @@ async fn admin_server_broadcast(
         .bind(&message)
         .execute(&pool)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
         notified_users = res.rows_affected();
     }
 
@@ -27659,7 +27730,7 @@ async fn get_trout_progress(
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let Some(row) = row else {
         return Ok(Json(TroutProgressView {
@@ -27692,7 +27763,7 @@ async fn record_trout_clicks(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
         "INSERT INTO user_trout_progress (user_id, clicks, golden_hits)
          VALUES ($1, $2, $3)
@@ -27707,7 +27778,7 @@ async fn record_trout_clicks(
     .bind(golden)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let clicks: i64 = row.get("clicks");
     let golden_hits: i32 = row.get("golden_hits");
@@ -27727,10 +27798,10 @@ async fn record_trout_clicks(
         .bind(&achievements)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|e| internal_error(e))?;
     }
 
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
 
     Ok(Json(TroutProgressView {
         clicks,
@@ -27770,7 +27841,7 @@ async fn get_trout_leaderboard(
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|e| internal_error(e))?;
 
     let entries = rows
         .into_iter()
@@ -27799,7 +27870,7 @@ const MAX_SKIN_BYTES: usize = 256 * 1024;
 async fn owns_player(pool: &sqlx::PgPool, user_id: i64, uuid: &str) -> Result<(), StatusCode> {
     if !is_uuid(uuid) { return Err(StatusCode::BAD_REQUEST); }
     let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE user_id=$1 AND uuid=$2)")
-        .bind(user_id).bind(uuid).fetch_one(pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).bind(uuid).fetch_one(pool).await.map_err(|e| internal_error(e))?;
     if found { Ok(()) } else { Err(StatusCode::NOT_FOUND) }
 }
 
@@ -27821,7 +27892,7 @@ async fn player_skin(
     let row = sqlx::query("SELECT s.texture_hash, COALESCE(s.model,'classic') AS model, s.observed_at::text AS observed_at, u.status, u.error
         FROM minecraft_accounts ma LEFT JOIN player_skins s ON s.uuid=ma.uuid LEFT JOIN skin_uploads u ON u.uuid=ma.uuid
         WHERE ma.user_id=$1 AND ma.uuid=$2")
-        .bind(user_id).bind(&uuid).fetch_optional(&pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .bind(user_id).bind(&uuid).fetch_optional(&pool).await.map_err(|e| internal_error(e))?
         .ok_or(StatusCode::NOT_FOUND)?;
     let status: Option<String> = row.get("status");
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(SkinView {
@@ -27848,8 +27919,8 @@ fn clean_skin_png(bytes: &[u8]) -> Result<Vec<u8>, StatusCode> {
         let mut encoder = png::Encoder::new(&mut output, frame.width, frame.height);
         encoder.set_color(frame.color_type);
         encoder.set_depth(frame.bit_depth);
-        let mut writer = encoder.write_header().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        writer.write_image_data(&buffer[..frame.buffer_size()]).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut writer = encoder.write_header().map_err(|e| internal_error(e))?;
+        writer.write_image_data(&buffer[..frame.buffer_size()]).map_err(|e| internal_error(e))?;
     }
     Ok(output)
 }
@@ -27878,14 +27949,14 @@ async fn upload_player_skin(
     let image = image.ok_or(StatusCode::BAD_REQUEST)?;
     let model = model.filter(|v| matches!(v.as_str(), "classic" | "slim")).ok_or(StatusCode::BAD_REQUEST)?;
     let mut random = [0u8; 24];
-    getrandom::fill(&mut random).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    getrandom::fill(&mut random).map_err(|e| internal_error(e))?;
     // Serialize uploads/unlinking on the ownership row, then recheck ownership.
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let owner = sqlx::query("SELECT uuid FROM minecraft_accounts WHERE user_id=$1 AND uuid=$2 FOR UPDATE")
-        .bind(user_id).bind(&uuid).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(user_id).bind(&uuid).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?;
     if owner.is_none() { return Err(StatusCode::NOT_FOUND); }
     let previous = sqlx::query("SELECT status, created_at > NOW()-INTERVAL '30 seconds' AS recent FROM skin_uploads WHERE uuid=$1")
-        .bind(&uuid).fetch_optional(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(&uuid).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?;
     if let Some(row) = previous {
         let status: String = row.get("status");
         if matches!(status.as_str(), "queued" | "signing" | "ready") { return Err(StatusCode::CONFLICT); }
@@ -27894,8 +27965,8 @@ async fn upload_player_skin(
     sqlx::query("INSERT INTO skin_uploads(uuid,request_id,png,model,status) VALUES($1,$2,$3,$4,'queued')
         ON CONFLICT(uuid) DO UPDATE SET request_id=EXCLUDED.request_id,png=EXCLUDED.png,model=EXCLUDED.model,
         job_id=NULL,status='queued',value=NULL,signature=NULL,error=NULL,created_at=NOW(),updated_at=NOW()")
-        .bind(uuid).bind(hex::encode(random)).bind(image).bind(model).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(uuid).bind(hex::encode(random)).bind(image).bind(model).execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok((StatusCode::ACCEPTED, [(header::CACHE_CONTROL, "no-store")]))
 }
 
@@ -28020,19 +28091,19 @@ struct SkinSyncTask { uuid: String, username: String, request_id: Option<String>
 
 async fn sync_player_skins(State(pool): State<sqlx::PgPool>, headers: HeaderMap) -> Result<Json<Vec<SkinSyncTask>>, StatusCode> {
     require_service_token(&headers)?;
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let rows = sqlx::query("SELECT ma.uuid,ma.username,u.request_id,u.value,u.signature FROM minecraft_accounts ma
         LEFT JOIN player_skins s ON s.uuid=ma.uuid LEFT JOIN skin_uploads u ON u.uuid=ma.uuid AND u.status='ready'
         ORDER BY s.checked_at NULLS FIRST, ma.uuid LIMIT 25 FOR UPDATE OF ma SKIP LOCKED")
-        .fetch_all(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .fetch_all(&mut *tx).await.map_err(|e| internal_error(e))?;
     let mut tasks = Vec::new();
     for row in rows {
         let uuid: String = row.get("uuid");
         sqlx::query("INSERT INTO player_skins(uuid,checked_at) VALUES($1,NOW()) ON CONFLICT(uuid) DO UPDATE SET checked_at=NOW()")
-            .bind(&uuid).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .bind(&uuid).execute(&mut *tx).await.map_err(|e| internal_error(e))?;
         tasks.push(SkinSyncTask { uuid, username: row.get("username"), request_id: row.get("request_id"), value: row.get("value"), signature: row.get("signature") });
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(Json(tasks))
 }
 
@@ -28047,11 +28118,11 @@ async fn report_player_skin(State(pool): State<sqlx::PgPool>, headers: HeaderMap
         Some(value) => Some(texture_from_property(value).ok_or(StatusCode::BAD_REQUEST)?),
         None => None,
     };
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     // Do not let an old acknowledgement turn a newer upload into "saved".
     if let Some(request_id) = report.request_id {
         let updated = sqlx::query("UPDATE skin_uploads SET status='saved',updated_at=NOW() WHERE uuid=$1 AND request_id=$2 AND status IN ('ready','saved') AND value=$3")
-            .bind(&uuid).bind(request_id).bind(&report.value).execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .bind(&uuid).bind(request_id).bind(&report.value).execute(&mut *tx).await.map_err(|e| internal_error(e))?;
         if updated.rows_affected() == 0 { return Err(StatusCode::CONFLICT); }
     }
     // An empty report means "observed nothing right now", not "this player has no skin".
@@ -28065,8 +28136,8 @@ async fn report_player_skin(State(pool): State<sqlx::PgPool>, headers: HeaderMap
             observed_at=CASE WHEN EXCLUDED.texture_hash IS NULL THEN player_skins.observed_at ELSE NOW() END,
             checked_at=NOW()")
         .bind(uuid).bind(texture.as_ref().map(|(hash,_)| hash)).bind(texture.map(|(_,model)| model).unwrap_or_else(|| "classic".to_owned()))
-        .execute(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .execute(&mut *tx).await.map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -33693,6 +33764,35 @@ mod test {
             .await?;
         Ok(post_internal(pool,"/internal/economy/report",Some(&test_service_token()),serde_json::json!({"id":id,"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":300,"kills":contract["target"],"iron_mined":contract["target"],"iron_smelted":contract["target"],"contract_id":contract["id"]}]}),&random_ip()).await?.status())
     }
+    #[tokio::test]
+    async fn sending_a_code_never_needs_a_second_connection_and_cleans_up_on_failure() -> TestResult {
+        // With a single connection, any code that holds one while it asks for
+        // another (or while it talks to the mail server) would hang here.
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect(&std::env::var("DATABASE_URL")?)
+            .await?;
+        connect().await?; // migrations
+        let email = format!("test_{}@example.com", random_id().to_lowercase());
+        let login = random_id().to_lowercase();
+        let body = serde_json::json!({"email":email,"login":login,"displayed_nickname":"Mail","password":"password1"});
+        let status = send(&pool, "POST", "/api/register", None, Some(body)).await?.status();
+        let stored: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_registrations WHERE email=$1)").bind(&email).fetch_one(&pool).await?;
+
+        // An address the mailer refuses stands in for any failed delivery.
+        sqlx::query("UPDATE pending_registrations SET challenge_hash=$2 WHERE email=$1").bind(&email).bind(&login).execute(&pool).await?;
+        let failed = send_code_mail(&pool, vec![("not an address".into(), mail_registration("ru", "123456"))],
+            "DELETE FROM pending_registrations WHERE challenge_hash = $1", login.clone()).await;
+        let left: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_registrations WHERE email=$1)").bind(&email).fetch_one(&pool).await?;
+        sqlx::query("DELETE FROM pending_registrations WHERE email=$1").bind(&email).execute(&pool).await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert!(stored);
+        assert!(failed.is_err());
+        assert!(!left, "a code that was never sent must not block a new attempt");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_mute_also_silences_the_discord_and_telegram_bridges() -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
