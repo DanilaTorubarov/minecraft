@@ -134,7 +134,7 @@ services:
       DIFFICULTY: "hard"
       MAX_PLAYERS: "100"
       ALLOW_FLIGHT: "true"
-      ENABLE_WHITELIST: "true"
+      ENABLE_WHITELIST: "false"
       ENABLE_RCON: "false"
       CREATE_CONSOLE_IN_PIPE: "true"
       # Spawn protection is off until the planned spawn rework. The image maps
