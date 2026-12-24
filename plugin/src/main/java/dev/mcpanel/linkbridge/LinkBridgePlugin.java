@@ -504,6 +504,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::pollAuthPasswordResets, 100L, 100L);
         setupAdminLogCapture();
+        loadDestroyedPickaxes();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         actionBarOffKey = new NamespacedKey(this, "actionbar_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
@@ -3560,6 +3561,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         @Override public Inventory getInventory() { return inventory; }
     }
 
+    public static final class MineConfirmHolder implements InventoryHolder {
+        private Inventory inventory;
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
     public static final class RaidShopHolder implements InventoryHolder {
         private final long coinBalance;
         private Inventory inventory;
@@ -3683,6 +3690,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             handleMinerShopClick(player, shopHolder, event.getSlot());
             return;
         }
+        if (holder instanceof MineConfirmHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            int slot = event.getSlot();
+            if (slot == 11) {
+                player.closeInventory();
+                executeMineEnter(player);
+            } else if (slot == 15) {
+                player.closeInventory();
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.8f);
+            }
+            return;
+        }
         if (holder instanceof RaidShopHolder raidHolder) {
             event.setCancelled(true);
             if (event.getClickedInventory() != event.getInventory()) return;
@@ -3719,6 +3739,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     public void onDynamicGuiDrag(InventoryDragEvent event) {
         InventoryHolder holder = event.getInventory().getHolder();
         if (holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
+                || holder instanceof MineConfirmHolder
                 || holder instanceof RaidShopHolder || holder instanceof MailboxHolder
                 || holder instanceof InspectGuiHolder || holder instanceof CasinoHubHolder
                 || holder instanceof LuckyChestHolder || holder instanceof MinesweeperHolder) {
@@ -8344,6 +8365,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (ownerUuid != null) {
             pdc.set(new NamespacedKey(this, "private_core_owner"), org.bukkit.persistence.PersistentDataType.STRING, ownerUuid.toString());
         }
+        meta.setEnchantmentGlintOverride(true);
         item.setItemMeta(meta);
         return item;
     }
@@ -8425,15 +8447,20 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         meta.lore(lore);
         var pdc = meta.getPersistentDataContainer();
         pdc.set(new NamespacedKey(this, "fuel_tier"), org.bukkit.persistence.PersistentDataType.INTEGER, tier);
+        meta.setEnchantmentGlintOverride(true);
         item.setItemMeta(meta);
         return item;
     }
 
     public ItemStack createProspectorPickaxeItem(int tier) {
-        return createProspectorPickaxeItem(tier, "ru");
+        return createProspectorPickaxeItem(tier, "ru", null);
     }
 
     public ItemStack createProspectorPickaxeItem(int tier, String lang) {
+        return createProspectorPickaxeItem(tier, lang, null);
+    }
+
+    public ItemStack createProspectorPickaxeItem(int tier, String lang, UUID ownerUuid) {
         boolean en = isEnglish(lang);
         Material mat = switch (tier) {
             case 1 -> Material.GOLDEN_PICKAXE;
@@ -8459,6 +8486,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             ));
         var pdc = meta.getPersistentDataContainer();
         pdc.set(new NamespacedKey(this, "prospector_tier"), org.bukkit.persistence.PersistentDataType.INTEGER, tier);
+        if (ownerUuid != null) {
+            pdc.set(new NamespacedKey(this, "prospector_owner"), org.bukkit.persistence.PersistentDataType.STRING, ownerUuid.toString());
+        }
+        meta.setEnchantmentGlintOverride(true);
         item.setItemMeta(meta);
         return item;
     }
@@ -12524,6 +12555,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 Component.text("§a• 100% автовосстановление после окончания рейда!")
             ));
         meta.getPersistentDataContainer().set(new NamespacedKey(this, "breach_charge"), org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        meta.setEnchantmentGlintOverride(true);
         item.setItemMeta(meta);
         return item;
     }
@@ -12549,6 +12581,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 Component.text("§a• 100% автовосстановление после окончания рейда.")
             ));
         meta.getPersistentDataContainer().set(new NamespacedKey(this, "raid_tnt"), org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        meta.setEnchantmentGlintOverride(true);
         item.setItemMeta(meta);
         return item;
     }
@@ -14022,9 +14055,90 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         player.sendMessage(en ? "[Raid] Usage: /raid [buy|tnt|help]" : "[Рейд] Использование: /raid [buy|tnt|help]");
     }
 
+    private void openMineConfirmGui(Player player) {
+        boolean en = isEnglish(getPlayerLang(player));
+        MineConfirmHolder holder = new MineConfirmHolder();
+        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
+            Component.text(en ? "§8Enter Mining Dimension?" : "§8Точно пойти в шахту?"));
+        holder.setInventory(inv);
+
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta pm = pane.getItemMeta();
+        if (pm != null) {
+            pm.displayName(Component.text(" "));
+            pane.setItemMeta(pm);
+        }
+        for (int i = 0; i < 27; i++) inv.setItem(i, pane.clone());
+
+        ItemStack confirm = new ItemStack(Material.LIME_CONCRETE);
+        ItemMeta cm = confirm.getItemMeta();
+        if (cm != null) {
+            cm.displayName(Component.text(en ? "§a§lEnter Mine" : "§a§lВойти в шахту"));
+            cm.lore(en ? List.of(
+                Component.text("§7Expedition duration: §e5 minutes"),
+                Component.text("§7Cooldown after entry: §c4 hours")
+            ) : List.of(
+                Component.text("§7Длительность вылазки: §e5 минут"),
+                Component.text("§7Перезарядка после входа: §c4 часа")
+            ));
+            confirm.setItemMeta(cm);
+        }
+        inv.setItem(11, confirm);
+
+        ItemStack info = new ItemStack(Material.DIAMOND_PICKAXE);
+        ItemMeta im = info.getItemMeta();
+        if (im != null) {
+            im.displayName(Component.text(en ? "§e§lEnter Mining Dimension?" : "§e§lТочно пойти в шахту?"));
+            im.lore(en ? List.of(
+                Component.text("§7Take a Prospector Pickaxe (/minershop)"),
+                Component.text("§7to harvest fuel crystals for privates.")
+            ) : List.of(
+                Component.text("§7Возьмите кирку старателя (/minershop)"),
+                Component.text("§7для добычи кристаллов топлива.")
+            ));
+            im.setEnchantmentGlintOverride(true);
+            info.setItemMeta(im);
+        }
+        inv.setItem(13, info);
+
+        ItemStack cancel = new ItemStack(Material.RED_CONCRETE);
+        ItemMeta xm = cancel.getItemMeta();
+        if (xm != null) {
+            xm.displayName(Component.text(en ? "§c§lCancel" : "§c§lОтмена"));
+            cancel.setItemMeta(xm);
+        }
+        inv.setItem(15, cancel);
+
+        player.openInventory(inv);
+        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+    }
+
     private void mineCommand(Player player, String[] args) {
         boolean en = isEnglish(getPlayerLang(player));
         if (args.length == 0 || args[0].equalsIgnoreCase("enter")) {
+            if (isInPvpCombat(player)) {
+                player.sendMessage(en
+                    ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
+                    : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
+                return;
+            }
+            if (activeMineExpeditions.containsKey(player.getUniqueId())) {
+                player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
+                return;
+            }
+            openMineConfirmGui(player);
+            return;
+        }
+        if (args[0].equalsIgnoreCase("confirm")) {
+            executeMineEnter(player);
+            return;
+        }
+        mineCommandRest(player, args, en);
+    }
+
+    private void executeMineEnter(Player player) {
+        boolean en = isEnglish(getPlayerLang(player));
+        {
             if (isInPvpCombat(player)) {
                 player.sendMessage(en
                     ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
@@ -14103,6 +14217,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             });
             return;
         }
+    }
+
+    private void mineCommandRest(Player player, String[] args, boolean en) {
         if (args[0].equalsIgnoreCase("time")) {
             UUID uuid = player.getUniqueId();
             Long expires = activeMineExpeditions.get(uuid);
@@ -14207,6 +14324,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     ItemStack pickaxe = createProspectorPickaxeItem(tier, lang);
                     long price = PickaxeRules.pickaxePrice(tier);
                     long reserve = PickaxeRules.requiredReserve(tier);
+                    boolean canReclaim = destroyedPickaxes.getOrDefault(uuid, java.util.Set.of()).contains(tier);
                     boolean canAfford = finalCoins >= price + reserve;
 
                     ItemMeta meta = pickaxe.getItemMeta();
@@ -14216,14 +14334,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             lore.addAll(meta.lore());
                         }
                         lore.add(Component.text("§8-----------------------------"));
-                        lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins" : "§7Цена: §6%,d монет", price)));
-                        lore.add(Component.text(""));
-                        if (canAfford) {
-                            lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите, чтобы купить!"));
+                        if (canReclaim) {
+                            lore.add(Component.text(en ? "§b§l▶ Free Reclaim (Destroyed)!" : "§b§l▶ Бесплатно забрать (пропала)!"));
                         } else {
-                            lore.add(Component.text(reserve > 0
-                                ? (en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1,000м)")
-                                : (en ? "§cInsufficient coins" : "§cНедостаточно монет")));
+                            lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins" : "§7Цена: §6%,d монет", price)));
+                            lore.add(Component.text(""));
+                            if (canAfford) {
+                                lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите, чтобы купить!"));
+                            } else {
+                                lore.add(Component.text(reserve > 0
+                                    ? (en ? "§cInsufficient coins (1,000c reserve required)" : "§cНедостаточно монет (нужен резерв 1,000м)")
+                                    : (en ? "§cInsufficient coins" : "§cНедостаточно монет")));
+                            }
                         }
                         meta.lore(lore);
                         pickaxe.setItemMeta(meta);
@@ -14248,6 +14370,22 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (tier == 0) return;
 
         boolean en = isEnglish(getPlayerLang(player));
+        java.util.Set<Integer> lost = destroyedPickaxes.get(player.getUniqueId());
+        if (lost != null && lost.remove(tier)) {
+            saveDestroyedPickaxes();
+            player.closeInventory();
+            ItemStack reclaimed = createProspectorPickaxeItem(tier, getPlayerLang(player), player.getUniqueId());
+            var leftovers = player.getInventory().addItem(reclaimed);
+            for (ItemStack leftover : leftovers.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+            }
+            player.saveData();
+            player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.2f);
+            player.sendMessage(en
+                ? "§b[Miners] You reclaimed your destroyed " + PickaxeRules.pickaxeName(tier, true) + " for free!"
+                : "§b[Шахтёры] Вы бесплатно восстановили пропавшую «" + PickaxeRules.pickaxeName(tier, false) + "»!");
+            return;
+        }
         long price = PickaxeRules.pickaxePrice(tier);
         long reserve = PickaxeRules.requiredReserve(tier);
         if (holder.getCoinBalance() < price + reserve) {
@@ -14300,7 +14438,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         try {
                             var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
                             long price = json.get("price").getAsLong();
-                            ItemStack pickaxe = createProspectorPickaxeItem(tier, langNow);
+                            ItemStack pickaxe = createProspectorPickaxeItem(tier, langNow, uuid);
                             var leftovers = player.getInventory().addItem(pickaxe);
                             for (ItemStack leftover : leftovers.values()) {
                                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
@@ -14733,6 +14871,86 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (!player.isOnline() || location.getWorld() == null) return;
             player.sendBlockChange(location, location.getBlock().getBlockData());
         });
+    }
+
+    private final Map<UUID, java.util.Set<Integer>> destroyedPickaxes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void loadDestroyedPickaxes() {
+        java.io.File f = new java.io.File(getDataFolder(), "destroyed-pickaxes.yml");
+        if (!f.exists()) return;
+        try {
+            var cfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(f);
+            for (String key : cfg.getKeys(false)) {
+                try {
+                    UUID owner = UUID.fromString(key);
+                    java.util.Set<Integer> tiers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+                    for (int t : cfg.getIntegerList(key)) {
+                        if (t >= 1 && t <= 4) tiers.add(t);
+                    }
+                    if (!tiers.isEmpty()) destroyedPickaxes.put(owner, tiers);
+                } catch (IllegalArgumentException ignored) {}
+            }
+        } catch (Exception e) {
+            getLogger().warning("Failed to load destroyed-pickaxes.yml: " + e.getMessage());
+        }
+    }
+
+    private void saveDestroyedPickaxes() {
+        try {
+            if (!getDataFolder().exists()) getDataFolder().mkdirs();
+            java.io.File f = new java.io.File(getDataFolder(), "destroyed-pickaxes.yml");
+            var cfg = new org.bukkit.configuration.file.YamlConfiguration();
+            for (var entry : destroyedPickaxes.entrySet()) {
+                if (!entry.getValue().isEmpty()) {
+                    cfg.set(entry.getKey().toString(), new ArrayList<>(entry.getValue()));
+                }
+            }
+            cfg.save(f);
+        } catch (Exception e) {
+            getLogger().warning("Failed to save destroyed-pickaxes.yml: " + e.getMessage());
+        }
+    }
+
+    private UUID getProspectorPickaxeOwner(ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
+        var pdc = item.getItemMeta().getPersistentDataContainer();
+        var key = new NamespacedKey(this, "prospector_owner");
+        String raw = pdc.get(key, org.bukkit.persistence.PersistentDataType.STRING);
+        if (raw == null || raw.isBlank()) return null;
+        try { return UUID.fromString(raw); } catch (IllegalArgumentException ignored) { return null; }
+    }
+
+    private void markProspectorPickaxeDestroyed(ItemStack item) {
+        int tier = getProspectorPickaxeTier(item);
+        if (tier < 1 || tier > 4) return;
+        UUID owner = getProspectorPickaxeOwner(item);
+        if (owner == null) return;
+        boolean added = destroyedPickaxes
+            .computeIfAbsent(owner, k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+            .add(tier);
+        if (added) {
+            saveDestroyedPickaxes();
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onProspectorPickaxeDespawn(org.bukkit.event.entity.ItemDespawnEvent event) {
+        markProspectorPickaxeDestroyed(event.getEntity().getItemStack());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onProspectorPickaxeItemDamage(org.bukkit.event.entity.EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof org.bukkit.entity.Item itemEntity)) return;
+        switch (event.getCause()) {
+            case LAVA, FIRE, FIRE_TICK, CONTACT, BLOCK_EXPLOSION, ENTITY_EXPLOSION, VOID, LIGHTNING ->
+                markProspectorPickaxeDestroyed(itemEntity.getItemStack());
+            default -> {}
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onProspectorPickaxeBreak(org.bukkit.event.player.PlayerItemBreakEvent event) {
+        markProspectorPickaxeDestroyed(event.getBrokenItem());
     }
 
     private int getProspectorPickaxeTier(ItemStack item) {
