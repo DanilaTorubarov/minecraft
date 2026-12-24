@@ -12468,21 +12468,53 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         player.sendMessage(tr(player, "§e[Почта] Посылка уже забрана.", "§e[Mail] Parcel already claimed."));
                         return;
                     }
+                    boolean enNow = isEnglish(getPlayerLang(player));
                     int delivered = 0;
                     for (var elem : arr) {
                         var obj = elem.getAsJsonObject();
+                        String sender = obj.has("sender_username") && !obj.get("sender_username").isJsonNull()
+                            ? obj.get("sender_username").getAsString() : "Server";
+                        long coins = obj.has("coins") && !obj.get("coins").isJsonNull() ? obj.get("coins").getAsLong() : 0L;
+                        int qty = obj.has("quantity") && !obj.get("quantity").isJsonNull() ? obj.get("quantity").getAsInt() : 0;
+
+                        if (coins > 0) {
+                            player.sendMessage(String.format(Locale.ROOT,
+                                enNow ? "§a§l[Mail] §eClaimed §6%d coins§e from §b%s§e!" : "§a§l[Почта] §eПолучено §6%d монет§e от §b%s§e!", coins, sender));
+                        }
+
+                        ItemStack serializedStack = null;
                         if (obj.has("item_bytes") && !obj.get("item_bytes").isJsonNull()) {
                             String b64 = obj.get("item_bytes").getAsString();
-                            ItemStack item = ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(b64));
-                            if (item != null) {
-                                var leftovers = player.getInventory().addItem(item);
-                                for (ItemStack left : leftovers.values()) {
-                                    player.getWorld().dropItemNaturally(player.getLocation(), left);
+                            if (b64 != null && !b64.isEmpty()) {
+                                try {
+                                    byte[] raw = java.util.Base64.getDecoder().decode(b64);
+                                    serializedStack = ItemStack.deserializeBytes(raw);
+                                } catch (Exception ignored) {}
+                            }
+                        }
+
+                        if (serializedStack != null && !serializedStack.getType().isAir()) {
+                            giveAdminStackChunks(player, serializedStack, qty > 0 ? qty : serializedStack.getAmount(), sender, enNow);
+                            delivered++;
+                        } else if (obj.has("item") && obj.get("item").isJsonObject()) {
+                            var it = obj.getAsJsonObject("item");
+                            if (it.has("items") && it.get("items").isJsonArray() && it.getAsJsonArray("items").size() > 0) {
+                                for (var subEl : it.getAsJsonArray("items")) {
+                                    if (!subEl.isJsonObject()) continue;
+                                    var subObj = subEl.getAsJsonObject();
+                                    int subQty = subObj.has("amount") && subObj.get("amount").isJsonPrimitive()
+                                        ? Math.max(1, subObj.get("amount").getAsInt())
+                                        : 1;
+                                    deliverAdminItemSpec(player, subObj, subQty, sender, enNow);
+                                    delivered++;
                                 }
+                            } else if (qty > 0) {
+                                deliverAdminItemSpec(player, it, qty, sender, enNow);
                                 delivered++;
                             }
                         }
                     }
+                    player.saveData();
                     player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
                     player.sendMessage(tr(player,
                         "§a[Почта] Получено посылок: " + Math.max(1, delivered) + ".",
