@@ -16569,10 +16569,31 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     getServer().getScheduler().runTask(this, () -> {
                         for (com.google.gson.JsonElement el : outgoingArr) {
                             com.google.gson.JsonObject m = el.getAsJsonObject();
-                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String senderName = m.get("sender_name").getAsString().replace("§", "").trim();
                             String text = m.get("text").getAsString().replace("§", "");
+                            String src = (m.has("source") && !m.get("source").isJsonNull())
+                                ? m.get("source").getAsString().trim().toLowerCase(Locale.ROOT)
+                                : "";
+                            String senderLower = senderName.toLowerCase(Locale.ROOT);
+                            String badge = "Web";
+                            net.kyori.adventure.text.format.TextColor badgeColor = NamedTextColor.AQUA;
+                            if (senderLower.startsWith("[discord]") || "discord".equals(src)) {
+                                badge = "Discord";
+                                badgeColor = net.kyori.adventure.text.format.TextColor.color(0x5865F2);
+                                if (senderLower.startsWith("[discord]")) {
+                                    senderName = senderName.substring("[discord]".length()).trim();
+                                }
+                            } else if (senderLower.startsWith("[telegram]") || senderLower.startsWith("[tg]") || "telegram".equals(src)) {
+                                badge = "Telegram";
+                                badgeColor = net.kyori.adventure.text.format.TextColor.color(0x2AABEE);
+                                if (senderLower.startsWith("[telegram]")) {
+                                    senderName = senderName.substring("[telegram]".length()).trim();
+                                } else if (senderLower.startsWith("[tg]")) {
+                                    senderName = senderName.substring("[tg]".length()).trim();
+                                }
+                            }
                             Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                .append(Component.text("Web", NamedTextColor.AQUA))
+                                .append(Component.text(badge, badgeColor))
                                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                 .append(Component.text(senderName, NamedTextColor.WHITE))
                                 .append(Component.text(": ", NamedTextColor.GRAY))
@@ -16582,8 +16603,29 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                         for (com.google.gson.JsonElement el : outgoingDmsArr) {
                             com.google.gson.JsonObject m = el.getAsJsonObject();
-                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String senderName = m.get("sender_name").getAsString().replace("§", "").trim();
                             String text = m.get("text").getAsString().replace("§", "");
+                            String src = (m.has("source") && !m.get("source").isJsonNull())
+                                ? m.get("source").getAsString().trim().toLowerCase(Locale.ROOT)
+                                : "";
+                            String senderLower = senderName.toLowerCase(Locale.ROOT);
+                            String dmBadge = "Web";
+                            net.kyori.adventure.text.format.TextColor dmColor = NamedTextColor.AQUA;
+                            if (senderLower.startsWith("[discord]") || "discord".equals(src)) {
+                                dmBadge = "Discord";
+                                dmColor = net.kyori.adventure.text.format.TextColor.color(0x5865F2);
+                                if (senderLower.startsWith("[discord]")) {
+                                    senderName = senderName.substring("[discord]".length()).trim();
+                                }
+                            } else if (senderLower.startsWith("[telegram]") || senderLower.startsWith("[tg]") || "telegram".equals(src)) {
+                                dmBadge = "Telegram";
+                                dmColor = net.kyori.adventure.text.format.TextColor.color(0x2AABEE);
+                                if (senderLower.startsWith("[telegram]")) {
+                                    senderName = senderName.substring("[telegram]".length()).trim();
+                                } else if (senderLower.startsWith("[tg]")) {
+                                    senderName = senderName.substring("[tg]".length()).trim();
+                                }
+                            }
                             com.google.gson.JsonArray recips = m.getAsJsonArray("recipient_uuids");
                             if (recips == null) continue;
                             for (com.google.gson.JsonElement rEl : recips) {
@@ -16592,7 +16634,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     Player target = getServer().getPlayer(recipUuid);
                                     if (target != null && target.isOnline() && isAuthenticated(target)) {
                                         Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                            .append(Component.text(tr(target, "ЛС · Web", "DM · Web"), NamedTextColor.AQUA))
+                                            .append(Component.text(tr(target, "ЛС · " + dmBadge, "DM · " + dmBadge), dmColor))
                                             .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                             .append(Component.text(senderName, NamedTextColor.WHITE))
                                             .append(Component.text(tr(target, " → Вы: ", " → You: "), NamedTextColor.GRAY))
