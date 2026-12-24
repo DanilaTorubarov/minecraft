@@ -23,6 +23,8 @@ import {
   type MarketSort,
 } from '../lib/marketplace'
 import ItemBubble from '../components/ItemBubble'
+import marketIcon from '../assets/icons/vista-marketplace.png'
+import coinIcon from '../assets/icons/coin.png'
 import { formatDateTime, formatNumber, plural } from '../lib/i18n'
 import { durabilityText, itemName, slotDescription } from '../lib/inventory'
 import { formatCoinsLabel } from '../lib/minigames'
@@ -225,54 +227,90 @@ export default function MarketplacePage({
   }
   const rawListings = market?.listings ?? []
   const listings = filterAndSortListings(rawListings, category, sort)
+  const totalAccountCoins = accounts.reduce((sum, acc) => sum + (acc.coins ?? 0), 0)
+  const primaryAccountUuid = buyerAccount?.uuid ?? accounts[0]?.uuid ?? null
   return <>
-    <div className="page-head"><h1>{t('market.title')}</h1><p className="page-sub">{t('market.subtitle')}</p></div>
-    {market && <p className="note">{t('market.commissionBanner', { rate: market.commission_bps / 100 })}</p>}
-    <div className="market-toolbar">
-      {(viewMode === 'all' || viewMode === 'mine') && (
-        <label className="market-search">{t('market.searchLabel')}<input type="search" value={search} maxLength={128} onChange={(event) => { setSearch(event.target.value); setCursors([]) }} placeholder={t('market.searchPlaceholder')} /></label>
-      )}
-      <div className="inv-actions" role="group" aria-label={t('market.title')}>
-        <button className="btn" aria-pressed={viewMode === 'all'} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
-        <button className="btn" aria-pressed={viewMode === 'mine'} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
-        <button className="btn" aria-pressed={viewMode === 'analytics'} onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
-        <button className="btn" aria-pressed={viewMode === 'history'} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
+    <section className="market-hero">
+      <div className="market-hero-left">
+        <img src={marketIcon} alt="" className="market-hero-icon" draggable={false} />
+        <div>
+          <div className="market-hero-title-row">
+            <h1>{t('market.title')}</h1>
+            {market && (
+              <span className="aero-badge market-fee-badge" title={t('market.commissionBanner', { rate: market.commission_bps / 100 })}>
+                {locale === 'en' ? `Fee: ${market.commission_bps / 100}%` : `Комиссия: ${market.commission_bps / 100}%`}
+              </span>
+            )}
+          </div>
+          <p className="page-sub">{t('market.subtitle')}</p>
+        </div>
       </div>
+      <div className="market-hero-right">
+        {accounts.length > 0 && (
+          <div className="chest-balance-pill casino-payer-pill web-bank-pill">
+            <img src={coinIcon} alt="" className="chest-coin-icon" />
+            <span className="chest-balance-num">{formatCoinsLabel(totalAccountCoins, locale)}</span>
+          </div>
+        )}
+        {primaryAccountUuid && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onOpenInventory(primaryAccountUuid)}
+          >
+            {locale === 'en' ? 'Sell from inventory' : 'Продать из инвентаря'}
+          </button>
+        )}
+      </div>
+    </section>
+
+    <div className="market-tabs-bar" role="tablist" aria-label={t('market.title')}>
+      <button type="button" role="tab" aria-selected={viewMode === 'all'} className={`stats-filter-pill${viewMode === 'all' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'mine'} className={`stats-filter-pill${viewMode === 'mine' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'analytics'} className={`stats-filter-pill${viewMode === 'analytics' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'history'} className={`stats-filter-pill${viewMode === 'history' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
     </div>
+
     {(viewMode === 'all' || viewMode === 'mine') && (
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label={t('market.title')}>
+      <div className="market-controls-bar">
+        <input
+          type="search"
+          className="players-search-input market-search-input"
+          value={search}
+          maxLength={128}
+          onChange={(event) => { setSearch(event.target.value); setCursors([]) }}
+          placeholder={t('market.searchPlaceholder')}
+          aria-label={t('market.searchLabel')}
+        />
+        <div className="market-cat-pills" role="group" aria-label={t('market.title')}>
           {CATEGORY_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
-              className={category === opt.id ? 'btn btn-primary' : 'btn btn-quiet'}
+              className={`stats-filter-pill market-cat-pill${category === opt.id ? ' is-active' : ''}`}
               aria-pressed={category === opt.id}
               onClick={() => {
                 playSound('click')
                 setCategory(opt.id)
               }}
-              style={{ fontSize: 12, padding: '4px 10px' }}
             >
               {t(opt.key)}
             </button>
           ))}
         </div>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
-          <span>{t('market.sortLabel')}</span>
-          <select
-            aria-label={t('market.sortLabel')}
-            value={sort}
-            onChange={(event) => {
-              playSound('click')
-              setSort(event.target.value as MarketSort)
-            }}
-          >
-            <option value="newest">{t('market.sort.newest')}</option>
-            <option value="price_asc">{t('market.sort.price_asc')}</option>
-            <option value="price_desc">{t('market.sort.price_desc')}</option>
-          </select>
-        </label>
+        <select
+          className="players-sort-select"
+          aria-label={t('market.sortLabel')}
+          value={sort}
+          onChange={(event) => {
+            playSound('click')
+            setSort(event.target.value as MarketSort)
+          }}
+        >
+          <option value="newest">{t('market.sort.newest')}</option>
+          <option value="price_asc">{t('market.sort.price_asc')}</option>
+          <option value="price_desc">{t('market.sort.price_desc')}</option>
+        </select>
       </div>
     )}
     {viewMode === 'analytics' ? (
@@ -610,7 +648,7 @@ export default function MarketplacePage({
       </section>
     ) : (
       <>
-        {accounts.length > 0 ? <details className="market-sell"><summary>{t('market.sellSummary')}</summary><p>{t('market.sellHint')}</p><div className="inv-actions">{accounts.map((account) => <button key={account.uuid} className="btn" onClick={() => onOpenInventory(account.uuid)}>{t('market.playerInventoryBtn', { name: displayPlayerName(account.username) })}</button>)}</div></details> : <p className="note">{t('market.linkToTradeNote')}</p>}
+        {accounts.length === 0 && <p className="note">{t('market.linkToTradeNote')}</p>}
         {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>{t('market.retryBtn')}</button></div>}
         {message && <p className="note" data-tone="success" role="status">{message}</p>}
         {selected && <section key={selected.id} className="note inv-selection" aria-labelledby={formId} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); dismiss() } }}>
@@ -692,7 +730,21 @@ export default function MarketplacePage({
           {error && <p className="note" data-tone="error" role="alert">{error}</p>}
         </section>}
         {market === null && !loadError && <p className="loading">{t('market.loadingMarket')}</p>}
-        {market && listings.length === 0 && <p className="note">{rawListings.length > 0 && category !== 'all' ? t('market.emptyCategory') : search ? t('market.emptySearch') : mine ? t('market.emptyMine') : t('market.emptyAll')}</p>}
+        {market && listings.length === 0 && (
+          <div className="market-empty-card">
+            <img src={marketIcon} alt="" draggable={false} />
+            <strong>{rawListings.length > 0 && category !== 'all' ? t('market.emptyCategory') : search ? t('market.emptySearch') : mine ? t('market.emptyMine') : t('market.emptyAll')}</strong>
+            {primaryAccountUuid && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onOpenInventory(primaryAccountUuid)}
+              >
+                {locale === 'en' ? 'Open inventory' : 'Открыть инвентарь'}
+              </button>
+            )}
+          </div>
+        )}
         <ul className="market-listings" aria-label={mine ? t('market.ariaMine') : t('market.ariaAll')}>
           {listings.map((listing) => <li className="market-listing" key={listing.id}>
             <ItemBubble slot={listing.item} onSelect={() => choose(listing)} />

@@ -5930,3 +5930,166 @@ html[data-low-performance='true'] .notification-dropdown {
     max-width: min(1180px, calc((100dvh - 290px) * 880 / 520));
   }
 }
+
+/* ==========================================================================
+   Marketplace — Oasis Aero Redesign
+   ========================================================================== */
+
+.market-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--frame);
+  background:
+    linear-gradient(135deg, var(--reflection) 0%, transparent 50%),
+    var(--content-glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 6px 18px rgb(13 54 80 / 9%);
+}
+
+.market-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.market-hero-icon {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 3px 8px rgb(13 54 80 / 16%));
+}
+
+.market-hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.market-hero-title-row h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.market-hero-left .page-sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.market-fee-badge {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.market-hero-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.market-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.market-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: linear-gradient(155deg, var(--reflection) 0%, transparent 55%), var(--surface-soft);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+.market-search-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.market-cat-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.market-cat-pill {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.market-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 36px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: linear-gradient(145deg, var(--reflection) 0%, transparent 55%), var(--content-glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+.market-empty-card img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  opacity: 0.92;
+  filter: drop-shadow(0 4px 10px rgb(13 54 80 / 16%));
+}
+
+.market-empty-card strong {
+  font-size: 14px;
+  color: var(--text);
+  max-width: 38ch;
+}
+
+@media (max-width: 640px) {
+  .market-hero {
+    padding: 12px 14px;
+  }
+
+  .market-hero-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .market-tabs-bar,
+  .market-cat-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+  }
+
+  .market-tabs-bar::-webkit-scrollbar,
+  .market-cat-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .market-tabs-bar .stats-filter-pill,
+  .market-cat-pill {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
