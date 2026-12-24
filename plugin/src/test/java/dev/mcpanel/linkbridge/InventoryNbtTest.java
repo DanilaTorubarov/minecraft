@@ -125,7 +125,8 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.QuestRules.harvest("WHEAT",6,7)&&!LinkBridgePlugin.QuestRules.harvest("WHEAT",0,7)&&!LinkBridgePlugin.QuestRules.harvest("COCOA",2,2),"Young replanted and unsupported crops cannot farm progress");
         check(LinkBridgePlugin.QuestRules.STARTER_QUESTS.size()==36,"Starter journey defines 36 quests");
         check(LinkBridgePlugin.QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
-        check(LinkBridgePlugin.QuestRules.starterByStage(36).kind().equals("starter_36"),"Starter stage 36 is starter_36");
+        check(LinkBridgePlugin.QuestRules.starterByStage(18).kind().equals("starter_36"),"Starter stage 18 is starter_36");
+        check(LinkBridgePlugin.QuestRules.starterByStage(36).kind().equals("starter_35"),"Starter stage 36 is starter_35");
         check(LinkBridgePlugin.QuestRules.isDailyKind("lumberjack")&&LinkBridgePlugin.QuestRules.isDailyKind("smelting")&&LinkBridgePlugin.QuestRules.isDailyKind("ranching"),"New daily kinds qualify");
         check(LinkBridgePlugin.QuestRules.smeltable("IRON_INGOT")&&LinkBridgePlugin.QuestRules.cookedFood("COOKED_BEEF"),"Smelting and cooked food rules classify correctly");
         check(LinkBridgePlugin.QuestRules.ironArmor("IRON_CHESTPLATE")&&LinkBridgePlugin.QuestRules.diamondTool("DIAMOND_PICKAXE"),"Iron armor and diamond tool rules classify correctly");
