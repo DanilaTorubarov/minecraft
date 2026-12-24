@@ -35419,6 +35419,7 @@ mod test {
         assert_eq!(body_json(dm_again).await?["id"], dm_id);
 
         // The message reaches both participants only.
+        WEB_CHAT_ANTISPAM.lock().unwrap_or_else(|e| e.into_inner()).remove(&id_a);
         let dm_send = send(&pool, "POST", &format!("/api/chat/conversations/{dm_id}/messages"), Some(&cookie_a), Some(serde_json::json!({
             "text": "Private hello"
         }))).await?;
@@ -35532,6 +35533,7 @@ mod test {
         assert_eq!(group_json["title"], group_name);
         assert_eq!(group_json["participants"].as_array().unwrap().len(), 3);
 
+        WEB_CHAT_ANTISPAM.lock().unwrap_or_else(|e| e.into_inner()).remove(&id_b);
         let b_group_send = send(&pool, "POST", &format!("/api/chat/conversations/{group_id}/messages"), Some(&cookie_b), Some(serde_json::json!({
             "text": "Group hello"
         }))).await?;
