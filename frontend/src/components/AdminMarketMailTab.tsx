@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ApiError,
   cancelAdminMailParcel,
   getAdminInventories,
   getAdminMailParcels,
@@ -284,8 +285,13 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
       setEnchants([])
       setParcelItems([])
       triggerRefresh()
-    } catch {
-      onError(t('admin.mkt.err.action'))
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : 0
+      onError(t(
+        status === 403 ? 'admin.mkt.err.mailOwnerOnly'
+          : status === 429 ? 'admin.mkt.err.mailDaily'
+            : 'admin.mkt.err.action',
+      ))
     } finally {
       setSendingParcel(false)
     }
@@ -300,9 +306,9 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
     onSuccess('')
     setCancellingId(parcel.id)
     try {
-      await cancelAdminMailParcel(parcel.id)
+      const { returned } = await cancelAdminMailParcel(parcel.id)
       playSound('done')
-      onSuccess(t('admin.mkt.log.okCancelled'))
+      onSuccess(t(returned ? 'admin.mkt.log.okReturned' : 'admin.mkt.log.okCancelled'))
       triggerRefresh()
     } catch {
       onError(t('admin.mkt.err.action'))
