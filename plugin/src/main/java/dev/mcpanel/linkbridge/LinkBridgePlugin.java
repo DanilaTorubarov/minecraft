@@ -7913,15 +7913,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getServer().getScheduler().runTaskAsynchronously(this, this::syncMarketplace);
             return;
         }
+        syncMarketplaceOnce();
+    }
+
+    private final Object marketSyncLock = new Object();
+
+    /** One pass over the queue; true when something was applied. Passes must not
+     * overlap: the player keeps only the latest receipt, so a second pass holding
+     * an already finished task would not recognise it and deliver it again. */
+    private boolean syncMarketplaceOnce() {
+        synchronized (marketSyncLock) { return runMarketplacePass(); }
+    }
+
+    private boolean runMarketplacePass() {
+        boolean progressed = false;
         try {
             var response = post(marketplaceUrl + "/sync", "{}", requestTimeout);
-            if(response == null || response.statusCode()!=200 || response.body().length()>40_000_000) return;
+            if(response == null || response.statusCode()!=200 || response.body().length()>40_000_000) return false;
             for(var element:com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray()) {
                 try {
                     var result = getServer().getScheduler().callSyncMethod(this, () -> applyMarketTask(element.getAsJsonObject())).get();
                     if(result != null) {
                         var accepted = post(marketplaceUrl + "/report", result, requestTimeout);
-                        if(accepted == null || accepted.statusCode()!=200) break;
+                        if(accepted == null || accepted.statusCode()!=200) return false;
+                        progressed = true;
                     }
                 } catch(Exception error) {
                     Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
@@ -7933,6 +7948,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         } catch(Exception error) {
             getLogger().warning("Marketplace unavailable: " + error.getClass().getSimpleName());
         }
+        return progressed;
     }
 
     private String applyMarketTask(com.google.gson.JsonObject task) throws Exception {
@@ -12449,82 +12465,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (parcelId == null || parcelId.isBlank()) return;
 
         player.closeInventory();
-        UUID uuid = player.getUniqueId();
-        String payload = "__ALL__".equals(parcelId)
-            ? "{\"uuid\":\"" + uuid + "\"}"
-            : "{\"uuid\":\"" + uuid + "\",\"parcel_id\":\"" + parcelId + "\"}";
-
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var resp = post(internalBase + "/mail/claim", payload, requestTimeout);
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) return;
-                if (resp == null || resp.statusCode() != 200) {
-                    player.sendMessage(tr(player, "§c[Почта] Не удалось забрать посылку.", "§c[Mail] Failed to claim parcel."));
-                    return;
-                }
-                try {
-                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
-                    if (arr.isEmpty()) {
-                        player.sendMessage(tr(player, "§e[Почта] Посылка уже забрана.", "§e[Mail] Parcel already claimed."));
-                        return;
-                    }
-                    boolean enNow = isEnglish(getPlayerLang(player));
-                    int delivered = 0;
-                    for (var elem : arr) {
-                        var obj = elem.getAsJsonObject();
-                        String sender = obj.has("sender_username") && !obj.get("sender_username").isJsonNull()
-                            ? obj.get("sender_username").getAsString() : "Server";
-                        long coins = obj.has("coins") && !obj.get("coins").isJsonNull() ? obj.get("coins").getAsLong() : 0L;
-                        int qty = obj.has("quantity") && !obj.get("quantity").isJsonNull() ? obj.get("quantity").getAsInt() : 0;
-
-                        if (coins > 0) {
-                            player.sendMessage(String.format(Locale.ROOT,
-                                enNow ? "§a§l[Mail] §eClaimed §6%d coins§e from §b%s§e!" : "§a§l[Почта] §eПолучено §6%d монет§e от §b%s§e!", coins, sender));
-                        }
-
-                        ItemStack serializedStack = null;
-                        if (obj.has("item_bytes") && !obj.get("item_bytes").isJsonNull()) {
-                            String b64 = obj.get("item_bytes").getAsString();
-                            if (b64 != null && !b64.isEmpty()) {
-                                try {
-                                    byte[] raw = java.util.Base64.getDecoder().decode(b64);
-                                    serializedStack = ItemStack.deserializeBytes(raw);
-                                } catch (Exception ignored) {}
-                            }
-                        }
-
-                        if (serializedStack != null && !serializedStack.getType().isAir()) {
-                            giveAdminStackChunks(player, serializedStack, qty > 0 ? qty : serializedStack.getAmount(), sender, enNow);
-                            delivered++;
-                        } else if (obj.has("item") && obj.get("item").isJsonObject()) {
-                            var it = obj.getAsJsonObject("item");
-                            if (it.has("items") && it.get("items").isJsonArray() && it.getAsJsonArray("items").size() > 0) {
-                                for (var subEl : it.getAsJsonArray("items")) {
-                                    if (!subEl.isJsonObject()) continue;
-                                    var subObj = subEl.getAsJsonObject();
-                                    int subQty = subObj.has("amount") && subObj.get("amount").isJsonPrimitive()
-                                        ? Math.max(1, subObj.get("amount").getAsInt())
-                                        : 1;
-                                    deliverAdminItemSpec(player, subObj, subQty, sender, enNow);
-                                    delivered++;
-                                }
-                            } else if (qty > 0) {
-                                deliverAdminItemSpec(player, it, qty, sender, enNow);
-                                delivered++;
-                            }
-                        }
-                    }
-                    player.saveData();
-                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                    player.sendMessage(tr(player,
-                        "§a[Почта] Получено посылок: " + Math.max(1, delivered) + ".",
-                        "§a[Mail] Claimed " + Math.max(1, delivered) + " parcel(s)."));
-                    lastKnownPendingMailCount.remove(uuid);
-                } catch (Exception e) {
-                    player.sendMessage(tr(player, "§c[Почта] Ошибка при выдаче предметов.", "§c[Mail] Error delivering items."));
-                }
-            });
-        });
+        claimMail(player, "__ALL__".equals(parcelId) ? null : parcelId);
     }
 
     private void cancelTeleportWarmup(Player player, String reason) {
@@ -17989,11 +17930,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private void deliverAdminItemSpec(Player player, com.google.gson.JsonObject it, int qty, String sender, boolean enNow) {
-        if (it == null || qty <= 0) return;
+    private ItemStack buildStaffMailItem(com.google.gson.JsonObject it) {
         String key = it.has("key") ? it.get("key").getAsString() : "minecraft:chest";
         Material mat = Material.matchMaterial(key);
-        if (mat == null) mat = Material.CHEST;
+        if (mat == null || !mat.isItem() || mat.isAir()) mat = Material.CHEST;
         ItemStack stack = new ItemStack(mat, 1);
         var meta = stack.getItemMeta();
         if (meta != null) {
@@ -18024,37 +17964,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             stack.setItemMeta(meta);
         }
-        if (!stack.getType().isAir()) {
-            giveAdminStackChunks(player, stack, qty, sender, enNow);
-        }
-    }
-
-    private void giveAdminStackChunks(Player player, ItemStack stack, int qty, String sender, boolean enNow) {
-        String itemName = stack.getItemMeta() != null && stack.getItemMeta().hasDisplayName()
-            ? net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(stack.getItemMeta().displayName())
-            : stack.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
-
-        int maxStack = Math.max(1, stack.getMaxStackSize());
-        int remaining = qty;
-        boolean droppedAny = false;
-        while (remaining > 0) {
-            ItemStack chunk = stack.clone();
-            int take = Math.min(maxStack, remaining);
-            chunk.setAmount(take);
-            remaining -= take;
-            var leftovers = player.getInventory().addItem(chunk);
-            if (!leftovers.isEmpty()) {
-                droppedAny = true;
-                for (ItemStack drop : leftovers.values()) {
-                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
-                }
-            }
-        }
-        if (droppedAny) {
-            player.sendMessage(enNow ? "§e[Mail] Inventory full! Leftover items dropped safely at your feet." : "§e[Почта] Инвентарь заполнен — лишние предметы упали к вашим ногам.");
-        }
-        player.sendMessage(String.format(Locale.ROOT,
-            enNow ? "§a§l[Mail] §eClaimed §b%dx %s§e from §b%s§e!" : "§a§l[Почта] §eПолучено §b%d× %s§e от §b%s§e!", qty, itemName, sender));
+        return stack;
     }
 
     private void handleMailCommand(Player player, String[] args) {
@@ -18109,87 +18019,113 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         player.sendMessage(en ? "§6§l[Mail] §eChecking for pending deliveries..." : "§6§l[Почта] §eПроверяем входящие посылки...");
+        claimMail(player, null);
+    }
+
+    /** Claims one parcel, or every pending one when {@code parcelId} is null.
+     *
+     * Items never travel in this response. The panel queues them as deliveries,
+     * which write the item and a receipt into the player's file together, so a
+     * lost answer, a disconnect or a full inventory can neither lose nor repeat
+     * them. Staff parcels only describe an item; they are built here and handed
+     * back, and stay pending until the panel has accepted the built stacks. */
+    private void claimMail(Player player, String parcelId) {
+        UUID uuid = player.getUniqueId();
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var lines = new ArrayList<String[]>();
+            int claimed = 0;
+            boolean failed = false, items = false;
             try {
                 var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuidStr);
+                body.addProperty("uuid", uuid.toString());
+                body.addProperty("can_pack", true);
+                if (parcelId != null) body.addProperty("parcel_id", parcelId);
                 var resp = post(internalBase + "/mail/claim", body.toString(), requestTimeout);
-                if (resp != null && resp.statusCode() == 200) {
-                    var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (!player.isOnline()) return;
-                        boolean enNow = isEnglish(getPlayerLang(player));
-                        if (arr.isEmpty()) {
-                            player.sendMessage(enNow ? "§c[Mail] You have no pending deliveries." : "§c[Почта] У вас нет ожидающих посылок.");
-                            return;
-                        }
-
-                        int claimedCount = 0;
-                        for (var el : arr) {
-                            var itemObj = el.getAsJsonObject();
-                            String sender = itemObj.get("sender_username").getAsString();
-                            long coins = itemObj.get("coins").getAsLong();
-                            int qty = itemObj.get("quantity").getAsInt();
-                            String msg = itemObj.has("message") ? itemObj.get("message").getAsString() : "";
-
-                            if (coins > 0) {
-                                player.sendMessage(String.format(Locale.ROOT,
-                                    enNow ? "§a§l[Mail] §eClaimed §6%d coins§e from §b%s§e!" : "§a§l[Почта] §eПолучено §6%d монет§e от §b%s§e!", coins, sender));
-                            }
-
-                            if (qty > 0) {
-                                ItemStack serializedStack = null;
-                                if (itemObj.has("item_bytes") && !itemObj.get("item_bytes").isJsonNull()) {
-                                    String b64 = itemObj.get("item_bytes").getAsString();
-                                    if (b64 != null && !b64.isEmpty()) {
-                                        try {
-                                            byte[] raw = java.util.Base64.getDecoder().decode(b64);
-                                            serializedStack = ItemStack.deserializeBytes(raw);
-                                        } catch (Exception ignored) {}
-                                    }
-                                }
-                                if (serializedStack != null && !serializedStack.getType().isAir()) {
-                                    giveAdminStackChunks(player, serializedStack, qty, sender, enNow);
-                                } else if (itemObj.has("item") && itemObj.get("item").isJsonObject()) {
-                                    var it = itemObj.getAsJsonObject("item");
-                                    if (it.has("items") && it.get("items").isJsonArray() && it.getAsJsonArray("items").size() > 0) {
-                                        for (var subEl : it.getAsJsonArray("items")) {
-                                            if (!subEl.isJsonObject()) continue;
-                                            var subObj = subEl.getAsJsonObject();
-                                            int subQty = subObj.has("amount") && subObj.get("amount").isJsonPrimitive()
-                                                ? Math.max(1, subObj.get("amount").getAsInt())
-                                                : 1;
-                                            deliverAdminItemSpec(player, subObj, subQty, sender, enNow);
-                                        }
-                                    } else {
-                                        int singleQty = it.has("amount") && it.get("amount").isJsonPrimitive()
-                                            ? Math.max(1, it.get("amount").getAsInt())
-                                            : qty;
-                                        deliverAdminItemSpec(player, it, singleQty, sender, enNow);
-                                    }
-                                }
-                            }
-
-                            if (msg != null && !msg.isBlank()) {
-                                player.sendMessage("§7«" + msg + "»");
-                            }
-                            claimedCount++;
-                        }
-
-                        player.saveData();
-                        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
-                        player.sendMessage(String.format(Locale.ROOT,
-                            enNow ? "§a§l[Mail] §fSuccessfully collected %d delivery(ies)!" : "§a§l[Почта] §fУспешно получено посылок: %d!", claimedCount));
-                    });
+                if (resp == null || resp.statusCode() != 200) {
+                    failed = true;
                 } else {
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (player.isOnline()) player.sendMessage(tr(player, "§c[Почта] Не удалось забрать посылки. Попробуйте позже.", "§c[Mail] Failed to claim deliveries. Try again shortly."));
-                    });
+                    for (var el : com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray()) {
+                        var parcel = el.getAsJsonObject();
+                        String delivery = parcel.get("delivery").getAsString();
+                        if (delivery.equals("pack") && !packStaffParcel(uuid, parcel)) {
+                            failed = true;
+                            continue;
+                        }
+                        claimed++;
+                        items |= !delivery.equals("none");
+                        String sender = parcel.get("sender_username").getAsString();
+                        long coins = parcel.get("coins").getAsLong();
+                        String message = parcel.get("message").getAsString();
+                        if (coins > 0) {
+                            lines.add(new String[] {
+                                "§a§l[Почта] §eПолучено §6" + coins + " монет§e от §b" + sender + "§e!",
+                                "§a§l[Mail] §eClaimed §6" + coins + " coins§e from §b" + sender + "§e!"});
+                        }
+                        if (!message.isBlank()) lines.add(new String[] {"§7«" + message + "»", "§7«" + message + "»"});
+                    }
                 }
             } catch (Exception e) {
-                getLogger().warning("Mail claim failed: " + e.getMessage());
+                failed = true;
+                getLogger().warning("Mail claim failed: " + e);
             }
+            // Hand the queued items over now instead of on the next timed pass.
+            for (int pass = 0; items && pass < 45 && syncMarketplaceOnce(); pass++) { }
+
+            int count = claimed;
+            boolean anyFailed = failed, anyItems = items;
+            getServer().getScheduler().runTask(this, () -> {
+                if (!player.isOnline()) return;
+                for (String[] line : lines) player.sendMessage(tr(player, line[0], line[1]));
+                if (count > 0) {
+                    lastKnownPendingMailCount.remove(uuid);
+                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                    player.sendMessage(tr(player,
+                        "§a§l[Почта] §fПолучено посылок: " + count + ".",
+                        "§a§l[Mail] §fClaimed " + count + " parcel(s)."));
+                    if (anyItems) player.sendMessage(tr(player,
+                        "§7Если предметов ещё нет, освободите место в инвентаре: они придут сами.",
+                        "§7If an item is missing, free some inventory slots and it will arrive on its own."));
+                }
+                if (anyFailed) {
+                    player.sendMessage(tr(player,
+                        "§c[Почта] Не удалось забрать часть посылок. Они сохранены, попробуйте позже.",
+                        "§c[Mail] Some parcels could not be claimed. They are safe; try again shortly."));
+                } else if (count == 0) {
+                    player.sendMessage(tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending deliveries."));
+                }
+            });
         });
+    }
+
+    /** Builds a staff parcel's items on the server thread and gives them to the
+     * panel to queue. Returns false when the parcel is still unclaimed. */
+    private boolean packStaffParcel(UUID uuid, com.google.gson.JsonObject parcel) throws Exception {
+        var item = parcel.getAsJsonObject("item");
+        var specs = item.has("items") && item.get("items").isJsonArray() && !item.getAsJsonArray("items").isEmpty()
+            ? item.getAsJsonArray("items") : new com.google.gson.JsonArray();
+        if (specs.isEmpty()) specs.add(item);
+        var stacks = getServer().getScheduler().callSyncMethod(this, () -> {
+            var built = new com.google.gson.JsonArray();
+            for (var el : specs) {
+                var spec = el.getAsJsonObject();
+                ItemStack stack = buildStaffMailItem(spec);
+                var out = new com.google.gson.JsonObject();
+                out.addProperty("item_bytes", java.util.Base64.getEncoder().encodeToString(stack.serializeAsBytes()));
+                out.addProperty("quantity", spec.has("amount") ? spec.get("amount").getAsInt() : parcel.get("quantity").getAsInt());
+                out.addProperty("max_stack", Math.clamp(stack.getMaxStackSize(), 1, 99));
+                built.add(out);
+            }
+            return built;
+        }).get();
+        var body = new com.google.gson.JsonObject();
+        body.addProperty("uuid", uuid.toString());
+        body.addProperty("parcel_id", parcel.get("id").getAsString());
+        body.add("stacks", stacks);
+        var resp = post(internalBase + "/mail/pack", body.toString(), requestTimeout);
+        if (resp != null && resp.statusCode() == 200) return true;
+        getLogger().warning("Staff parcel " + parcel.get("id").getAsString() + " was not packed: "
+            + (resp == null ? "no answer" : "HTTP " + resp.statusCode()));
+        return false;
     }
 
     static final class BankGuiHolder implements org.bukkit.inventory.InventoryHolder {

@@ -286,6 +286,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/marketplace/{id}/gift", post(gift_market_listing))
         .route("/internal/mail/pending", post(internal_mail_pending))
         .route("/internal/mail/claim", post(internal_mail_claim))
+        .route("/internal/mail/pack", post(internal_mail_pack))
         .route("/api/territory/alerts", get(get_territory_alerts))
         .route("/api/territory/alerts/read", post(mark_territory_alerts_read))
         .route("/internal/territory/alert", post(internal_report_territory_alert))
@@ -21676,6 +21677,25 @@ struct InternalMailClaimRequest {
     uuid: String,
     #[serde(default)]
     parcel_id: Option<String>,
+    /// Set by plugins that can turn a staff item description into real stacks and
+    /// hand them back through `/internal/mail/pack`. Older jars simply leave
+    /// those parcels pending instead of receiving items outside the queue.
+    #[serde(default)]
+    can_pack: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMailPackRequest {
+    uuid: String,
+    parcel_id: String,
+    stacks: Vec<InternalMailPackStack>,
+}
+
+#[derive(serde::Deserialize)]
+struct InternalMailPackStack {
+    item_bytes: String,
+    quantity: i64,
+    max_stack: i64,
 }
 
 #[derive(serde::Serialize)]
@@ -21683,11 +21703,22 @@ struct ClaimedParcelView {
     id: String,
     sender_username: String,
     coins: i64,
+    /// The item description, only for a parcel the plugin still has to pack.
     item: Option<serde_json::Value>,
-    item_bytes: Option<String>,
     quantity: i32,
     message: String,
+    /// `none` (coins only), `queued` (items arrive through the delivery queue) or
+    /// `pack` (not claimed yet: build the stacks and call `/internal/mail/pack`).
+    delivery: &'static str,
 }
+
+/// A website parcel is escrowed only once the game server has taken the item out
+/// of the sender's inventory and reported its bytes. Until then the sender still
+/// holds it, so handing it over would duplicate it.
+const PARCEL_IN_ESCROW: &str = "NOT (quantity > 0 AND item_bytes IS NULL AND source <> 'direct')";
+
+/// Upper bound on the inventory slots one packed parcel may need.
+const MAIL_PACK_MAX_STACKS: i64 = 2_000;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct MarketGiftPurchaseInput {
@@ -22540,9 +22571,9 @@ async fn internal_mail_pending(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let rows = sqlx::query(
-        "SELECT id::text AS id, sender_username, message, quantity, coins FROM mail_parcels WHERE recipient_uuid = $1 AND status = 'pending' ORDER BY created_at ASC",
-    )
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id::text AS id, sender_username, message, quantity, coins FROM mail_parcels WHERE recipient_uuid = $1 AND status = 'pending' AND {PARCEL_IN_ESCROW} ORDER BY created_at ASC",
+    )))
     .bind(&uuid)
     .fetch_all(&pool)
     .await
@@ -22595,82 +22626,153 @@ async fn internal_mail_claim(
 
     let mut tx = pool.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let rows = if let Some(ref pid) = parcel_filter {
-        sqlx::query(
-            "SELECT id::text AS id, sender_username, coins, item, item_bytes, quantity, message
-             FROM mail_parcels
-             WHERE recipient_uuid = $1 AND id = $2::uuid AND status = 'pending'
-             FOR UPDATE",
-        )
-        .bind(&uuid)
-        .bind(pid)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    } else {
-        sqlx::query(
-            "SELECT id::text AS id, sender_username, coins, item, item_bytes, quantity, message
-             FROM mail_parcels
-             WHERE recipient_uuid = $1 AND status = 'pending'
-             ORDER BY created_at ASC
-             FOR UPDATE",
-        )
-        .bind(&uuid)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    };
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id::text AS id, sender_username, recipient_uuid, recipient_username,
+                coins, item, item_bytes, quantity, message
+         FROM mail_parcels
+         WHERE recipient_uuid = $1 AND ($2::uuid IS NULL OR id = $2::uuid)
+           AND status = 'pending' AND {PARCEL_IN_ESCROW}
+         ORDER BY created_at ASC
+         FOR UPDATE",
+    )))
+    .bind(&uuid)
+    .bind(parcel_filter.as_deref())
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(market_db)?;
 
-    let mut claimed = Vec::new();
-    let mut total_coins: i64 = 0;
-    let mut ids: Vec<String> = Vec::new();
-
-    for r in &rows {
-        let coins: i64 = r.get("coins");
-        total_coins += coins;
-        let id: String = r.get("id");
-        ids.push(id.clone());
-        claimed.push(ClaimedParcelView {
-            id,
-            sender_username: r.get("sender_username"),
-            coins,
-            item: r.get("item"),
-            item_bytes: r.get("item_bytes"),
-            quantity: r.get("quantity"),
-            message: r.get("message"),
+    let mut views = Vec::new();
+    let mut claimable = Vec::new();
+    for row in rows {
+        let quantity: i32 = row.get("quantity");
+        let has_bytes = row.get::<Option<String>, _>("item_bytes").is_some();
+        let delivery = match (quantity > 0, has_bytes) {
+            (false, _) => "none",
+            (true, true) => "queued",
+            (true, false) => "pack",
+        };
+        if delivery == "pack" && !body.can_pack {
+            continue;
+        }
+        views.push(ClaimedParcelView {
+            id: row.get("id"),
+            sender_username: row.get("sender_username"),
+            coins: row.get("coins"),
+            item: if delivery == "pack" { row.get("item") } else { None },
+            quantity,
+            message: row.get("message"),
+            delivery,
         });
+        if delivery != "pack" {
+            claimable.push(row);
+        }
+    }
+    // Items go through the same receipt-backed queue as Marketplace deliveries:
+    // a lost response, a disconnect or a full inventory can neither lose nor
+    // repeat them.
+    execute_claim_parcels(&mut tx, &claimable).await?;
+    tx.commit().await.map_err(market_db)?;
+    Ok(Json(views))
+}
+
+/// Second half of claiming a staff parcel. The plugin turned the description into
+/// real stacks; claiming, crediting and queueing them is one transaction, and a
+/// retry of an already packed parcel changes nothing.
+async fn internal_mail_pack(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(body): Json<InternalMailPackRequest>,
+) -> Result<StatusCode, StatusCode> {
+    use base64::Engine;
+    require_service_token(&headers)?;
+    let uuid = body.uuid.trim().to_lowercase();
+    let parcel_id = body.parcel_id.trim().to_lowercase();
+    if !is_uuid(&uuid) || !is_uuid(&parcel_id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if !(1..=ADMIN_MAIL_MAX_ITEMS_PER_PARCEL).contains(&body.stacks.len())
+        || body.stacks.iter().any(|stack| {
+            !(1..=99).contains(&stack.max_stack)
+                || !(1..=i64::from(ADMIN_MAIL_MAX_ITEM_AMOUNT)).contains(&stack.quantity)
+                || stack.item_bytes.is_empty()
+                || stack.item_bytes.len() > 60_000
+                || base64::engine::general_purpose::STANDARD
+                    .decode(&stack.item_bytes)
+                    .is_err()
+        })
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let slots: i64 = body
+        .stacks
+        .iter()
+        .map(|stack| (stack.quantity + stack.max_stack - 1) / stack.max_stack)
+        .sum();
+    if slots > MAIL_PACK_MAX_STACKS {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    if !claimed.is_empty() {
-        if total_coins > 0 {
-            coin_reason(&mut tx, "mail_claim", "bulk_claim").await?;
+    let mut tx = pool.begin().await.map_err(market_db)?;
+    let row = sqlx::query(
+        "SELECT status, coins, quantity, recipient_username, item_bytes, source FROM mail_parcels
+         WHERE id = $1::uuid AND recipient_uuid = $2 FOR UPDATE",
+    )
+    .bind(&parcel_id)
+    .bind(&uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(market_db)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    match row.get::<String, _>("status").as_str() {
+        "pending" => {}
+        "claimed" => return Ok(StatusCode::OK),
+        _ => return Err(StatusCode::NOT_FOUND),
+    }
+    let packed: i64 = body.stacks.iter().map(|stack| stack.quantity).sum();
+    if row.get::<Option<String>, _>("item_bytes").is_some()
+        || row.get::<String, _>("source") != "direct"
+        || packed != i64::from(row.get::<i32, _>("quantity"))
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let username: String = row.get("recipient_username");
+    for stack in &body.stacks {
+        let mut left = stack.quantity;
+        while left > 0 {
+            let part = left.min(stack.max_stack);
+            left -= part;
             sqlx::query(
-                "INSERT INTO player_stats(uuid, username) VALUES($1, '') ON CONFLICT (uuid) DO NOTHING",
+                "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
+                 VALUES($1, NULL, $2, $3, 'deliver', $4, $5)",
             )
+            .bind(new_session_token()?)
             .bind(&uuid)
+            .bind(&username)
+            .bind(part as i32)
+            .bind(&stack.item_bytes)
             .execute(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-            sqlx::query("UPDATE player_stats SET coins = coins + $2 WHERE uuid = $1")
-                .bind(&uuid)
-                .bind(total_coins)
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(market_db)?;
         }
-
-        sqlx::query(
-            "UPDATE mail_parcels SET status = 'claimed', claimed_at = now() WHERE id = ANY($1::uuid[])",
-        )
-        .bind(&ids)
+    }
+    let coins: i64 = row.get("coins");
+    if coins > 0 {
+        coin_reason(&mut tx, "mail_claim", &parcel_id).await?;
+        sqlx::query("INSERT INTO player_stats(uuid, username) VALUES($1, $2) ON CONFLICT (uuid) DO NOTHING")
+            .bind(&uuid)
+            .bind(&username)
+            .execute(&mut *tx)
+            .await
+            .map_err(market_db)?;
+        credit_coins(&mut tx, &uuid, coins).await?;
+    }
+    sqlx::query("UPDATE mail_parcels SET status = 'claimed', claimed_at = now() WHERE id = $1::uuid")
+        .bind(&parcel_id)
         .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(claimed))
+        .map_err(market_db)?;
+    tx.commit().await.map_err(market_db)?;
+    Ok(StatusCode::OK)
 }
 
 async fn internal_report_territory_alert(
@@ -35731,7 +35833,22 @@ mod test {
         let sender_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1").bind(&sender_uuid).fetch_one(&pool).await?;
         assert_eq!(sender_coins, 750);
 
-        // 3. Recipient joins Minecraft and checks pending mail
+        // 3. The sender still holds the sword, so nobody may see or claim it yet.
+        let early = post_internal(&pool, "/internal/mail/pending", Some(&token), serde_json::json!({"uuid": recip_uuid}), &random_ip()).await?;
+        assert_eq!(body_json(early).await?["count"], 0);
+        let early = post_internal(&pool, "/internal/mail/claim", Some(&token), serde_json::json!({"uuid": recip_uuid, "can_pack": true}), &random_ip()).await?;
+        assert_eq!(body_json(early).await?, serde_json::json!([]));
+
+        // The game server confirms it took the item: now it is escrowed.
+        let request_id: String = sqlx::query_scalar("SELECT request_id FROM inventory_deletions WHERE uuid = $1 AND status = 'pending'")
+            .bind(&sender_uuid).fetch_one(&pool).await?;
+        let removed = post_internal(&pool, "/internal/inventory/deletions/report", Some(&token), serde_json::json!({
+            "uuid": sender_uuid, "username": "SteveSender", "request_id": request_id, "status": "deleted",
+            "item_bytes": "c3dvcmQ=", "slots": vec![serde_json::Value::Null; 41]
+        }), &random_ip()).await?;
+        assert_eq!(removed.status(), StatusCode::OK);
+
+        // Recipient joins Minecraft and checks pending mail
         let check_res = post_internal(&pool, "/internal/mail/pending", Some(&token), serde_json::json!({"uuid": recip_uuid}), &random_ip()).await?;
         assert_eq!(check_res.status(), StatusCode::OK);
         let check_json = body_json(check_res).await?;
@@ -35749,6 +35866,11 @@ mod test {
         assert_eq!(claimed_arr[0]["coins"], 0);
         assert_eq!(claimed_arr[0]["quantity"], 1);
         assert_eq!(claimed_arr[0]["message"], "Enjoy the blade!");
+        assert_eq!(claimed_arr[0]["delivery"], "queued");
+        assert!(claimed_arr[0].get("item_bytes").is_none(), "items only ever travel through the queue");
+        let queued: Vec<(i32, String)> = sqlx::query_as("SELECT quantity, item_bytes FROM market_tasks WHERE uuid = $1 AND kind = 'deliver' AND status = 'pending'")
+            .bind(&recip_uuid).fetch_all(&pool).await?;
+        assert_eq!(queued, vec![(1, "c3dvcmQ=".to_owned())]);
 
         // Recipient coins now 250
         let recip_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1").bind(&recip_uuid).fetch_one(&pool).await?;
@@ -35822,6 +35944,50 @@ mod test {
 
         delete_user(&pool, &email_a).await?;
         delete_user(&pool, &email_b).await?;
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn a_staff_parcel_is_packed_exactly_once_and_survives_lost_responses() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        let uuid = test_uuid(&random_ip());
+        let parcel_id: String = sqlx::query_scalar(
+            "INSERT INTO mail_parcels (sender_uuid, sender_username, recipient_uuid, recipient_username, coins, item, quantity, message, status, source)
+             VALUES ($1, 'Admin', $2, 'AlexRecip', 40, $3, 130, '', 'pending', 'direct') RETURNING id::text",
+        )
+        .bind(ADMIN_SYSTEM_SENDER_UUID).bind(&uuid)
+        .bind(serde_json::json!({"key": "minecraft:cobblestone", "amount": 130}))
+        .fetch_one(&pool).await?;
+        let call = async |path: &'static str, body: serde_json::Value| {
+            post_internal(&pool, path, Some(&token), body, &random_ip()).await
+        };
+
+        // A plugin that cannot pack leaves the parcel alone.
+        let old = body_json(call("/internal/mail/claim", serde_json::json!({"uuid": uuid})).await?).await?;
+        assert_eq!(old, serde_json::json!([]));
+        // Asking twice (a lost response) keeps offering it: nothing is claimed yet.
+        for _ in 0..2 {
+            let offered = body_json(call("/internal/mail/claim", serde_json::json!({"uuid": uuid, "can_pack": true})).await?).await?;
+            assert_eq!(offered[0]["delivery"], "pack");
+            assert_eq!(offered[0]["item"]["key"], "minecraft:cobblestone");
+        }
+
+        let pack = |quantity: i64| serde_json::json!({
+            "uuid": uuid, "parcel_id": parcel_id,
+            "stacks": [{"item_bytes": "c3RvbmU=", "quantity": quantity, "max_stack": 64}]
+        });
+        // The plugin may not deliver more than staff sent.
+        assert_eq!(call("/internal/mail/pack", pack(131)).await?.status(), StatusCode::CONFLICT);
+        let (one, two) = tokio::join!(call("/internal/mail/pack", pack(130)), call("/internal/mail/pack", pack(130)));
+        assert_eq!(one?.status(), StatusCode::OK);
+        assert_eq!(two?.status(), StatusCode::OK);
+
+        let queued: Vec<i32> = sqlx::query_scalar("SELECT quantity FROM market_tasks WHERE uuid = $1 ORDER BY sequence")
+            .bind(&uuid).fetch_all(&pool).await?;
+        assert_eq!(queued, vec![64, 64, 2]);
+        let coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid = $1").bind(&uuid).fetch_one(&pool).await?;
+        assert_eq!(coins, 40);
         drop_budget_pool(admin, pool, schema).await
     }
 
