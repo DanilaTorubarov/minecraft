@@ -4008,19 +4008,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         static final List<String> CHAPTER_TITLES = List.of(
             "I · First Shelter",
-            "II · Hearth & Copper",
-            "III · Homestead & Fishing",
-            "IV · Ranch & Timber",
-            "V · Deep Gems & Gold",
-            "VI · Nether & Mastery"
+            "II · Camp & Iron",
+            "III · Deep Mines & Ores",
+            "IV · Homestead & Craft",
+            "V · Ranch & Fishing",
+            "VI · Diamonds, Nether & Mastery"
         );
         static final List<String> CHAPTER_TITLES_RU = List.of(
             "I · Первый приют",
-            "II · Очаг и медь",
-            "III · Усадьба и рыбалка",
-            "IV · Ферма и лесозаготовка",
-            "V · Глубины и золото",
-            "VI · Незер и мастерство"
+            "II · Лагерь и железо",
+            "III · Глубины и руды",
+            "IV · Усадьба и ремесло",
+            "V · Ферма и рыбалка",
+            "VI · Алмазы, Незер и мастерство"
         );
         static String chapterTitle(int chapterIdx, boolean en) {
             List<String> list = en ? CHAPTER_TITLES : CHAPTER_TITLES_RU;
@@ -4039,30 +4039,30 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             new StarterQuest(10, "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       "Железная кузница",     "Добудьте 10 железной руды и выплавьте 10 слитков", 10, 250, "BLAST_FURACE"),
             new StarterQuest(11, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит",                           1,  200, "SHIELD"),
             new StarterQuest(12, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                "Железный бронник",     "Скрафтите 4 части железной брони",               4,  220, "IRON_CHESTPLATE"),
-            new StarterQuest(13, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 250, "ARROW"),
-            new StarterQuest(14, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  250, "IRON_SWORD"),
-            new StarterQuest(15, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 220, "COOKED_BEEF"),
-            new StarterQuest(16, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 190, "GLASS"),
-            new StarterQuest(17, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 250, "SPRUCE_LOG"),
-            new StarterQuest(18, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 200, "WHEAT"),
-            new StarterQuest(19, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  175, "BREAD"),
-            new StarterQuest(20, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   "Стригаль",             "Постригите 6 овец ножницами",                    6,  250, "WHITE_WOOL"),
-            new StarterQuest(21, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     "Животновод",           "Разведите 6 фермерских животных",                6,  275, "WHEAT_SEEDS"),
-            new StarterQuest(22, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  "Богатые поля",         "Соберите 32 спелые культуры",                    32, 275, "HAY_BLOCK"),
-            new StarterQuest(23, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  300, "BONE"),
-            new StarterQuest(24, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  220, "FISHING_ROD"),
-            new StarterQuest(25, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             "Искра редстоуна",      "Добудьте 12 природной редстоуновой руды",        12, 300, "REDSTONE_ORE"),
-            new StarterQuest(26, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте 8 природной лазуритовой руды",          8,  300, "LAPIS_ORE"),
-            new StarterQuest(27, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 "Золотая лихорадка",    "Добудьте 12 природной золотой руды",             12, 325, "GOLD_ORE"),
-            new StarterQuest(28, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     "Золотых дел мастер",   "Выплавьте 12 золотых слитков",                   12, 325, "GOLD_INGOT"),
-            new StarterQuest(29, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               "Охотник за алмазами",  "Добудьте 4 природной алмазной руды",             4,  400, "DIAMOND_ORE"),
-            new StarterQuest(30, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите 1 алмазный инструмент или оружие",     1,  425, "DIAMOND_PICKAXE"),
-            new StarterQuest(31, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  450, "OBSIDIAN"),
-            new StarterQuest(32, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  425, "ENCHANTING_TABLE"),
-            new StarterQuest(33, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                "Кварцевый старатель",  "Добудьте 16 незер-кварцевой руды",               16, 450, "NETHER_QUARTZ_ORE"),
-            new StarterQuest(34, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             "Охотник глубин",       "Убейте 15 природных враждебных мобов",           15, 500, "NETHERITE_SWORD"),
-            new StarterQuest(35, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 "Мастер рыбалки",       "Поймайте 10 рыб на удочку",                      10, 500, "HEART_OF_THE_SEA"),
-            new StarterQuest(36, "starter_36",      "Grand Miner",       "Mine 24 natural ores of any kind",         "Великий шахтёр",       "Добудьте 24 природные руды любого типа",         24, 600, "EMERALD_ORE")
+            new StarterQuest(13, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             "Искра редстоуна",      "Добудьте 12 природной редстоуновой руды",        12, 300, "REDSTONE_ORE"),
+            new StarterQuest(14, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте 8 природной лазуритовой руды",          8,  300, "LAPIS_ORE"),
+            new StarterQuest(15, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 "Золотая лихорадка",    "Добудьте 12 природной золотой руды",             12, 325, "GOLD_ORE"),
+            new StarterQuest(16, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     "Золотых дел мастер",   "Выплавьте 12 золотых слитков",                   12, 325, "GOLD_INGOT"),
+            new StarterQuest(17, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               "Охотник за алмазами",  "Добудьте 4 природной алмазной руды",             4,  400, "DIAMOND_ORE"),
+            new StarterQuest(18, "starter_36",      "Grand Miner",       "Mine 24 natural ores of any kind",         "Великий шахтёр",       "Добудьте 24 природные руды любого типа",         24, 600, "EMERALD_ORE"),
+            new StarterQuest(19, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 250, "ARROW"),
+            new StarterQuest(20, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  250, "IRON_SWORD"),
+            new StarterQuest(21, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 220, "COOKED_BEEF"),
+            new StarterQuest(22, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 190, "GLASS"),
+            new StarterQuest(23, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 250, "SPRUCE_LOG"),
+            new StarterQuest(24, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 200, "WHEAT"),
+            new StarterQuest(25, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  175, "BREAD"),
+            new StarterQuest(26, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   "Стригаль",             "Постригите 6 овец ножницами",                    6,  250, "WHITE_WOOL"),
+            new StarterQuest(27, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     "Животновод",           "Разведите 6 фермерских животных",                6,  275, "WHEAT_SEEDS"),
+            new StarterQuest(28, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  "Богатые поля",         "Соберите 32 спелые культуры",                    32, 275, "HAY_BLOCK"),
+            new StarterQuest(29, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  300, "BONE"),
+            new StarterQuest(30, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  220, "FISHING_ROD"),
+            new StarterQuest(31, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите 1 алмазный инструмент или оружие",     1,  425, "DIAMOND_PICKAXE"),
+            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  450, "OBSIDIAN"),
+            new StarterQuest(33, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  425, "ENCHANTING_TABLE"),
+            new StarterQuest(34, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                "Кварцевый старатель",  "Добудьте 16 незер-кварцевой руды",               16, 450, "NETHER_QUARTZ_ORE"),
+            new StarterQuest(35, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             "Охотник глубин",       "Убейте 15 природных враждебных мобов",           15, 500, "NETHERITE_SWORD"),
+            new StarterQuest(36, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 "Мастер рыбалки",       "Поймайте 10 рыб на удочку",                      10, 500, "HEART_OF_THE_SEA")
         );
         static StarterQuest starterByStage(int stage){return (stage>=1&&stage<=STARTER_QUESTS.size())?STARTER_QUESTS.get(stage-1):null;}
         static StarterQuest starterByKind(String kind){for(var q:STARTER_QUESTS)if(q.kind().equals(kind))return q;return null;}
