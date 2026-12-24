@@ -513,7 +513,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
-            .runTaskTimer(this, this::updateTabList, 10L, 3L);
+            .runTaskTimer(this, this::updateTabList, 10L, 20L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateAeroScoreboards, 20L, 20L);
         getServer().getScheduler()
@@ -10766,7 +10766,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String sparkR = SPARKLES[(int) ((tabTick + 4) % SPARKLES.length)];
 
         // 3. Rotating MOTD slogan
-        int motdIdx = (int) ((tabTick / 25) % AERO_MOTDS.length);
+        int motdIdx = (int) ((tabTick / 5) % AERO_MOTDS.length);
         String motdEn = AERO_MOTDS[motdIdx];
         String motdRu = AERO_MOTDS_RU[motdIdx];
         String motdColor = (tabTick % 8 < 4) ? "#7dd3fc" : "#bae6fd";

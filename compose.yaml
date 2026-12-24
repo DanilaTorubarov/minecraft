@@ -132,7 +132,7 @@ services:
       MODE: "survival"
       FORCE_GAMEMODE: "false"
       DIFFICULTY: "hard"
-      MAX_PLAYERS: "100"
+      MAX_PLAYERS: "50"
       ALLOW_FLIGHT: "true"
       ENABLE_WHITELIST: "false"
       ENABLE_RCON: "false"

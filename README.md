@@ -28,7 +28,7 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 
 - **News Feed & Syndication (`migrations/0060_news_posts.sql`, PR #58)**: Rich-formatted news window (`NewsPage.tsx` + `AdminNewsTab.tsx`, markdown renderer `newsMarkdown.ts`) with categories (`update`/`event`/`maintenance`/`announcement`), pinning, image URLs, and automatic syndication to Discord (`DISCORD_CHANNEL_NEWS_ID`) and a dedicated Telegram channel (`TELEGRAM_NEWS_CHANNEL_ID`).
 - **Two-way Report Replies (`migrations/0061_report_comments.sql`, PR #59)**: Full bidirectional reply threads (`report_comments`) synced across Web, Minecraft (`/report reply <text>`), Discord, and Telegram (including reply-by-message lookup).
-- **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
+- **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=50`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
 - **Anti-Xray**: Patched `Orebfuscator-5.6.2-26.4.1.jar` (`ProtocolLib` build 776) + `MinerTrack 2.1.2.0` (built-in Paper anti-xray does not work on `26.4.1`).
 - **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
 - **Backups**: Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`) and on Google Drive at `gdrive:oasis-backups/release-25dec.tar.gz` (`4.0G`, verified `ARCHIVE_OK`).
@@ -558,8 +558,8 @@ It is configured for a hostile environment out of the box (`allowChat: false`, `
 | --- | --- | --- | --- |
 | `passwordHash` | `SHA256` | `BCRYPT` | SHA-256 is fast; cheap to brute-force if `authme.db` leaks |
 | `minPasswordLength` | `5` | `6` | Matches the website minimum for new/changed passwords |
-| `maxRegPerIp` | `1` | `100` | Up to 100 Minecraft registrations from one IP (supports LAN & console/Xbox players) |
-| `maxLoginPerIp` / `maxJoinPerIp` | `0` (unlimited) | `100` | Allows those accounts to join/log in while retaining a per-IP limit |
+| `maxRegPerIp` | `1` | `15` | Limits mass registration while leaving room for players who share a VPN address |
+| `maxLoginPerIp` / `maxJoinPerIp` | `0` (unlimited) | `15` | Allows those accounts to join/log in while retaining a per-IP limit |
 | `loginTimeout` / `registerTimeout` | `30` | `300` | 5 minutes to enter credentials (essential for Xbox / controller keyboard typing) |
 | `displayOtherAccounts` | `true` | `false` | Otherwise it tells a player which other accounts share their IP |
 

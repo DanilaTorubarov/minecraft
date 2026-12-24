@@ -38,7 +38,7 @@
 ### Игровой сервер (Purpur `26.4.1`, Java 25)
 - **Настройки выживания (`compose.yaml` и `server.properties`)**:
   - `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`
-  - `MAX_PLAYERS=100`, `ALLOW_FLIGHT=true`
+  - `MAX_PLAYERS=50`, `ALLOW_FLIGHT=true`
   - `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`
   - `ENABLE_WHITELIST=true` (в `paper-global.yml` выставлено `proxies.velocity.online-mode: false` для работы оффлайн `/whitelist add`)
 - **Анти-Xray**: встроенный в Paper на `26.4.1` не работает, поэтому используется пропатченный **`Orebfuscator-5.6.2-26.4.1.jar`** (`ProtocolLib` build 776) + **`MinerTrack 2.1.2.0`** (для `overworld` и `the_nether`; `mine_world` и `the_end` без обфускации).
