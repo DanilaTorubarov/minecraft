@@ -4,12 +4,14 @@ import {
   adminBanPlayer,
   adminKickPlayer,
   adminMutePlayer,
+  adminTeleportPlayer,
   adminUnbanPlayer,
   adminUnmutePlayer,
   dropAdminElevation,
   elevateAdminSession,
   executeAdminConsoleCommand,
   getAdminAccounts,
+  getAdminAnticheatLogs,
   getAdminCasinoPool,
   getAdminChatLogs,
   getAdminConsoleHistory,
@@ -30,6 +32,7 @@ import {
   type AdminModerationList,
   type AdminPlayerInventory,
   type AdminReport,
+  type AdminSecurityAuditEntry,
   type AdminTransactionEntry,
   type ChatMessage,
   type ConsoleLogEntry,
@@ -86,7 +89,7 @@ interface Props {
   visible: boolean
 }
 
-type AdminTab = 'metrics' | 'console' | 'moderation' | 'chat' | 'reports' | 'news' | 'inventories' | 'security' | 'market' | 'server' | 'roles' | 'economy'
+type AdminTab = 'metrics' | 'console' | 'moderation' | 'anticheat' | 'chat' | 'reports' | 'news' | 'inventories' | 'security' | 'market' | 'server' | 'roles' | 'economy'
 type Operation = 'set' | 'add' | 'subtract'
 type ModerationAction = 'kick' | 'ban' | 'mute'
 
@@ -149,6 +152,13 @@ export default function AdminPage({ visible }: Props) {
   const [chatQuery, setChatQuery] = useState('')
   const [chatUserFilter, setChatUserFilter] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
+
+  // --- Anticheat Logs State ---
+  const [anticheatLogs, setAnticheatLogs] = useState<AdminSecurityAuditEntry[]>([])
+  const [anticheatEvents, setAnticheatEvents] = useState<string[]>([])
+  const [anticheatQuery, setAnticheatQuery] = useState('')
+  const [anticheatEventFilter, setAnticheatEventFilter] = useState('')
+  const [anticheatLoading, setAnticheatLoading] = useState(false)
 
   // --- Player Reports State ---
   const [reports, setReports] = useState<AdminReport[]>([])
@@ -819,6 +829,53 @@ export default function AdminPage({ visible }: Props) {
     }
   }
 
+  const handleTeleportHere = async (username: string) => {
+    playSound('click')
+    setError('')
+    setSuccessMessage('')
+    try {
+      const res = await adminTeleportPlayer(username)
+      playSound('done')
+      setSuccessMessage(
+        t('admin.ok.teleported', {
+          player: displayPlayerName(res.target_username),
+          dest: displayPlayerName(res.destination_username),
+        }),
+      )
+    } catch {
+      setError(t('admin.err.teleport', { player: displayPlayerName(username) }))
+    }
+  }
+
+  const loadAnticheatLogs = async (q = anticheatQuery, event = anticheatEventFilter) => {
+    setAnticheatLoading(true)
+    try {
+      const data = await getAdminAnticheatLogs({ q, event, limit: 100 })
+      setAnticheatLogs(data.entries)
+      setAnticheatEvents(data.events)
+    } catch {
+      setError(t('admin.anticheat.errLoad'))
+    } finally {
+      setAnticheatLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!visible || activeTab !== 'anticheat') return
+    let active = true
+    getAdminAnticheatLogs({ q: anticheatQuery, event: anticheatEventFilter, limit: 100 })
+      .then((data) => {
+        if (!active) return
+        setAnticheatLogs(data.entries)
+        setAnticheatEvents(data.events)
+      })
+      .catch(() => {
+        if (active) setError(t('admin.anticheat.errLoad'))
+      })
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, activeTab])
+
   // --- Handlers: Economy ---
   const selectedAccount = accounts.find((a) => a.uuid === selectedUuid)
   const handleApplyEconomy = async (op: Operation, amount: number) => {
@@ -1009,6 +1066,7 @@ export default function AdminPage({ visible }: Props) {
             ? ([
                 { id: 'metrics', label: t('admin.tab.metrics'), icon: perfCenterIcon },
                 { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
+                { id: 'anticheat', label: t('admin.tab.anticheat'), icon: firewallOnIcon },
                 { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
                 { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
                 { id: 'news', label: t('admin.tab.news'), icon: stickyNotesIcon },
@@ -1017,6 +1075,7 @@ export default function AdminPage({ visible }: Props) {
                 { id: 'metrics', label: t('admin.tab.metrics'), icon: perfCenterIcon },
                 { id: 'console', label: isFullAdmin ? t('admin.tab.consoleFull') : t('admin.tab.consoleLogs'), icon: pcIcon },
                 { id: 'moderation', label: t('admin.tab.moderation'), icon: adminIcon },
+                { id: 'anticheat', label: t('admin.tab.anticheat'), icon: firewallOnIcon },
                 { id: 'chat', label: t('admin.tab.chat'), icon: messengerIcon },
                 { id: 'reports', label: t('admin.tab.reports'), icon: warningIcon },
                 { id: 'news', label: t('admin.tab.news'), icon: stickyNotesIcon },
@@ -1332,6 +1391,13 @@ export default function AdminPage({ visible }: Props) {
                                 {t('admin.players.inspect')}
                               </button>
                             )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => { void handleTeleportHere(p.username) }}
+                            >
+                              {t('admin.players.tpHere')}
+                            </button>
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -2514,6 +2580,84 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {/* TAB 6: SECURITY & AUDIT                                              */}
       {/* ==================================================================== */}
+      {activeTab === 'anticheat' && (
+        <section className="aero-section" style={{ padding: 14 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+            <h2 style={{ margin: 0, fontSize: 15, marginRight: 'auto' }}>{t('admin.anticheat.title')}</h2>
+            <input
+              type="search"
+              className="aero-input"
+              placeholder={t('admin.anticheat.searchPlaceholder')}
+              value={anticheatQuery}
+              onChange={(e) => setAnticheatQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void loadAnticheatLogs(anticheatQuery, anticheatEventFilter)
+              }}
+              style={{ minWidth: 220 }}
+            />
+            <select
+              className="aero-input"
+              value={anticheatEventFilter}
+              onChange={(e) => {
+                const next = e.target.value
+                setAnticheatEventFilter(next)
+                void loadAnticheatLogs(anticheatQuery, next)
+              }}
+            >
+              <option value="">{t('admin.anticheat.allEvents')}</option>
+              {anticheatEvents.map((ev) => (
+                <option key={ev} value={ev}>{ev}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={anticheatLoading}
+              onClick={() => { void loadAnticheatLogs(anticheatQuery, anticheatEventFilter) }}
+            >
+              {anticheatLoading ? t('admin.console.refreshing') : t('admin.console.refresh')}
+            </button>
+          </div>
+          {anticheatLoading && anticheatLogs.length === 0 ? (
+            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>{t('admin.console.refreshing')}</p>
+          ) : anticheatLogs.length === 0 ? (
+            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>{t('admin.anticheat.empty')}</p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="aero-table" style={{ width: '100%' }}>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Time</th>
+                    <th>Event</th>
+                    <th>Details</th>
+                    <th>Account</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {anticheatLogs.map((entry) => (
+                    <tr key={entry.id}>
+                      <td style={{ whiteSpace: 'nowrap', opacity: 0.75 }}>#{entry.id}</td>
+                      <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{entry.at}</td>
+                      <td>
+                        <span
+                          className="aero-badge"
+                          data-tone={entry.event === 'anticheat_kick' ? 'error' : 'warn'}
+                        >
+                          {entry.event}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: 12 }}>{entry.detail || '—'}</td>
+                      <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{entry.login || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
       {activeTab === 'security' && (
         <AdminSecurityTab
           visible={visible && activeTab === 'security'}

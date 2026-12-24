@@ -205,6 +205,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/admin/moderation/mute", post(admin_moderation_mute))
         .route("/api/admin/moderation/unmute", post(admin_moderation_unmute))
         .route("/api/admin/moderation/list", get(admin_get_moderation_list))
+        .route("/api/admin/moderation/teleport", post(admin_moderation_teleport))
+        .route("/api/admin/anticheat/logs", get(admin_anticheat_logs))
         .route("/api/admin/chat/logs", get(admin_get_chat_logs))
         .route("/internal/admin/sync", post(internal_admin_sync))
         .route("/internal/admin/console/audit", post(internal_admin_console_audit))
@@ -17133,6 +17135,110 @@ struct AdminKickRequest {
     reason: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct AdminTeleportRequest {
+    target_username: String,
+    destination_username: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct AdminTeleportResponse {
+    ok: bool,
+    target_username: String,
+    destination_username: String,
+}
+
+async fn admin_moderation_teleport(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<AdminTeleportRequest>,
+) -> Result<Json<AdminTeleportResponse>, StatusCode> {
+    if !is_user_staff(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let valid_mc_name = |name: &str| {
+        !name.is_empty()
+            && name.len() <= 32
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let target = input.target_username.trim().to_string();
+    if !valid_mc_name(&target) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let dest = if let Some(raw_dest) = input
+        .destination_username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !valid_mc_name(raw_dest) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        raw_dest.to_string()
+    } else {
+        let linked: Vec<String> = sqlx::query_scalar(
+            "SELECT username FROM minecraft_accounts WHERE user_id = $1 ORDER BY linked_at ASC",
+        )
+        .bind(user_id)
+        .fetch_all(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if linked.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let online_names: Vec<String> = {
+            let state = GLOBAL_ADMIN_STATE.read().await;
+            state
+                .online_players
+                .iter()
+                .map(|p| p.username.clone())
+                .collect()
+        };
+        linked
+            .iter()
+            .find(|u| online_names.iter().any(|o| o.eq_ignore_ascii_case(u)))
+            .cloned()
+            .unwrap_or_else(|| linked[0].clone())
+    };
+    let cmd = format!("tp {target} {dest}");
+    let request_id = new_session_token()?;
+    let ip = client_ip(&headers);
+
+    let _ = sqlx::query(
+        "INSERT INTO moderation_audit_log (admin_user_id, action, target_username, reason, detail)
+         VALUES ($1, 'teleport', $2, $3, $4)",
+    )
+    .bind(user_id)
+    .bind(&target)
+    .bind(format!("TP to {dest}"))
+    .bind(serde_json::json!({ "command": cmd, "destination": dest, "ip": ip }))
+    .execute(&pool)
+    .await;
+
+    let _ = audit(
+        &pool,
+        "admin_teleport",
+        Some(user_id),
+        Some(&format!("target={target} -> dest={dest}")),
+        Some(&ip),
+    )
+    .await;
+
+    let mut state = GLOBAL_ADMIN_STATE.write().await;
+    state.pending_console_commands.push(PendingConsoleCommand {
+        request_id,
+        command: cmd,
+    });
+    drop(state);
+
+    Ok(Json(AdminTeleportResponse {
+        ok: true,
+        target_username: target,
+        destination_username: dest,
+    }))
+}
+
 async fn admin_moderation_kick(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
@@ -24736,6 +24842,82 @@ async fn admin_get_security_audit(
 
     let events: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT event FROM audit_log ORDER BY event ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AdminSecurityAuditResponse { entries, events }),
+    ))
+}
+
+async fn admin_anticheat_logs(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Query(query): Query<AdminSecurityAuditQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_user_staff(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    if q.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let event_filter = query
+        .event
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(ev) = event_filter {
+        if ev.chars().count() > 128 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+
+    let rows = sqlx::query(
+        "SELECT a.id, a.at::text AS at, a.event, a.user_id,
+                u.login_displayed AS login, u.email, a.detail, a.ip
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.user_id
+         WHERE a.event LIKE 'anticheat_%'
+           AND ($1::bigint IS NULL OR a.id < $1)
+           AND ($2::text IS NULL OR a.event = $2)
+           AND ($3 = ''
+                OR strpos(lower(COALESCE(u.login, '')), $3) > 0
+                OR strpos(lower(COALESCE(u.login_displayed, '')), $3) > 0
+                OR strpos(lower(COALESCE(u.email, '')), $3) > 0
+                OR strpos(lower(COALESCE(a.detail, '')), $3) > 0
+                OR strpos(lower(a.event), $3) > 0)
+         ORDER BY a.id DESC
+         LIMIT $4",
+    )
+    .bind(query.before_id)
+    .bind(event_filter)
+    .bind(&q)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let entries = rows
+        .into_iter()
+        .map(|row| AdminSecurityAuditEntry {
+            id: row.get("id"),
+            at: row.get("at"),
+            event: row.get("event"),
+            user_id: row.get("user_id"),
+            login: row.get("login"),
+            email: row.get("email"),
+            detail: row.get("detail"),
+            ip: row.get("ip"),
+        })
+        .collect();
+
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT event FROM audit_log WHERE event LIKE 'anticheat_%' ORDER BY event ASC",
     )
     .fetch_all(&pool)
     .await
