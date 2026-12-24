@@ -62,6 +62,12 @@ export function parseNewsInline(input: string): NewsInlineNode[] {
     const inner = input.slice(start, end)
     out.push({ type: nodeType, children: parseNewsInline(inner) })
     i = end + marker.length
+    // "*word***" is a common typing slip: drop the extra closing asterisks
+    // instead of printing them, but keep a run that opens the next emphasis.
+    if (marker.startsWith('*')) {
+      const surplus = /^\*+(?=$|[\s.,;:!?)\]»"'—-])/.exec(input.slice(i))
+      if (surplus) i += surplus[0].length
+    }
     return true
   }
 
@@ -93,6 +99,15 @@ export function parseNewsInline(input: string): NewsInlineNode[] {
           }
         }
       }
+    }
+
+    // Bold and italic together: ***text***
+    const both = /^\*\*\*([^\s*](?:[^*]*[^\s*])?)\*\*\*(?!\*)/.exec(input.slice(i))
+    if (both) {
+      flush()
+      out.push({ type: 'bold', children: [{ type: 'italic', children: parseNewsInline(both[1]) }] })
+      i += both[0].length
+      continue
     }
 
     // Two-character markers first so ** and __ win over * and _

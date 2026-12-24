@@ -58,3 +58,14 @@ test('parseNewsMarkdown parses headings, quote, lists, codeblock, hr, and paragr
     ['heading', 'paragraph', 'quote', 'ul', 'ol', 'codeblock', 'hr'],
   )
 })
+
+test('surplus asterisks after an emphasised word never reach the reader', () => {
+  const text = (nodes: ReturnType<typeof parseNewsInline>): string =>
+    nodes.map((node) => ('value' in node ? node.value : 'children' in node ? text(node.children) : node.label)).join('')
+  assert.equal(text(parseNewsInline('*Discord*** и *Telegram***.')), 'Discord и Telegram.')
+  assert.equal(text(parseNewsInline('**bold***')), 'bold')
+  assert.deepEqual(parseNewsInline('***both***'), [
+    { type: 'bold', children: [{ type: 'italic', children: [{ type: 'text', value: 'both' }] }] },
+  ])
+  assert.equal(text(parseNewsInline('*a* **b** 2 * 3')), 'a b 2 * 3')
+})
