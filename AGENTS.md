@@ -4,6 +4,7 @@
 - `STATE.md` — dated implementation/deployment checkpoint and unresolved work; re-check live status before treating historical observations as current.
 - `README.md` / `README.ru.md` — operator guide in English and Russian: full setup, every command, rate-limit/link knobs, Discord/Telegram bots, and backups. The sections below summarize it.
 - `DESIGN.md` — the frontend's design rationale; authoritative for anything visual (the AGENTS bullets only carry the rules a change must not break).
+- `frontend/DESIGN_RULES.md` — short shared interface rules (buttons, fields, cards, pop-ups, CSS order). Read it before any frontend change.
 - `PRODUCT.md` — product intent and constraints (never show a number the server does not know).
 
 ## Project

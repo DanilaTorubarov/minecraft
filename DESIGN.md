@@ -176,6 +176,8 @@ components:
 
 # Design System: Oasis Aero
 
+The short working rules for building screens are in `frontend/DESIGN_RULES.md`.
+
 <!-- impeccable:design-map -->
 Name: Oasis Aero
 Colors: primary: link #09658f; neutral: text #173c50; primary: primary-top #1875a4; primary: primary-bottom #086699; primary: primary-edge #075c8b; primary: primary-text #fff (+46 more in the sidecar)
