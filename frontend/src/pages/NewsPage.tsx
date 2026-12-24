@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import newsIcon from '../assets/icons/vista-sticky-notes.png'
 import { getNewsPosts, type NewsCategory, type NewsPost } from '../lib/api'
 import { formatDateTime } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
@@ -67,10 +68,13 @@ export default function NewsPage() {
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <div className="page-head">
-          <h1>{t('news.title')}</h1>
-          <p className="page-sub">{t('news.subtitle')}</p>
-        </div>
+        <section className="news-hero">
+          <img src={newsIcon} alt="" className="news-hero-icon" draggable={false} />
+          <div>
+            <h1>{t('news.title')}</h1>
+            <p className="page-sub">{t('news.subtitle')}</p>
+          </div>
+        </section>
 
         <div className="news-filters">
           <div className="news-filter-pills" role="tablist" aria-label={t('news.filterAria')}>
@@ -82,7 +86,7 @@ export default function NewsPage() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+                  className={`stats-filter-pill${active ? ' is-active' : ''}`}
                   onClick={() => setCategory(item)}
                 >
                   {t(`news.cat.${item}`)}
