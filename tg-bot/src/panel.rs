@@ -258,7 +258,6 @@ pub struct AuditEvent {
     pub user_login: Option<String>,
     pub detail: Option<String>,
     pub ip: Option<String>,
-    pub category: String,
     pub level: String,
 }
 

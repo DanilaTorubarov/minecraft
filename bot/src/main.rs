@@ -16,7 +16,6 @@ use poise::serenity_prelude::{
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 pub struct Data {

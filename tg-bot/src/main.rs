@@ -2786,7 +2786,6 @@ mod tests {
             user_login: None,
             detail: Some(detail.into()),
             ip: None,
-            category: "errors".into(),
             level: "error".into(),
         }
     }
