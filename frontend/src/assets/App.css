@@ -6093,3 +6093,78 @@ html[data-low-performance='true'] .notification-dropdown {
     white-space: nowrap;
   }
 }
+
+/* ==========================================================================
+   Chat Messenger — Mobile Optimization (<= 640px)
+   ========================================================================== */
+
+@media (max-width: 640px) {
+  .chat-workspace-shell {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .chat-head-bar {
+    padding-bottom: 6px;
+    gap: 6px;
+  }
+
+  .chat-head-bar h1 {
+    font-size: 17px;
+  }
+
+  .chat-body {
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .chat-sidebar {
+    flex: 0 0 auto !important;
+    max-height: none;
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .chat-sidebar-scroll {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .chat-sidebar-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chat-conv-btn {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+
+  .chat-conv-btn small,
+  .chat-conv-preview {
+    display: none;
+  }
+
+  .chat-composer {
+    gap: 6px;
+  }
+
+  .chat-composer input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+
+  .chat-composer .btn {
+    min-height: 40px;
+    padding-inline: 12px;
+    white-space: nowrap;
+  }
+}
