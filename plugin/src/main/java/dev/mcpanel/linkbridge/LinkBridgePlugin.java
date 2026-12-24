@@ -4028,37 +4028,37 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         static final List<StarterQuest> STARTER_QUESTS = List.of(
             new StarterQuest(1,  "starter_wood",    "Wood Gathering",    "Chop 16 natural wood logs",                "Заготовка древесины",  "Срубите 16 природных брёвен",                   16, 150, "OAK_LOG"),
-            new StarterQuest(2,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней",            1,  150, "RED_BED"),
-            new StarterQuest(3,  "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       "Железная кузница",     "Добудьте 10 железной руды и выплавьте 10 слитков", 10, 250, "BLAST_FURNACE"),
-            new StarterQuest(4,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)",               1,  300, "LODESTONE"),
-            new StarterQuest(5,  "starter_05",      "Stone Mason",       "Mine 32 stone or deepslate blocks",        "Каменотёс",            "Добудьте 32 камня или глубинного сланца",        32, 150, "COBBLESTONE"),
+            new StarterQuest(2,  "starter_05",      "Stone Mason",       "Mine 32 stone or deepslate blocks",        "Каменотёс",            "Добудьте 32 камня или глубинного сланца",        32, 150, "COBBLESTONE"),
+            new StarterQuest(3,  "starter_07",      "Storage Master",    "Craft 4 wooden chests",                    "Мастер хранения",      "Скрафтите 4 деревянных сундука",                 4,  150, "CHEST"),
+            new StarterQuest(4,  "starter_08",      "Warm Hearth",       "Craft 2 furnaces or blast furnaces",       "Тёплый очаг",          "Скрафтите 2 печи или плавильни",                 2,  160, "FURNACE"),
+            new StarterQuest(5,  "starter_09",      "Coal Seeker",       "Mine 16 natural coal ore",                 "Угольная жила",        "Добудьте 16 природной угольной руды",            16, 175, "COAL_ORE"),
             new StarterQuest(6,  "starter_06",      "Light the Dark",    "Craft 16 torches",                         "Прочь, темнота!",      "Скрафтите 16 факелов",                           16, 150, "TORCH"),
-            new StarterQuest(7,  "starter_07",      "Storage Master",    "Craft 4 wooden chests",                    "Мастер хранения",      "Скрафтите 4 деревянных сундука",                 4,  150, "CHEST"),
-            new StarterQuest(8,  "starter_08",      "Warm Hearth",       "Craft 2 furnaces or blast furnaces",       "Тёплый очаг",          "Скрафтите 2 печи или плавильни",                 2,  160, "FURNACE"),
-            new StarterQuest(9,  "starter_09",      "Coal Seeker",       "Mine 16 natural coal ore",                 "Угольная жила",        "Добудьте 16 природной угольной руды",            16, 175, "COAL_ORE"),
-            new StarterQuest(10, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  175, "BREAD"),
-            new StarterQuest(11, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 190, "GLASS"),
-            new StarterQuest(12, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 200, "WHEAT"),
-            new StarterQuest(13, "starter_13",      "Copper Prospector", "Mine 16 natural copper ore",               "Разведчик меди",       "Добудьте 16 природной медной руды",              16, 200, "COPPER_ORE"),
-            new StarterQuest(14, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит",                           1,  200, "SHIELD"),
-            new StarterQuest(15, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                "Железный бронник",     "Скрафтите 4 части железной брони",               4,  220, "IRON_CHESTPLATE"),
-            new StarterQuest(16, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  220, "FISHING_ROD"),
-            new StarterQuest(17, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 220, "COOKED_BEEF"),
-            new StarterQuest(18, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  250, "IRON_SWORD"),
-            new StarterQuest(19, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 250, "SPRUCE_LOG"),
+            new StarterQuest(7,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней",            1,  150, "RED_BED"),
+            new StarterQuest(8,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)",               1,  300, "LODESTONE"),
+            new StarterQuest(9,  "starter_13",      "Copper Prospector", "Mine 16 natural copper ore",               "Разведчик меди",       "Добудьте 16 природной медной руды",              16, 200, "COPPER_ORE"),
+            new StarterQuest(10, "starter_iron",    "The Iron Forge",    "Mine 10 iron ore & smelt 10 ingots",       "Железная кузница",     "Добудьте 10 железной руды и выплавьте 10 слитков", 10, 250, "BLAST_FURACE"),
+            new StarterQuest(11, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит",                           1,  200, "SHIELD"),
+            new StarterQuest(12, "starter_15",      "Iron Armorer",      "Craft 4 iron armor pieces",                "Железный бронник",     "Скрафтите 4 части железной брони",               4,  220, "IRON_CHESTPLATE"),
+            new StarterQuest(13, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 250, "ARROW"),
+            new StarterQuest(14, "starter_18",      "Night Watch",       "Slay 8 natural hostile mobs",              "Ночной дозор",         "Убейте 8 природных враждебных мобов",            8,  250, "IRON_SWORD"),
+            new StarterQuest(15, "starter_17",      "Chef's Grill",      "Cook 12 meats or fish in a furnace",       "Шеф-повар",            "Приготовьте 12 порций мяса или рыбы в печи",     12, 220, "COOKED_BEEF"),
+            new StarterQuest(16, "starter_11",      "Glassmaker",        "Smelt 16 sand into glass",                 "Стеклодув",            "Переплавьте 16 песка в стекло",                  16, 190, "GLASS"),
+            new StarterQuest(17, "starter_19",      "Timber Baron",      "Chop 32 natural wood logs",                "Лесной магнат",        "Срубите 32 природных бревна",                    32, 250, "SPRUCE_LOG"),
+            new StarterQuest(18, "starter_12",      "First Harvest",     "Harvest 16 mature crops",                  "Первый урожай",        "Соберите 16 спелых культур с грядок",            16, 200, "WHEAT"),
+            new StarterQuest(19, "starter_10",      "Baker's Dozen",     "Bake 8 loaves of bread",                   "Пекарь",               "Испеките 8 буханок хлеба",                       8,  175, "BREAD"),
             new StarterQuest(20, "starter_20",      "Wool Gatherer",     "Shear 6 sheep for wool",                   "Стригаль",             "Постригите 6 овец ножницами",                    6,  250, "WHITE_WOOL"),
             new StarterQuest(21, "starter_21",      "Animal Breeder",    "Breed 6 farm animals",                     "Животновод",           "Разведите 6 фермерских животных",                6,  275, "WHEAT_SEEDS"),
             new StarterQuest(22, "starter_22",      "Bountiful Fields",  "Harvest 32 mature crops",                  "Богатые поля",         "Соберите 32 спелые культуры",                    32, 275, "HAY_BLOCK"),
-            new StarterQuest(23, "starter_23",      "Fletcher",          "Craft 16 arrows",                          "Лучник",               "Скрафтите 16 стрел",                             16, 250, "ARROW"),
-            new StarterQuest(24, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  300, "BONE"),
+            new StarterQuest(23, "starter_24",      "Loyal Companion",   "Tame 1 wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь",      1,  300, "BONE"),
+            new StarterQuest(24, "starter_16",      "Angler's Debut",    "Catch 5 fish with a rod",                  "Дебют рыбака",         "Поймайте 5 рыб на удочку",                       5,  220, "FISHING_ROD"),
             new StarterQuest(25, "starter_25",      "Redstone Spark",    "Mine 12 natural redstone ore",             "Искра редстоуна",      "Добудьте 12 природной редстоуновой руды",        12, 300, "REDSTONE_ORE"),
             new StarterQuest(26, "starter_26",      "Lapis Scholar",     "Mine 8 natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте 8 природной лазуритовой руды",          8,  300, "LAPIS_ORE"),
             new StarterQuest(27, "starter_27",      "Gold Rush",         "Mine 12 natural gold ore",                 "Золотая лихорадка",    "Добудьте 12 природной золотой руды",             12, 325, "GOLD_ORE"),
             new StarterQuest(28, "starter_28",      "Goldsmith",         "Smelt 12 gold ingots",                     "Золотых дел мастер",   "Выплавьте 12 золотых слитков",                   12, 325, "GOLD_INGOT"),
             new StarterQuest(29, "starter_29",      "Diamond Hunter",    "Mine 4 natural diamond ore",               "Охотник за алмазами",  "Добудьте 4 природной алмазной руды",             4,  400, "DIAMOND_ORE"),
             new StarterQuest(30, "starter_30",      "Diamond Toolsmith", "Craft 1 diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите 1 алмазный инструмент или оружие",     1,  425, "DIAMOND_PICKAXE"),
-            new StarterQuest(31, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  425, "ENCHANTING_TABLE"),
-            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  450, "OBSIDIAN"),
+            new StarterQuest(31, "starter_32",      "Obsidian Breaker",  "Mine 8 natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте 8 блоков природного обсидиана",        8,  450, "OBSIDIAN"),
+            new StarterQuest(32, "starter_31",      "Arcane Table",      "Enchant 3 items at an enchanting table",   "Чародей",              "Зачаруйте 3 предмета на столе зачарования",      3,  425, "ENCHANTING_TABLE"),
             new StarterQuest(33, "starter_33",      "Quartz Miner",      "Mine 16 nether quartz ore",                "Кварцевый старатель",  "Добудьте 16 незер-кварцевой руды",               16, 450, "NETHER_QUARTZ_ORE"),
             new StarterQuest(34, "starter_34",      "Deep Stalker",      "Slay 15 natural hostile mobs",             "Охотник глубин",       "Убейте 15 природных враждебных мобов",           15, 500, "NETHERITE_SWORD"),
             new StarterQuest(35, "starter_35",      "Master Angler",     "Catch 10 fish with a rod",                 "Мастер рыбалки",       "Поймайте 10 рыб на удочку",                      10, 500, "HEART_OF_THE_SEA"),
@@ -11130,8 +11130,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             case "spawn" -> {
                 player.sendMessage(Component.text(en ? "Spawn, PvP Arena & Casino:" : "Спавн, PvP-арена и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
                 player.sendMessage(Component.text(en
-                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory (no graves), no mobs."
-                        : "  • Зона 200×200: без урона от падения, снег, keepInventory (без могил), без мобов.", NamedTextColor.GRAY));
+                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory, no mobs."
+                        : "  • Зона 200×200: без урона от падения, снег, keepInventory, без мобов.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Outside spawn, death graves (GravesSystem) can be looted by any player!"
+                        : "  • Вне спавна сундуки смерти (GravesSystem) могут лутать другие игроки!", NamedTextColor.YELLOW));
                 player.sendMessage(Component.text(en
                         ? "  • PvP combat (30s): BossBar timer; barrier knocks fighting players back outside spawn."
                         : "  • PvP-бой (30с): BossBar-таймер; барьер отталкивает бойцов от входа на спавн.", NamedTextColor.GRAY));
@@ -11149,9 +11152,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(helpCmdLine(player, "/ps gui", en ? "manage cores, members & fuel (up to 72h)" : "управление ядрами, участниками и топливом (до 72ч)", true));
                 player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter" : "подсветить границы привата частицами", true));
                 player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled core" : "телепорт к активному ядру привата", true));
-                player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine (4h CD, returns to entry spot)" : "шахта топлива 5 мин (КД 4ч, возврат на точку входа)", true));
-                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/24k)" : "кирки старателя (200 / 1 800 / 9 500 / 24 000)", true));
+                player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine with confirm GUI (4h CD)" : "шахта топлива 5 мин с GUI подтверждения (КД 4ч)", true));
+                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/24k; free reclaim if destroyed)" : "кирки старателя (200/1.8k/9.5k/24k; возврат если пропала)", true));
                 player.sendMessage(helpCmdLine(player, "/raid", en ? "Breach Charge (10,000) & Raid TNT (4,000)" : "Пробивной заряд (10 000) и Рейд-TNT (4 000)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Off-map privates are compact (1×1 T1, 5×5 T4/1 core, 10×10 T4/3 cores); full sizes on the map."
+                        : "  • Вне карты приваты компактнее (1×1 1ур., 5×5 4ур./1 ядро, 10×10 4ур./3 ядра); на карте — полные.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Destroyed pickaxes (lava/despawn/void/break) are reclaimed free; stolen/stored ones are not."
+                        : "  • Возврат кирки работает только при уничтожении (лава/деспавн/бездна/поломка), не при краже.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Normal TNT cannot break privates. Raid TNT blasts obsidian/water/chests & auto-regenerates."
+                        : "  • Обычный TNT не ломает приваты. Рейд-TNT берёт обсидиан/воду/сундуки с автовосстановлением.", NamedTextColor.GRAY));
             }
             case "economy" -> {
                 player.sendMessage(Component.text(en ? "Economy · Coins, Market, Mail & Casino:" : "Экономика · Монеты, рынок, почта и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
@@ -11161,6 +11173,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(helpCmdLine(player, "/sell", en ? "list held item (/sell <price> [stack])" : "выставить предмет из руки (/sell <цена> [стак])", false));
                 player.sendMessage(helpCmdLine(player, "/mail", en ? "open offline mail & web parcel deliveries" : "проверить и забрать посылки с сайта (/mail)", true));
                 player.sendMessage(helpCmdLine(player, "/casino", en ? "roulette & minesweeper at spawn (10-100k bets)" : "рулетка и сапёр на спавне (ставки 10-100 000)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Shared Web Bank powers website Minefall (with demo mode). All custom items glow (glint)."
+                        : "  • Единый Web-банк работает и в Minefall на сайте (есть демо). Все кастом-предметы с эффектом чар.", NamedTextColor.GRAY));
             }
             case "clans" -> {
                 player.sendMessage(Component.text(en ? "Clans · Factions, Diplomacy & Treasury:" : "Кланы · Фракции, дипломатия и казна:", NamedTextColor.WHITE, TextDecoration.BOLD));
@@ -11178,6 +11193,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(Component.text(en
                         ? "  • Global chat bridges Game ↔ Web ↔ Discord ↔ Telegram. DMs stay private."
                         : "  • Общий чат связан: Игра ↔ Сайт ↔ Discord ↔ Telegram. ЛС приватны.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Anti-spam: 1 msg / 2s, 5 msgs / 12s → auto-mute. Clients: Java 1.13–26.4.1 & Bedrock."
+                        : "  • Антиспам: 1 сообщ./2с, 5/12с → автомут. Клиенты: Java 1.13–26.4.1 и Bedrock.", NamedTextColor.GRAY));
                 if (!panelUrl.isBlank() && !panelUrl.contains("${")) {
                     player.sendMessage(Component.text(en ? "  • Web Panel, News & 3D Map: " : "  • Сайт, новости и 3D-карта: ", NamedTextColor.GRAY)
                             .append(Component.text(panelUrl, NamedTextColor.AQUA)));
@@ -16551,10 +16569,31 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     getServer().getScheduler().runTask(this, () -> {
                         for (com.google.gson.JsonElement el : outgoingArr) {
                             com.google.gson.JsonObject m = el.getAsJsonObject();
-                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String senderName = m.get("sender_name").getAsString().replace("§", "").trim();
                             String text = m.get("text").getAsString().replace("§", "");
+                            String src = (m.has("source") && !m.get("source").isJsonNull())
+                                ? m.get("source").getAsString().trim().toLowerCase(Locale.ROOT)
+                                : "";
+                            String senderLower = senderName.toLowerCase(Locale.ROOT);
+                            String badge = "Web";
+                            net.kyori.adventure.text.format.TextColor badgeColor = NamedTextColor.AQUA;
+                            if (senderLower.startsWith("[discord]") || "discord".equals(src)) {
+                                badge = "Discord";
+                                badgeColor = net.kyori.adventure.text.format.TextColor.color(0x5865F2);
+                                if (senderLower.startsWith("[discord]")) {
+                                    senderName = senderName.substring("[discord]".length()).trim();
+                                }
+                            } else if (senderLower.startsWith("[telegram]") || senderLower.startsWith("[tg]") || "telegram".equals(src)) {
+                                badge = "Telegram";
+                                badgeColor = net.kyori.adventure.text.format.TextColor.color(0x2AABEE);
+                                if (senderLower.startsWith("[telegram]")) {
+                                    senderName = senderName.substring("[telegram]".length()).trim();
+                                } else if (senderLower.startsWith("[tg]")) {
+                                    senderName = senderName.substring("[tg]".length()).trim();
+                                }
+                            }
                             Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                .append(Component.text("Web", NamedTextColor.AQUA))
+                                .append(Component.text(badge, badgeColor))
                                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                 .append(Component.text(senderName, NamedTextColor.WHITE))
                                 .append(Component.text(": ", NamedTextColor.GRAY))
@@ -16564,8 +16603,29 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                         for (com.google.gson.JsonElement el : outgoingDmsArr) {
                             com.google.gson.JsonObject m = el.getAsJsonObject();
-                            String senderName = m.get("sender_name").getAsString().replace("§", "");
+                            String senderName = m.get("sender_name").getAsString().replace("§", "").trim();
                             String text = m.get("text").getAsString().replace("§", "");
+                            String src = (m.has("source") && !m.get("source").isJsonNull())
+                                ? m.get("source").getAsString().trim().toLowerCase(Locale.ROOT)
+                                : "";
+                            String senderLower = senderName.toLowerCase(Locale.ROOT);
+                            String dmBadge = "Web";
+                            net.kyori.adventure.text.format.TextColor dmColor = NamedTextColor.AQUA;
+                            if (senderLower.startsWith("[discord]") || "discord".equals(src)) {
+                                dmBadge = "Discord";
+                                dmColor = net.kyori.adventure.text.format.TextColor.color(0x5865F2);
+                                if (senderLower.startsWith("[discord]")) {
+                                    senderName = senderName.substring("[discord]".length()).trim();
+                                }
+                            } else if (senderLower.startsWith("[telegram]") || senderLower.startsWith("[tg]") || "telegram".equals(src)) {
+                                dmBadge = "Telegram";
+                                dmColor = net.kyori.adventure.text.format.TextColor.color(0x2AABEE);
+                                if (senderLower.startsWith("[telegram]")) {
+                                    senderName = senderName.substring("[telegram]".length()).trim();
+                                } else if (senderLower.startsWith("[tg]")) {
+                                    senderName = senderName.substring("[tg]".length()).trim();
+                                }
+                            }
                             com.google.gson.JsonArray recips = m.getAsJsonArray("recipient_uuids");
                             if (recips == null) continue;
                             for (com.google.gson.JsonElement rEl : recips) {
@@ -16574,7 +16634,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                     Player target = getServer().getPlayer(recipUuid);
                                     if (target != null && target.isOnline() && isAuthenticated(target)) {
                                         Component comp = Component.text("[", NamedTextColor.DARK_GRAY)
-                                            .append(Component.text(tr(target, "ЛС · Web", "DM · Web"), NamedTextColor.AQUA))
+                                            .append(Component.text(tr(target, "ЛС · " + dmBadge, "DM · " + dmBadge), dmColor))
                                             .append(Component.text("] ", NamedTextColor.DARK_GRAY))
                                             .append(Component.text(senderName, NamedTextColor.WHITE))
                                             .append(Component.text(tr(target, " → Вы: ", " → You: "), NamedTextColor.GRAY))

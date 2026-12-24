@@ -13226,37 +13226,37 @@ fn zero_quest_counter(value: &i32) -> bool {
 const STARTER_QUEST_COUNT: i32 = 36;
 const STARTER_QUESTS: [(&str, i32, i64); 36] = [
     ("starter_wood", 16, 150),
-    ("starter_bed", 1, 150),
-    ("starter_iron", 10, 250),
-    ("starter_private", 1, 300),
     ("starter_05", 32, 150),
-    ("starter_06", 16, 150),
     ("starter_07", 4, 150),
     ("starter_08", 2, 160),
     ("starter_09", 16, 175),
-    ("starter_10", 8, 175),
-    ("starter_11", 16, 190),
-    ("starter_12", 16, 200),
+    ("starter_06", 16, 150),
+    ("starter_bed", 1, 150),
+    ("starter_private", 1, 300),
     ("starter_13", 16, 200),
+    ("starter_iron", 10, 250),
     ("starter_14", 1, 200),
     ("starter_15", 4, 220),
-    ("starter_16", 5, 220),
-    ("starter_17", 12, 220),
+    ("starter_23", 16, 250),
     ("starter_18", 8, 250),
+    ("starter_17", 12, 220),
+    ("starter_11", 16, 190),
     ("starter_19", 32, 250),
+    ("starter_12", 16, 200),
+    ("starter_10", 8, 175),
     ("starter_20", 6, 250),
     ("starter_21", 6, 275),
     ("starter_22", 32, 275),
-    ("starter_23", 16, 250),
     ("starter_24", 1, 300),
+    ("starter_16", 5, 220),
     ("starter_25", 12, 300),
     ("starter_26", 8, 300),
     ("starter_27", 12, 325),
     ("starter_28", 12, 325),
     ("starter_29", 4, 400),
     ("starter_30", 1, 425),
-    ("starter_31", 3, 425),
     ("starter_32", 8, 450),
+    ("starter_31", 3, 425),
     ("starter_33", 16, 450),
     ("starter_34", 15, 500),
     ("starter_35", 10, 500),
@@ -33692,7 +33692,7 @@ mod test {
         );
         assert_eq!(coins_of(&pool, &uuid).await?, 250);
 
-        // Stage 2: Safe Night
+        // Stage 2: Stone Mason
         let stage2 = body_json(
             post_internal(
                 &pool,
@@ -33704,8 +33704,8 @@ mod test {
             .await?,
         )
         .await?;
-        assert_eq!(stage2["kind"], "starter_bed");
-        assert_eq!(stage2["target"], 1);
+        assert_eq!(stage2["kind"], "starter_05");
+        assert_eq!(stage2["target"], 32);
         assert_eq!(stage2["reward"], 150);
         let id2 = stage2["id"].as_str().unwrap();
         assert_eq!(
@@ -33713,7 +33713,7 @@ mod test {
                 &pool,
                 "/internal/economy/report",
                 Some(&token),
-                send(id2, 0, 0, 0, 0, 0, 0, 1, 0),
+                send_all(id2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32),
                 &ip,
             )
             .await?
@@ -33722,7 +33722,109 @@ mod test {
         );
         assert_eq!(coins_of(&pool, &uuid).await?, 400);
 
-        // Stage 3: The Iron Forge
+        // Stage 3: Storage Master
+        let stage3 = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/contract",
+                Some(&token),
+                accept("fishing"),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(stage3["kind"], "starter_07");
+        assert_eq!(stage3["target"], 4);
+        assert_eq!(stage3["reward"], 150);
+        let id3 = stage3["id"].as_str().unwrap();
+        assert_eq!(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                send_all(id3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4),
+                &ip,
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(coins_of(&pool, &uuid).await?, 550);
+
+        // Stage 4: Warm Hearth (advances to stage 5, starter journey still incomplete)
+        let stage4 = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/contract",
+                Some(&token),
+                accept("mining"),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(stage4["kind"], "starter_08");
+        assert_eq!(stage4["target"], 2);
+        assert_eq!(stage4["reward"], 160);
+        let id4 = stage4["id"].as_str().unwrap();
+        assert_eq!(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                send_all(id4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2),
+                &ip,
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(coins_of(&pool, &uuid).await?, 710);
+        assert!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT starter_completed FROM economy_players WHERE uuid=$1"
+            )
+            .bind(&uuid)
+            .fetch_one(&pool)
+            .await?
+        );
+
+        // Stage 5: Coal Seeker (uses starter_progress)
+        let stage5 = body_json(
+            post_internal(
+                &pool,
+                "/internal/economy/contract",
+                Some(&token),
+                accept("hunting"),
+                &ip,
+            )
+            .await?,
+        )
+        .await?;
+        assert_eq!(stage5["kind"], "starter_09");
+        assert_eq!(stage5["target"], 16);
+        assert_eq!(stage5["reward"], 175);
+        let id5 = stage5["id"].as_str().unwrap();
+        assert_eq!(
+            post_internal(
+                &pool,
+                "/internal/economy/report",
+                Some(&token),
+                send_all(id5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16),
+                &ip,
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(coins_of(&pool, &uuid).await?, 885);
+
+        // Jump to Stage 10 (The Iron Forge) and verify dual progress + idempotent concurrent payout
+        sqlx::query("UPDATE economy_players SET starter_step=10 WHERE uuid=$1")
+            .bind(&uuid)
+            .execute(&pool)
+            .await?;
         let starter = body_json(
             post_internal(
                 &pool,
@@ -33757,7 +33859,7 @@ mod test {
         assert_eq!(partial["progress"], 0);
         assert_eq!(partial["secondary_progress"], 10);
         assert_eq!(partial["status"], "active");
-        assert_eq!(coins_of(&pool, &uuid).await?, 400);
+        assert_eq!(coins_of(&pool, &uuid).await?, 885);
         let report = send(id, 0, 0, 0, 10, 0, 0, 0, 0);
         let (a, b) = tokio::join!(
             post_internal(
@@ -33777,75 +33879,7 @@ mod test {
         );
         assert_eq!(a?.status(), StatusCode::OK);
         assert_eq!(b?.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 650);
-
-        // Stage 4: Claim Territory (advances to stage 5, starter journey still incomplete)
-        let stage4 = body_json(
-            post_internal(
-                &pool,
-                "/internal/economy/contract",
-                Some(&token),
-                accept("mining"),
-                &ip,
-            )
-            .await?,
-        )
-        .await?;
-        assert_eq!(stage4["kind"], "starter_private");
-        assert_eq!(stage4["target"], 1);
-        assert_eq!(stage4["reward"], 300);
-        let id4 = stage4["id"].as_str().unwrap();
-        assert_eq!(
-            post_internal(
-                &pool,
-                "/internal/economy/report",
-                Some(&token),
-                send(id4, 0, 0, 0, 0, 0, 0, 0, 1),
-                &ip,
-            )
-            .await?
-            .status(),
-            StatusCode::OK
-        );
-        assert_eq!(coins_of(&pool, &uuid).await?, 950);
-        assert!(
-            !sqlx::query_scalar::<_, bool>(
-                "SELECT starter_completed FROM economy_players WHERE uuid=$1"
-            )
-            .bind(&uuid)
-            .fetch_one(&pool)
-            .await?
-        );
-
-        // Stage 5: Stone Mason (uses starter_progress)
-        let stage5 = body_json(
-            post_internal(
-                &pool,
-                "/internal/economy/contract",
-                Some(&token),
-                accept("hunting"),
-                &ip,
-            )
-            .await?,
-        )
-        .await?;
-        assert_eq!(stage5["kind"], "starter_05");
-        assert_eq!(stage5["target"], 32);
-        assert_eq!(stage5["reward"], 150);
-        let id5 = stage5["id"].as_str().unwrap();
-        assert_eq!(
-            post_internal(
-                &pool,
-                "/internal/economy/report",
-                Some(&token),
-                send_all(id5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32),
-                &ip,
-            )
-            .await?
-            .status(),
-            StatusCode::OK
-        );
-        assert_eq!(coins_of(&pool, &uuid).await?, 1100);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1135);
 
         // Jump to Stage 36 (Grand Miner) and verify completion unlocks daily board
         sqlx::query("UPDATE economy_players SET starter_step=36 WHERE uuid=$1")
@@ -33879,7 +33913,7 @@ mod test {
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 1700);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1735);
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT starter_completed FROM economy_players WHERE uuid=$1"
@@ -33954,7 +33988,7 @@ mod test {
                 "paid"
             );
         }
-        assert_eq!(coins_of(&pool, &uuid).await?, 2700);
+        assert_eq!(coins_of(&pool, &uuid).await?, 2735);
         let overview_resp = post_internal(
             &pool,
             "/internal/economy/quests/overview",
@@ -34135,7 +34169,7 @@ mod test {
         assert_eq!(report_resp["coins"], 250);
         assert_eq!(report_resp["completed"][0]["kind"], "starter_wood");
         assert_eq!(report_resp["completed"][0]["reward"], 150);
-        assert_eq!(report_resp["active_contract"]["kind"], "starter_bed");
+        assert_eq!(report_resp["active_contract"]["kind"], "starter_05");
         assert_eq!(report_resp["active_contract"]["status"], "active");
         assert_eq!(report_resp["active_contract"]["reward"], 150);
         drop_budget_pool(admin, pool, schema).await
