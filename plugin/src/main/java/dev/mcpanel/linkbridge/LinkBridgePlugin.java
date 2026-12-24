@@ -471,6 +471,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         initializeEconomy();
         initializeEconomyServices();
+        loadPendingPurchases();
         initializePrivateAndMining();
         setupOverworldBorder();
         buildWinterVillageSpawnIfNeeded();
@@ -514,6 +515,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, this::syncAdmin, 25L, 25L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateTabList, 10L, 20L);
+        getServer().getScheduler()
+            .runTaskTimer(this, this::tickPurchases, 100L, 100L);
         getServer().getScheduler()
             .runTaskTimer(this, this::updateAeroScoreboards, 20L, 20L);
         getServer().getScheduler()
@@ -11901,53 +11904,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         } catch (Exception ignored) {}
                     }
 
-                    getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                        var response = post(internalBase + "/private/buy",
-                            "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\"}", requestTimeout);
-                        getServer().getScheduler().runTask(this, () -> {
-                            boolean nowEn = isEnglish(player);
-                            if (response == null) {
-                                player.sendMessage(nowEn ? "[Private] Server did not respond. No coins charged." : "§c[Приват] Сервер не ответил. Монеты не списаны.");
-                                return;
-                            }
-                            if (response.statusCode() == 200) {
-                                try {
-                                    var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                                    int blockIndex = json.get("block_index").getAsInt();
-                                    long price = json.get("price").getAsLong();
-                                    String newCoreId = json.has("id") ? json.get("id").getAsString() : UUID.randomUUID().toString();
-                                    ownedPrivateBlocks.put(
-                                        uuid + ":" + blockIndex,
-                                        new OwnedPrivateMeta(
-                                            newCoreId, uuid, username, blockIndex, false,
-                                            "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()
-                                        )
-                                    );
-                                    privateOwnershipLoaded = true;
-                                    ItemStack core = createProtectionCoreItem(blockIndex, uuid, username, getPlayerLang(player));
-                                    var leftovers = player.getInventory().addItem(core);
-                                    for (ItemStack leftover : leftovers.values()) {
-                                        player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                                    }
-                                    player.saveData();
-                                    player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-                                    player.sendMessage(nowEn
-                                        ? String.format(Locale.ROOT, "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone.", blockIndex, price)
-                                        : String.format(Locale.ROOT, "§a[Приват] Куплено Ядро привата №%d за %,d монет! Поставьте его на землю для создания зоны.", blockIndex, price));
-                                } catch (Exception e) {
-                                    player.sendMessage(nowEn ? "[Private] Error reading purchase response." : "§c[Приват] Ошибка чтения ответа сервера.");
-                                }
-                            } else if (response.statusCode() == 409) {
-                                player.sendMessage(nowEn ? "[Private] You already own the maximum of 3 private blocks!" : "§e[Приват] Вы уже владеете максимумом из 3 ядер привата!");
-                            } else if (response.statusCode() == 402) {
-                                player.sendMessage(nowEn ? "[Private] Insufficient coins! Keep at least 1,000 coins in reserve." : "§c[Приват] Недостаточно монет! Необходим неснижаемый резерв 1 000 монет.");
-                            } else {
-                                player.sendMessage(nowEn
-                                    ? "[Private] Cannot purchase private block at this time (" + response.statusCode() + ")."
-                                    : "§c[Приват] Не удалось купить Ядро привата (" + response.statusCode() + ").");
-                            }
-                        });
-                    });
+                    startPurchase(player, "private", 0, null);
                 });
             });
             return;
@@ -12477,63 +12434,320 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private void executeTeleportAsync(Player player, int targetIndex, Location targetLoc) {
+    // --- Shop purchases: charged at most once, delivered exactly once. ------
+
+    /** One purchase from the first request until its item is in the player's hands.
+     *  {@code receipt} is the panel's proof of payment; until it is known, nobody can
+     *  say whether the coins were taken. */
+    private static final class Purchase {
+        final String id;
+        final UUID uuid;
+        final String kind;
+        final int param;
+        final Location destination;
+        volatile String receipt;
+        volatile boolean busy;
+        volatile boolean delayed;
+
+        Purchase(String id, UUID uuid, String kind, int param, Location destination) {
+            this.id = id;
+            this.uuid = uuid;
+            this.kind = kind;
+            this.param = param;
+            this.destination = destination;
+        }
+    }
+
+    private final Map<UUID, Purchase> purchases = new ConcurrentHashMap<>();
+
+    private Path purchaseFile(UUID uuid) {
+        return getDataFolder().toPath().resolve("pending-purchases").resolve(uuid + ".json");
+    }
+
+    private void loadPendingPurchases() {
+        Path directory = getDataFolder().toPath().resolve("pending-purchases");
+        try {
+            Files.createDirectories(directory);
+            try (var files = Files.list(directory)) {
+                for (Path file : files.filter(f -> f.toString().endsWith(".json")).toList()) {
+                    try {
+                        var json = com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                        UUID uuid = UUID.fromString(json.get("uuid").getAsString());
+                        Purchase purchase = new Purchase(json.get("id").getAsString(), uuid,
+                            json.get("kind").getAsString(), json.get("param").getAsInt(), null);
+                        purchase.delayed = true;
+                        purchases.put(uuid, purchase);
+                    } catch (Exception error) {
+                        getLogger().severe("[Shop] Unreadable pending purchase " + file + ": " + error);
+                    }
+                }
+            }
+        } catch (IOException error) {
+            getLogger().severe("[Shop] Cannot read pending purchases: " + error);
+        }
+    }
+
+    private String purchaseTag(Player player, String kind) {
+        return switch (kind) {
+            case "tnt", "breach" -> tr(player, "§e[Рейд] ", "§e[Raid] ");
+            case "pickaxe" -> tr(player, "§e[Шахтёры] ", "§e[Miners] ");
+            default -> tr(player, "§e[Приват] ", "§e[Private] ");
+        };
+    }
+
+    /** Server thread only. */
+    private void startPurchase(Player player, String kind, int param, Location destination) {
         UUID uuid = player.getUniqueId();
-        String username = player.getName();
+        if (purchases.containsKey(uuid)) {
+            player.sendMessage(purchaseTag(player, kind) + tr(player,
+                "Ещё проверяем вашу прошлую покупку. Подождите немного.",
+                "Still checking your previous purchase. Please wait a moment."));
+            return;
+        }
+        Purchase purchase = new Purchase(UUID.randomUUID().toString(), uuid, kind, param, destination);
+        if (destination == null) {
+            // Written before the request: a crash after payment must not lose the item.
+            var json = new com.google.gson.JsonObject();
+            json.addProperty("id", purchase.id);
+            json.addProperty("uuid", uuid.toString());
+            json.addProperty("kind", kind);
+            json.addProperty("param", param);
+            Path file = purchaseFile(uuid);
+            Path temporary = file.resolveSibling(uuid + ".tmp");
+            try {
+                Files.createDirectories(file.getParent());
+                Files.writeString(temporary, json.toString());
+                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException error) {
+                getLogger().severe("[Shop] Cannot save a purchase, so it was not started: " + error);
+                player.sendMessage(purchaseTag(player, kind) + tr(player,
+                    "Покупка сейчас недоступна. Монеты не списаны.",
+                    "Purchases are unavailable right now. No coins were charged."));
+                return;
+            }
+        }
+        purchases.put(uuid, purchase);
+        purchase.busy = true;
+
+        var body = new com.google.gson.JsonObject();
+        body.addProperty("uuid", uuid.toString());
+        body.addProperty("username", player.getName());
+        body.addProperty("request_id", purchase.id);
+        String route = switch (kind) {
+            case "private" -> "/private/buy";
+            case "teleport" -> { body.addProperty("block_index", param); yield "/private/teleport"; }
+            case "pickaxe" -> { body.addProperty("tier", param); yield "/minershop/buy"; }
+            case "tnt" -> { body.addProperty("amount", param); yield "/raid/tnt"; }
+            case "breach" -> "/raid/buy";
+            default -> throw new IllegalArgumentException(kind);
+        };
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var response = post(internalBase + route, body.toString(), requestTimeout);
+            if (!isEnabled()) return;
+            getServer().getScheduler().runTask(this, () -> {
+                purchase.busy = false;
+                int status = response == null ? 0 : response.statusCode();
+                if (status == 200) {
+                    purchase.receipt = response.body();
+                    deliverPurchase(purchase);
+                } else if (status >= 400 && status < 500) {
+                    forgetPurchase(purchase);
+                    if (player.isOnline()) player.sendMessage(purchaseRefusal(player, purchase, status));
+                } else {
+                    // No clear answer: the coins may or may not be gone. Never guess.
+                    purchase.delayed = true;
+                    if (player.isOnline()) player.sendMessage(purchaseTag(player, kind) + tr(player,
+                        "Проверяем вашу покупку… Не повторяйте её: монеты не спишутся дважды.",
+                        "Checking your purchase… No need to repeat it: you will not be charged twice."));
+                    settlePurchase(purchase);
+                }
+            });
+        });
+    }
+
+    /** Asks the panel for the final word. Only 200 and 410 settle it; anything else is retried. */
+    private void settlePurchase(Purchase purchase) {
+        if (purchase.busy) return;
+        purchase.busy = true;
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            var response = post(internalBase + "/purchases/settle",
+                "{\"request_id\":\"" + purchase.id + "\",\"uuid\":\"" + purchase.uuid + "\"}", requestTimeout);
+            if (!isEnabled()) return;
+            getServer().getScheduler().runTask(this, () -> {
+                purchase.busy = false;
+                int status = response == null ? 0 : response.statusCode();
+                if (status == 200) {
+                    purchase.receipt = response.body();
+                    deliverPurchase(purchase);
+                } else if (status == 410) {
+                    forgetPurchase(purchase);
+                    Player player = getServer().getPlayer(purchase.uuid);
+                    if (player != null) player.sendMessage(purchaseTag(player, purchase.kind) + tr(player,
+                        "Покупка не прошла. Монеты не списаны, можно попробовать ещё раз.",
+                        "The purchase did not go through. No coins were charged; you can try again."));
+                }
+            });
+        });
+    }
+
+    private void tickPurchases() {
+        for (Purchase purchase : purchases.values()) {
+            if (purchase.receipt != null) deliverPurchase(purchase);
+            else settlePurchase(purchase);
+        }
+    }
+
+    private void forgetPurchase(Purchase purchase) {
+        purchases.remove(purchase.uuid, purchase);
+        if (purchase.destination != null) return;
+        try {
+            Files.deleteIfExists(purchaseFile(purchase.uuid));
+        } catch (IOException error) {
+            getLogger().warning("[Shop] Cannot remove a finished purchase: " + error);
+        }
+    }
+
+    private String purchaseRefusal(Player player, Purchase purchase, int status) {
+        boolean en = isEnglish(player);
+        String tag = purchaseTag(player, purchase.kind);
+        if (status == 402) {
+            long needed = switch (purchase.kind) {
+                case "tnt" -> purchase.param * RaidRules.TNT_PRICE;
+                case "breach" -> RaidRules.CHARGE_PRICE;
+                default -> 0L;
+            };
+            boolean reserve = !purchase.kind.equals("pickaxe") || PickaxeRules.requiredReserve(purchase.param) > 0;
+            return "§c" + tag.substring(2)
+                + (en ? "Insufficient coins!" : "Недостаточно монет!")
+                + (needed > 0 ? String.format(Locale.ROOT, en ? " The price is %,d coins." : " Цена: %,d монет.", needed) : "")
+                + (reserve ? (en ? " Keep at least 1,000 coins in reserve." : " Необходим неснижаемый резерв 1 000 монет.") : "");
+        }
+        if (purchase.kind.equals("private") && status == 409) {
+            return tag + (en ? "You already own the maximum of 3 private blocks!" : "Вы уже владеете максимумом из 3 ядер привата!");
+        }
+        if (purchase.kind.equals("teleport")) {
+            if (status == 403) return tag + (en
+                ? "Fast travel failed: Protection Core #" + purchase.param + " is dormant (out of fuel)!"
+                : "Телепорт невозможен: Ядро привата №" + purchase.param + " без топлива!");
+            if (status == 404 || status == 400) return tag + (en
+                ? "Fast travel failed: Protection Core #" + purchase.param + " is not placed in the world."
+                : "Телепорт невозможен: Ядро привата №" + purchase.param + " не установлено.");
+        }
+        return tag + (en
+            ? "This is not available right now (" + status + "). No coins were charged."
+            : "Сейчас это недоступно (" + status + "). Монеты не списаны.");
+    }
+
+    /** Hands over a paid purchase. Waits for a player who is away, dead or not logged in. */
+    private void deliverPurchase(Purchase purchase) {
+        if (purchases.get(purchase.uuid) != purchase) return;
+        Player player = getServer().getPlayer(purchase.uuid);
+        if (purchase.destination != null && player == null) {
+            forgetPurchase(purchase); // Travel cannot be saved for a later visit.
+            return;
+        }
+        if (player == null || player.isDead() || !isAuthenticated(player)) return;
+        boolean en = isEnglish(player);
+        String lang = getPlayerLang(player);
+        try {
+            var receipt = com.google.gson.JsonParser.parseString(purchase.receipt).getAsJsonObject();
+            long price = receipt.get("price").getAsLong();
+            if (purchase.destination != null) {
+                // A late answer must not become an escape from a fight.
+                if (purchase.delayed && isInPvpCombat(player)) return;
+                forgetPurchase(purchase);
+                Location target = purchase.destination;
+                player.teleport(target);
+                target.getWorld().spawnParticle(Particle.REVERSE_PORTAL, target.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
+                player.playSound(target, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+                teleportCooldowns.put(purchase.uuid, System.currentTimeMillis() + 30_000L);
+                player.sendMessage(String.format(Locale.ROOT, en
+                    ? "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)"
+                    : "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)",
+                    purchase.param, price, receipt.get("remaining_coins").getAsLong()));
+                return;
+            }
+
+            // Saved in the same player file as the item, so a crash between the save
+            // and removing our own file cannot hand the item out a second time.
+            NamespacedKey deliveredKey = new NamespacedKey(this, "last_purchase");
+            var data = player.getPersistentDataContainer();
+            var string = org.bukkit.persistence.PersistentDataType.STRING;
+            if (purchase.id.equals(data.get(deliveredKey, string))) {
+                forgetPurchase(purchase);
+                return;
+            }
+
+            ItemStack item;
+            String message;
+            Sound sound;
+            switch (purchase.kind) {
+                case "private" -> {
+                    int index = receipt.get("block_index").getAsInt();
+                    ownedPrivateBlocks.putIfAbsent(purchase.uuid + ":" + index, new OwnedPrivateMeta(
+                        receipt.get("id").getAsString(), purchase.uuid, player.getName(), index, false,
+                        "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()));
+                    privateOwnershipLoaded = true;
+                    // "/ps claim" may already have handed over this core.
+                    item = hasCoreItemInInventory(player, index) ? null
+                        : createProtectionCoreItem(index, purchase.uuid, player.getName(), lang);
+                    sound = Sound.ENTITY_PLAYER_LEVELUP;
+                    message = String.format(Locale.ROOT, en
+                        ? "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone."
+                        : "§a[Приват] Куплено Ядро привата №%d за %,d монет! Поставьте его на землю для создания зоны.", index, price);
+                }
+                case "pickaxe" -> {
+                    item = createProspectorPickaxeItem(purchase.param, lang, purchase.uuid);
+                    sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
+                    message = String.format(Locale.ROOT, en ? "§a[Miners] Purchased %s for %,d coins!" : "§a[Шахтёры] Куплено «%s» за %,d монет!",
+                        PickaxeRules.pickaxeName(purchase.param, en), price);
+                }
+                case "tnt" -> {
+                    item = createRaidTntItem(purchase.param, lang);
+                    sound = Sound.ENTITY_TNT_PRIMED;
+                    message = String.format(Locale.ROOT, en
+                        ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
+                        : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!", purchase.param, price);
+                }
+                case "breach" -> {
+                    item = createBreachChargeItem(1, lang);
+                    sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
+                    message = String.format(Locale.ROOT, en
+                        ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
+                        : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.", price);
+                }
+                default -> throw new IllegalStateException("Unknown purchase kind " + purchase.kind);
+            }
+            data.set(deliveredKey, string, purchase.id);
+            if (item != null) {
+                for (ItemStack leftover : player.getInventory().addItem(item).values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+                }
+            }
+            player.saveData();
+            forgetPurchase(purchase);
+            player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
+            player.sendMessage(message);
+            if (player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
+                openRaidShopGui(player, true);
+            }
+        } catch (Exception error) {
+            // Paid but not handed over: keep the file so staff can see and fix it.
+            purchases.remove(purchase.uuid, purchase);
+            getLogger().severe("[Shop] Cannot deliver paid purchase " + purchase.id + " (" + purchase.kind + ") to "
+                + player.getName() + ": " + error);
+            player.sendMessage(purchaseTag(player, purchase.kind) + tr(player,
+                "Покупка оплачена, но не выдана. Напишите администрации: /report",
+                "Your purchase was paid but could not be delivered. Please contact staff: /report"));
+        }
+    }
+
+    private void executeTeleportAsync(Player player, int targetIndex, Location targetLoc) {
         player.sendMessage(tr(player,
             "§b[Приват] §7Подтверждаем телепорт на сервере...",
             "[Private] Confirming fast travel with economy ledger..."));
 
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            String payload = "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\",\"block_index\":" + targetIndex + "}";
-            var response = post(internalBase + "/private/teleport", payload, requestTimeout);
-
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) {
-                    return;
-                }
-                boolean en = isEnglish(player);
-                if (response == null) {
-                    player.sendMessage(en ? "§c[Private] Server did not respond. No coins charged." : "§c[Приват] Сервер не ответил. Монеты не списаны.");
-                    return;
-                }
-                if (response.statusCode() == 200) {
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                        long price = json.get("price").getAsLong();
-                        long remaining = json.get("remaining_coins").getAsLong();
-
-                        player.teleport(targetLoc);
-                        targetLoc.getWorld().spawnParticle(Particle.REVERSE_PORTAL, targetLoc.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
-                        player.playSound(targetLoc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
-                        teleportCooldowns.put(uuid, System.currentTimeMillis() + 30_000L);
-
-                        player.sendMessage(en
-                            ? String.format(Locale.ROOT, "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)", targetIndex, price, remaining)
-                            : String.format(Locale.ROOT, "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)", targetIndex, price, remaining));
-                    } catch (Exception e) {
-                        player.sendMessage(en ? "§c[Private] Error processing teleport response." : "§c[Приват] Ошибка обработки телепортации.");
-                    }
-                } else if (response.statusCode() == 402) {
-                    player.sendMessage(en
-                        ? "§c[Private] Fast travel failed: Insufficient coins! Fast travel costs 25 coins with 1,000 coins protected reserve."
-                        : "§c[Приват] Недостаточно монет! Телепорт стоит 25 монет (нужен резерв 1 000 монет).");
-                    player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 0.8f);
-                } else if (response.statusCode() == 403) {
-                    player.sendMessage(en
-                        ? String.format(Locale.ROOT, "§c[Private] Fast travel failed: Protection Core #%d is dormant (out of fuel)!", targetIndex)
-                        : String.format(Locale.ROOT, "§c[Приват] Телепорт невозможен: Ядро привата №%d без топлива!", targetIndex));
-                } else if (response.statusCode() == 404 || response.statusCode() == 400) {
-                    player.sendMessage(en
-                        ? String.format(Locale.ROOT, "§c[Private] Fast travel failed: Protection Core #%d is not placed in the world.", targetIndex)
-                        : String.format(Locale.ROOT, "§c[Приват] Телепорт невозможен: Ядро привата №%d не установлено.", targetIndex));
-                } else {
-                    player.sendMessage(en
-                        ? "§c[Private] Fast travel failed (" + response.statusCode() + "). No coins charged."
-                        : "§c[Приват] Ошибка телепорта (" + response.statusCode() + "). Монеты не списаны.");
-                }
-            });
-        });
+        startPurchase(player, "teleport", targetIndex, targetLoc);
     }
 
     public ItemStack createBreachChargeItem(int amount) {
@@ -13977,87 +14191,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             int finalAmount = amount;
             long expectedPrice = finalAmount * RaidRules.TNT_PRICE;
-            UUID uuid = player.getUniqueId();
-            String username = player.getName();
             player.sendMessage(String.format(Locale.ROOT, en ? "[Raid] Purchasing %dx TNT for %,d coins..." : "[Рейд] Покупаем %d шт. Рейдового динамита за %,d монет...", finalAmount, expectedPrice));
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var response = post(internalBase + "/raid/tnt",
-                    "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\",\"amount\":" + finalAmount + "}", requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    boolean enNow = isEnglish(getPlayerLang(player));
-                    if (response == null) {
-                        player.sendMessage(enNow ? "[Raid] Server did not respond. No coins charged." : "[Рейд] Сервер не ответил. Монеты не списаны.");
-                        return;
-                    }
-                    if (response.statusCode() == 200) {
-                        ItemStack tnt = createRaidTntItem(finalAmount, getPlayerLang(player));
-                        var leftovers = player.getInventory().addItem(tnt);
-                        if (!leftovers.isEmpty()) {
-                            for (ItemStack leftover : leftovers.values()) {
-                                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                            }
-                        }
-                        player.saveData();
-                        player.playSound(player.getLocation(), Sound.ENTITY_TNT_PRIMED, 1.0f, 1.2f);
-                        player.sendMessage(String.format(Locale.ROOT,
-                            enNow ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
-                                  : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!",
-                            finalAmount, expectedPrice));
-                        if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
-                            openRaidShopGui(player, true);
-                        }
-                    } else if (response.statusCode() == 402) {
-                        player.sendMessage(String.format(Locale.ROOT,
-                            enNow ? "§c[Raid] Insufficient coins! You need %,d coins and must keep at least 1,000 coins in reserve."
-                                  : "§c[Рейд] Недостаточно монет! Нужно %,d монет и минимум 1,000 монет в резерве.",
-                            expectedPrice));
-                    } else {
-                        player.sendMessage(enNow ? "[Raid] Cannot purchase TNT at this time (" + response.statusCode() + ")." : "[Рейд] Не удалось купить динамит (" + response.statusCode() + ").");
-                    }
-                });
-            });
+            startPurchase(player, "tnt", finalAmount, null);
             return;
         }
         if (args[0].equalsIgnoreCase("buy")) {
-            UUID uuid = player.getUniqueId();
-            String username = player.getName();
             player.sendMessage(en ? "[Raid] Purchasing Breach Charge..." : "[Рейд] Покупаем Пробивной заряд...");
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var response = post(internalBase + "/raid/buy",
-                    "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\"}", requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    boolean enNow = isEnglish(getPlayerLang(player));
-                    if (response == null) {
-                        player.sendMessage(enNow ? "[Raid] Server did not respond. No coins charged." : "[Рейд] Сервер не ответил. Монеты не списаны.");
-                        return;
-                    }
-                    if (response.statusCode() == 200) {
-                        ItemStack charge = createBreachChargeItem(1, getPlayerLang(player));
-                        var leftovers = player.getInventory().addItem(charge);
-                        if (!leftovers.isEmpty()) {
-                            for (ItemStack leftover : leftovers.values()) {
-                                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                            }
-                        }
-                        player.saveData();
-                        player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.0f);
-                        player.sendMessage(String.format(Locale.ROOT,
-                            enNow ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
-                                  : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.",
-                            RaidRules.CHARGE_PRICE));
-                        if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
-                            openRaidShopGui(player, true);
-                        }
-                    } else if (response.statusCode() == 402) {
-                        player.sendMessage(String.format(Locale.ROOT,
-                            enNow ? "§c[Raid] Insufficient coins! You need %,d coins and must keep at least 1,000 coins in reserve."
-                                  : "§c[Рейд] Недостаточно монет! Нужно %,d монет и минимум 1,000 монет в резерве.",
-                            RaidRules.CHARGE_PRICE));
-                    } else {
-                        player.sendMessage(enNow ? "[Raid] Cannot purchase Breach Charge at this time (" + response.statusCode() + ")." : "[Рейд] Не удалось купить Пробивной заряд (" + response.statusCode() + ").");
-                    }
-                });
-            });
+            startPurchase(player, "breach", 1, null);
             return;
         }
         player.sendMessage(en ? "[Raid] Usage: /raid [buy|tnt|help]" : "[Рейд] Использование: /raid [buy|tnt|help]");
@@ -14427,49 +14567,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(en ? "[Miners] Tier must be between 1 and 4." : "[Шахтёры] Уровень должен быть от 1 до 4.");
                 return;
             }
-            UUID uuid = player.getUniqueId();
-            String username = player.getName();
             player.sendMessage(en
                 ? "[Miners] Purchasing Tier " + tier + " Prospector Pickaxe..."
                 : "[Шахтёры] Покупаем кирку старателя " + tier + " ур....");
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var response = post(internalBase + "/minershop/buy",
-                    "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\",\"tier\":" + tier + "}", requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    String langNow = getPlayerLang(player);
-                    boolean enNow = isEnglish(langNow);
-                    if (response == null) {
-                        player.sendMessage(enNow ? "[Miners] Server did not respond. No coins charged." : "[Шахтёры] Сервер не ответил. Монеты не списаны.");
-                        return;
-                    }
-                    if (response.statusCode() == 200) {
-                        try {
-                            var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                            long price = json.get("price").getAsLong();
-                            ItemStack pickaxe = createProspectorPickaxeItem(tier, langNow, uuid);
-                            var leftovers = player.getInventory().addItem(pickaxe);
-                            for (ItemStack leftover : leftovers.values()) {
-                                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                            }
-                            player.saveData();
-                            player.playSound(player.getLocation(), org.bukkit.Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.0f);
-                            player.sendMessage(String.format(Locale.ROOT,
-                                enNow ? "[Miners] Purchased %s for %,d coins!"
-                                      : "[Шахтёры] Куплено «%s» за %,d монет!",
-                                PickaxeRules.pickaxeName(tier, enNow), price));
-                        } catch (Exception e) {
-                            player.sendMessage(enNow ? "[Miners] Error reading purchase response." : "[Шахтёры] Ошибка чтения ответа покупки.");
-                        }
-                    } else if (response.statusCode() == 402) {
-                        long reserve = PickaxeRules.requiredReserve(tier);
-                        player.sendMessage(reserve > 0
-                            ? (enNow ? "[Miners] Insufficient coins! Keep at least 1,000 coins in reserve." : "[Шахтёры] Недостаточно монет! Оставьте хотя бы 1,000 монет в резерве.")
-                            : (enNow ? "[Miners] Insufficient coins!" : "[Шахтёры] Недостаточно монет!"));
-                    } else {
-                        player.sendMessage(enNow ? "[Miners] Cannot purchase pickaxe at this time (" + response.statusCode() + ")." : "[Шахтёры] Не удалось купить кирку (" + response.statusCode() + ").");
-                    }
-                });
-            });
+            startPurchase(player, "pickaxe", tier, null);
             return;
         }
         player.sendMessage(en ? "[Miners] Usage: /minershop or /minershop buy <1-4>" : "[Шахтёры] Использование: /minershop или /minershop buy <1-4>");

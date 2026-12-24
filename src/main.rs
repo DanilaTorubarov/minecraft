@@ -155,6 +155,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/economy/travel", post(unavailable_private_block_travel))
         .route("/internal/economy/tasks/sync", post(sync_economy_tasks))
         .route("/internal/economy/tasks/report", post(report_economy_task))
+        .route("/internal/purchases/settle", post(settle_purchase))
         .route("/internal/private/buy", post(buy_private_block))
         .route("/internal/private/list", get(list_private_blocks))
         .route("/internal/private/sync", post(sync_private_block))
@@ -14068,10 +14069,103 @@ const fn miner_pickaxe_reserve(tier: i32) -> i64 {
 const MINE_EXPEDITION_COOLDOWN_SECONDS: i64 = 4 * 3600; // 4 hours
 const MINE_EXPEDITION_DURATION_SECONDS: i64 = 300; // 5 minutes
 
+/// The stored answer to a purchase the game server already asked for. Call it with
+/// the economy lock held: that serializes a retry with the original request.
+async fn purchase_receipt(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request_id: Option<&str>,
+    uuid: &str,
+    kind: &str,
+) -> Result<Option<serde_json::Value>, StatusCode> {
+    // Plugin builds from before request ids still work, without the protection.
+    let Some(request_id) = request_id else { return Ok(None) };
+    if !is_uuid(request_id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let Some(row) = sqlx::query("SELECT uuid, kind, response FROM purchase_receipts WHERE request_id=$1::uuid")
+        .bind(request_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| market_db(e))?
+    else {
+        return Ok(None);
+    };
+    let Some(response) = row.get::<Option<String>, _>("response") else {
+        return Err(StatusCode::GONE);
+    };
+    if row.get::<String, _>("uuid") != uuid || row.get::<String, _>("kind") != kind {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    serde_json::from_str(&response).map(Some).map_err(|e| internal_error(e))
+}
+
+async fn save_purchase(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request_id: Option<&str>,
+    uuid: &str,
+    kind: &str,
+    response: &serde_json::Value,
+) -> Result<(), StatusCode> {
+    if let Some(request_id) = request_id {
+        sqlx::query("INSERT INTO purchase_receipts(request_id,uuid,kind,response) VALUES($1::uuid,$2,$3,$4)")
+            .bind(request_id)
+            .bind(uuid)
+            .bind(kind)
+            .bind(response.to_string())
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| market_db(e))?;
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct SettlePurchaseRequest {
+    request_id: String,
+    uuid: String,
+}
+
+/// Ends the doubt after a purchase got no clear answer: `200` with the receipt when
+/// it was charged, otherwise `410` — and it can never be charged after that.
+async fn settle_purchase(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(body): Json<SettlePurchaseRequest>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_uuid(&body.request_id) || !is_uuid(&body.uuid) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
+    lock_economy(&mut tx).await?;
+    sqlx::query("INSERT INTO purchase_receipts(request_id,uuid,kind) VALUES($1::uuid,$2,'cancelled') ON CONFLICT DO NOTHING")
+        .bind(&body.request_id)
+        .bind(&body.uuid)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| market_db(e))?;
+    let response: Option<String> = sqlx::query_scalar(
+        "SELECT response FROM purchase_receipts WHERE request_id=$1::uuid AND uuid=$2",
+    )
+    .bind(&body.request_id)
+    .bind(&body.uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| market_db(e))?
+    .ok_or(StatusCode::BAD_REQUEST)?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    match response {
+        Some(response) => Ok(Json(serde_json::from_str(&response).map_err(|e| internal_error(e))?)),
+        None => Err(StatusCode::GONE),
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct BuyPrivateBlockRequest {
     uuid: String,
     username: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn buy_private_block(
@@ -14085,6 +14179,11 @@ async fn buy_private_block(
     }
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
+    let request = body.request_id.as_deref();
+    let kind = "private_block";
+    if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
+        return Ok(Json(receipt));
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM private_blocks WHERE uuid=$1")
@@ -14124,19 +14223,23 @@ async fn buy_private_block(
     .await
     .map_err(|e| market_db(e))?;
 
-    tx.commit().await.map_err(|e| market_db(e))?;
-    Ok(Json(serde_json::json!({
+    let receipt = serde_json::json!({
         "id": id,
         "block_index": block_index,
         "price": price,
         "remaining_coins": balance.unwrap()
-    })))
+    });
+    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    Ok(Json(receipt))
 }
 
 #[derive(serde::Deserialize)]
 struct TeleportPrivateBlockRequest {
     uuid: String,
     username: String,
+    #[serde(default)]
+    request_id: Option<String>,
     block_index: i32,
 }
 
@@ -14152,6 +14255,11 @@ async fn teleport_private_block(
 
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
+    let request = body.request_id.as_deref();
+    let kind = &format!("teleport:{}", body.block_index);
+    if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
+        return Ok(Json(receipt));
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     let cluster_rows = load_player_cluster_rows_tx(&mut tx, &body.uuid).await?;
@@ -14209,8 +14317,7 @@ async fn teleport_private_block(
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
 
-    tx.commit().await.map_err(|e| market_db(e))?;
-    Ok(Json(serde_json::json!({
+    let receipt = serde_json::json!({
         "block_index": body.block_index,
         "world": world,
         "x": x,
@@ -14218,7 +14325,10 @@ async fn teleport_private_block(
         "z": z,
         "price": price,
         "remaining_coins": balance.unwrap()
-    })))
+    });
+    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    Ok(Json(receipt))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -15653,6 +15763,8 @@ async fn internal_private_fuel_deliveries_ack(
 struct BuyMinerPickaxeRequest {
     uuid: String,
     username: String,
+    #[serde(default)]
+    request_id: Option<String>,
     tier: i32,
 }
 
@@ -15671,6 +15783,11 @@ async fn buy_miner_pickaxe(
     let price = MINER_PICKAXE_PRICES[(body.tier - 1) as usize];
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
+    let request = body.request_id.as_deref();
+    let kind = &format!("pickaxe:{}", body.tier);
+    if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
+        return Ok(Json(receipt));
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     coin_reason(&mut tx, "minershop_pickaxe", &format!("{}:tier{}", body.uuid, body.tier)).await?;
@@ -15688,7 +15805,6 @@ async fn buy_miner_pickaxe(
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
 
-    tx.commit().await.map_err(|e| market_db(e))?;
     let name = match body.tier {
         1 => "Apprentice Prospector Pickaxe",
         2 => "Surveyor Prospector Pickaxe",
@@ -15696,18 +15812,23 @@ async fn buy_miner_pickaxe(
         4 => "Master Core Drill",
         _ => "Prospector Pickaxe",
     };
-    Ok(Json(serde_json::json!({
+    let receipt = serde_json::json!({
         "tier": body.tier,
         "name": name,
         "price": price,
         "remaining_coins": balance.unwrap()
-    })))
+    });
+    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    Ok(Json(receipt))
 }
 
 #[derive(serde::Deserialize)]
 struct BuyBreachChargeRequest {
     uuid: String,
     username: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn buy_breach_charge(
@@ -15722,6 +15843,11 @@ async fn buy_breach_charge(
     let price = BREACH_CHARGE_PRICE;
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
+    let request = body.request_id.as_deref();
+    let kind = "breach_charge";
+    if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
+        return Ok(Json(receipt));
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     coin_reason(&mut tx, "breach_charge_buy", &format!("{}:breach_charge", body.uuid)).await?;
@@ -15738,18 +15864,22 @@ async fn buy_breach_charge(
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
-    tx.commit().await.map_err(|e| market_db(e))?;
-    Ok(Json(serde_json::json!({
+    let receipt = serde_json::json!({
         "item": "breach_charge",
         "price": price,
         "remaining_coins": balance.unwrap()
-    })))
+    });
+    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    Ok(Json(receipt))
 }
 
 #[derive(serde::Deserialize)]
 struct BuyRaidTntRequest {
     uuid: String,
     username: String,
+    #[serde(default)]
+    request_id: Option<String>,
     #[serde(default = "default_raid_tnt_amount")]
     amount: i32,
 }
@@ -15770,6 +15900,11 @@ async fn buy_raid_tnt(
     let price = body.amount as i64 * RAID_TNT_PRICE;
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     lock_economy(&mut tx).await?;
+    let request = body.request_id.as_deref();
+    let kind = &format!("raid_tnt:{}", body.amount);
+    if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
+        return Ok(Json(receipt));
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     coin_reason(&mut tx, "raid_tnt_buy", &format!("{}:raid_tnt:{}", body.uuid, body.amount)).await?;
@@ -15786,13 +15921,15 @@ async fn buy_raid_tnt(
     if balance.is_none() {
         return Err(StatusCode::PAYMENT_REQUIRED);
     }
-    tx.commit().await.map_err(|e| market_db(e))?;
-    Ok(Json(serde_json::json!({
+    let receipt = serde_json::json!({
         "item": "tnt",
         "amount": body.amount,
         "price": price,
         "remaining_coins": balance.unwrap()
-    })))
+    });
+    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    tx.commit().await.map_err(|e| market_db(e))?;
+    Ok(Json(receipt))
 }
 
 #[derive(serde::Deserialize)]
@@ -33764,6 +33901,70 @@ mod test {
             .await?;
         Ok(post_internal(pool,"/internal/economy/report",Some(&test_service_token()),serde_json::json!({"id":id,"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":300,"kills":contract["target"],"iron_mined":contract["target"],"iron_smelted":contract["target"],"contract_id":contract["id"]}]}),&random_ip()).await?.status())
     }
+    #[tokio::test]
+    async fn a_repeated_shop_purchase_is_charged_once_and_settles_for_good() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        let ip = random_ip();
+        let cases = [
+            ("/internal/private/buy", serde_json::json!({}), 400),
+            ("/internal/minershop/buy", serde_json::json!({"tier":2}), 1_800),
+            ("/internal/raid/buy", serde_json::json!({}), 10_000),
+            ("/internal/raid/tnt", serde_json::json!({"amount":3}), 12_000),
+            ("/internal/private/teleport", serde_json::json!({"block_index":1}), ECONOMY_TRAVEL_PRICE),
+        ];
+        let uuid = test_uuid(&random_ip());
+        budget_identity(&pool, &uuid).await?;
+        sqlx::query("UPDATE player_stats SET coins=100000 WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
+        for (path, extra, price) in cases {
+            if path.ends_with("teleport") {
+                sqlx::query("UPDATE private_blocks SET placed=true,world='world',x=1,y=64,z=1,fuel_seconds=9000,tier_1_seconds=9000 WHERE uuid=$1")
+                    .bind(&uuid).execute(&pool).await?;
+            }
+            let id = test_uuid(&random_ip());
+            let mut body = extra;
+            body["uuid"] = uuid.clone().into();
+            body["username"] = "BudgetHunter".into();
+            body["request_id"] = id.clone().into();
+            let before = coins_of(&pool, &uuid).await?;
+            // The same request twice at once, as when a slow answer is retried.
+            let (first, second) = tokio::join!(
+                post_internal(&pool, path, Some(&token), body.clone(), &ip),
+                post_internal(&pool, path, Some(&token), body.clone(), &ip),
+            );
+            let (first, second) = (first?, second?);
+            assert_eq!((first.status(), second.status()), (StatusCode::OK, StatusCode::OK), "{path}");
+            let receipt = body_json(first).await?;
+            assert_eq!(receipt, body_json(second).await?, "{path}");
+            assert_eq!(coins_of(&pool, &uuid).await?, before - price, "{path} charged once");
+
+            let settle = serde_json::json!({"request_id":id,"uuid":uuid});
+            let settled = post_internal(&pool, "/internal/purchases/settle", Some(&token), settle, &ip).await?;
+            assert_eq!(settled.status(), StatusCode::OK);
+            assert_eq!(body_json(settled).await?, receipt);
+
+            // Nobody else can read the receipt, and it cannot pay for something else.
+            let stranger = serde_json::json!({"request_id":id,"uuid":test_uuid(&random_ip())});
+            assert_eq!(post_internal(&pool, "/internal/purchases/settle", Some(&token), stranger, &ip).await?.status(), StatusCode::BAD_REQUEST);
+            let mut other = body.clone();
+            other["tier"] = 4.into();
+            let elsewhere = if path.ends_with("minershop/buy") { "/internal/raid/buy" } else { "/internal/minershop/buy" };
+            assert_eq!(post_internal(&pool, elsewhere, Some(&token), other, &ip).await?.status(), StatusCode::BAD_REQUEST);
+
+            // A request that never arrived is cancelled; arriving late, it is refused.
+            let lost = test_uuid(&random_ip());
+            let settle = serde_json::json!({"request_id":lost,"uuid":uuid});
+            for _ in 0..2 {
+                assert_eq!(post_internal(&pool, "/internal/purchases/settle", Some(&token), settle.clone(), &ip).await?.status(), StatusCode::GONE);
+            }
+            body["request_id"] = lost.into();
+            assert_eq!(post_internal(&pool, path, Some(&token), body, &ip).await?.status(), StatusCode::GONE, "{path}");
+            assert_eq!(coins_of(&pool, &uuid).await?, before - price, "{path} refused late");
+        }
+        assert_eq!(post_internal(&pool, "/internal/purchases/settle", Some("wrong"), serde_json::json!({"request_id":uuid,"uuid":uuid}), &ip).await?.status(), StatusCode::UNAUTHORIZED);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
     #[tokio::test]
     async fn sending_a_code_never_needs_a_second_connection_and_cleans_up_on_failure() -> TestResult {
         // With a single connection, any code that holds one while it asks for
