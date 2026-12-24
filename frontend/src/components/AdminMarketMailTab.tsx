@@ -314,7 +314,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+      <div className="split-row" style={{ alignItems: 'center' }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.mkt.title')}</h3>
           <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.mkt.subtitle')}</p>
@@ -360,15 +360,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
       {/* SUBTAB 1: AUCTION LISTINGS MODERATION */}
       {subTab === 'listings' && (
         <section
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--frame)',
-            borderRadius: 8,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
+          className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           <form
             onSubmit={(e) => {
@@ -382,30 +374,14 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
               type="text"
               value={listingsQuery}
               onChange={(e) => setListingsQuery(e.target.value)}
-              placeholder={t('admin.mkt.listings.searchPlaceholder')}
-              style={{
-                flex: '1 1 240px',
-                padding: '7px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 13,
-              }}
+              placeholder={t('admin.mkt.listings.searchPlaceholder')} aria-label={t('admin.mkt.listings.searchPlaceholder')}
+              style={{ flex: '1 1 240px' }}
             />
             <select
-              value={listingsStatus}
+              value={listingsStatus} aria-label={locale === 'en' ? 'Listing status' : 'Статус лотов'}
               onChange={(e) => {
                 playSound('click')
                 setListingsStatus(e.target.value)
-              }}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 12,
               }}
             >
               <option value="active">{t('admin.mkt.listings.statusActive')}</option>
@@ -442,7 +418,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                       gap: 8,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="split-row" style={{ alignItems: 'center' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         {item.icon && (
                           <img
@@ -456,11 +432,11 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             <strong style={{ fontSize: 13 }}>
                               {localizedItemName(item.item.key, item.item.display_name)}
                             </strong>
-                            <code style={{ fontSize: 10, color: 'var(--muted)' }}>{item.item.key}</code>
+                            <code style={{ fontSize: 11, color: 'var(--muted)' }}>{item.item.key}</code>
                             <span
                               className="aero-badge"
                               data-tone={item.status === 'active' ? 'ok' : undefined}
-                              style={{ fontSize: 10 }}
+                              style={{ fontSize: 11 }}
                             >
                               {item.status}
                             </span>
@@ -527,16 +503,8 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                           type="text"
                           value={removeReason}
                           onChange={(e) => setRemoveReason(e.target.value)}
-                          placeholder={t('admin.mkt.listings.reasonPlaceholder')}
+                          placeholder={t('admin.mkt.listings.reasonPlaceholder')} aria-label={t('admin.mkt.listings.reasonPlaceholder')}
                           maxLength={240}
-                          style={{
-                            padding: '6px 10px',
-                            borderRadius: 6,
-                            border: '1px solid var(--frame)',
-                            background: 'var(--surface-soft)',
-                            color: 'var(--text)',
-                            fontSize: 12,
-                          }}
                         />
                         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                           <button
@@ -613,17 +581,9 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
             ) : (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <select
-                  value={recipientUuid}
+                  value={recipientUuid} aria-label={locale === 'en' ? 'Recipient' : 'Получатель'}
                   onChange={(e) => setRecipientUuid(e.target.value)}
-                  style={{
-                    flex: '1 1 220px',
-                    padding: '7px 10px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                  }}
+                  style={{ flex: '1 1 220px' }}
                 >
                   <option value="">{t('admin.mkt.compose.playerSelect')}</option>
                   {players.map((p) => (
@@ -636,17 +596,8 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                   type="text"
                   value={recipientUuid}
                   onChange={(e) => setRecipientUuid(e.target.value)}
-                  placeholder={t('admin.mkt.compose.uuidPlaceholder')}
-                  style={{
-                    flex: '1 1 260px',
-                    padding: '7px 10px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    fontFamily: 'monospace',
-                  }}
+                  placeholder={t('admin.mkt.compose.uuidPlaceholder')} aria-label={t('admin.mkt.compose.uuidPlaceholder')}
+                  style={{ flex: '1 1 260px', fontFamily: 'monospace' }}
                 />
               </div>
             )}
@@ -663,14 +614,6 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                 value={coinsInput}
                 onChange={(e) => setCoinsInput(e.target.value)}
                 placeholder="0"
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--surface-soft)',
-                  color: 'var(--text)',
-                  fontSize: 13,
-                }}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600 }}>
@@ -681,14 +624,6 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                 value={messageInput}
                 onChange={(e) => setMessageInput(e.target.value)}
                 placeholder={t('admin.mkt.compose.messagePlaceholder')}
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--surface-soft)',
-                  color: 'var(--text)',
-                  fontSize: 13,
-                }}
               />
             </label>
           </div>
@@ -720,15 +655,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                   type="text"
                   value={itemSearch}
                   onChange={(e) => setItemSearch(e.target.value)}
-                  placeholder={t('admin.mkt.compose.itemSearch')}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                  }}
+                  placeholder={t('admin.mkt.compose.itemSearch')} aria-label={t('admin.mkt.compose.itemSearch')}
                 />
 
                 {itemResults.length > 0 && (
@@ -763,7 +690,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             padding: '5px 7px',
                             borderRadius: 5,
                             border: activeItem ? '1px solid var(--link)' : '1px solid var(--line)',
-                            background: activeItem ? 'rgba(14, 165, 233, 0.16)' : 'var(--surface-soft)',
+                            background: activeItem ? 'color-mix(in srgb, var(--link) 16%, transparent)' : 'var(--surface-soft)',
                             color: 'var(--text)',
                             cursor: 'pointer',
                             textAlign: 'left',
@@ -793,17 +720,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                         required={parcelItems.length === 0}
                         value={itemKey}
                         onChange={(e) => setItemKey(e.target.value)}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          padding: '7px 10px',
-                          borderRadius: 6,
-                          border: '1px solid var(--frame)',
-                          background: 'var(--surface)',
-                          color: 'var(--text)',
-                          fontSize: 12,
-                          fontFamily: 'monospace',
-                        }}
+                        style={{ flex: 1, minWidth: 0, fontFamily: 'monospace' }}
                       />
                     </div>
                   </label>
@@ -816,14 +733,6 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                       max={100000}
                       value={itemAmount}
                       onChange={(e) => setItemAmount(Math.max(1, Math.min(100_000, Number(e.target.value) || 1)))}
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: 6,
-                        border: '1px solid var(--frame)',
-                        background: 'var(--surface)',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                      }}
                     />
                   </label>
 
@@ -835,14 +744,6 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                       value={itemDisplayName}
                       onChange={(e) => setItemDisplayName(e.target.value)}
                       placeholder={t('admin.mkt.compose.itemNamePlaceholder')}
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: 6,
-                        border: '1px solid var(--frame)',
-                        background: 'var(--surface)',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                      }}
                     />
                   </label>
                 </div>
@@ -875,15 +776,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             prev.map((item) => (item.id === row.id ? { ...item, key: e.target.value } : item)),
                           )
                         }
-                        style={{
-                          flex: '1 1 220px',
-                          padding: '6px 10px',
-                          borderRadius: 6,
-                          border: '1px solid var(--frame)',
-                          background: 'var(--surface)',
-                          color: 'var(--text)',
-                          fontSize: 12,
-                        }}
+                        style={{ flex: '1 1 220px' }}
                       >
                         {localizedEnchants.map((opt) => (
                           <option key={opt.key} value={opt.key}>
@@ -905,15 +798,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             ),
                           )
                         }
-                        style={{
-                          width: 72,
-                          padding: '6px 8px',
-                          borderRadius: 6,
-                          border: '1px solid var(--frame)',
-                          background: 'var(--surface)',
-                          color: 'var(--text)',
-                          fontSize: 12,
-                        }}
+                        style={{ width: 72 }}
                       />
                       <button
                         type="button"
@@ -956,17 +841,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                     {parcelItems.map((entry) => (
                       <div
                         key={entry.id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '5px 8px',
-                          borderRadius: 5,
-                          background: 'var(--surface-soft)',
-                          border: '1px solid var(--line)',
-                          fontSize: 12,
-                        }}
+                        className="split-row" style={{ alignItems: 'center', padding: '5px 8px', borderRadius: 5, background: 'var(--surface-soft)', border: '1px solid var(--line)', fontSize: 12 }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
                           {entry.icon && (
@@ -1009,15 +884,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
       {/* SUBTAB 3: MAIL PARCELS LOG */}
       {subTab === 'log' && (
         <section
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--frame)',
-            borderRadius: 8,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
+          className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           <form
             onSubmit={(e) => {
@@ -1031,48 +898,24 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
               type="text"
               value={logQuery}
               onChange={(e) => setLogQuery(e.target.value)}
-              placeholder={t('admin.mkt.log.searchPlaceholder')}
-              style={{
-                flex: '1 1 220px',
-                padding: '7px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 13,
-              }}
+              placeholder={t('admin.mkt.log.searchPlaceholder')} aria-label={t('admin.mkt.log.searchPlaceholder')}
+              style={{ flex: '1 1 220px' }}
             />
             <select
-              value={logSource}
+              value={logSource} aria-label={locale === 'en' ? 'Source' : 'Источник'}
               onChange={(e) => {
                 playSound('click')
                 setLogSource(e.target.value)
-              }}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 12,
               }}
             >
               <option value="admin">{t('admin.mkt.log.sourceAdmin')}</option>
               <option value="all">{t('admin.mkt.log.sourceAll')}</option>
             </select>
             <select
-              value={logStatus}
+              value={logStatus} aria-label={locale === 'en' ? 'Status' : 'Статус'}
               onChange={(e) => {
                 playSound('click')
                 setLogStatus(e.target.value)
-              }}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 12,
               }}
             >
               <option value="all">{t('admin.mkt.log.statusAll')}</option>
@@ -1152,7 +995,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                           <span
                             className="aero-badge"
                             data-tone={p.status === 'pending' ? 'warn' : p.status === 'claimed' ? 'ok' : undefined}
-                            style={{ fontSize: 10 }}
+                            style={{ fontSize: 11 }}
                           >
                             {p.status}
                           </span>

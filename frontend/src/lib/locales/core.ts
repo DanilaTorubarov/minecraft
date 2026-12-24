@@ -12,8 +12,8 @@ export const core: LocaleDict = {
     'nav.hideMusic': 'Hide music',
     'nav.applications': 'Applications',
     'app.account': 'Account',
-    'app.stats': 'Global Statistics',
-    'app.leaderboards': 'Leaderboard Tables',
+    'app.stats': 'Statistics',
+    'app.leaderboards': 'Leaderboards',
     'app.profile': 'Players',
     'app.casino': 'Minigames',
     'app.market': 'Marketplace',
@@ -169,6 +169,8 @@ export const core: LocaleDict = {
     'footer.guide.1': 'Interactive newcomer onboarding & commands',
     'footer.music.0': 'Music Player',
     'footer.music.1': 'Background soundtrack',
+    'footer.trout.0': 'Trout mode',
+    'footer.trout.1': 'A small surprise',
     'footer.news.0': 'Server News',
     'footer.news.1': 'Official announcements & updates',
 
@@ -540,6 +542,8 @@ export const core: LocaleDict = {
     'footer.guide.1': 'Интерактивный старт для новичков',
     'footer.music.0': 'Музыкальный плеер',
     'footer.music.1': 'Фоновый саундтрек',
+    'footer.trout.0': 'Режим форели',
+    'footer.trout.1': 'Маленький сюрприз',
     'footer.news.0': 'Новости сервера',
     'footer.news.1': 'Официальные объявления и обновления',
 

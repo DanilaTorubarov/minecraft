@@ -15,6 +15,8 @@ import { useI18n } from '../lib/useI18n'
 import { useStatistics } from '../lib/useStatistics'
 import { useMinigameRules, usePayer } from '../lib/useMinigames'
 import { formatCoins, type Payer } from '../lib/minigames'
+import gamesIcon from '../assets/icons/minigames-gamepad.png'
+import PageHero from '../components/PageHero'
 
 type GameId = 'chest' | 'mines' | 'minefall'
 type Volatility = 'low' | 'medium' | 'high'
@@ -156,12 +158,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
   ]
 
   return <div className="minigame-workspace games-hub">
-    <section className="games-hero">
-      <div className="games-hero-main">
-        <h1>{t('games.title')}</h1>
-        <p className="page-sub">{t('games.hubSub')}</p>
-      </div>
-      <div className="games-hero-controls">
+    <PageHero icon={gamesIcon} title={t('games.title')} subtitle={t('games.hubSub')}>
         <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
           <img src={coinIcon} alt="" className="chest-coin-icon" />
           <span className="bank-pill-label">{isDemo ? t('games.demo.balanceLabel') : (locale === 'en' ? 'Web Bank:' : 'Web Bank:')}</span>
@@ -174,7 +171,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
             <PayerSelect payer={activePayer} accounts={accounts} onChoose={choose} />
           </div>
         )}
-        <div className="games-hero-actions">
+        <>
           {!isDemo && stats && (
             <button
               type="button"
@@ -192,9 +189,8 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
               {t('games.demo.switchToDemo')}
             </button>
           )}
-        </div>
-      </div>
-    </section>
+        </>
+    </PageHero>
     {rulesNotice}
     {demoBanner}
     {user && !stats && loadError && (

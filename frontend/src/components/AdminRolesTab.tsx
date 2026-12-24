@@ -28,15 +28,6 @@ type Props = {
   onSuccess: (msg: string) => void
 }
 
-const inputStyle = {
-  padding: '7px 10px',
-  borderRadius: 6,
-  border: '1px solid var(--frame)',
-  background: 'var(--surface-soft)',
-  color: 'var(--text)',
-  fontSize: 13,
-}
-
 export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
   const { locale } = useI18n()
   const en = locale === 'en'
@@ -232,7 +223,6 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={en ? 'Sponsor' : 'Спонсор'}
-              style={inputStyle}
             />
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
@@ -243,7 +233,6 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
               value={prefix}
               onChange={(e) => setPrefix(e.target.value)}
               placeholder="[VIP]"
-              style={inputStyle}
             />
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
@@ -253,14 +242,16 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
                 type="color"
                 value={previewColor}
                 onChange={(e) => setColor(e.target.value)}
-                style={{ width: 34, height: 32, padding: 2, borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--surface-soft)' }}
+                aria-label={en ? 'Pick a color' : 'Выбрать цвет'}
+                style={{ width: 'var(--control-h)', height: 'var(--control-h)', padding: 2, borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--surface-soft)' }}
               />
               <input
                 type="text"
                 maxLength={7}
                 value={color}
                 onChange={(e) => setColor(e.target.value)}
-                style={{ ...inputStyle, width: 92 }}
+                aria-label={en ? 'Color code' : 'Код цвета'}
+                style={{ width: 92 }}
               />
             </div>
           </label>
@@ -272,12 +263,11 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
               max={1000}
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
-              style={inputStyle}
             />
           </label>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div className="split-row" style={{ alignItems: 'center' }}>
           <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ color: 'var(--muted)' }}>{en ? 'Preview:' : 'Предпросмотр:'}</span>
             <span
@@ -304,15 +294,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
 
       {/* 2. EXISTING ROLES LIST */}
       <div
-        style={{
-          background: 'var(--surface)',
-          border: '1px solid var(--frame)',
-          borderRadius: 8,
-          padding: 14,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}
+        className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 13 }}>{en ? 'Configured Roles' : 'Список ролей'}</strong>
@@ -348,8 +330,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleDeleteRole(role.id)}
-                  className="btn"
-                  style={{ padding: '2px 7px', fontSize: 11 }}
+                  className="btn btn-xs"
                 >
                   {en ? 'Delete' : 'Удалить'}
                 </button>
@@ -380,12 +361,14 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
             value={targetUsername}
             onChange={(e) => setTargetUsername(e.target.value)}
             placeholder={en ? 'Minecraft username' : 'Ник игрока'}
-            style={{ ...inputStyle, minWidth: 180, flex: '1 1 180px' }}
+            aria-label={en ? 'Minecraft username' : 'Ник игрока'}
+            style={{ minWidth: 180, flex: '1 1 180px' }}
           />
           <select
             value={selectedRoleId}
             onChange={(e) => setSelectedRoleId(e.target.value)}
-            style={{ ...inputStyle, minWidth: 180, flex: '1 1 180px' }}
+            aria-label={en ? 'Role' : 'Роль'}
+            style={{ minWidth: 180, flex: '1 1 180px' }}
           >
             {roles.length === 0 ? (
               <option value="">{en ? 'No roles available' : 'Сначала создайте роль'}</option>
@@ -407,17 +390,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
             {assignments.map((a) => (
               <div
                 key={a.username}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '6px 10px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--surface-soft)',
-                  fontSize: 12,
-                }}
+                className="split-row" style={{ alignItems: 'center', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--surface-soft)', fontSize: 12 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong>{a.username}</strong>
@@ -428,8 +401,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleUnassign(a.username)}
-                  className="btn"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  className="btn btn-xs"
                 >
                   {en ? 'Remove' : 'Снять'}
                 </button>

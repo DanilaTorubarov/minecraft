@@ -8,6 +8,8 @@ import { displayPlayerName } from '../lib/playerName'
 import { STAT_GROUPS, countersOf, type StatCounters } from '../lib/statsFormat'
 import { TROUT_ACHIEVEMENTS } from '../lib/trout'
 import { useI18n } from '../lib/useI18n'
+import statsIcon from '../assets/icons/vista-perf-center.png'
+import PageHero from '../components/PageHero'
 
 type Props = {
   onGoToAccount: () => void
@@ -115,11 +117,10 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
 
   if (stats === null) {
     return (
-      <div className="page-head">
-        <h1>{t('stats.title')}</h1>
-        <p className="page-sub">{t('stats.subLoading')}</p>
+      <>
+        <PageHero icon={statsIcon} title={t('stats.title')} subtitle={t('stats.subLoading')} />
         {loadError !== '' ? retry : <p className="loading">{t('stats.loading')}</p>}
-      </div>
+      </>
     )
   }
 
@@ -128,10 +129,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   if (accounts.length === 0) {
     return (
       <>
-        <div className="page-head">
-          <h1>{t('stats.title')}</h1>
-          <p className="page-sub">{t('stats.subEmpty')}</p>
-        </div>
+        <PageHero icon={statsIcon} title={t('stats.title')} subtitle={t('stats.subEmpty')} />
         {loadError !== '' && retry}
         <div className="note">
           <p>{t('stats.noAccounts')}</p>
@@ -151,19 +149,20 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
       const detail = account.stats
       return (
         <>
-          <div className="page-head">
-            <h1 className="player-heading"><PlayerHead username={account.username} textureHash={account.skin_hash} />{displayPlayerName(account.username)}</h1>
-            <p className="page-sub">
+          <PageHero
+            icon={<PlayerHead username={account.username} textureHash={account.skin_hash} />}
+            title={displayPlayerName(account.username)}
+            subtitle={<>
               <span className="row-id" title={account.uuid}>{account.uuid}</span>
-              {' · '}{t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
+              {t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
               {detail !== null && (
                 <>
                   {' · '}{t('stats.firstSeen', { date: formatDate(detail.first_seen_at, locale) })}
                   {' · '}{t('stats.lastActive', { date: formatDate(detail.last_seen_at, locale) })}
                 </>
               )}
-            </p>
-          </div>
+            </>}
+          />
           {loadError !== '' && retry}
           <section className="section">
             <div className="section-head">
@@ -193,13 +192,11 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
 
   return (
     <div className="stats-shell">
-      <section className="stats-hero" aria-label={t('stats.title')}>
-        <div className="stats-hero-left">
-          <h1>{t('stats.title')}</h1>
-          <p className="stats-hero-sub">
-            {t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
-          </p>
-        </div>
+      <PageHero
+        icon={statsIcon}
+        title={t('stats.title')}
+        subtitle={t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
+      >
         <div className="stats-hero-balance">
           <span className="stats-hero-kicker">{t('stats.coinBalance')}</span>
           <strong className="stats-hero-value">{formatCoinsLabel(summary.coins, locale)}</strong>
@@ -219,7 +216,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
             </button>
           ))}
         </div>
-      </section>
+      </PageHero>
 
       {loadError !== '' && retry}
 

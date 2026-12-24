@@ -4,6 +4,7 @@ import { getNewsPosts, type NewsCategory, type NewsPost } from '../lib/api'
 import { formatDateTime } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
 import RichNewsBody from '../components/RichNewsBody'
+import PageHero from '../components/PageHero'
 
 const CATEGORY_FILTERS: readonly ('all' | NewsCategory)[] = [
   'all',
@@ -68,13 +69,7 @@ export default function NewsPage() {
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <section className="news-hero">
-          <img src={newsIcon} alt="" className="news-hero-icon" draggable={false} />
-          <div>
-            <h1>{t('news.title')}</h1>
-            <p className="page-sub">{t('news.subtitle')}</p>
-          </div>
-        </section>
+        <PageHero icon={newsIcon} title={t('news.title')} subtitle={t('news.subtitle')} />
 
         <div className="news-filters">
           <div className="news-filter-pills" role="tablist" aria-label={t('news.filterAria')}>

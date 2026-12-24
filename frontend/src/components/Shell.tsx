@@ -99,6 +99,7 @@ import {
   type DesktopWindowId,
 } from '../lib/windowStack'
 import { readOpenWindows, writeOpenWindows } from '../lib/desktopState'
+import PageHero from './PageHero'
 
 const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   account: 0,
@@ -127,6 +128,15 @@ function Shell() {
   useEffect(() => {
     document.documentElement.lang = locale
   }, [locale])
+  // Tab strips scroll sideways on narrow windows: keep the chosen tab in view.
+  useEffect(() => {
+    const reveal = (event: MouseEvent) => {
+      const tab = event.target instanceof Element ? event.target.closest('.aero-tab, .stats-filter-pill, .nav > .btn') : null
+      tab?.scrollIntoView({ block: 'nearest', inline: 'center' })
+    }
+    document.addEventListener('click', reveal)
+    return () => document.removeEventListener('click', reveal)
+  }, [])
   const location = useLocation()
   const authPage =
     location.pathname === '/login' ||
@@ -766,12 +776,12 @@ function Shell() {
                   borderRadius: '50%',
                   backgroundColor:
                     presence.user_status === 'in_game'
-                      ? '#22c55e'
+                      ? 'var(--success)'
                       : presence.user_status === 'sleeping'
-                        ? '#a855f7'
-                        : '#0284c7',
+                        ? 'var(--muted)'
+                        : 'var(--link)',
                   boxShadow:
-                    presence.user_status === 'in_game' ? '0 0 6px #22c55e' : undefined,
+                    presence.user_status === 'in_game' ? '0 0 6px var(--success)' : undefined,
                 }}
               />
               <span>
@@ -792,20 +802,6 @@ function Shell() {
               if (targetUuid) openPlayer(targetUuid)
             }}
             title={t('shell.alertTooltip')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              background: 'rgba(239, 68, 68, 0.25)',
-              border: '1px solid rgba(239, 68, 68, 0.5)',
-              color: '#ef4444',
-              padding: '2px 10px',
-              borderRadius: '12px',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              marginRight: '8px',
-            }}
           >
             <img src={firewallWarningIcon} alt="" style={{ width: '16px', height: '16px' }} />
             <span>{activeAlerts.length === 1 ? t('alerts.badgeSingle') : t('alerts.badge', { count: activeAlerts.length })}</span>
@@ -1048,7 +1044,7 @@ function Shell() {
                     borderRadius: 6,
                     border: 'none',
                     background: 'transparent',
-                    color: '#ef4444',
+                    color: 'var(--danger)',
                     fontSize: 13,
                     fontWeight: 700,
                     cursor: leaving ? 'default' : 'pointer',
@@ -1078,7 +1074,7 @@ function Shell() {
               maxWidth: 'min(92vw, 540px)',
               background: 'var(--content-glass)',
               backdropFilter: 'blur(24px) saturate(145%)',
-              border: '1px solid rgba(245, 158, 11, 0.55)',
+              border: '1px solid color-mix(in srgb, var(--warning) 55%, transparent)',
               borderRadius: '10px',
               padding: '8px 14px',
               boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
@@ -1090,7 +1086,7 @@ function Shell() {
           >
             <img src={warningIcon} alt="" style={{ width: '16px', height: '16px', flexShrink: 0 }} />
             <div>
-              <strong style={{ color: '#f59e0b', marginRight: 6 }}>{t('maintenance.bannerTitle')}:</strong>
+              <strong style={{ color: 'var(--warning)', marginRight: 6 }}>{t('maintenance.bannerTitle')}:</strong>
               <span>{maintenance.message || t('maintenance.bannerDefault')}</span>
             </div>
           </div>
@@ -1099,30 +1095,15 @@ function Shell() {
           <aside
             className="territory-alert-toast"
             role="alert"
-            style={{
-              position: 'fixed',
-              top: '52px',
-              right: '20px',
-              zIndex: 9999,
-              width: 'min(340px, calc(100vw - 24px))',
-              background: 'var(--content-glass)',
-              backdropFilter: 'blur(24px) saturate(145%)',
-              border: '1px solid rgba(239, 68, 68, 0.5)',
-              borderRadius: '10px',
-              padding: '14px 16px',
-              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
-              display: 'grid',
-              gap: '8px',
-            }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: '#ef4444', fontSize: '13px' }}>
+            <div className="territory-alert-head">
+              <strong className="territory-alert-title">
                 <img src={firewallWarningIcon} alt="" style={{ width: '18px', height: '18px' }} />
                 <span>{topAlertText.title}</span>
-              </div>
+              </strong>
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn btn-xs btn-quiet"
                 onClick={() => {
                   const alert = topAlert
                   const now = Date.now()
@@ -1137,20 +1118,19 @@ function Shell() {
                   )
                   void markNotificationsRead(alert.id).catch(() => {})
                 }}
-                style={{ fontSize: '11px', padding: '2px 6px' }}
               >
                 {t('alerts.dismiss')}
               </button>
             </div>
-            <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.4, color: 'var(--text)' }}>
+            <p>
               {topAlertText.message}
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+            <div className="territory-alert-actions">
               {topAlert.x !== undefined && topAlert.z !== undefined && (
                 <>
                   <button
                     type="button"
-                    className="btn btn-quiet"
+                    className="btn btn-quiet btn-sm"
                     onClick={() => {
                       const a = topAlert
                       void navigator.clipboard.writeText(formatCoordinates(a.x!, a.y ?? 70, a.z!))
@@ -1160,18 +1140,16 @@ function Shell() {
                         })
                         .catch(() => {})
                     }}
-                    style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
                     {copiedAlertCoords ? t('alerts.copied') : t('alerts.copyCoords')}
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => {
                       const a = topAlert
                       openMapAt({ world: a.world, x: a.x!, y: a.y ?? 70, z: a.z!, label: topAlertText.title })
                     }}
-                    style={{ fontSize: '12px', padding: '4px 8px' }}
                   >
                     {t('alerts.showOnMap')}
                   </button>
@@ -1179,11 +1157,10 @@ function Shell() {
               )}
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-primary btn-sm"
                 onClick={() => {
                   openPlayer(topAlert.uuid)
                 }}
-                style={{ fontSize: '12px', padding: '4px 10px' }}
               >
                 {t('alerts.openPlayer')}
               </button>
@@ -1340,7 +1317,7 @@ function Shell() {
         </DesktopWindow>
         <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} zIndex={10 + Math.max(0, openWindows.indexOf('settings'))} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
-            <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
+            <PageHero icon={personalizationIcon} title={t('settings.title')} subtitle={t('settings.subtitle')} />
             <div className="settings-grid">
               <div className="settings-col">
                 <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
@@ -1425,6 +1402,7 @@ function Shell() {
           open={troutOpen}
           activation={activations.trout}
           active={active === 'trout'}
+          zIndex={10 + Math.max(0, openWindows.indexOf('trout'))}
           onFocus={() => focusWindow('trout')}
           onClose={hideTrout}
           onMinimize={hideTrout}
@@ -1439,6 +1417,7 @@ function Shell() {
           open={musicOpen}
           activation={activations.music}
           active={active === 'music'}
+          zIndex={10 + Math.max(0, openWindows.indexOf('music'))}
           onFocus={() => focusWindow('music')}
           onClose={hideMusic}
           onMinimize={hideMusic}
@@ -1560,7 +1539,6 @@ function Shell() {
                       handleCloseAllWindows()
                       setMobileAppsOpen(false)
                     }}
-                    style={{ fontSize: '12px', padding: '4px 10px' }}
                   >
                     {t('nav.closeAll')}
                   </button>

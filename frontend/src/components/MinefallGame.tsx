@@ -715,6 +715,13 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       const curPhase = phaseRef.current
       const sim = simRef.current
 
+      // Nothing to draw while the window is closed; a paid drop still runs to its end.
+      const roundRunning = curPhase === 'spinning' || curPhase === 'dropping' || curPhase === 'miss'
+      if (!roundRunning && canvasRef.current?.closest('[hidden]')) {
+        rafId = requestAnimationFrame(frame)
+        return
+      }
+
       if (curPhase !== 'dropping') {
         accumulator = 0
       }

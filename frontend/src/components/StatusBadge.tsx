@@ -57,7 +57,7 @@ export default function StatusBadge({ status, label, ping, world, compact }: Pro
       />
       <span>{displayLabel}</span>
       {!compact && ping != null && ping > 0 && (
-        <span style={{ opacity: 0.75, fontSize: 10, fontWeight: 500 }}>
+        <span style={{ opacity: 0.75, fontSize: 11, fontWeight: 500 }}>
           {ping}{pingUnit}
         </span>
       )}

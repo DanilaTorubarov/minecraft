@@ -31,6 +31,7 @@ import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 import StatusBadge from '../components/StatusBadge'
+import PageHero from '../components/PageHero'
 
 interface Props {
   visible: boolean
@@ -320,75 +321,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   return (
     <div
       className="workspace clan-workspace"
-      style={{
-        padding: '20px 24px',
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 16,
-        position: 'relative',
-        minHeight: '100%',
-      }}
     >
       {/* Header Banner */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 16,
-          padding: '16px 20px',
-          background: 'var(--surface-soft)',
-          border: '1px solid var(--line)',
-          borderRadius: 8,
-          backdropFilter: 'blur(16px)',
-        }}
+      <PageHero
+        icon={netcenterIcon}
+        title={clan ? `[${clan.tag}] ${clan.name}` : t('clan.titleDefault')}
+        subtitle={clan ? clan.description || t('clan.descJoinedDefault') : t('clan.descDefault')}
+        badge={clan && clanData?.my_role && (
+          <span className="aero-badge" data-tone="info">{t(`clan.role.${clanData.my_role}`)}</span>
+        )}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={netcenterIcon} alt="" style={{ width: 42, height: 42, flexShrink: 0 }} />
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-                {clan ? `[${clan.tag}] ${clan.name}` : t('clan.titleDefault')}
-              </h1>
-              {clan && clanData?.my_role && (
-                <span
-                  style={{
-                    fontSize: 11,
-                    padding: '2px 8px',
-                    borderRadius: 10,
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    color: '#0284c7',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {t(`clan.role.${clanData.my_role}`)}
-                </span>
-              )}
-            </div>
-            <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-              {clan
-                ? clan.description || t('clan.descJoinedDefault')
-                : t('clan.descDefault')}
-            </p>
-          </div>
-        </div>
-
         {/* Home Location Badge */}
         {clan && clanData?.home && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              padding: '6px 14px',
-              borderRadius: 6,
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-            }}
-          >
+          <div className="clan-home-badge">
             <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('clan.homeBadge')}</span>
             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
               {clanData.home.world} ({Math.round(clanData.home.x)}, {Math.round(clanData.home.y)}, {Math.round(clanData.home.z)})
@@ -404,7 +349,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             )}
           </div>
         )}
-      </div>
+      </PageHero>
 
       {/* Global Alerts */}
       {error && (
@@ -470,7 +415,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 gap: 14,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div className="split-row" style={{ alignItems: 'center' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                     {t('clan.rosterTitle')}
@@ -519,15 +464,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 <button
                                   type="button"
                                   onClick={() => onOpenProfile(m.uuid)}
-                                  style={{
-                                    background: 'none',
-                                    border: 0,
-                                    padding: 0,
-                                    fontWeight: 600,
-                                    color: 'var(--link)',
-                                    cursor: 'pointer',
-                                    textDecoration: 'underline',
-                                  }}
+                                  className="btn-link"
                                   title={t('clan.viewProfileTitle', { name: displayPlayerName(m.username) })}
                                 >
                                   {displayPlayerName(m.username)}
@@ -536,7 +473,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 <span style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(m.username)}</span>
                               )}
                               {m.uuid === clanData.my_uuid && (
-                                <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
+                                <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 11 }}>
                                   {t('clan.youBadge')}
                                 </span>
                               )}
@@ -544,27 +481,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           </div>
                         </td>
                         <td>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                              padding: '2px 8px',
-                              borderRadius: 4,
-                              background:
-                                m.role === 'leader'
-                                  ? 'rgba(234, 179, 8, 0.2)'
-                                  : m.role === 'officer'
-                                    ? 'rgba(56, 189, 248, 0.2)'
-                                    : 'var(--surface-soft)',
-                              color:
-                                m.role === 'leader'
-                                  ? '#eab308'
-                                  : m.role === 'officer'
-                                    ? '#0284c7'
-                                    : 'var(--muted)',
-                            }}
-                          >
+                          <span className="aero-badge" data-tone={m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'info' : undefined}>
                             {t(`clan.role.${m.role}`)}
                           </span>
                         </td>
@@ -724,13 +641,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             <td style={{ padding: '8px' }}>
                               <span
                                 style={{
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   fontWeight: 700,
                                   textTransform: 'uppercase',
                                   padding: '2px 6px',
                                   borderRadius: 4,
-                                  background: log.action === 'deposit' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                  color: log.action === 'deposit' ? '#16a34a' : '#ef4444',
+                                  background: log.action === 'deposit' ? 'color-mix(in srgb, var(--success) 15%, transparent)' : 'color-mix(in srgb, var(--danger) 15%, transparent)',
+                                  color: log.action === 'deposit' ? 'var(--success)' : 'var(--danger)',
                                 }}
                               >
                                 {log.action === 'deposit' ? t('clan.txDeposit') : t('clan.txWithdraw')}
@@ -740,7 +657,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               style={{
                                 padding: '8px',
                                 fontWeight: 700,
-                                color: log.action === 'deposit' ? '#16a34a' : '#ef4444',
+                                color: log.action === 'deposit' ? 'var(--success)' : 'var(--danger)',
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
@@ -763,7 +680,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: DIPLOMACY */}
           {activeTab === 'diplomacy' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="split-row" style={{ alignItems: 'center' }}>
                 <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                   {t('clan.diplomacyTitle')}
                 </h2>
@@ -783,19 +700,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               {/* Allies Row */}
               <section
-                style={{
-                  padding: '16px 20px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
+                className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#16a34a' }}>{t('clan.alliesTitle')}</span>
-                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(34, 197, 94, 0.15)', color: '#16a34a', fontWeight: 700 }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--success)' }}>{t('clan.alliesTitle')}</span>
+                  <span className="aero-badge" data-tone="ok">
                     {clanData.allies.length}
                   </span>
                 </div>
@@ -809,8 +718,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                         style={{
                           padding: '6px 12px',
                           borderRadius: 6,
-                          background: 'rgba(34, 197, 94, 0.1)',
-                          border: '1px solid rgba(34, 197, 94, 0.3)',
+                          background: 'color-mix(in srgb, var(--success) 10%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--success) 30%, transparent)',
                           display: 'flex',
                           alignItems: 'center',
                           gap: 8,
@@ -819,7 +728,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           color: 'var(--text)',
                         }}
                       >
-                        <span style={{ color: '#16a34a' }}>[{a.other_clan_tag}]</span>
+                        <span style={{ color: 'var(--success)' }}>[{a.other_clan_tag}]</span>
                         <span>{a.other_clan_name}</span>
                       </div>
                     ))}
@@ -829,19 +738,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               {/* Truces Row */}
               <section
-                style={{
-                  padding: '16px 20px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
+                className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#0284c7' }}>{t('clan.trucesTitle')}</span>
-                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(2, 132, 199, 0.15)', color: '#0284c7', fontWeight: 700 }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--link)' }}>{t('clan.trucesTitle')}</span>
+                  <span className="aero-badge" data-tone="info">
                     {clanData.truces.length}
                   </span>
                 </div>
@@ -855,8 +756,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                         style={{
                           padding: '6px 12px',
                           borderRadius: 6,
-                          background: 'rgba(2, 132, 199, 0.1)',
-                          border: '1px solid rgba(2, 132, 199, 0.3)',
+                          background: 'color-mix(in srgb, var(--link) 10%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--link) 30%, transparent)',
                           display: 'flex',
                           alignItems: 'center',
                           gap: 8,
@@ -865,7 +766,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           color: 'var(--text)',
                         }}
                       >
-                        <span style={{ color: '#0284c7' }}>[{tr.other_clan_tag}]</span>
+                        <span style={{ color: 'var(--link)' }}>[{tr.other_clan_tag}]</span>
                         <span>{tr.other_clan_name}</span>
                       </div>
                     ))}
@@ -875,19 +776,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               {/* Wars Row */}
               <section
-                style={{
-                  padding: '16px 20px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
+                className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>{t('clan.warsTitle')}</span>
-                  <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', fontWeight: 700 }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--danger)' }}>{t('clan.warsTitle')}</span>
+                  <span className="aero-badge" data-tone="danger">
                     {clanData.wars.length}
                   </span>
                 </div>
@@ -901,8 +794,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                         style={{
                           padding: '6px 12px',
                           borderRadius: 6,
-                          background: 'rgba(239, 68, 68, 0.1)',
-                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                          background: 'color-mix(in srgb, var(--danger) 10%, transparent)',
+                          border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)',
                           display: 'flex',
                           alignItems: 'center',
                           gap: 8,
@@ -911,7 +804,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           color: 'var(--text)',
                         }}
                       >
-                        <span style={{ color: '#ef4444' }}>[{w.other_clan_tag}]</span>
+                        <span style={{ color: 'var(--danger)' }}>[{w.other_clan_tag}]</span>
                         <span>{w.other_clan_name}</span>
                       </div>
                     ))}
@@ -924,17 +817,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: TERRITORIES */}
           {activeTab === 'territories' && (
             <section
-              style={{
-                padding: '18px 20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 14,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="split-row" style={{ alignItems: 'center' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                     {t('clan.territoriesTitle')}
@@ -972,7 +857,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           padding: '14px 16px',
                           borderRadius: 8,
                           background: 'var(--surface-soft)',
-                          border: isFuelLow ? '1px solid rgba(245, 158, 11, 0.6)' : '1px solid var(--line)',
+                          border: isFuelLow ? '1px solid color-mix(in srgb, var(--warning) 60%, transparent)' : '1px solid var(--line)',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: 8,
@@ -983,14 +868,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             {t('clan.baseTitle', { owner: displayPlayerName(base.owner_username), index: base.block_index })}
                           </span>
                           <span
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(56, 189, 248, 0.15)',
-                              color: '#0284c7',
-                            }}
+                            className="aero-badge" data-tone="info"
                           >
                             {t('clan.tierBadge', { tier: base.fuel_tier })}
                           </span>
@@ -1006,7 +884,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             style={{
                               fontSize: 11,
                               fontWeight: 600,
-                              color: base.fuel_seconds === 0 ? '#ef4444' : isFuelLow ? '#f59e0b' : '#16a34a',
+                              color: base.fuel_seconds === 0 ? 'var(--danger)' : isFuelLow ? 'var(--warning)' : 'var(--success)',
                             }}
                           >
                             {base.fuel_seconds === 0
@@ -1025,22 +903,14 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: SETTINGS */}
           {activeTab === 'settings' && (
             <section
-              style={{
-                padding: '18px 20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 16,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
             >
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.settingsTitle')}
               </h2>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'var(--surface-soft)', borderRadius: 6 }}>
+                <div className="split-row" style={{ alignItems: 'center', padding: '12px 16px', background: 'var(--surface-soft)', borderRadius: 6 }}>
                   <div>
                     <strong style={{ color: 'var(--text)', fontSize: 13 }}>{t('clan.leaveTitle')}</strong>
                     <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
@@ -1057,9 +927,9 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 </div>
 
                 {isLeader && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: 6 }}>
+                  <div className="split-row" style={{ alignItems: 'center', padding: '12px 16px', background: 'color-mix(in srgb, var(--danger) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 25%, transparent)', borderRadius: 6 }}>
                     <div>
-                      <strong style={{ color: '#ef4444', fontSize: 13 }}>{t('clan.disbandTitle')}</strong>
+                      <strong style={{ color: 'var(--danger)', fontSize: 13 }}>{t('clan.disbandTitle')}</strong>
                       <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
                         {t('clan.disbandDesc', { tag: clan.tag, name: clan.name })}
                       </p>
@@ -1116,13 +986,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: CREATE CLAN */}
           {noClanTab === 'create' && (
             <section
-              style={{
-                padding: '24px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                maxWidth: 520,
-              }}
+              className="aero-card" style={{ maxWidth: 520 }}
             >
               <h2 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.createTitle')}
@@ -1140,20 +1004,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     type="text"
                     required
                     maxLength={6}
-                    placeholder={t('clan.createTagPlaceholder')}
+                    placeholder={t('clan.createTagPlaceholder')} aria-label={t('clan.createTagPlaceholder')}
                     value={createTag}
                     onChange={(e) => setCreateTag(e.target.value.toUpperCase())}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--frame)',
-                      background: 'var(--field, rgba(0,0,0,0.15))',
-                      color: 'var(--text)',
-                      fontSize: 14,
-                      fontWeight: 700,
-                      letterSpacing: 1,
-                    }}
+                    style={{ width: '100%', fontWeight: 700, letterSpacing: 1 }}
                   />
                 </div>
 
@@ -1165,18 +1019,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     type="text"
                     required
                     maxLength={24}
-                    placeholder={t('clan.createNamePlaceholder')}
+                    placeholder={t('clan.createNamePlaceholder')} aria-label={t('clan.createNamePlaceholder')}
                     value={createName}
                     onChange={(e) => setCreateName(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--frame)',
-                      background: 'var(--field, rgba(0,0,0,0.15))',
-                      color: 'var(--text)',
-                      fontSize: 13,
-                    }}
+                    style={{ width: '100%' }}
                   />
                 </div>
 
@@ -1187,19 +1033,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   <textarea
                     rows={2}
                     maxLength={100}
-                    placeholder={t('clan.createDescPlaceholder')}
+                    placeholder={t('clan.createDescPlaceholder')} aria-label={t('clan.createDescPlaceholder')}
                     value={createDesc}
                     onChange={(e) => setCreateDesc(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--frame)',
-                      background: 'var(--field, rgba(0,0,0,0.15))',
-                      color: 'var(--text)',
-                      fontSize: 13,
-                      resize: 'none',
-                    }}
+                    style={{ width: '100%', resize: 'none' }}
                   />
                 </div>
 
@@ -1218,15 +1055,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: PENDING INVITES */}
           {noClanTab === 'invites' && (
             <section
-              style={{
-                padding: '20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             >
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.invitesTitle')}
@@ -1242,19 +1071,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   {clanData?.pending_invites?.map((inv) => (
                     <div
                       key={inv.id}
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: 6,
-                        background: 'var(--surface-soft)',
-                        border: '1px solid var(--line)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
+                      className="split-row" style={{ padding: '12px 16px', borderRadius: 6, background: 'var(--surface-soft)', border: '1px solid var(--line)', alignItems: 'center' }}
                     >
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--primary-bottom, #0284c7)' }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--link)' }}>
                             [{inv.clan_tag}]
                           </span>
                           <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>
@@ -1292,15 +1113,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
           {/* TAB: BROWSE CLANS */}
           {noClanTab === 'browse' && (
             <section
-              style={{
-                padding: '20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
@@ -1308,18 +1121,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 </h2>
                 <input
                   type="text"
-                  placeholder={t('clan.browsePlaceholder')}
+                  placeholder={t('clan.browsePlaceholder')} aria-label={t('clan.browsePlaceholder')}
                   value={browseFilter}
                   onChange={(e) => setBrowseFilter(e.target.value)}
-                  style={{
-                    minWidth: 220,
-                    padding: '6px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--field, rgba(0,0,0,0.15))',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                  }}
+                  style={{ minWidth: 220 }}
                 />
               </div>
 
@@ -1342,7 +1147,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       {filteredClans.map((c) => (
                         <tr key={c.id} style={{ borderBottom: '1px solid var(--line)' }}>
                           <td style={{ padding: '10px 10px' }}>
-                            <span style={{ fontWeight: 700, color: 'var(--primary-bottom, #0284c7)', marginRight: 6 }}>
+                            <span style={{ fontWeight: 700, color: 'var(--link)', marginRight: 6 }}>
                               [{c.tag}]
                             </span>
                             <span style={{ fontWeight: 600, color: 'var(--text)' }}>{c.name}</span>
@@ -1355,15 +1160,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               <button
                                 type="button"
                                 onClick={() => onOpenProfile(c.leader_username)}
-                                style={{
-                                  background: 'none',
-                                  border: 0,
-                                  padding: 0,
-                                  color: 'var(--link)',
-                                  cursor: 'pointer',
-                                  font: 'inherit',
-                                  textDecoration: 'underline',
-                                }}
+                                className="btn-link"
                                 title={t('clan.viewProfileTitle', { name: displayPlayerName(c.leader_username) })}
                               >
                                 {displayPlayerName(c.leader_username)}
@@ -1373,7 +1170,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             )}
                           </td>
                           <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{formatNumber(locale, c.member_count)}</td>
-                          <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: '#eab308' }}>
+                          <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--warning)' }}>
                             {formatCoinsLabel(c.coins, locale)}
                           </td>
                         </tr>
@@ -1394,38 +1191,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         <div
           role="dialog"
           aria-modal="true"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 100,
-            padding: 20,
-          }}
+          className="aero-modal-backdrop"
         >
           <div
-            style={{
-              width: '100%',
-              maxWidth: 380,
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 10,
-              padding: 20,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-            }}
+            className="aero-modal"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.modalInviteTitle')}
               </h3>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                aria-label={locale === 'en' ? 'Close' : 'Закрыть'}
                 onClick={() => setInviteModalOpen(false)}
               >
                 ×
@@ -1436,18 +1214,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <input
                 type="text"
                 required
-                placeholder={t('clan.modalInvitePlaceholder')}
+                placeholder={t('clan.modalInvitePlaceholder')} aria-label={t('clan.modalInvitePlaceholder')}
                 value={inviteUsername}
                 onChange={(e) => setInviteUsername(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--field, rgba(0,0,0,0.15))',
-                  color: 'var(--text)',
-                  fontSize: 13,
-                }}
+                style={{ width: '100%' }}
               />
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -1479,38 +1249,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         <div
           role="dialog"
           aria-modal="true"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 100,
-            padding: 20,
-          }}
+          className="aero-modal-backdrop"
         >
           <div
-            style={{
-              width: '100%',
-              maxWidth: 380,
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 10,
-              padding: 20,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-            }}
+            className="aero-modal"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {bankOp === 'deposit' ? t('clan.modalBankDepositTitle') : t('clan.modalBankWithdrawTitle')}
               </h3>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                aria-label={locale === 'en' ? 'Close' : 'Закрыть'}
                 onClick={() => setBankModalOpen(false)}
               >
                 ×
@@ -1522,19 +1273,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 type="text"
                 inputMode="numeric"
                 required
-                placeholder={t('clan.modalBankPlaceholder')}
+                placeholder={t('clan.modalBankPlaceholder')} aria-label={t('clan.modalBankPlaceholder')}
                 value={bankAmountInput}
                 onChange={(e) => setBankAmountInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--field, rgba(0,0,0,0.15))',
-                  color: 'var(--text)',
-                  fontSize: 14,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
+                style={{ width: '100%', fontVariantNumeric: 'tabular-nums' }}
               />
 
               {/* Quick Presets */}
@@ -1585,38 +1327,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         <div
           role="dialog"
           aria-modal="true"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 100,
-            padding: 20,
-          }}
+          className="aero-modal-backdrop"
         >
           <div
-            style={{
-              width: '100%',
-              maxWidth: 380,
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 10,
-              padding: 20,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-            }}
+            className="aero-modal"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.modalRelationTitle')}
               </h3>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                aria-label={locale === 'en' ? 'Close' : 'Закрыть'}
                 onClick={() => setRelationModalOpen(false)}
               >
                 ×
@@ -1632,19 +1355,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   type="text"
                   required
                   maxLength={6}
-                  placeholder={t('clan.modalRelationTagPlaceholder')}
+                  placeholder={t('clan.modalRelationTagPlaceholder')} aria-label={t('clan.modalRelationTagPlaceholder')}
                   value={relationTag}
                   onChange={(e) => setRelationTag(e.target.value.toUpperCase())}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--field, rgba(0,0,0,0.15))',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                    fontWeight: 700,
-                  }}
+                  style={{ width: '100%', fontWeight: 700 }}
                 />
               </div>
 

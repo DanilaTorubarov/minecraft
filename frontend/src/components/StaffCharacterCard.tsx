@@ -95,21 +95,13 @@ export default function StaffCharacterCard({ visible }: Props) {
 
   return (
     <div
-      style={{
-        padding: '14px 16px',
-        background: 'var(--surface)',
-        border: '1px solid var(--frame)',
-        borderRadius: 8,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
+      className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <div className="split-row" style={{ alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 13 }}>{t('admin.staffChar.title')}</strong>
           {data && (
-            <span className="aero-badge" data-tone={rankTone} style={{ fontSize: 10 }}>
+            <span className="aero-badge" data-tone={rankTone} style={{ fontSize: 11 }}>
               {rankBadge}
             </span>
           )}
@@ -144,7 +136,7 @@ export default function StaffCharacterCard({ visible }: Props) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'wrap' }}>
           <span style={{ color: 'var(--muted)' }}>{t('admin.staffChar.linked')}</span>
           <strong style={{ fontFamily: 'monospace' }}>{displayPlayerName(data.character.username)}</strong>
-          <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+          <span className="aero-badge" data-tone="ok" style={{ fontSize: 11 }}>
             Spectator · /vanish
           </span>
         </div>

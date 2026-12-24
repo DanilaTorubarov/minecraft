@@ -22,6 +22,7 @@ import { useStakedBalance } from '../lib/useMinigames'
 import { playSound } from '../lib/sounds'
 import { clampBet, formatCoins, formatCoinsLabel, formatMultiplier, formatReturn, minigameFailure, newClientId, wait,
   type ChestSpin, type MinigameRules, type Payer } from '../lib/minigames'
+import PageHero from './PageHero'
 
 const ITEMS: Record<string, string> = { diamond, heart_of_the_sea: heart, trident, nautilus_shell: shell,
   prismarine_crystals: crystals, prismarine_shard: shard, pufferfish, tropical_fish: fish }
@@ -165,12 +166,12 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         <span className="chest-balance-num">{formatCoins(balance, locale)}</span>
         <span className="chest-balance-label">{bankCoinWord}</span>
       </div>
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <div className="games-pocket-wrap">
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         {pending && !accounts.some((account) => account.uuid === pending.uuid) ? <span>{t('games.chest.recoverUnlinked')}</span> : <PayerSelect payer={selectedPayer} accounts={accounts} onChoose={onChoosePayer} disabled={busy || pending !== null} />}
       </div>
     </div>
-    <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.chest.title')}</h1><p className="page-sub">{t('games.chest.subtitle')}</p></div></div>
+    <PageHero icon={icon} title={t('games.chest.title')} subtitle={t('games.chest.subtitle')} />
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     {pending && !busy && <p className="note">{t('games.chest.unresolvedNote', { player: displayPlayerName(accounts.find((account) => account.uuid === pending.uuid)?.username) || t('games.chest.prevPlayerFallback') })}</p>}
     <div className="game-layout">
@@ -215,7 +216,7 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
               {history.slice(0, 4).map((entry) => (
                 <li key={entry.round_id}>
                   <span className="muted" style={{ fontSize: 12 }}>{formatCoinsLabel(entry.bet, locale)}</span>
-                  <strong style={{ color: entry.payout > 0 ? '#16a34a' : 'var(--muted)' }}>
+                  <strong style={{ color: entry.payout > 0 ? 'var(--success)' : 'var(--muted)' }}>
                     {entry.payout > 0 ? `+${formatCoinsLabel(entry.payout, locale)}` : '—'}
                   </strong>
                 </li>

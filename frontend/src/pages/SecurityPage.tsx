@@ -5,6 +5,8 @@ import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
+import securityIcon from '../assets/icons/vista-firewall-on.png'
+import PageHero from '../components/PageHero'
 
 function LockGlyph() {
   return (
@@ -99,10 +101,7 @@ export default function SecurityPage() {
 
   return (
     <div className="sec-shell">
-      <div className="page-head" style={{ marginBottom: 0 }}>
-        <h1>{t('security.title')}</h1>
-        <p className="page-sub">{t('security.subtitle')}</p>
-      </div>
+      <PageHero icon={securityIcon} title={t('security.title')} subtitle={t('security.subtitle')} />
 
       {/* Show top warning banner ONLY when email is NOT verified (no redundant banner when verified) */}
       {security !== null && !verified && (

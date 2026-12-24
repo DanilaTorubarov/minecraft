@@ -7,6 +7,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { formatDistance } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
 import bookIcon from '../assets/icons/vista-book-3.png'
+import PageHero from '../components/PageHero'
 
 const CATEGORY_IDS = ['balance', 'playtime', 'kills', 'mining', 'placed', 'distance', 'advancements'] as const
 
@@ -43,6 +44,13 @@ function formatLeaderboardScore(categoryId: string, value: number, locale: Local
     default:
       return formatNumber(locale, value)
   }
+}
+
+/** The overview cards name the unit in their badge, so narrow rows show the number alone. */
+function formatOverviewScore(categoryId: string, value: number, locale: Locale): string {
+  return categoryId === 'playtime' || categoryId === 'distance'
+    ? formatLeaderboardScore(categoryId, value, locale)
+    : formatNumber(locale, value)
 }
 
 type Props = {
@@ -167,17 +175,11 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <header className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={bookIcon} alt="" style={{ width: 36, height: 36, objectFit: 'contain', flexShrink: 0 }} />
-          <div>
-            <h1>{t('lb.title')}</h1>
-            <p className="page-sub">
-              {activeCategory === 'all'
-                ? t('lb.subtitleAll')
-                : activeCategoryMeta?.description}
-            </p>
-          </div>
-        </header>
+        <PageHero
+          icon={bookIcon}
+          title={t('lb.title')}
+          subtitle={activeCategory === 'all' ? t('lb.subtitleAll') : activeCategoryMeta?.description}
+        />
 
         {/* Category Navigation Tabs */}
         <nav role="tablist" className="aero-tabs" aria-label={t('lb.categoriesAria')}>
@@ -290,7 +292,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                                   </div>
                                 </td>
                                 <td className="td-score">
-                                  <span className="score-val">{formatLeaderboardScore(cat.id, entry.value, locale)}</span>
+                                  <span className="score-val">{formatOverviewScore(cat.id, entry.value, locale)}</span>
                                 </td>
                               </tr>
                             )
@@ -331,14 +333,14 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                   {playerCountLabel}
                 </span>
               </div>
-              <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
+              <div className="field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, margin: 0 }}>
                 <input
                   type="search"
                   placeholder={t('lb.searchPlaceholder', { label: activeCategoryMeta?.label ?? '' })}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   aria-label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
-                  style={{ width: 210, minHeight: 33, padding: '6px 10px' }}
+                  style={{ width: 210 }}
                 />
                 {search && (
                   <button

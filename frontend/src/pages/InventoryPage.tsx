@@ -373,7 +373,6 @@ export default function InventoryPage({
                 <button
                   type="button"
                   className="btn btn-quiet"
-                  style={{ minHeight: '28px', padding: '2px 10px', fontSize: '12px' }}
                   onClick={() => {
                     setFilter('all')
                     setSearchQuery('')

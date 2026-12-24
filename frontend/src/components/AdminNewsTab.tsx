@@ -297,7 +297,7 @@ export default function AdminNewsTab({ visible }: Props) {
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder={t('admin.news.bodyPlaceholder')}
-              style={{ fontFamily: 'Consolas, ui-monospace, monospace', fontSize: 13 }}
+              style={{ fontFamily: 'Consolas, ui-monospace, monospace' }}
             />
           ) : (
             <div className="news-preview-box">
@@ -328,7 +328,7 @@ export default function AdminNewsTab({ visible }: Props) {
 
         {posts.map((post) => (
           <article key={post.id} className="aero-card" style={{ display: 'grid', gap: 6 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+            <div className="split-row" style={{ alignItems: 'flex-start' }}>
               <div style={{ display: 'grid', gap: 3 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   {post.pinned && <span className="aero-badge" data-tone="accent">{t('news.pinned')}</span>}

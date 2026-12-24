@@ -16,6 +16,7 @@ import {
   validateReportDraft,
   type ReportKind,
 } from '../lib/reports'
+import PageHero from '../components/PageHero'
 
 type Props = {
   /** Opens the Account window (used by the sign-in call to action). */
@@ -138,10 +139,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
     return (
       <div className="workspace stats-workspace">
         <main className="main">
-          <div className="page-head">
-            <h1>{t('reports.title')}</h1>
-            <p className="page-sub">{t('reports.guestSub')}</p>
-          </div>
+          <PageHero icon={warningIcon} title={t('reports.title')} subtitle={t('reports.guestSub')} />
           <div className="note">
             <p>{t('reports.guestNote')}</p>
             {onOpenAccount && (
@@ -158,13 +156,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <section className="reports-hero">
-          <img src={warningIcon} alt="" className="reports-hero-icon" draggable={false} />
-          <div>
-            <h1>{t('reports.title')}</h1>
-            <p className="page-sub">{t('reports.userSub')}</p>
-          </div>
-        </section>
+        <PageHero icon={warningIcon} title={t('reports.title')} subtitle={t('reports.userSub')} />
 
         {successNote && <p className="note" data-tone="success" role="status">{successNote}</p>}
         {formError && <p className="note" data-tone="error" role="alert">{formError}</p>}
@@ -328,7 +320,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
                         <input
                           type="text"
                           maxLength={2000}
-                          placeholder={t('reports.replyPlaceholder')}
+                          placeholder={t('reports.replyPlaceholder')} aria-label={t('reports.replyPlaceholder')}
                           value={replyDrafts[report.id] ?? ''}
                           onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [report.id]: e.target.value }))}
                           style={{ flex: '1 1 200px' }}

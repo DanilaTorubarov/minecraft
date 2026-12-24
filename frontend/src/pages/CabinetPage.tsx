@@ -34,6 +34,8 @@ import { useStatistics } from '../lib/useStatistics'
 import { useI18n } from '../lib/useI18n'
 import StatusBadge from '../components/StatusBadge'
 import BankTransferCard from '../components/BankTransferCard'
+import accountIcon from '../assets/icons/vista-get-started.png'
+import PageHero from '../components/PageHero'
 
 const ACCOUNT_LIMIT = 3
 
@@ -412,13 +414,11 @@ function CabinetPage() {
 
   return (
     <div className="acct-shell">
-      <div className="page-head" style={{ marginBottom: 0 }}>
-        <h1>{t('cabinet.title')}</h1>
-        <p className="page-sub">
-          {t('cabinet.signedInAs', { login: '' })}
-          <strong>{user.login_displayed}</strong>
-        </p>
-      </div>
+      <PageHero
+        icon={accountIcon}
+        title={t('cabinet.title')}
+        subtitle={<>{t('cabinet.signedInAs', { login: '' })}<strong>{user.login_displayed}</strong></>}
+      />
 
       {error !== '' && (
         <p className="note" data-tone="error" role="alert">
@@ -484,7 +484,7 @@ function CabinetPage() {
                     const isResetDone = mcResetSuccess?.uuid === account.uuid
                     const resetRemaining = Math.max(0, Math.ceil((mcResetExpiresAt - now) / 1000))
                     return (
-                      <li className="acct-linked-row" key={account.uuid} style={{ flexWrap: 'wrap' }}>
+                      <li className="acct-linked-row" key={account.uuid}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <button
@@ -505,9 +505,9 @@ function CabinetPage() {
                           <span className="row-id" title={account.uuid}>
                             {account.uuid}
                           </span>
+                          <span className="acct-linked-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
                         </div>
                         <div className="acct-linked-actions" style={{ flexWrap: 'wrap' }}>
-                          <span className="acct-linked-date">{t('cabinet.linkedDate', { date: formatDate(account.linked_at, locale) })}</span>
                           <button
                             type="button"
                             className="btn btn-quiet btn-sm"
@@ -530,12 +530,12 @@ function CabinetPage() {
                           <div
                             role="status"
                             style={{
-                              flexBasis: '100%',
+                              gridColumn: '1 / -1',
                               marginTop: 10,
                               padding: '10px 12px',
                               borderRadius: 10,
-                              background: 'var(--status-ok-bg, rgba(34, 197, 94, 0.12))',
-                              border: '1px solid var(--status-ok-border, rgba(34, 197, 94, 0.35))',
+                              background: 'var(--status-ok-bg, color-mix(in srgb, var(--success) 12%, transparent))',
+                              border: '1px solid var(--status-ok-border, color-mix(in srgb, var(--success) 35%, transparent))',
                               fontSize: '0.88rem',
                             }}
                           >
@@ -546,7 +546,7 @@ function CabinetPage() {
                         {isResetOpen && (
                           <div
                             style={{
-                              flexBasis: '100%',
+                              gridColumn: '1 / -1',
                               marginTop: 12,
                               padding: 14,
                               borderRadius: 12,

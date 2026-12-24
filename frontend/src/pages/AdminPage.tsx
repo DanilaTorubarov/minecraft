@@ -77,6 +77,7 @@ import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import pcIcon from '../assets/icons/vista-pc-1.png'
 import pc2Icon from '../assets/icons/vista-pc-2.png'
 import warningIcon from '../assets/icons/vista-warning.png'
+import PageHero from '../components/PageHero'
 
 const LOG_LEVEL_PREFIX = /^\[[A-Z]+\]\s*/
 
@@ -959,54 +960,21 @@ export default function AdminPage({ visible }: Props) {
         : 0
 
   const tps1m = metrics?.tps?.[0] ?? 20.0
-  const tpsColor = tps1m >= 19.5 ? '#16a34a' : tps1m >= 17.0 ? '#d97706' : '#dc2626'
+  const tpsColor = tps1m >= 19.5 ? 'var(--success)' : tps1m >= 17.0 ? 'var(--warning)' : 'var(--danger)'
 
   return (
     <div
       className="workspace admin-workspace"
-      style={{
-        padding: '20px 24px',
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 16,
-        position: 'relative',
-        minHeight: '100%',
-      }}
     >
-      {/* Header Banner */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 16,
-          padding: '16px 20px',
-          background: 'var(--surface-soft)',
-          border: '1px solid var(--line)',
-          borderRadius: 8,
-          backdropFilter: 'blur(16px)',
-        }}
+      <PageHero
+        icon={adminIcon}
+        title={isModeratorOnly ? t('admin.modPanel.title') : t('admin.title')}
+        subtitle={isModeratorOnly
+          ? t('admin.modPanel.subtitle')
+          : isFullAdmin
+            ? t('admin.subtitleFull')
+            : t('admin.subtitleReadonly')}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <img src={adminIcon} alt="" style={{ width: 40, height: 40, flexShrink: 0 }} />
-          <div>
-            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-              {isModeratorOnly ? t('admin.modPanel.title') : t('admin.title')}
-            </h1>
-            <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
-              {isModeratorOnly
-                ? t('admin.modPanel.subtitle')
-                : isFullAdmin
-                  ? t('admin.subtitleFull')
-                  : t('admin.subtitleReadonly')}
-            </p>
-          </div>
-        </div>
-
-        {/* Live Server Indicator */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {isFullAdmin && (
             <button
               type="button"
@@ -1016,48 +984,12 @@ export default function AdminPage({ visible }: Props) {
               {t('admin.lock')}
             </button>
           )}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '6px 12px',
-              borderRadius: 20,
-              background: metrics?.is_live ? 'rgba(34, 197, 94, 0.15)' : 'rgba(156, 163, 175, 0.15)',
-              border: metrics?.is_live
-                ? '1px solid rgba(34, 197, 94, 0.4)'
-                : '1px solid rgba(156, 163, 175, 0.3)',
-            }}
-          >
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                background: metrics?.is_live ? '#16a34a' : '#9ca3af',
-                boxShadow: metrics?.is_live ? '0 0 8px #16a34a' : 'none',
-              }}
-            />
-            <span style={{ fontSize: 12, fontWeight: 600, color: metrics?.is_live ? '#16a34a' : 'var(--muted)' }}>
-              {metrics?.is_live ? t('admin.serverLive') : t('admin.serverOffline')}
-            </span>
-          </div>
-          {metrics?.server_version && (
-            <span
-              style={{
-                fontSize: 11,
-                color: 'var(--muted)',
-                padding: '4px 8px',
-                borderRadius: 4,
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-              }}
-            >
-              {metrics.server_version}
-            </span>
-          )}
-        </div>
-      </div>
+          <span className="aero-badge" data-tone={metrics?.is_live ? 'ok' : undefined}>
+            <span className="status-dot" aria-hidden="true" />
+            {metrics?.is_live ? t('admin.serverLive') : t('admin.serverOffline')}
+          </span>
+          {metrics?.server_version && <span className="aero-badge">{metrics.server_version}</span>}
+      </PageHero>
 
       {/* Shell: Sidebar nav + Content */}
       <div className="admin-shell">
@@ -1106,12 +1038,12 @@ export default function AdminPage({ visible }: Props) {
               <img src={tab.icon} alt="" style={{ width: 15, height: 15, objectFit: 'contain' }} />
               <span>{tab.label}</span>
               {tab.id === 'metrics' && metrics && (
-                <span className="aero-badge" style={{ marginLeft: 2, fontSize: 10 }}>
+                <span className="aero-badge" style={{ marginLeft: 2, fontSize: 11 }}>
                   {metrics.online_count}
                 </span>
               )}
               {tab.id === 'reports' && reportsFilter === 'open' && reports.length > 0 && (
-                <span className="aero-badge" data-tone="warn" style={{ marginLeft: 2, fontSize: 10 }}>
+                <span className="aero-badge" data-tone="warn" style={{ marginLeft: 2, fontSize: 11 }}>
                   {reports.length}
                 </span>
               )}
@@ -1149,15 +1081,7 @@ export default function AdminPage({ visible }: Props) {
           >
             {/* TPS Card */}
             <div
-              style={{
-                padding: '16px 18px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
@@ -1191,15 +1115,7 @@ export default function AdminPage({ visible }: Props) {
 
             {/* RAM Usage Card */}
             <div
-              style={{
-                padding: '16px 18px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
@@ -1233,7 +1149,7 @@ export default function AdminPage({ visible }: Props) {
                     height: '100%',
                     width: `${Math.min(100, Math.max(0, ramPercent))}%`,
                     background:
-                      ramPercent > 85 ? '#ef4444' : ramPercent > 70 ? '#f59e0b' : 'var(--primary-bottom, #0284c7)',
+                      ramPercent > 85 ? 'var(--danger)' : ramPercent > 70 ? 'var(--warning)' : 'var(--link)',
                     transition: 'width 300ms ease',
                   }}
                 />
@@ -1242,15 +1158,7 @@ export default function AdminPage({ visible }: Props) {
 
             {/* Online Players Count Card */}
             <div
-              style={{
-                padding: '16px 18px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
+              className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
@@ -1274,15 +1182,7 @@ export default function AdminPage({ visible }: Props) {
 
           {/* Online Players Table & Actions */}
           <section
-            style={{
-              padding: '16px 20px',
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
+            className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1290,14 +1190,7 @@ export default function AdminPage({ visible }: Props) {
                   {t('admin.players.title')}
                 </h2>
                 <span
-                  style={{
-                    fontSize: 11,
-                    padding: '2px 8px',
-                    borderRadius: 10,
-                    background: 'var(--surface-soft)',
-                    border: '1px solid var(--line)',
-                    color: 'var(--muted)',
-                  }}
+                  className="aero-badge"
                 >
                   {t('admin.players.count', { shown: filteredPlayers.length, total: metrics?.online_count ?? 0 })}
                 </span>
@@ -1306,18 +1199,10 @@ export default function AdminPage({ visible }: Props) {
               {/* Player Search Input */}
               <input
                 type="text"
-                placeholder={t('admin.players.searchPlaceholder')}
+                placeholder={t('admin.players.searchPlaceholder')} aria-label={t('admin.players.searchPlaceholder')}
                 value={playerSearch}
                 onChange={(e) => setPlayerSearch(e.target.value)}
-                style={{
-                  minWidth: 240,
-                  padding: '6px 12px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--field, rgba(0,0,0,0.15))',
-                  color: 'var(--text)',
-                  fontSize: 12,
-                }}
+                style={{ minWidth: 240 }}
               />
             </div>
 
@@ -1352,7 +1237,7 @@ export default function AdminPage({ visible }: Props) {
                             </span>
                             <div>
                               <div style={{ fontWeight: 600, color: 'var(--text)' }}>{displayPlayerName(p.username)}</div>
-                              <code style={{ fontSize: 10, color: 'var(--muted)' }}>{p.uuid.slice(0, 8)}…</code>
+                              <code style={{ fontSize: 11, color: 'var(--muted)' }}>{p.uuid.slice(0, 8)}…</code>
                             </div>
                           </div>
                         </td>
@@ -1362,25 +1247,18 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums' }}>
                           {p.health} / 20
                         </td>
-                        <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? '#16a34a' : '#d97706' }}>
+                        <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? 'var(--success)' : 'var(--warning)' }}>
                           {t('admin.players.pingMs', { ms: p.ping })}
                         </td>
                         <td style={{ padding: '10px 10px' }}>
                           {p.is_muted ? (
                             <span
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                color: '#ef4444',
-                                background: 'rgba(239, 68, 68, 0.15)',
-                                padding: '2px 6px',
-                                borderRadius: 4,
-                              }}
+                              className="aero-badge" data-tone="danger"
                             >
                               {t('admin.players.mutedBadge')}
                             </span>
                           ) : (
-                            <span style={{ fontSize: 11, color: '#16a34a' }}>{t('admin.players.activeStatus')}</span>
+                            <span style={{ fontSize: 11, color: 'var(--success)' }}>{t('admin.players.activeStatus')}</span>
                           )}
                         </td>
                         <td style={{ padding: '10px 10px', textAlign: 'right' }}>
@@ -1451,7 +1329,7 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {activeTab === 'console' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="split-row" style={{ alignItems: 'center' }}>
             <div style={{ fontSize: 13, color: 'var(--muted)' }}>
               {t('admin.console.subtitle')}
             </div>
@@ -1528,7 +1406,7 @@ export default function AdminPage({ visible }: Props) {
                 style={{
                   fontFamily: 'monospace',
                   fontWeight: 700,
-                  color: 'var(--primary-bottom, #0284c7)',
+                  color: 'var(--link)',
                   fontSize: 14,
                 }}
               >
@@ -1536,7 +1414,7 @@ export default function AdminPage({ visible }: Props) {
               </span>
               <input
                 type="text"
-                placeholder={t('admin.console.placeholder')}
+                placeholder={t('admin.console.placeholder')} aria-label={t('admin.console.placeholder')}
                 value={commandInput}
                 onChange={(e) => setCommandInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1558,15 +1436,7 @@ export default function AdminPage({ visible }: Props) {
                     }
                   }
                 }}
-                style={{
-                  flex: 1,
-                  border: 'none',
-                  background: 'transparent',
-                  color: 'var(--text)',
-                  fontFamily: 'monospace',
-                  fontSize: 13,
-                  outline: 'none',
-                }}
+                style={{ flex: 1, fontFamily: 'monospace' }}
               />
               <button
                 type="submit"
@@ -1580,14 +1450,9 @@ export default function AdminPage({ visible }: Props) {
 
           {/* Executed Console Commands Audit History (read-only for all admins) */}
           <section
-            style={{
-              padding: '14px 18px',
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-            }}
+            className="aero-card"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div className="split-row" style={{ alignItems: 'center', marginBottom: 10 }}>
               <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>
                 {t('admin.console.historyTitle')}
               </h2>
@@ -1626,7 +1491,7 @@ export default function AdminPage({ visible }: Props) {
                         <td style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--text)' }}>
                           {displayPlayerName(item.admin_name)}
                         </td>
-                        <td style={{ padding: '6px 8px', fontFamily: 'monospace', color: '#0284c7', wordBreak: 'break-word' }}>
+                        <td style={{ padding: '6px 8px', fontFamily: 'monospace', color: 'var(--link)', wordBreak: 'break-word' }}>
                           /{item.command}
                         </td>
                       </tr>
@@ -1644,7 +1509,7 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {activeTab === 'moderation' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="split-row" style={{ alignItems: 'center' }}>
             <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
               {t('admin.mod.title')}
             </h2>
@@ -1660,27 +1525,12 @@ export default function AdminPage({ visible }: Props) {
           {/* Active Bans Section (hidden for moderators) */}
           {!isModeratorOnly && (
           <section
-            style={{
-              padding: '16px 20px',
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
+            className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>{t('admin.mod.bansTitle')}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--danger)' }}>{t('admin.mod.bansTitle')}</span>
               <span
-                style={{
-                  fontSize: 11,
-                  padding: '2px 8px',
-                  borderRadius: 10,
-                  background: 'rgba(239, 68, 68, 0.15)',
-                  color: '#ef4444',
-                  fontWeight: 600,
-                }}
+                className="aero-badge" data-tone="danger"
               >
                 {modList.bans.length}
               </span>
@@ -1712,7 +1562,7 @@ export default function AdminPage({ visible }: Props) {
                         </td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.reason}</td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.banned_by_or_muted_by}</td>
-                        <td style={{ padding: '8px 10px', color: b.expires_at ? '#d97706' : '#ef4444' }}>
+                        <td style={{ padding: '8px 10px', color: b.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
                           {b.expires_at ? formatDateTime(locale, b.expires_at) : t('admin.mod.permanent')}
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
@@ -1735,27 +1585,12 @@ export default function AdminPage({ visible }: Props) {
 
           {/* Active Mutes Section */}
           <section
-            style={{
-              padding: '16px 20px',
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
+            className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b' }}>{t('admin.mod.mutesTitle')}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--warning)' }}>{t('admin.mod.mutesTitle')}</span>
               <span
-                style={{
-                  fontSize: 11,
-                  padding: '2px 8px',
-                  borderRadius: 10,
-                  background: 'rgba(245, 158, 11, 0.15)',
-                  color: '#f59e0b',
-                  fontWeight: 600,
-                }}
+                className="aero-badge" data-tone="warn"
               >
                 {modList.mutes.length}
               </span>
@@ -1787,7 +1622,7 @@ export default function AdminPage({ visible }: Props) {
                         </td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.reason}</td>
                         <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.banned_by_or_muted_by}</td>
-                        <td style={{ padding: '8px 10px', color: m.expires_at ? '#d97706' : '#ef4444' }}>
+                        <td style={{ padding: '8px 10px', color: m.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
                           {m.expires_at ? formatDateTime(locale, m.expires_at) : t('admin.mod.permanent')}
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'right' }}>
@@ -1831,34 +1666,17 @@ export default function AdminPage({ visible }: Props) {
           >
             <input
               type="text"
-              placeholder={t('admin.chat.keywordPlaceholder')}
+              placeholder={t('admin.chat.keywordPlaceholder')} aria-label={t('admin.chat.keywordPlaceholder')}
               value={chatQuery}
               onChange={(e) => setChatQuery(e.target.value)}
-              style={{
-                flex: 1,
-                minWidth: 200,
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--field, rgba(0,0,0,0.15))',
-                color: 'var(--text)',
-                fontSize: 12,
-              }}
+              style={{ flex: 1, minWidth: 200 }}
             />
             <input
               type="text"
-              placeholder={t('admin.chat.senderPlaceholder')}
+              placeholder={t('admin.chat.senderPlaceholder')} aria-label={t('admin.chat.senderPlaceholder')}
               value={chatUserFilter}
               onChange={(e) => setChatUserFilter(e.target.value)}
-              style={{
-                width: 180,
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--field, rgba(0,0,0,0.15))',
-                color: 'var(--text)',
-                fontSize: 12,
-              }}
+              style={{ width: 180 }}
             />
             <button
               type="submit"
@@ -1871,17 +1689,7 @@ export default function AdminPage({ visible }: Props) {
 
           {/* Chat List */}
           <div
-            style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-              padding: '12px 16px',
-              maxHeight: 460,
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
+            className="aero-card" style={{ maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}
           >
             {chatLogs.length === 0 ? (
               <p style={{ textAlign: 'center', color: 'var(--muted)', padding: 32 }}>{t('admin.chat.empty')}</p>
@@ -1905,11 +1713,11 @@ export default function AdminPage({ visible }: Props) {
                   </span>
                   <span
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       padding: '1px 5px',
                       borderRadius: 4,
-                      background: msg.source === 'game' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                      color: msg.source === 'game' ? '#16a34a' : '#0284c7',
+                      background: msg.source === 'game' ? 'color-mix(in srgb, var(--success) 15%, transparent)' : 'color-mix(in srgb, var(--link) 15%, transparent)',
+                      color: msg.source === 'game' ? 'var(--success)' : 'var(--link)',
                       fontWeight: 600,
                       flexShrink: 0,
                     }}
@@ -1942,7 +1750,6 @@ export default function AdminPage({ visible }: Props) {
                 value={reportsFilter}
                 onChange={(e) => setReportsFilter(e.target.value as typeof reportsFilter)}
                 aria-label={t('admin.reports.filterAria')}
-                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--field)', color: 'var(--text)', fontSize: 12 }}
               >
                 <option value="open">{reportStatusLabel('open', locale)}</option>
                 <option value="reviewed">{reportStatusLabel('reviewed', locale)}</option>
@@ -2038,11 +1845,11 @@ export default function AdminPage({ visible }: Props) {
                         ))}
                       </div>
                     )}
-                    <div className="field" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                    <div className="field" style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
                       <input
                         type="text"
                         maxLength={2000}
-                        placeholder={t('admin.reports.notePlaceholder')}
+                        placeholder={t('admin.reports.notePlaceholder')} aria-label={t('admin.reports.notePlaceholder')}
                         value={noteVal}
                         onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
                         onKeyDown={(e) => {
@@ -2133,7 +1940,7 @@ export default function AdminPage({ visible }: Props) {
                   className="inv-search-input"
                   value={inspectQuery}
                   onChange={(e) => setInspectQuery(e.target.value)}
-                  placeholder={t('admin.inv.searchPlaceholder')}
+                  placeholder={t('admin.inv.searchPlaceholder')} aria-label={t('admin.inv.searchPlaceholder')}
                 />
               </div>
               <button type="submit" className="btn btn-primary btn-sm" disabled={inspectListLoading}>
@@ -2190,7 +1997,7 @@ export default function AdminPage({ visible }: Props) {
                       <span style={{ fontWeight: selected ? 700 : 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {displayPlayerName(entry.username)}
                       </span>
-                      <span className="aero-badge" style={{ fontSize: 10, flexShrink: 0 }}>
+                      <span className="aero-badge" style={{ fontSize: 11, flexShrink: 0 }}>
                         {entry.has_inventory && entry.has_ender_chest
                           ? t('admin.inv.hasBoth')
                           : entry.has_inventory
@@ -2534,8 +2341,7 @@ export default function AdminPage({ visible }: Props) {
                                       </strong>
                                       <button
                                         type="button"
-                                        className="btn btn-quiet"
-                                        style={{ fontSize: 11, padding: '2px 8px', minHeight: 22 }}
+                                        className="btn btn-xs btn-quiet"
                                         onClick={() => setInspectSubIndex(null)}
                                       >
                                         {t('admin.inv.closeNested')}
@@ -2590,7 +2396,7 @@ export default function AdminPage({ visible }: Props) {
             <input
               type="search"
               className="aero-input"
-              placeholder={t('admin.anticheat.searchPlaceholder')}
+              placeholder={t('admin.anticheat.searchPlaceholder')} aria-label={t('admin.anticheat.searchPlaceholder')}
               value={anticheatQuery}
               onChange={(e) => setAnticheatQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -2600,7 +2406,7 @@ export default function AdminPage({ visible }: Props) {
             />
             <select
               className="aero-input"
-              value={anticheatEventFilter}
+              value={anticheatEventFilter} aria-label={locale === 'en' ? 'Event type' : 'Тип события'}
               onChange={(e) => {
                 const next = e.target.value
                 setAnticheatEventFilter(next)
@@ -2710,13 +2516,7 @@ export default function AdminPage({ visible }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {isFullAdmin && casinoPool && (
             <section
-              style={{
-                padding: '16px 20px',
-                background: 'var(--surface)',
-                border: '1px solid var(--frame)',
-                borderRadius: 8,
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.15)',
-              }}
+              className="aero-card"
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
@@ -2765,13 +2565,7 @@ export default function AdminPage({ visible }: Props) {
               <>
               {/* Target Account Selector */}
               <section
-                style={{
-                  padding: '16px 20px',
-                  background: 'var(--surface)',
-                  border: '1px solid var(--frame)',
-                  borderRadius: 8,
-                  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.15)',
-                }}
+                className="aero-card"
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{t('admin.econ.targetAccount')}</span>
@@ -2803,10 +2597,10 @@ export default function AdminPage({ visible }: Props) {
                           padding: '8px 14px',
                           borderRadius: 6,
                           border: isSelected
-                            ? '1px solid var(--primary-edge, #0284c7)'
+                            ? '1px solid var(--link)'
                             : '1px solid var(--line)',
                           background: isSelected
-                            ? 'linear-gradient(rgba(14, 165, 233, 0.2), rgba(2, 132, 199, 0.3))'
+                            ? 'linear-gradient(color-mix(in srgb, var(--link) 20%, transparent), color-mix(in srgb, var(--link) 30%, transparent))'
                             : 'var(--surface-soft)',
                           color: 'var(--text)',
                           cursor: 'pointer',
@@ -2820,15 +2614,7 @@ export default function AdminPage({ visible }: Props) {
                         <span>{displayPlayerName(acc.username)}</span>
                         {acc.is_self && (
                           <span
-                            style={{
-                              fontSize: 10,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(14, 165, 233, 0.25)',
-                              color: '#0284c7',
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                            }}
+                            className="aero-badge" data-tone="info"
                           >
                             {t('admin.econ.you')}
                           </span>
@@ -2846,15 +2632,7 @@ export default function AdminPage({ visible }: Props) {
                 <>
                   {/* Current Balance Display Card */}
                   <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '20px 24px',
-                      background: 'var(--surface-soft)',
-                      border: '1px solid var(--line)',
-                      borderRadius: 8,
-                    }}
+                    className="split-row" style={{ alignItems: 'center', padding: '20px 24px', background: 'var(--surface-soft)', border: '1px solid var(--line)', borderRadius: 8 }}
                   >
                     <div>
                       <div
@@ -2898,12 +2676,7 @@ export default function AdminPage({ visible }: Props) {
 
                   {/* Quick Add Presets */}
                   <section
-                    style={{
-                      padding: '16px 20px',
-                      background: 'var(--surface)',
-                      border: '1px solid var(--frame)',
-                      borderRadius: 8,
-                    }}
+                    className="aero-card"
                   >
                     <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text)' }}>
                       {t('admin.econ.quickGrants')}
@@ -2934,15 +2707,7 @@ export default function AdminPage({ visible }: Props) {
 
                   {/* Custom Adjustment Form */}
                   <section
-                    style={{
-                      padding: '20px',
-                      background: 'var(--surface)',
-                      border: '1px solid var(--frame)',
-                      borderRadius: 8,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 16,
-                    }}
+                    className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
                   >
                     <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
                       {t('admin.econ.customTitle')}
@@ -2997,20 +2762,10 @@ export default function AdminPage({ visible }: Props) {
                           <input
                             type="text"
                             inputMode="numeric"
-                            placeholder={t('admin.econ.amountPlaceholder')}
+                            placeholder={t('admin.econ.amountPlaceholder')} aria-label={t('admin.econ.amountPlaceholder')}
                             value={amountInput}
                             onChange={(e) => setAmountInput(e.target.value)}
-                            style={{
-                              width: '100%',
-                              minHeight: 40,
-                              padding: '8px 12px',
-                              borderRadius: 6,
-                              border: '1px solid var(--frame)',
-                              background: 'var(--field, rgba(0,0,0,0.15))',
-                              color: 'var(--text)',
-                              fontSize: 14,
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
+                            style={{ width: '100%', fontVariantNumeric: 'tabular-nums' }}
                           />
                         </div>
 
@@ -3041,14 +2796,9 @@ export default function AdminPage({ visible }: Props) {
 
           {/* Transactions Audit Log (visible to all admins; highlights admin coin grants in red) */}
           <section
-            style={{
-              padding: '16px 20px',
-              background: 'var(--surface)',
-              border: '1px solid var(--frame)',
-              borderRadius: 8,
-            }}
+            className="aero-card"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+            <div className="split-row" style={{ alignItems: 'center', marginBottom: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>
                   {t('admin.tx.title')}
@@ -3109,9 +2859,9 @@ export default function AdminPage({ visible }: Props) {
                           style={{
                             borderBottom: '1px solid var(--line)',
                             background: tx.is_admin_grant
-                              ? 'rgba(239, 68, 68, 0.14)'
+                              ? 'color-mix(in srgb, var(--danger) 14%, transparent)'
                               : tx.is_admin_action
-                                ? 'rgba(245, 158, 11, 0.08)'
+                                ? 'color-mix(in srgb, var(--warning) 8%, transparent)'
                                 : 'transparent',
                             borderLeft: tx.is_admin_grant ? '3px solid #dc2626' : '3px solid transparent',
                           }}
@@ -3122,7 +2872,7 @@ export default function AdminPage({ visible }: Props) {
                           <td style={{ padding: '8px', textTransform: 'uppercase', fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
                             {ledgerLabel(tx.ledger)}
                           </td>
-                          <td style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? '#dc2626' : 'var(--text)' }}>
+                          <td style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? 'var(--danger)' : 'var(--text)' }}>
                             {displayPlayerName(tx.target_name)}
                           </td>
                           <td
@@ -3130,7 +2880,7 @@ export default function AdminPage({ visible }: Props) {
                               padding: '8px',
                               fontWeight: 700,
                               fontVariantNumeric: 'tabular-nums',
-                              color: tx.is_admin_grant ? '#dc2626' : tx.delta >= 0 ? '#16a34a' : '#d97706',
+                              color: tx.is_admin_grant ? 'var(--danger)' : tx.delta >= 0 ? 'var(--success)' : 'var(--warning)',
                             }}
                           >
                             {deltaText}
@@ -3145,21 +2895,13 @@ export default function AdminPage({ visible }: Props) {
                                 alignItems: 'center',
                                 gap: 6,
                                 flexWrap: 'wrap',
-                                color: tx.is_admin_grant ? '#dc2626' : 'var(--muted)',
+                                color: tx.is_admin_grant ? 'var(--danger)' : 'var(--muted)',
                                 fontWeight: tx.is_admin_grant ? 700 : 400,
                               }}
                             >
                               {tx.is_admin_grant && (
                                 <span
-                                  style={{
-                                    padding: '1px 6px',
-                                    borderRadius: 4,
-                                    background: '#dc2626',
-                                    color: '#ffffff',
-                                    fontSize: 10,
-                                    fontWeight: 800,
-                                    letterSpacing: 0.3,
-                                  }}
+                                  className="aero-badge" data-tone="danger"
                                 >
                                   {t('admin.tx.grantBadge')}
                                 </span>
@@ -3187,7 +2929,7 @@ export default function AdminPage({ visible }: Props) {
       {modModalOpen && (
         <div role="dialog" aria-modal="true" className="aero-modal-backdrop">
           <div className="aero-modal">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
                 {modAction === 'kick' ? t('admin.modal.kickTitle') : modAction === 'ban' ? t('admin.modal.banTitle') : t('admin.modal.muteTitle')}
               </h3>
@@ -3214,16 +2956,8 @@ export default function AdminPage({ visible }: Props) {
                   required
                   value={targetUsername}
                   onChange={(e) => setTargetUsername(e.target.value)}
-                  placeholder={t('admin.modal.targetPlaceholder')}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--field, rgba(0,0,0,0.15))',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                  }}
+                  placeholder={t('admin.modal.targetPlaceholder')} aria-label={t('admin.modal.targetPlaceholder')}
+                  style={{ width: '100%' }}
                 />
               </div>
 
@@ -3276,29 +3010,13 @@ export default function AdminPage({ visible }: Props) {
                       value={modDurationValue}
                       onChange={(e) => setModDurationValue(e.target.value)}
                       disabled={modPermanent && !isModeratorOnly}
-                      style={{
-                        flex: 1,
-                        padding: '8px 12px',
-                        borderRadius: 6,
-                        border: '1px solid var(--frame)',
-                        background: 'var(--field, rgba(0,0,0,0.15))',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                      }}
+                      style={{ flex: 1 }}
                     />
                     <select
-                      value={modDurationUnit}
+                      value={modDurationUnit} aria-label={locale === 'en' ? 'Duration unit' : 'Единица срока'}
                       onChange={(e) => setModDurationUnit(e.target.value as 'minutes' | 'hours' | 'days')}
                       disabled={modPermanent && !isModeratorOnly}
-                      style={{
-                        width: 120,
-                        padding: '8px 10px',
-                        borderRadius: 6,
-                        border: '1px solid var(--frame)',
-                        background: 'var(--field, rgba(0,0,0,0.15))',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                      }}
+                      style={{ width: 120 }}
                     >
                       <option value="minutes">{t('admin.modal.dur.minutes')}</option>
                       <option value="hours">{t('admin.modal.dur.hours')}</option>
@@ -3326,7 +3044,7 @@ export default function AdminPage({ visible }: Props) {
                     </label>
                   )}
                   {computedModDuration === null && (
-                    <div style={{ marginTop: 4, fontSize: 11, color: '#f87171' }}>
+                    <div style={{ marginTop: 4, fontSize: 11, color: 'var(--danger)' }}>
                       {isModeratorOnly ? t('admin.modal.dur.modMaxHint') : t('admin.modal.dur.invalid')}
                     </div>
                   )}
@@ -3342,16 +3060,8 @@ export default function AdminPage({ visible }: Props) {
                   type="text"
                   value={modReason}
                   onChange={(e) => setModReason(e.target.value)}
-                  placeholder={t('admin.modal.reasonPlaceholder')}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--field, rgba(0,0,0,0.15))',
-                    color: 'var(--text)',
-                    fontSize: 13,
-                  }}
+                  placeholder={t('admin.modal.reasonPlaceholder')} aria-label={t('admin.modal.reasonPlaceholder')}
+                  style={{ width: '100%' }}
                 />
               </div>
 
@@ -3390,7 +3100,7 @@ export default function AdminPage({ visible }: Props) {
       {unlockModalOpen && (
         <div role="dialog" aria-modal="true" className="aero-modal-backdrop">
           <div className="aero-modal" style={{ maxWidth: 340 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('admin.unlock.title')}
               </h3>
@@ -3410,21 +3120,13 @@ export default function AdminPage({ visible }: Props) {
               <input
                 type="password"
                 autoFocus
-                placeholder={t('admin.unlock.placeholder')}
+                placeholder={t('admin.unlock.placeholder')} aria-label={t('admin.unlock.placeholder')}
                 value={unlockInput}
                 onChange={(e) => setUnlockInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid var(--frame)',
-                  background: 'var(--field, rgba(0,0,0,0.15))',
-                  color: 'var(--text)',
-                  fontSize: 13,
-                }}
+                style={{ width: '100%' }}
               />
               {unlockError && (
-                <div style={{ fontSize: 12, color: '#dc2626', fontWeight: 600 }}>{unlockError}</div>
+                <div style={{ fontSize: 12, color: 'var(--danger)', fontWeight: 600 }}>{unlockError}</div>
               )}
               <div style={{ display: 'flex', gap: 8 }}>
                 <button

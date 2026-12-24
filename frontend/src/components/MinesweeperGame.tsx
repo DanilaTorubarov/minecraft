@@ -16,6 +16,7 @@ import { useStakedBalance } from '../lib/useMinigames'
 import { playSound } from '../lib/sounds'
 import { clampBet, formatBoost, formatCoins, formatCoinsLabel, formatMultiplier, formatReturn, minigameFailure,
   revealedCells, safeCellsOpened, type MinigameRules, type MinesRound, type OreContent, type Payer } from '../lib/minigames'
+import PageHero from './PageHero'
 
 const ITEMS: Record<OreContent, string> = { tnt, iron, gold, diamond }
 
@@ -116,12 +117,12 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
         <span className="chest-balance-num">{formatCoins(shownBalance, locale)}</span>
         <span className="chest-balance-label">{shownCoinWord}</span>
       </div>
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <div className="games-pocket-wrap">
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         <PayerSelect payer={wallet} accounts={roundAccount || !playing ? accounts : [wallet, ...accounts]} onChoose={onChoosePayer} disabled={playing || busy} />
       </div>
     </div>
-    <div className="page-head game-heading"><img src={icon} alt="" /><div><h1>{t('games.mines.title')}</h1><p className="page-sub">{t('games.mines.subtitle')}</p></div></div>
+    <PageHero icon={icon} title={t('games.mines.title')} subtitle={t('games.mines.subtitle')} />
     {error && <p className="note" data-tone="error" role="alert">{t('games.mines.errorSuffix', { error })}</p>}
     <div className="game-layout mines-layout">
       <section className="mine-machine mine-machine-aero" aria-label={t('games.mines.gameAria')}>

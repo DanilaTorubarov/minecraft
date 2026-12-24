@@ -33,6 +33,8 @@
   --success-bg: #e4f4e6;
   --danger: #a9342b;
   --danger-bg: #fff0e9;
+  --warning: #8a4b00;
+  --warning-bg: #fef3c7;
   --focus: #006da6;
   --backdrop: #9dcbdc;
   --shadow: 0 16px 48px rgb(13 49 67 / 24%), 0 2px 6px rgb(13 49 67 / 15%);
@@ -41,6 +43,11 @@
   --scene-filter: none;
   --scene-offset: 130px;
   --shell: 1120px;
+  --control-h: 38px;
+  --control-h-sm: 32px;
+  --control-h-xs: 26px;
+  --radius-control: 5px;
+  --radius-card: 8px;
   --motion-glide: cubic-bezier(.16, 1, .3, 1);
 }
 
@@ -70,6 +77,8 @@
   --success-bg: #1a4235;
   --danger: #ffb4a2;
   --danger-bg: #492e30;
+  --warning: #fcd66b;
+  --warning-bg: #443619;
   --focus: #7bdcff;
   --backdrop: #071521;
   --shadow: 0 18px 60px rgb(0 8 18 / 55%), 0 2px 8px rgb(0 8 18 / 35%);
@@ -77,6 +86,11 @@
   --scene-image: url('./assets/night-park.webp');
   --scene-filter: brightness(.94) saturate(.95);
   --scene-offset: 0px;
+}
+
+/* Fingers need larger targets than a mouse pointer. */
+@media (max-width: 760px) {
+  :root { --control-h: 42px; --control-h-sm: 36px; --control-h-xs: 32px; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -489,6 +503,8 @@ code, kbd { font-family: 'Consolas', 'Liberation Mono', monospace; font-variant-
   color: var(--muted);
 }
 
+.news-body ul.news-list { list-style: disc; }
+.news-body ol.news-list { list-style: decimal; }
 .news-body .news-list {
   margin: 2px 0;
   padding-left: 22px;

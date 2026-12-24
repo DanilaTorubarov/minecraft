@@ -26,6 +26,7 @@ import {
 import { useAuth } from '../lib/auth-context'
 import { intlLocale, translate, type Locale } from '../lib/i18n'
 import { displayPlayerName } from '../lib/playerName'
+import { bridgedSenderName, nameInitials, readableChatText } from '../lib/chatText'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import messengerIcon from '../assets/icons/vista-messenger.png'
@@ -49,12 +50,6 @@ function formatTime(isoString: string, locale: Locale): string {
   } catch {
     return ''
   }
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  const value = parts.slice(0, 2).map((part) => part[0]).join('')
-  return value.toUpperCase() || '?'
 }
 
 function isSelfDm(conversation: ChatConversation | null, selfId?: number | null): boolean {
@@ -95,7 +90,7 @@ function ChatAvatar({ name, size = 28 }: { name: string; size?: number }) {
         fontSize: Math.max(10, Math.round(size * 0.38)),
       }}
     >
-      {initials(name)}
+      {nameInitials(name)}
     </span>
   )
 }
@@ -308,30 +303,24 @@ function ChatThread({
               !isTelegram &&
               userId !== null &&
               displayPlayerName(message.sender_name).toLowerCase() === displayPlayerName(senderName).toLowerCase()
+            const author = bridgedSenderName(displayPlayerName(message.sender_name))
             return (
               <div key={message.id} className="chat-bubble-row" data-mine={isMine ? 'true' : undefined}>
                 <ChatAvatar name={displayPlayerName(message.sender_name)} size={28} />
 
                 <div className="chat-bubble">
                   <div className="chat-bubble-meta">
-                    {onOpenProfile ? (
+                    {onOpenProfile && !isDiscord && !isTelegram ? (
                       <button
                         type="button"
-                        className="chat-bubble-author"
+                        className="chat-bubble-author is-link"
                         onClick={() => onOpenProfile(message.sender_name)}
-                        style={{
-                          background: 'none',
-                          border: 0,
-                          padding: 0,
-                          cursor: 'pointer',
-                          textDecoration: 'underline',
-                        }}
                         title={t('chat.viewProfileTitle', { name: displayPlayerName(message.sender_name) })}
                       >
-                        {displayPlayerName(message.sender_name)}
+                        {author}
                       </button>
                     ) : (
-                      <span className="chat-bubble-author">{displayPlayerName(message.sender_name)}</span>
+                      <span className="chat-bubble-author">{author}</span>
                     )}
                     <span className="aero-badge" data-tone={isGame ? 'ok' : isDiscord ? 'accent' : 'info'}>
                       {isGame
@@ -346,7 +335,7 @@ function ChatThread({
                     </span>
                     <span className="chat-bubble-time">{formatTime(message.created_at, locale)}</span>
                   </div>
-                  <div className="chat-bubble-text">{message.text}</div>
+                  <div className="chat-bubble-text">{readableChatText(message.text, t('chat.mentionFallback'))}</div>
                 </div>
               </div>
             )
@@ -749,7 +738,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             </button>
 
             {user && directMessages.length > 0 && (
-              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
+              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
                 {t('chat.sectionDms')}
               </p>
             )}
@@ -778,7 +767,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               })}
 
             {user && groupChats.length > 0 && (
-              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
+              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
                 {t('chat.sectionGroups')}
               </p>
             )}
@@ -911,7 +900,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
                         <ChatAvatar name={candidate.name} size={26} />
                         <span style={{ minWidth: 0, flex: 1 }}>
                           <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>{candidate.name}</span>
-                          <span className="muted" style={{ display: 'block', fontSize: 10 }}>
+                          <span className="muted" style={{ display: 'block', fontSize: 11 }}>
                             {candidate.uuid ? t('chat.accountLinked') : t('chat.accountWeb')}
                           </span>
                         </span>

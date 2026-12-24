@@ -218,7 +218,7 @@ export default function MusicPlayer({
           <span className="music-glyph glyph-loop" aria-hidden="true">↻</span>
         </button>
         <button type="button" className="music-btn music-loop" onClick={() => setShuffle((value) => !value)}
-          aria-pressed={shuffle} aria-label="Shuffle" title="Shuffle">
+          aria-pressed={shuffle} aria-label={t('music.shuffle')} title={t('music.shuffle')}>
           <span className="music-glyph" aria-hidden="true">⇄</span>
         </button>
       </div>

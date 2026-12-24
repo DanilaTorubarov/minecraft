@@ -346,7 +346,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Header & Refresh */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+      <div className="split-row" style={{ alignItems: 'center' }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('admin.sec.title')}</h3>
           <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>{t('admin.sec.subtitle')}</p>
@@ -376,16 +376,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
           type="text"
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
-          placeholder={t('admin.sec.searchPlaceholder')}
-          style={{
-            flex: '1 1 260px',
-            padding: '7px 12px',
-            borderRadius: 6,
-            border: '1px solid var(--frame)',
-            background: 'var(--surface)',
-            color: 'var(--text)',
-            fontSize: 13,
-          }}
+          placeholder={t('admin.sec.searchPlaceholder')} aria-label={t('admin.sec.searchPlaceholder')}
+          style={{ flex: '1 1 260px' }}
         />
         <button type="submit" className="btn btn-primary btn-sm">
           {t('admin.sec.searchBtn')}
@@ -435,16 +427,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
       {/* Main content + optional side dossier */}
       <div className="admin-security-layout" data-has-detail={selectedUserId !== null ? 'true' : 'false'}>
         <section
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--frame)',
-            borderRadius: 8,
-            padding: 14,
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
+          className="aero-card" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           {/* SUBTAB 1: AUDIT LOG */}
           {subTab === 'audit' && (
@@ -456,14 +439,6 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                   onChange={(e) => {
                     playSound('click')
                     setEventFilter(e.target.value)
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: 6,
-                    border: '1px solid var(--frame)',
-                    background: 'var(--surface-soft)',
-                    color: 'var(--text)',
-                    fontSize: 12,
                   }}
                 >
                   <option value="">{t('admin.sec.audit.allEvents')}</option>
@@ -504,7 +479,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                               borderBottom: '1px solid var(--line)',
                               background:
                                 selectedUserId !== null && entry.user_id === selectedUserId
-                                  ? 'rgba(14, 165, 233, 0.12)'
+                                  ? 'color-mix(in srgb, var(--link) 12%, transparent)'
                                   : undefined,
                             }}
                           >
@@ -518,8 +493,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                               {entry.user_id !== null ? (
                                 <button
                                   type="button"
-                                  className="btn btn-quiet"
-                                  style={{ padding: '2px 6px', minHeight: 22, fontSize: 12, textAlign: 'left' }}
+                                  className="btn btn-xs btn-quiet"
+                                  style={{ textAlign: 'left' }}
                                   onClick={() => openDossier(entry.user_id!)}
                                 >
                                   {entry.login || `#${entry.user_id}`}
@@ -584,7 +559,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                           padding: '10px 12px',
                           borderRadius: 8,
                           border: selected ? '1px solid var(--link)' : '1px solid var(--line)',
-                          background: selected ? 'rgba(14, 165, 233, 0.14)' : 'var(--surface-soft)',
+                          background: selected ? 'color-mix(in srgb, var(--link) 14%, transparent)' : 'var(--surface-soft)',
                           color: 'var(--text)',
                           cursor: 'pointer',
                           display: 'flex',
@@ -599,34 +574,34 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             {u.is_admin && (
-                              <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                              <span className="aero-badge" data-tone="info" style={{ fontSize: 11 }}>
                                 {t('admin.sec.role.admin')}
                               </span>
                             )}
                             {!u.is_admin && u.is_moderator && (
-                              <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                              <span className="aero-badge" data-tone="ok" style={{ fontSize: 11 }}>
                                 {t('admin.sec.role.moderator')}
                               </span>
                             )}
                             {u.web_ban && (
-                              <span className="aero-badge" data-tone="warn" style={{ fontSize: 10 }}>
+                              <span className="aero-badge" data-tone="warn" style={{ fontSize: 11 }}>
                                 {u.web_ban.expires_at ? t('admin.sec.ban.badgeTimeout') : t('admin.sec.ban.badgeBan')}
                               </span>
                             )}
                             {locked && (
-                              <span className="aero-badge" data-tone="danger" style={{ fontSize: 10 }}>
+                              <span className="aero-badge" data-tone="danger" style={{ fontSize: 11 }}>
                                 {t('admin.sec.accounts.lockedBadge')}
                               </span>
                             )}
                             {!locked && u.failed_count > 0 && (
-                              <span className="aero-badge" data-tone="warn" style={{ fontSize: 10 }}>
+                              <span className="aero-badge" data-tone="warn" style={{ fontSize: 11 }}>
                                 {t('admin.sec.accounts.failuresBadge', { count: u.failed_count })}
                               </span>
                             )}
                             <span
                               className="aero-badge"
                               data-tone={u.active_sessions > 0 ? 'info' : undefined}
-                              style={{ fontSize: 10 }}
+                              style={{ fontSize: 11 }}
                             >
                               {t('admin.sec.accounts.sessionsBadge', { count: u.active_sessions })}
                             </span>
@@ -681,7 +656,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <code style={{ fontSize: 13, fontWeight: 700 }}>{group.ip}</code>
-                          <span className="aero-badge" data-tone="warn" style={{ fontSize: 10 }}>
+                          <span className="aero-badge" data-tone="warn" style={{ fontSize: 11 }}>
                             {t('admin.sec.alts.accountsCount', { count: group.account_count })}
                           </span>
                         </div>
@@ -696,10 +671,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                             key={acc.user_id}
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            style={{
-                              borderColor: selectedUserId === acc.user_id ? 'var(--link)' : undefined,
-                              fontSize: 12,
-                            }}
+                            style={{ borderColor: selectedUserId === acc.user_id ? 'var(--link)' : undefined }}
                             onClick={() => openDossier(acc.user_id)}
                           >
                             <span>{acc.login_displayed}</span>
@@ -749,19 +721,19 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                       <button
                         type="button"
                         className="btn btn-quiet"
-                        style={{ padding: 0, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}
+                        style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}
                         onClick={() => openDossier(u.id)}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <strong style={{ fontSize: 13 }}>{u.login_displayed}</strong>
                           <span style={{ fontSize: 12, color: 'var(--muted)' }}>{u.email}</span>
                           {u.is_admin && (
-                            <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                            <span className="aero-badge" data-tone="info" style={{ fontSize: 11 }}>
                               {t('admin.sec.role.admin')}
                             </span>
                           )}
                           {!u.is_admin && u.is_moderator && (
-                            <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                            <span className="aero-badge" data-tone="ok" style={{ fontSize: 11 }}>
                               {t('admin.sec.role.moderator')}
                             </span>
                           )}
@@ -772,7 +744,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                             : t('admin.sec.accounts.noMc')}
                         </span>
                         {u.staff_character && (
-                          <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                          <span className="aero-badge" data-tone="info" style={{ fontSize: 11 }}>
                             {t('admin.staffChar.badge', { name: displayPlayerName(u.staff_character.username) })}
                           </span>
                         )}
@@ -837,12 +809,11 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
               minWidth: 0,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div className="split-row" style={{ alignItems: 'center' }}>
               <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>{t('admin.sec.detail.title')}</h4>
               <button
                 type="button"
-                className="btn btn-quiet"
-                style={{ fontSize: 11, padding: '2px 8px', minHeight: 24 }}
+                className="btn btn-xs btn-quiet"
                 onClick={() => {
                   setSelectedUserId(null)
                   setDetail(null)
@@ -878,16 +849,16 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {t('admin.sec.detail.fullName', { name: detail.user.displayed_nickname || detail.user.login_displayed })}
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  <div className="split-row" style={{ alignItems: 'center', marginTop: 4 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t('admin.sec.detail.roleTitle')}:</span>
                       {detail.user.is_admin && (
-                        <span className="aero-badge" data-tone="info" style={{ fontSize: 10 }}>
+                        <span className="aero-badge" data-tone="info" style={{ fontSize: 11 }}>
                           {t('admin.sec.role.admin')}
                         </span>
                       )}
                       {detail.user.is_moderator && (
-                        <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                        <span className="aero-badge" data-tone="ok" style={{ fontSize: 11 }}>
                           {t('admin.sec.role.moderator')}
                         </span>
                       )}
@@ -998,8 +969,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                         type="text"
                         value={banReason}
                         onChange={(e) => setBanReason(e.target.value)}
-                        placeholder={t('admin.sec.ban.reasonPlaceholder')}
-                        style={{ flex: '1 1 180px', fontSize: 12, padding: '5px 8px' }}
+                        placeholder={t('admin.sec.ban.reasonPlaceholder')} aria-label={t('admin.sec.ban.reasonPlaceholder')}
+                        style={{ flex: '1 1 180px' }}
                       />
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                         <input
@@ -1066,20 +1037,11 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                       {detail.minecraft_accounts.map((mc) => (
                         <div
                           key={mc.uuid}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '6px 8px',
-                            borderRadius: 6,
-                            background: 'var(--surface)',
-                            border: '1px solid var(--line)',
-                          }}
+                          className="split-row" style={{ alignItems: 'center', padding: '6px 8px', borderRadius: 6, background: 'var(--surface)', border: '1px solid var(--line)' }}
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 13, fontWeight: 600 }}>{displayPlayerName(mc.username)}</div>
-                            <div style={{ fontSize: 10, color: 'var(--muted)', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                            <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                               {mc.uuid}
                             </div>
                           </div>
@@ -1133,22 +1095,13 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                       {detail.sessions.map((sess) => (
                         <div
                           key={sess.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '6px 8px',
-                            borderRadius: 6,
-                            background: 'var(--surface)',
-                            border: '1px solid var(--line)',
-                          }}
+                          className="split-row" style={{ alignItems: 'center', padding: '6px 8px', borderRadius: 6, background: 'var(--surface)', border: '1px solid var(--line)' }}
                         >
                           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <code style={{ fontSize: 12 }}>{sess.ip || '—'}</code>
                               {sess.is_current && (
-                                <span className="aero-badge" data-tone="ok" style={{ fontSize: 10 }}>
+                                <span className="aero-badge" data-tone="ok" style={{ fontSize: 11 }}>
                                   {t('admin.sec.detail.currentBadge')}
                                 </span>
                               )}
@@ -1162,7 +1115,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                               <div
                                 title={sess.user_agent}
                                 style={{
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   color: 'var(--muted)',
                                   whiteSpace: 'nowrap',
                                   overflow: 'hidden',
@@ -1216,7 +1169,6 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                                 key={other.id}
                                 type="button"
                                 className="btn btn-secondary btn-sm"
-                                style={{ fontSize: 11 }}
                                 onClick={() => openDossier(other.id)}
                               >
                                 {other.login_displayed}

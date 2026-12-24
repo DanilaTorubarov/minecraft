@@ -14,6 +14,7 @@ import {
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import guideIcon from '../assets/icons/vista-accessibility.png'
+import PageHero from '../components/PageHero'
 
 interface Props {
   linkedCount: number
@@ -292,34 +293,7 @@ export default function GuidePage({
   return (
     <div className="workspace stats-workspace">
       <main className="main" style={{ display: 'grid', gap: 18 }}>
-        <header
-          className="aero-card"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 14,
-            padding: '16px 18px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-            <img
-              src={guideIcon}
-              alt=""
-              style={{ width: 42, height: 42, objectFit: 'contain', flexShrink: 0 }}
-            />
-            <div>
-              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                {t('guide.title')}
-              </h1>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-                {t('guide.subtitle')}
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <PageHero icon={guideIcon} title={t('guide.title')} subtitle={t('guide.subtitle')}>
             <span className="aero-badge" data-tone={progress.done === progress.total ? 'ok' : undefined}>
               {t('guide.progress', { done: progress.done, total: progress.total, percent: progress.percent })}
             </span>
@@ -328,8 +302,7 @@ export default function GuidePage({
                 {t('guide.reset')}
               </button>
             )}
-          </div>
-        </header>
+        </PageHero>
 
         <div
           aria-label={t('guide.progressAria')}
@@ -345,7 +318,7 @@ export default function GuidePage({
             style={{
               width: `${progress.percent}%`,
               height: '100%',
-              background: 'linear-gradient(90deg, #0ea5e9, #22c55e)',
+              background: 'linear-gradient(90deg, var(--primary-top), var(--link))',
               transition: 'width 200ms ease',
             }}
           />
@@ -380,11 +353,11 @@ export default function GuidePage({
                   <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>
                     {ru ? card.ruTitle : card.enTitle}
                   </h3>
-                  <span className="aero-badge" style={{ fontSize: 10, whiteSpace: 'nowrap' }}>
+                  <span className="aero-badge" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
                     {ru ? card.ruTag : card.enTag}
                   </span>
                 </div>
-                <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)' }}>
+                <ul className="bullet-list" style={{ margin: 0, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)' }}>
                   {(ru ? card.ruPoints : card.enPoints).map((point) => (
                     <li key={point}>{point}</li>
                   ))}
@@ -453,7 +426,7 @@ export default function GuidePage({
                       className="btn btn-quiet"
                       onClick={() => { void handleCopyCommand(cmd) }}
                       title={t('guide.copyCmdTitle')}
-                      style={{ fontFamily: 'monospace', fontSize: 12, padding: '3px 8px' }}
+                      style={{ fontFamily: 'monospace' }}
                     >
                       {copiedCmd === cmd ? t('guide.copiedCmd', { cmd }) : cmd}
                     </button>
@@ -489,16 +462,7 @@ export default function GuidePage({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={ru ? 'Поиск команды…' : 'Search command…'}
               aria-label={ru ? 'Поиск команды' : 'Search command'}
-              style={{
-                flex: '0 1 230px',
-                minHeight: 32,
-                padding: '4px 10px',
-                borderRadius: 7,
-                border: '1px solid var(--frame)',
-                background: 'var(--field)',
-                color: 'var(--text)',
-                fontSize: 12.5,
-              }}
+              style={{ flex: '0 1 230px' }}
             />
           </div>
 
@@ -507,13 +471,12 @@ export default function GuidePage({
               <button
                 key={item.id}
                 type="button"
-                className={category === item.id ? 'btn btn-primary' : 'btn btn-quiet'}
+                className={`stats-filter-pill${category === item.id ? ' is-active' : ''}`}
                 aria-pressed={category === item.id}
                 onClick={() => {
                   playSound('click')
                   setCategory(item.id)
                 }}
-                style={{ fontSize: 12, padding: '4px 10px' }}
               >
                 {t(item.key)}
               </button>
@@ -529,17 +492,7 @@ export default function GuidePage({
               visibleCommands.map((entry) => (
                 <div
                   key={entry.command}
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    background: 'var(--surface-soft)',
-                    border: '1px solid var(--line)',
-                  }}
+                  className="split-row" style={{ alignItems: 'center', padding: '8px 10px', borderRadius: 8, background: 'var(--surface-soft)', border: '1px solid var(--line)' }}
                 >
                   <div style={{ minWidth: 0, flex: '1 1 260px' }}>
                     <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
@@ -551,7 +504,7 @@ export default function GuidePage({
                     type="button"
                     className="btn btn-quiet"
                     onClick={() => { void handleCopyCommand(entry.command) }}
-                    style={{ fontSize: 12, padding: '4px 10px', flexShrink: 0 }}
+                    style={{ flexShrink: 0 }}
                   >
                     {copiedCmd === entry.command ? t('guide.copied') : t('guide.copy')}
                   </button>

@@ -32,6 +32,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
+import PageHero from '../components/PageHero'
 
 const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
   { id: 'all', key: 'market.cat.all' },
@@ -230,22 +231,16 @@ export default function MarketplacePage({
   const totalAccountCoins = accounts.reduce((sum, acc) => sum + (acc.coins ?? 0), 0)
   const primaryAccountUuid = buyerAccount?.uuid ?? accounts[0]?.uuid ?? null
   return <>
-    <section className="market-hero">
-      <div className="market-hero-left">
-        <img src={marketIcon} alt="" className="market-hero-icon" draggable={false} />
-        <div>
-          <div className="market-hero-title-row">
-            <h1>{t('market.title')}</h1>
-            {market && (
-              <span className="aero-badge market-fee-badge" title={t('market.commissionBanner', { rate: market.commission_bps / 100 })}>
-                {locale === 'en' ? `Fee: ${market.commission_bps / 100}%` : `Комиссия: ${market.commission_bps / 100}%`}
-              </span>
-            )}
-          </div>
-          <p className="page-sub">{t('market.subtitle')}</p>
-        </div>
-      </div>
-      <div className="market-hero-right">
+    <PageHero
+      icon={marketIcon}
+      title={t('market.title')}
+      subtitle={t('market.subtitle')}
+      badge={market && (
+        <span className="aero-badge" title={t('market.commissionBanner', { rate: market.commission_bps / 100 })}>
+          {locale === 'en' ? `Fee: ${market.commission_bps / 100}%` : `Комиссия: ${market.commission_bps / 100}%`}
+        </span>
+      )}
+    >
         {accounts.length > 0 && (
           <div className="chest-balance-pill casino-payer-pill web-bank-pill">
             <img src={coinIcon} alt="" className="chest-coin-icon" />
@@ -261,14 +256,13 @@ export default function MarketplacePage({
             {locale === 'en' ? 'Sell from inventory' : 'Продать из инвентаря'}
           </button>
         )}
-      </div>
-    </section>
+    </PageHero>
 
-    <div className="market-tabs-bar" role="tablist" aria-label={t('market.title')}>
-      <button type="button" role="tab" aria-selected={viewMode === 'all'} className={`stats-filter-pill${viewMode === 'all' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'mine'} className={`stats-filter-pill${viewMode === 'mine' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'analytics'} className={`stats-filter-pill${viewMode === 'analytics' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'history'} className={`stats-filter-pill${viewMode === 'history' ? ' is-active' : ''}`} onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
+    <div className="aero-tabs" role="tablist" aria-label={t('market.title')}>
+      <button type="button" role="tab" aria-selected={viewMode === 'all'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'mine'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'analytics'} className="aero-tab" onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'history'} className="aero-tab" onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
     </div>
 
     {(viewMode === 'all' || viewMode === 'mine') && (
@@ -327,14 +321,13 @@ export default function MarketplacePage({
               <button
                 key={periodOpt}
                 type="button"
-                className={analyticsPeriod === periodOpt ? 'btn btn-primary' : 'btn btn-quiet'}
+                className={`stats-filter-pill${analyticsPeriod === periodOpt ? ' is-active' : ''}`}
                 aria-pressed={analyticsPeriod === periodOpt}
                 onClick={() => {
                   playSound('click')
                   setAnalyticsLoading(true)
                   setAnalyticsPeriod(periodOpt)
                 }}
-                style={{ fontSize: 12, padding: '4px 10px' }}
               >
                 {t(`market.analytics.period.${periodOpt}`)}
               </button>
@@ -344,7 +337,6 @@ export default function MarketplacePage({
               className="btn btn-quiet"
               onClick={() => { setAnalyticsLoading(true); setAnalyticsRefreshKey((k) => k + 1) }}
               disabled={analyticsLoading}
-              style={{ fontSize: 12, padding: '4px 10px' }}
             >
               {analyticsLoading ? t('market.historyRefreshing') : t('market.historyRefresh')}
             </button>
@@ -561,7 +553,7 @@ export default function MarketplacePage({
       </section>
     ) : viewMode === 'history' ? (
       <section className="aero-card" style={{ padding: 16, display: 'grid', gap: 12 }} aria-label={t('market.historyTitle')}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <div className="split-row" style={{ alignItems: 'center' }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t('market.historyTitle')}</h2>
             <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
@@ -573,14 +565,13 @@ export default function MarketplacePage({
               <button
                 key={kind}
                 type="button"
-                className={ledgerFilter === kind ? 'btn btn-primary' : 'btn btn-quiet'}
+                className={`stats-filter-pill${ledgerFilter === kind ? ' is-active' : ''}`}
                 aria-pressed={ledgerFilter === kind}
                 onClick={() => {
                   playSound('click')
                   setHistoryLoading(true)
                   setLedgerFilter(kind)
                 }}
-                style={{ fontSize: 12, padding: '4px 10px' }}
               >
                 {kind === 'all' ? t('market.historyAll') : kind === 'pocket' ? t('market.historyPocket') : t('market.historyBank')}
               </button>
@@ -590,7 +581,6 @@ export default function MarketplacePage({
               className="btn btn-quiet"
               onClick={() => { setHistoryLoading(true); setHistoryRefreshKey((k) => k + 1) }}
               disabled={historyLoading}
-              style={{ fontSize: 12, padding: '4px 10px' }}
             >
               {historyLoading ? t('market.historyRefreshing') : t('market.historyRefresh')}
             </button>
@@ -633,7 +623,7 @@ export default function MarketplacePage({
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <strong style={{ color: positive ? '#16a34a' : '#dc2626', fontSize: 14 }}>
+                    <strong style={{ color: positive ? 'var(--success)' : 'var(--danger)', fontSize: 14 }}>
                       {positive ? '+' : '-'}{formatCoinsLabel(Math.abs(entry.delta), locale)}
                     </strong>
                     <div className="muted" style={{ fontSize: 11 }}>
@@ -658,8 +648,7 @@ export default function MarketplacePage({
             {onOpenProfile ? (
               <button
                 type="button"
-                className="btn btn-quiet"
-                style={{ padding: '1px 6px', minHeight: 0, fontSize: 'inherit', textDecoration: 'underline' }}
+                className="btn-link"
                 onClick={() => onOpenProfile(selected.seller)}
               >
                 {displayPlayerName(selected.seller)}
@@ -763,15 +752,7 @@ export default function MarketplacePage({
                   <button
                     type="button"
                     onClick={() => onOpenProfile(listing.seller)}
-                    style={{
-                      background: 'none',
-                      border: 0,
-                      padding: 0,
-                      color: 'var(--link)',
-                      cursor: 'pointer',
-                      font: 'inherit',
-                      textDecoration: 'underline',
-                    }}
+                    className="btn-link"
                     title={t('market.viewProfileTitle', { name: displayPlayerName(listing.seller) })}
                   >
                     {displayPlayerName(listing.seller)}

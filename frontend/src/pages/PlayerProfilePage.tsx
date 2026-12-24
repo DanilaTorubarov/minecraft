@@ -31,6 +31,7 @@ import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.png'
 import collabIcon from '../assets/icons/vista-collab.png'
+import PageHero from '../components/PageHero'
 
 interface Props {
   visible: boolean
@@ -274,6 +275,7 @@ export default function PlayerProfilePage({
 
   const content = (
     <div className="aero-list" style={{ gap: 14 }}>
+      {!target && <PageHero icon={collabIcon} title={t('profile.title')} subtitle={t('profile.subtitle')} />}
       {!embedded && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <input
@@ -312,13 +314,6 @@ export default function PlayerProfilePage({
           {!target ? (
             <>
               <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div className="page-head" style={{ marginBottom: 0 }}>
-                  <h1 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <img src={collabIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-                    {t('profile.title')}
-                  </h1>
-                  <p className="page-sub" style={{ marginBottom: 0 }}>{t('profile.subtitle')}</p>
-                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div className="stats-filter-bar" role="tablist" aria-label={locale === 'en' ? 'Filter players' : 'Фильтр игроков'}>
                     {(['all', 'online', 'game'] as const).map((f) => (
@@ -396,7 +391,7 @@ export default function PlayerProfilePage({
                             {displayPlayerName(entry.username)}
                           </strong>
                           {entry.clan_tag && (
-                            <span className="badge" style={{ fontSize: 10, flex: 'none' }}>[{entry.clan_tag}]</span>
+                            <span className="badge" style={{ fontSize: 11, flex: 'none' }}>[{entry.clan_tag}]</span>
                           )}
                         </div>
                         <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between', flexWrap: 'nowrap', fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>
@@ -425,7 +420,7 @@ export default function PlayerProfilePage({
           ) : profile ? (
             <>
               <section className="aero-card" style={{ padding: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+                <div className="split-row" style={{ alignItems: 'center' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
                     <PlayerHead username={profile.username} textureHash={profile.skin_hash} />
                     <div style={{ minWidth: 0 }}>
@@ -639,12 +634,12 @@ export default function PlayerProfilePage({
                 )}
               </section>
 
-              <div className="profile-tabs-bar" role="tablist" aria-label={locale === 'en' ? 'Profile sections' : 'Разделы профиля'}>
+              <div className="aero-tabs" role="tablist" aria-label={locale === 'en' ? 'Profile sections' : 'Разделы профиля'}>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={profileTab === 'overview'}
-                  className={`stats-filter-pill${profileTab === 'overview' ? ' is-active' : ''}`}
+                  className="aero-tab"
                   onClick={() => setProfileTab('overview')}
                 >
                   {locale === 'en' ? 'Overview' : 'Обзор'}
@@ -653,7 +648,7 @@ export default function PlayerProfilePage({
                   type="button"
                   role="tab"
                   aria-selected={profileTab === 'stats'}
-                  className={`stats-filter-pill${profileTab === 'stats' ? ' is-active' : ''}`}
+                  className="aero-tab"
                   onClick={() => setProfileTab('stats')}
                 >
                   {locale === 'en' ? 'Statistics' : 'Статистика'}

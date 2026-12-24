@@ -47,25 +47,26 @@ export function resizeWindow(
 
 export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): WindowRect {
   if (kind === 'settings') {
-    const width = 440
+    const width = Math.min(780, area.width - 96)
     return fitWindow({
-      width, height: 410,
+      width, height: Math.min(600, area.height - 40),
       x: area.width - width - 64,
       y: 62,
     }, area, 380)
   }
   if (kind === 'casino') {
-    const width = Math.min(880, area.width - 96)
+    // Tall enough for a whole game, its controls and the demo bar without scrolling.
+    const width = Math.min(980, area.width - 96)
     return fitWindow({
-      width, height: Math.min(580, area.height - 40),
+      width, height: Math.min(760, area.height - 24),
       x: (area.width - width) / 2 + 24,
-      y: 36,
+      y: 12,
     }, area, 520)
   }
   if (kind === 'chat') {
-    const width = Math.min(680, area.width - 96)
+    const width = Math.min(820, area.width - 96)
     return fitWindow({
-      width, height: Math.min(540, area.height - 40),
+      width, height: Math.min(620, area.height - 40),
       x: (area.width - width) / 2 + 30,
       y: 45,
     }, area, 480)
@@ -79,17 +80,17 @@ export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): 
     }, area, 600)
   }
   if (kind === 'leaderboards') {
-    const width = Math.min(920, area.width - 64)
+    const width = Math.min(1080, area.width - 64)
     return fitWindow({
-      width, height: Math.min(620, area.height - 36),
+      width, height: Math.min(690, area.height - 36),
       x: (area.width - width) / 2,
       y: 32,
     }, area, 520)
   }
   if (kind === 'reports') {
-    const width = Math.min(760, area.width - 96)
+    const width = Math.min(940, area.width - 96)
     return fitWindow({
-      width, height: Math.min(620, area.height - 36),
+      width, height: Math.min(660, area.height - 36),
       x: (area.width - width) / 2 + 18,
       y: 30,
     }, area, 520)
@@ -105,7 +106,7 @@ export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): 
   if (kind === 'profile') {
     const width = Math.min(860, area.width - 72)
     return fitWindow({
-      width, height: Math.min(620, area.height - 36),
+      width, height: Math.min(680, area.height - 36),
       x: (area.width - width) / 2,
       y: 30,
     }, area, 520)
@@ -128,7 +129,7 @@ export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): 
   }
   if (kind === 'music') {
     const width = Math.min(400, Math.max(320, area.width - 36))
-    const height = 240
+    const height = Math.min(470, area.height - 40)
     return fitWindow({
       width,
       height,
@@ -136,17 +137,26 @@ export function initialWindow(area: DesktopSize, kind: WindowKind = 'account'): 
       y: area.height - height - 12,
     }, area, 360)
   }
-  if (kind === 'stats' || kind === 'player' || kind === 'marketplace' || kind === 'admin' || kind === 'clan') {
-    const width = Math.min(900, area.width - 96)
+  if (kind === 'admin') {
+    // Wide enough for the section list to stay beside the content.
+    const width = Math.min(1180, area.width - 64)
     return fitWindow({
-      width, height: Math.min(560, area.height - 40),
+      width, height: Math.min(720, area.height - 24),
+      x: (area.width - width) / 2,
+      y: 12,
+    }, area, 520)
+  }
+  if (kind === 'stats' || kind === 'player' || kind === 'marketplace' || kind === 'clan') {
+    const width = Math.min(960, area.width - 96)
+    return fitWindow({
+      width, height: Math.min(640, area.height - 40),
       x: (area.width - width) / 2,
       y: 42,
     }, area, 520)
   }
-  const width = Math.min(1000, area.width - 96)
+  const width = Math.min(1040, area.width - 96)
   return fitWindow({
-    width, height: Math.min(650, area.height - 40),
+    width, height: Math.min(680, area.height - 40),
     x: (area.width - width) / 2,
     y: 20,
   }, area, 520)

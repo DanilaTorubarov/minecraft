@@ -638,7 +638,7 @@ export default function TroutWindow({ visible }: Props) {
                             {displayPlayerName(entry.display_name)}
                           </span>
                           {entry.is_self && (
-                            <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 10 }}>
+                            <span className="aero-badge" data-tone="info" style={{ marginLeft: 6, fontSize: 11 }}>
                               {t('trout.lb.youBadge')}
                             </span>
                           )}

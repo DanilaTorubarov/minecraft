@@ -28,6 +28,7 @@ import {
   type FuelCrystalInfo,
 } from '../lib/fuel'
 import { isFuelCriticallyLow } from '../lib/parcels'
+import { displayPlayerName } from '../lib/playerName'
 import { formatCoinsLabel } from '../lib/minigames'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
@@ -293,8 +294,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       </header>
 
       {alerts.length > 0 && (
-        <section className="territory-alerts-panel" style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '8px', padding: '14px 16px', display: 'grid', gap: '10px' }}>
-          <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <section className="territory-alerts-panel" style={{ background: 'color-mix(in srgb, var(--danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)', borderRadius: '8px', padding: '14px 16px', display: 'grid', gap: '10px' }}>
+          <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <img src={firewallWarningIcon} alt="" style={{ width: '20px', height: '20px' }} />
             {t('privates.alertsTitle', { count: alerts.length })}
           </h3>
@@ -302,13 +303,13 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             {alerts.map((al) => {
               const localAlert = localizeTerritoryAlert(al, locale)
               return (
-              <li key={al.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '13px', background: 'rgba(0, 0, 0, 0.2)', padding: '8px 12px', borderRadius: '6px' }}>
+              <li key={al.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '13px', background: 'var(--panel-glass)', color: 'var(--text)', padding: '8px 12px', borderRadius: '6px' }}>
                 <div>
                   <strong>{localAlert.title}:</strong> {localAlert.message}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   {al.fuel_seconds !== undefined && isFuelCriticallyLow(al.fuel_seconds) && (
-                    <span style={{ background: '#ef4444', color: '#fff', fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                    <span className="aero-badge" data-tone="danger" style={{ whiteSpace: 'nowrap' }}>
                       {t('privates.lowFuelBadge')}
                     </span>
                   )}
@@ -316,21 +317,19 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     <>
                       <button
                         type="button"
-                        className="btn btn-quiet"
+                        className="btn btn-xs btn-quiet"
                         onClick={() => { void handleCopyCoords(`alert-${al.id}`, al.x!, al.y ?? 70, al.z!) }}
-                        style={{ fontSize: '11px', padding: '2px 8px' }}
                       >
                         {copiedKey === `alert-${al.id}` ? t('privates.copiedCoords') : t('privates.copyCoords')}
                       </button>
                       {onOpenMapAt && (
                         <button
                           type="button"
-                          className="btn btn-secondary"
+                          className="btn btn-xs btn-secondary"
                           onClick={() => {
                             playSound('click')
                             onOpenMapAt({ world: al.world, x: al.x!, y: al.y ?? 70, z: al.z!, label: localAlert.title })
                           }}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', padding: '2px 8px' }}
                         >
                           <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
                           <span>{t('privates.mapShortBtn')}</span>
@@ -366,7 +365,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
       {/* Fuel Inventory Section */}
       <section className="fuel-inventory-panel" style={{ background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', display: 'grid', gap: '12px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <div className="split-row" style={{ alignItems: 'center' }}>
           <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span>{t('privates.crystalsHeading')}</span>
             <span style={{ fontSize: '12px', fontWeight: 400, color: 'var(--muted)' }}>
@@ -374,7 +373,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             </span>
           </h3>
           {onOpenMarketplace && (
-            <button className="btn btn-quiet" onClick={onOpenMarketplace} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <button className="btn btn-quiet" onClick={onOpenMarketplace}>
               <img src={marketplaceIcon} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
               <span>{t('privates.marketplaceBtn')}</span>
             </button>
@@ -546,16 +545,15 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                         <button
                           type="button"
-                          className="btn btn-quiet"
+                          className="btn btn-xs btn-quiet"
                           onClick={() => { void handleCopyCoords(`core-${index}`, block.x, block.y, block.z) }}
-                          style={{ fontSize: '11px', padding: '2px 8px' }}
                         >
                           {copiedKey === `core-${index}` ? t('privates.copiedCoords') : t('privates.copyCoords')}
                         </button>
                         {onOpenMapAt && (
                           <button
                             type="button"
-                            className="btn btn-secondary"
+                            className="btn btn-xs btn-secondary"
                             onClick={() => {
                               playSound('click')
                               onOpenMapAt({
@@ -566,7 +564,6 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                 label: t('privates.coreTitle', { index }),
                               })
                             }}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', padding: '2px 8px' }}
                           >
                             <img src={globeIcon} alt="" style={{ width: '13px', height: '13px', objectFit: 'contain' }} />
                             <span>{t('privates.showOnMap')}</span>
@@ -593,7 +590,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                   className="aero-badge"
                                   style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px' }}
                                 >
-                                  <span>{m.username}</span>
+                                  <span>{displayPlayerName(m.username)}</span>
                                   <button
                                     type="button"
                                     aria-label={t('privates.removeMemberAria', { name: m.username })}
@@ -602,7 +599,9 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                     style={{
                                       background: 'none',
                                       border: 0,
-                                      padding: '0 2px',
+                                      padding: 0,
+                                      width: 24,
+                                      height: 24,
                                       color: 'inherit',
                                       cursor: 'pointer',
                                       fontWeight: 700,
@@ -626,18 +625,17 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           >
                             <input
                               type="text"
-                              placeholder={t('privates.addMemberPlaceholder')}
+                              placeholder={t('privates.addMemberPlaceholder')} aria-label={t('privates.addMemberPlaceholder')}
                               maxLength={32}
                               value={memberInputs[index] ?? ''}
                               onChange={(e) => setMemberInputs((prev) => ({ ...prev, [index]: e.target.value }))}
                               disabled={memberBusyKey !== null}
-                              style={{ flex: '1 1 140px', minHeight: '28px', padding: '3px 8px', fontSize: '12px' }}
+                              style={{ flex: '1 1 140px' }}
                             />
                             <button
                               type="submit"
-                              className="btn btn-secondary"
+                              className="btn btn-xs btn-secondary"
                               disabled={memberBusyKey !== null || !(memberInputs[index] ?? '').trim()}
-                              style={{ fontSize: '11px', padding: '3px 10px' }}
                             >
                               {memberBusyKey === `${index}-add-${(memberInputs[index] ?? '').trim().toLowerCase()}` ? t('privates.addingMemberBtn') : t('privates.addMemberBtn')}
                             </button>
@@ -707,31 +705,21 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                         return (
                           <div
                             key={tier}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              flexWrap: 'wrap',
-                              gap: '6px',
-                              padding: '5px 8px',
-                              borderRadius: '4px',
-                              background: isTierActive ? 'rgba(56, 189, 248, 0.12)' : 'var(--surface-soft)',
-                              border: isTierActive ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid transparent',
-                            }}
+                            className="split-row" style={{ alignItems: 'center', padding: '5px 8px', borderRadius: '4px', background: isTierActive ? 'color-mix(in srgb, var(--link) 12%, transparent)' : 'var(--surface-soft)', border: isTierActive ? '1px solid color-mix(in srgb, var(--link) 35%, transparent)' : '1px solid transparent' }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <span style={{ fontWeight: 600, color: tier === 4 ? '#c084fc' : tier === 3 ? '#f87171' : tier === 2 ? '#38bdf8' : '#fb923c' }}>
+                              <span style={{ fontWeight: 600, color: tier === 4 ? '#c084fc' : tier === 3 ? 'var(--danger)' : tier === 2 ? '#38bdf8' : '#fb923c' }}>
                                 {t('privates.tierLabel', { tier, chunks: clusterTierChunks(cluster?.coreIndices.length ?? 1, tier) })}
                               </span>{' '}
                               <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec, locale)}</span>
                               {isTierActive && (
-                                <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--success)', fontWeight: 700, textTransform: 'uppercase' }}>
+                                <span style={{ marginLeft: '6px', fontSize: 11, color: 'var(--success)', fontWeight: 700, textTransform: 'uppercase' }}>
                                   {t('privates.tierActiveBadge')}
                                 </span>
                               )}
                               {!isTierActive && sec > 0 && (
-                                <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--muted)', fontWeight: 600 }}>
+                                <span style={{ marginLeft: '6px', fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
                                   {t('privates.tierQueuedBadge')}
                                 </span>
                               )}
@@ -740,10 +728,9 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             {canWithdraw && (
                               <button
                                 type="button"
-                                className="btn btn-quiet"
+                                className="btn btn-xs btn-quiet"
                                 disabled={syncBusy}
                                 onClick={() => void handleWithdraw(block.block_index, tier, crystalLabel, info.hours)}
-                                style={{ minHeight: '24px', padding: '2px 8px', fontSize: '11px' }}
                                 title={t('privates.withdrawTitle', { crystal: crystalLabel, hours: info.hours })}
                               >
                                 {isWithdrawingThis ? t('privates.withdrawingBtn') : t('privates.withdrawBtn', { crystal: crystalLabel })}
@@ -778,14 +765,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             className="btn btn-quiet"
                             disabled={syncBusy}
                             onClick={() => void handleDeposit(block.block_index, slot, crystalLabel, info.hours)}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              padding: '6px 10px',
-                              fontSize: '12px',
-                              textAlign: 'left',
-                            }}
+                            style={{ justifyContent: 'space-between', textAlign: 'left' }}
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
@@ -802,7 +782,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '12px' }}>
                         <span style={{ color: 'var(--muted)' }}>{t('privates.noCrystalsShort')}</span>
                         {onOpenMarketplace && (
-                          <button className="btn btn-quiet" onClick={onOpenMarketplace} style={{ fontSize: '11px' }}>
+                          <button className="btn btn-xs btn-quiet" onClick={onOpenMarketplace}>
                             {t('privates.buyMarketShort')}
                           </button>
                         )}

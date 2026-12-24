@@ -193,14 +193,6 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
               value={bTitle}
               onChange={(e) => setBTitle(e.target.value)}
               placeholder={t('admin.srv.broadcast.titlePlaceholder')}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 13,
-              }}
             />
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
@@ -211,19 +203,11 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
               value={bMessage}
               onChange={(e) => setBMessage(e.target.value)}
               placeholder={t('admin.srv.broadcast.messagePlaceholder')}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 13,
-              }}
             />
           </label>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div className="split-row" style={{ alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12 }}>
             <span style={{ color: 'var(--muted)', fontWeight: 600 }}>{t('admin.srv.broadcast.channels')}:</span>
             <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
@@ -253,19 +237,11 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
       {/* 2. MAINTENANCE & WHITELIST */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
         <section
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--frame)',
-            borderRadius: 8,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
+          className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 13 }}>{t('admin.srv.maint.title')}</strong>
-            <span className="aero-badge" data-tone={isMaintOn ? 'danger' : 'ok'} style={{ fontSize: 10 }}>
+            <span className="aero-badge" data-tone={isMaintOn ? 'danger' : 'ok'} style={{ fontSize: 11 }}>
               {isMaintOn ? t('admin.srv.maint.statusOn') : t('admin.srv.maint.statusOff')}
             </span>
           </div>
@@ -278,14 +254,6 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
               value={mReason}
               onChange={(e) => setMReason(e.target.value)}
               placeholder={t('admin.srv.maint.reasonPlaceholder')}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 12,
-              }}
             />
           </label>
 
@@ -313,15 +281,7 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
         </section>
 
         <section
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--frame)',
-            borderRadius: 8,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
+          className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
           <strong style={{ fontSize: 13 }}>{t('admin.srv.whitelist.title')}</strong>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -329,16 +289,8 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
               type="text"
               value={wlUser}
               onChange={(e) => setWlUser(e.target.value)}
-              placeholder={t('admin.srv.whitelist.placeholder')}
-              style={{
-                flex: '1 1 150px',
-                padding: '6px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--frame)',
-                background: 'var(--surface-soft)',
-                color: 'var(--text)',
-                fontSize: 12,
-              }}
+              placeholder={t('admin.srv.whitelist.placeholder')} aria-label={t('admin.srv.whitelist.placeholder')}
+              style={{ flex: '1 1 150px' }}
             />
             <button
               type="button"
@@ -380,15 +332,7 @@ export default function AdminServerControlTab({ visible, onError, onSuccess }: P
 
       {/* 3. QUICK WORLD ACTIONS */}
       <section
-        style={{
-          background: 'var(--surface)',
-          border: '1px solid var(--frame)',
-          borderRadius: 8,
-          padding: 14,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-        }}
+        className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
       >
         <strong style={{ fontSize: 13 }}>{t('admin.srv.world.title')}</strong>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
