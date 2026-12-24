@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -34,6 +35,8 @@ if name == 'docker':
         sys.stdout.write('FAKE_PG_DUMP')
 elif name == 'restic':
     if 'backup' in args and os.environ.get('FAIL_RESTIC'):
+        sys.exit(1)
+    if 'backup' in args and 'plugins' in args and os.environ.get('FAIL_PLUGINS'):
         sys.exit(1)
 elif name == 'tar':
     if '-czf' in args:
@@ -136,6 +139,44 @@ elif name == 'rclone':
             'rclone:gdrive:oasis-restic' in c and 'prune' in c
             for c in restic_cmds
         ))
+
+    def add_authme(self):
+        folder = self.project / 'mc/purpur/plugins/AuthMe'
+        folder.mkdir(parents=True)
+        live = sqlite3.connect(folder / 'authme.db')
+        self.addCleanup(live.close)
+        live.execute('PRAGMA journal_mode=WAL')
+        live.execute('CREATE TABLE authme(username TEXT, password TEXT)')
+        live.execute("INSERT INTO authme VALUES('steve', 'hash')")
+        live.commit()
+        return live
+
+    def test_plugin_data_is_backed_up_with_a_clean_copy_of_open_databases(self):
+        self.add_authme()  # still open, with its last write only in the WAL
+        (self.project / 'mc/purpur/ops.json').write_text('[]')
+        result, calls = self.run_backup('local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backup = next(c for c in calls if c[0] == 'restic' and 'backup' in c and 'plugins' in c)
+        self.assertIn(str(self.project / 'mc/purpur/plugins'), backup)
+        self.assertIn(str(self.project / 'mc/purpur/ops.json'), backup)
+        self.assertIn(str(self.project / 'mc/purpur/plugins/LinkBridge/config.yml'), backup)
+        copy = self.backup_root / 'plugin-db/AuthMe/authme.db'
+        self.assertIn(str(self.backup_root / 'plugin-db'), backup)
+        rows = sqlite3.connect(copy).execute('SELECT username FROM authme').fetchall()
+        self.assertEqual(rows, [('steve',)])
+
+    def test_a_plugin_failure_is_reported_without_stopping_the_offsite_backup(self):
+        self.add_authme()
+        result, calls = self.run_backup(
+            'local', FAIL_PLUGINS='1', UPLOAD_ON_2H='1', FAKE_REMOTES='gdrive:'
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('incomplete', result.stderr)
+        for tag in ['db', 'world']:
+            self.assertTrue(any(
+                c[0] == 'restic' and 'rclone:gdrive:oasis-restic' in c and 'backup' in c and tag in c
+                for c in calls
+            ))
 
 
 if __name__ == '__main__':

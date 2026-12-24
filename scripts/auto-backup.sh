@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Automated incremental & deduplicated Minecraft world + Postgres backup script
+# Automated incremental & deduplicated Minecraft world, plugin data and Postgres
+# backup script
 # powered by restic (local repository every 2h + Google Drive via rclone daily).
 #
 # Usage:
@@ -32,6 +33,8 @@ DB_KEEP_WITHIN="${DB_KEEP_WITHIN:-72h}"
 DB_RETENTION_MINUTES="${DB_RETENTION_MINUTES:-4320}" # 72h (3 days)
 SAVE_FLUSH_WAIT_SECONDS="${SAVE_FLUSH_WAIT_SECONDS:-3}"
 UPLOAD_ON_2H="${UPLOAD_ON_2H:-0}"
+# Plugin data (in-game passwords, graves, permissions, NPCs) is tiny, so keep it longer.
+PLUGINS_KEEP_WITHIN="${PLUGINS_KEEP_WITHIN:-14d}"
 
 export RESTIC_PASSWORD_FILE
 export RCLONE_DRIVE_USE_TRASH=false
@@ -54,6 +57,7 @@ if ! flock -n 9; then
 fi
 
 save_disabled=0
+plugin_backup_failed=0
 tmp_files=()
 
 cleanup() {
@@ -123,6 +127,78 @@ backup_world_to_repo() {
   fi
 }
 
+# AuthMe and GravesSystem keep SQLite files open and write to them at any moment,
+# so a plain file copy can be torn. SQLite's own backup API gives a clean copy.
+snapshot_plugin_databases() {
+  local plugins="$1" stage="$2"
+  python3 - "$plugins" "$stage" <<'PY'
+import pathlib, shutil, sqlite3, sys
+
+plugins, stage = map(pathlib.Path, sys.argv[1:])
+failed = False
+if stage.exists():
+    shutil.rmtree(stage)
+stage.mkdir(mode=0o700, parents=True)
+for source in sorted(plugins.glob('*/**/*.db')):
+    with open(source, 'rb') as handle:
+        if handle.read(16) != b'SQLite format 3\0':
+            continue  # e.g. LuckPerms' H2 store, copied as a file
+    target = stage / source.relative_to(plugins)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        live = sqlite3.connect(f'{source.resolve().as_uri()}?mode=ro', uri=True, timeout=20)
+        copy = sqlite3.connect(target)
+        live.backup(copy)
+        ok = copy.execute('PRAGMA integrity_check').fetchone()[0]
+        copy.close()
+        live.close()
+        if ok != 'ok':
+            raise sqlite3.DatabaseError(ok)
+    except sqlite3.Error as error:
+        print(f'could not copy {source}: {error}', file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PY
+}
+
+# A problem here is reported by the exit code but never stops the world, database
+# or off-site backup. Restore the *.db files from the plugin-db copy, not the raw ones.
+backup_plugins_to_repo() {
+  local repo="$1" data="$PROJECT_DIR/mc/purpur"
+  [[ -d "$data/plugins" ]] || return 0
+  local stage="$BACKUP_ROOT/plugin-db"
+  if ! snapshot_plugin_databases "$data/plugins" "$stage"; then
+    echo "[$(date -Is)] WARNING: a plugin database could not be copied cleanly" >&2
+    plugin_backup_failed=1
+  fi
+
+  local paths=("$data/plugins" "$stage") item
+  for item in ops.json whitelist.json banned-players.json banned-ips.json; do
+    [[ -f "$data/$item" ]] && paths+=("$data/$item")
+  done
+  # Jars and libraries are downloaded again; the two secrets come from .env.docker
+  # and mc-init.sh and stay out of the off-site copy.
+  local rc=0
+  restic -r "$repo" backup \
+    --tag plugins \
+    --exclude '*.jar' \
+    --exclude '*.jar.disabled' \
+    --exclude "$data/plugins/*/libs" \
+    --exclude "$data/plugins/.paper-remapped" \
+    --exclude "$data/plugins/AuthMe/authme.log" \
+    --exclude "$data/plugins/LinkBridge/config.yml" \
+    --exclude "$data/plugins/floodgate/key.pem" \
+    "${paths[@]}" || rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 3 ]]; then
+    echo "[$(date -Is)] WARNING: restic plugin backup failed with exit code $rc" >&2
+    plugin_backup_failed=1
+    return 0
+  fi
+  # Group by tag only: the path list changes when a file such as ops.json appears.
+  restic -r "$repo" forget --tag plugins --group-by host,tags \
+    --keep-within "$PLUGINS_KEEP_WITHIN" || plugin_backup_failed=1
+}
+
 dump_db_local() {
   local ts
   ts="$(date +%Y%m%d-%H%M%S)"
@@ -144,6 +220,7 @@ run_local_backup() {
 
   # 2. Incremental hot world backup into local restic repository
   backup_world_to_repo "$RESTIC_LOCAL_REPO"
+  backup_plugins_to_repo "$RESTIC_LOCAL_REPO"
 
   # 3. Local config snapshot (secrets stay local-only)
   local cfg_items=()
@@ -189,6 +266,7 @@ run_gdrive_sync() {
 
   # 2. Incremental hot world backup directly to Google Drive (only changed blocks transferred)
   backup_world_to_repo "$RESTIC_GDRIVE_REPO"
+  backup_plugins_to_repo "$RESTIC_GDRIVE_REPO"
 
   # 3. Prune Google Drive snapshots: world > 48h (cap 24), db > 72h
   restic -r "$RESTIC_GDRIVE_REPO" forget \
@@ -210,4 +288,9 @@ if [[ "$MODE" == "local" ]]; then
   fi
 else
   run_gdrive_sync
+fi
+
+if [[ "$plugin_backup_failed" -eq 1 ]]; then
+  echo "[$(date -Is)] Finished, but the plugin data backup is incomplete." >&2
+  exit 1
 fi
