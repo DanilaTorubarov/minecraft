@@ -728,13 +728,14 @@ export async function getMinigameRules(): Promise<MinigameRules> {
 }
 
 /** The full minigame state (active Minesweeper round + Falling Pickaxe pity streak). */
-export async function getMinigameFullState(): Promise<{ active: MinesRound | null; minefall_miss_streak: number }> {
+export async function getMinigameFullState(): Promise<{ active: MinesRound | null; minefall_miss_streak: number; minefall_pity_max_bet: number }> {
   const response = await send('GET', '/api/minigames/state')
   if (!response.ok) throw new ApiError(response.status)
-  const body = await response.json() as { active: MinesRound | null; minefall_miss_streak?: number }
+  const body = await response.json() as { active: MinesRound | null; minefall_miss_streak?: number; minefall_pity_max_bet?: number }
   return {
     active: body.active ?? null,
     minefall_miss_streak: typeof body.minefall_miss_streak === 'number' ? body.minefall_miss_streak : 0,
+    minefall_pity_max_bet: typeof body.minefall_pity_max_bet === 'number' ? body.minefall_pity_max_bet : 0,
   }
 }
 

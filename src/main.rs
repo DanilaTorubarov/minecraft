@@ -10693,49 +10693,42 @@ async fn minigame_config(
                 grid_cols: MINEFALL_COLS,
                 grid_rows: MINEFALL_ROWS,
                 pity_limit: MINEFALL_PITY_LIMIT,
-                pickaxes: vec![
-                    MinefallPickaxeRulesView {
-                        id: "wooden",
-                        name: "Wooden Pickaxe",
-                        durability: 100,
-                        buy_multiplier_x100: 150,
-                        description: "100 HP · Bonus Buy 1.50x. Low-volatility starter pickaxe with steady returns.",
-                    },
-                    MinefallPickaxeRulesView {
-                        id: "stone",
-                        name: "Stone Pickaxe",
-                        durability: 150,
-                        buy_multiplier_x100: 260,
-                        description: "150 HP · Bonus Buy 2.60x. Balanced stone tool built to reach Gold veins.",
-                    },
-                    MinefallPickaxeRulesView {
-                        id: "iron",
-                        name: "Iron Pickaxe",
-                        durability: 200,
-                        buy_multiplier_x100: 390,
-                        description: "200 HP · Bonus Buy 3.90x. Reliable miner reach for Diamond 2x2 veins.",
-                    },
-                    MinefallPickaxeRulesView {
-                        id: "diamond",
-                        name: "Diamond Pickaxe",
-                        durability: 400,
-                        buy_multiplier_x100: 550,
-                        description: "400 HP · Bonus Buy 5.50x. Deepest run into Emerald veins and TNT chains.",
-                    },
-                ],
-                blocks: vec![
-                    MinefallBlockRulesView { id: "dirt", name: "Dirt", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "stone", name: "Stone", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "copper_ore", name: "Copper", hp: 2, multiplier_x100: 2 },
-                    MinefallBlockRulesView { id: "redstone_ore", name: "Redstone", hp: 2, multiplier_x100: 5 },
-                    MinefallBlockRulesView { id: "gold_ore", name: "Gold", hp: 3, multiplier_x100: 15 },
-                    MinefallBlockRulesView { id: "diamond_ore", name: "Diamond", hp: 4, multiplier_x100: 45 },
-                    MinefallBlockRulesView { id: "emerald_ore", name: "Emerald", hp: 6, multiplier_x100: 120 },
-                    MinefallBlockRulesView { id: "tnt", name: "TNT", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "upgrade_arrow", name: "Upgrade Arrow", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "workbench", name: "Workbench", hp: 1, multiplier_x100: 0 },
-                    MinefallBlockRulesView { id: "slime", name: "Slime Block", hp: 1, multiplier_x100: 0 },
-                ],
+                pickaxes: [
+                    (MinefallPickaxe::Wooden, "Wooden Pickaxe", "Low-volatility starter pickaxe with steady returns."),
+                    (MinefallPickaxe::Stone, "Stone Pickaxe", "Balanced stone tool built to reach Gold veins."),
+                    (MinefallPickaxe::Iron, "Iron Pickaxe", "Reliable miner reach for Diamond 2x2 veins."),
+                    (MinefallPickaxe::Diamond, "Diamond Pickaxe", "Deepest run into Emerald veins and TNT chains."),
+                ]
+                .into_iter()
+                .map(|(pick, name, description)| MinefallPickaxeRulesView {
+                    id: pick.as_str(),
+                    name,
+                    durability: pick.base_durability(),
+                    buy_multiplier_x100: pick.buy_mult_x100(),
+                    description,
+                })
+                .collect(),
+                blocks: [
+                    (MinefallBlock::Dirt, "Dirt"),
+                    (MinefallBlock::Stone, "Stone"),
+                    (MinefallBlock::CopperOre, "Copper"),
+                    (MinefallBlock::RedstoneOre, "Redstone"),
+                    (MinefallBlock::GoldOre, "Gold"),
+                    (MinefallBlock::DiamondOre, "Diamond"),
+                    (MinefallBlock::EmeraldOre, "Emerald"),
+                    (MinefallBlock::Tnt, "TNT"),
+                    (MinefallBlock::UpgradeArrow, "Upgrade Arrow"),
+                    (MinefallBlock::Workbench, "Workbench"),
+                    (MinefallBlock::Slime, "Slime Block"),
+                ]
+                .into_iter()
+                .map(|(block, name)| MinefallBlockRulesView {
+                    id: block.as_str(),
+                    name,
+                    hp: block.base_hp(),
+                    multiplier_x100: block.ore_boost_x100(),
+                })
+                .collect(),
                 rtp_x10000: minefall_rtp_at(level),
             },
         }),
@@ -10799,6 +10792,7 @@ struct MinesRoundView {
 struct MinigameStateView {
     active: Option<MinesRoundView>,
     minefall_miss_streak: i32,
+    minefall_pity_max_bet: i64,
 }
 
 #[derive(serde::Deserialize)]
@@ -11151,11 +11145,26 @@ where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
 
 const MINEFALL_COLS: usize = 10;
 const MINEFALL_ROWS: usize = 600;
-const MINEFALL_PITY_LIMIT: i32 = 3;
+const MINEFALL_PITY_LIMIT: i32 = 7;
+/// Pickaxe chance per 1000 on an ordinary spin. With the pity guarantee this lands
+/// a pickaxe on ~39% of spins; times the average drop it returns about 95%.
+const MINEFALL_HIT_PER_1000: u64 = 386;
+/// No policy level or pool balance may push the average return to a player edge.
+const MINEFALL_MAX_RTP_X10000: i64 = 9_900;
 const MINEFALL_ENLARGE_TICKS: i32 = 180;
 
 fn minefall_rtp_at(level: i32) -> i64 {
-    9500 + i64::from(level) * 150
+    MINEFALL_BASE_RTP_X10000 + i64::from(level) * 150
+}
+
+/// The tables below are balanced for this return; everything else scales from it.
+const MINEFALL_BASE_RTP_X10000: i64 = 9_500;
+
+/// Basis points applied to a drop's ore multiplier for this policy level and pool.
+/// This is the only place either of them touches the odds.
+fn minefall_payout_scale_bps(level: i32, pool_scale_bps: i64) -> i64 {
+    let target = (minefall_rtp_at(level) * pool_scale_bps / 10_000).min(MINEFALL_MAX_RTP_X10000);
+    target * 10_000 / MINEFALL_BASE_RTP_X10000
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11197,10 +11206,10 @@ impl MinefallPickaxe {
 
     fn buy_mult_x100(&self) -> i64 {
         match self {
-            Self::Wooden => 150,
-            Self::Stone => 260,
-            Self::Iron => 390,
-            Self::Diamond => 550,
+            Self::Wooden => 185,
+            Self::Stone => 343,
+            Self::Iron => 530,
+            Self::Diamond => 709,
         }
     }
 
@@ -11306,19 +11315,12 @@ fn minefall_rng_below(state: &mut u32, bound: u32) -> u32 {
     minefall_rng_next(state) % bound
 }
 
-fn roll_minefall_reel_with_pool(
-    miss_streak: i32,
-    pool_scale_bps: i64,
+fn roll_minefall_reel(
+    guaranteed: bool,
     mut draw: impl FnMut(u64) -> Result<u64, StatusCode>,
 ) -> Result<Option<MinefallPickaxe>, StatusCode> {
-    let guaranteed = miss_streak >= MINEFALL_PITY_LIMIT;
-    if !guaranteed {
-        // Low-volatility drop rate: ~65% pickaxe at neutral pool, scaled gently by pool balance.
-        let hit_chance = (650 * pool_scale_bps / 10_000).clamp(480, 820) as u64;
-        let hit_roll = draw(1000)?;
-        if hit_roll >= hit_chance {
-            return Ok(None);
-        }
+    if !guaranteed && draw(1000)? >= MINEFALL_HIT_PER_1000 {
+        return Ok(None);
     }
     let tier_roll = draw(1000)?;
     let tier = if tier_roll < 700 {
@@ -11333,12 +11335,27 @@ fn roll_minefall_reel_with_pool(
     Ok(Some(tier))
 }
 
-#[allow(dead_code)]
-fn roll_minefall_reel_using(
-    miss_streak: i32,
-    draw: impl FnMut(u64) -> Result<u64, StatusCode>,
-) -> Result<Option<MinefallPickaxe>, StatusCode> {
-    roll_minefall_reel_with_pool(miss_streak, 10_000, draw)
+/// The largest stake the current miss streak guarantees a pickaxe for: the
+/// smallest stake among the spins that built it. Without this, a streak built on
+/// minimum bets would hand one maximum bet a drop worth ~2.4x its stake.
+async fn minefall_pity_max_bet<'e, E>(
+    executor: E,
+    user_id: i64,
+    streak: i32,
+) -> Result<i64, StatusCode>
+where E: sqlx::Executor<'e, Database = sqlx::Postgres> {
+    sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT min(bet)::bigint FROM (
+             SELECT bet FROM minigame_rounds
+              WHERE user_id = $1 AND game = 'minefall' AND state->>'mode' = 'spin'
+              ORDER BY created_at DESC LIMIT $2) missed",
+    )
+    .bind(user_id)
+    .bind(i64::from(streak.max(0)))
+    .fetch_one(executor)
+    .await
+    .map(|bet| bet.unwrap_or(0))
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 fn stamp_minefall_vein(
@@ -11373,9 +11390,8 @@ fn stamp_minefall_vein(
     }
 }
 
-fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
+fn generate_minefall_grid(seed: u32) -> Vec<Vec<MinefallBlock>> {
     let mut rng = if seed == 0 { 0x9e37_79b9 } else { seed };
-    let rtp_adj = i32::try_from(level).unwrap_or(0).clamp(-3, 3);
     let mut grid = vec![vec![MinefallBlock::Stone; MINEFALL_COLS]; MINEFALL_ROWS];
 
     for cell in &mut grid[0] {
@@ -11426,36 +11442,36 @@ fn generate_minefall_grid(seed: u32, level: i32) -> Vec<Vec<MinefallBlock>> {
                 _ => (2, 2),
             };
             if r < 28 {
-                if roll < 212 + rtp_adj * 6 {
+                if roll < 212 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-                } else if roll < 302 + rtp_adj * 4 {
+                } else if roll < 302 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-                } else if roll < 386 + rtp_adj * 3 {
+                } else if roll < 386 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::GoldOre);
-                } else if r >= 4 && roll < 420 + rtp_adj * 2 {
+                } else if r >= 4 && roll < 420 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
                 }
             } else if r < 95 {
-                if roll < 215 + rtp_adj * 4 {
+                if roll < 215 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-                } else if roll < 322 + rtp_adj * 4 {
+                } else if roll < 322 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-                } else if roll < 390 + rtp_adj * 3 {
+                } else if roll < 390 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
-                } else if roll < 412 + rtp_adj * 2 {
+                } else if roll < 412 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
-                } else if roll < 418 + rtp_adj {
+                } else if roll < 418 {
                     stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
                 }
             } else if roll < 185 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, h, w, MinefallBlock::CopperOre);
-            } else if roll < 265 + rtp_adj * 3 {
+            } else if roll < 265 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 3, MinefallBlock::RedstoneOre);
-            } else if roll < 308 + rtp_adj * 3 {
+            } else if roll < 308 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::GoldOre);
-            } else if roll < 322 + rtp_adj * 2 {
+            } else if roll < 322 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 2, 2, MinefallBlock::DiamondOre);
-            } else if roll < 327 + rtp_adj {
+            } else if roll < 327 {
                 stamp_minefall_vein(&mut grid, &mut rng, r, c, 1, 2, MinefallBlock::EmeraldOre);
             }
         }
@@ -11492,9 +11508,8 @@ struct MinefallSimResult {
 fn simulate_minefall_physics(
     start_pickaxe: MinefallPickaxe,
     seed: u32,
-    level: i32,
 ) -> MinefallSimResult {
-    let mut grid = generate_minefall_grid(seed, level);
+    let mut grid = generate_minefall_grid(seed);
     let mut hp_grid: Vec<Vec<i64>> = grid
         .iter()
         .map(|row| row.iter().map(|b| b.base_hp()).collect())
@@ -11928,12 +11943,16 @@ async fn play_minefall(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     validate_bet_for_pool(cost, pool_balance)?;
-    let pool_scale_bps = casino_pool_rtp_scale_bps(pool_balance);
+    let payout_scale_bps =
+        minefall_payout_scale_bps(policy.level, casino_pool_rtp_scale_bps(pool_balance));
+    let guaranteed = bonus_pick.is_none()
+        && current_streak >= MINEFALL_PITY_LIMIT
+        && base_bet <= minefall_pity_max_bet(&mut *tx, user_id, current_streak).await?;
 
     let (rolled_pick, next_streak) = if let Some(p) = bonus_pick {
         (Some(p), current_streak)
     } else {
-        match roll_minefall_reel_with_pool(current_streak, pool_scale_bps, random_below)? {
+        match roll_minefall_reel(guaranteed, random_below)? {
             Some(p) => (Some(p), 0),
             None => (None, (current_streak + 1).min(MINEFALL_PITY_LIMIT)),
         }
@@ -11941,7 +11960,7 @@ async fn play_minefall(
 
     let (reel_outcome, sim) = match rolled_pick {
         Some(p) => {
-            let res = simulate_minefall_physics(p, seed, policy.level);
+            let res = simulate_minefall_physics(p, seed);
             (p.as_str().to_owned(), res)
         }
         None => (
@@ -11960,7 +11979,7 @@ async fn play_minefall(
     };
 
     let effective_mult_x100 = if sim.multiplier_x100 > 0 {
-        (sim.multiplier_x100 * pool_scale_bps / 10_000).max(1)
+        (sim.multiplier_x100 * payout_scale_bps / 10_000).max(1)
     } else {
         0
     };
@@ -11994,7 +12013,8 @@ async fn play_minefall(
         seed,
         final_pickaxe: sim.final_pickaxe.as_str().to_owned(),
         ores_collected: sim.ores_collected.clone(),
-        multiplier_x100: sim.multiplier_x100,
+        // What was actually paid, so the result always equals stake x multiplier.
+        multiplier_x100: effective_mult_x100,
         max_depth: sim.max_depth,
         hits: sim.hits,
         tnt_blasts: sim.tnt_blasts,
@@ -12384,14 +12404,16 @@ async fn minigame_state(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .unwrap_or(0);
+    let minefall_pity_max_bet = minefall_pity_max_bet(&pool, user_id, minefall_miss_streak).await?;
     let Some(round) = active_mines_round(&pool, user_id).await? else {
-        return Ok(Json(MinigameStateView { active: None, minefall_miss_streak }));
+        return Ok(Json(MinigameStateView { active: None, minefall_miss_streak, minefall_pity_max_bet }));
     };
     let state = round.mines_state()?;
     let balance = user_bank_balance(&pool, user_id).await?;
     Ok(Json(MinigameStateView {
         active: Some(mines_view(&round, &state, balance)),
         minefall_miss_streak,
+        minefall_pity_max_bet,
     }))
 }
 
@@ -32563,108 +32585,126 @@ mod test {
     #[test]
     fn minefall_physics_and_rtp_are_deterministic_and_balanced() {
         // 1. Determinism check
-        let a = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678, 0);
-        let b = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678, 0);
+        let a = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678);
+        let b = simulate_minefall_physics(MinefallPickaxe::Diamond, 0x1234_5678);
         assert_eq!(a.multiplier_x100, b.multiplier_x100);
         assert_eq!(a.final_pickaxe, b.final_pickaxe);
         assert_eq!(a.hits, b.hits);
         assert_eq!(a.max_depth, b.max_depth);
 
         // Cross-language parity check with frontend/src/lib/minefall.ts
-        let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1, 0);
-        assert!(v1.multiplier_x100 > 0);
+        let v1 = simulate_minefall_physics(MinefallPickaxe::Wooden, 1);
+        assert_eq!(v1.multiplier_x100, 249);
         assert_eq!(
             (v1.final_pickaxe, v1.max_depth, v1.hits, v1.tnt_blasts, v1.workbenches, v1.arrows),
             (MinefallPickaxe::Stone, 25, 198, 3, 1, 2)
         );
-        let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef, 0);
-        assert!(v2.multiplier_x100 > 0);
+        let v2 = simulate_minefall_physics(MinefallPickaxe::Stone, 0xdeadbeef);
+        assert_eq!(v2.multiplier_x100, 451);
         assert_eq!(
             (v2.final_pickaxe, v2.max_depth, v2.hits, v2.tnt_blasts, v2.workbenches, v2.arrows),
             (MinefallPickaxe::Iron, 47, 341, 1, 1, 2)
         );
-        let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761, 0);
-        assert!(v3.multiplier_x100 > 0);
+        let v3 = simulate_minefall_physics(MinefallPickaxe::Iron, 2654435761);
+        assert_eq!(v3.multiplier_x100, 142);
         assert_eq!(
             (v3.final_pickaxe, v3.max_depth, v3.hits, v3.tnt_blasts, v3.workbenches, v3.arrows),
             (MinefallPickaxe::Iron, 29, 200, 2, 0, 3)
         );
-        let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321, 0);
-        assert!(v4.multiplier_x100 > 0);
+        let v4 = simulate_minefall_physics(MinefallPickaxe::Diamond, 987654321);
+        assert_eq!(v4.multiplier_x100, 299);
         assert_eq!(
             (v4.final_pickaxe, v4.max_depth, v4.hits, v4.tnt_blasts, v4.workbenches, v4.arrows),
             (MinefallPickaxe::Diamond, 56, 400, 0, 0, 4)
         );
 
-        // 2. Pity guarantee after 7 consecutive misses
-        let guaranteed = roll_minefall_reel_using(7, |_| Ok(0)).unwrap();
-        assert!(guaranteed.is_some());
+        // 2. The guarantee always lands a pickaxe; an ordinary spin can miss.
+        assert!(roll_minefall_reel(true, |_| Ok(999)).unwrap().is_some());
+        assert!(roll_minefall_reel(false, |_| Ok(999)).unwrap().is_none());
 
-        // 3. Empirical EV / RTP across all 4 Bonus Buy tiers + stationary Spin
-        let samples = 1000u32;
-        let mut rtps = Vec::new();
-        for pick in [
+        // 3. Average return of every bonus buy, and of the reel including pity.
+        let averages: Vec<f64> = [
             MinefallPickaxe::Wooden,
             MinefallPickaxe::Stone,
             MinefallPickaxe::Iron,
             MinefallPickaxe::Diamond,
-        ] {
-            let mut sum_mult = 0i64;
-            let mut sum_depth = 0usize;
-            let mut sum_wb = 0i64;
-            for i in 1..=samples {
-                let res = simulate_minefall_physics(pick, i.wrapping_mul(2654435761), 0);
-                sum_mult += res.multiplier_x100;
-                sum_depth += res.max_depth;
-                sum_wb += res.workbenches;
-            }
-            let ev_x100 = sum_mult as f64 / samples as f64;
-            let rtp = ev_x100 / (pick.buy_mult_x100() as f64);
-            println!(
-                "Pick {:?} (buy {:.2}x): avg_payout={:.3}x -> bonus_buy_rtp={:.2}% (avg_depth={:.1}, avg_wb={:.2})",
-                pick,
-                pick.buy_mult_x100() as f64 / 100.0,
-                ev_x100 / 100.0,
-                rtp * 100.0,
-                sum_depth as f64 / samples as f64,
-                sum_wb as f64 / samples as f64
-            );
-            rtps.push((pick, rtp));
-        }
-        for (pick, rtp) in rtps {
-            assert!(
-                (0.75..=1.35).contains(&rtp),
-                "Bonus buy RTP for {:?} out of bounds: {:.4}",
-                pick,
-                rtp
-            );
-        }
+        ]
+        .map(|pick| {
+            std::thread::spawn(move || {
+                let samples = 3000u32;
+                let total: i64 = (1..=samples)
+                    .map(|i| simulate_minefall_physics(pick, i.wrapping_mul(2654435761)).multiplier_x100)
+                    .sum();
+                let average = total as f64 / f64::from(samples);
+                let rtp = average / pick.buy_mult_x100() as f64;
+                assert!((0.90..=0.99).contains(&rtp), "bonus buy {pick:?} returns {rtp:.4}");
+                average
+            })
+        })
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
 
-        let mut spin_rng = 0xCAFE_BABEu32;
+        let mut rng = 0xCAFE_BABEu32;
         let mut streak = 0i32;
-        let mut total_spin_mult = 0i64;
-        let spins = 4000u32;
+        let mut total = 0f64;
+        let spins = 200_000u32;
         for _ in 0..spins {
-            let rolled = roll_minefall_reel_using(streak, |b| Ok(u64::from(minefall_rng_below(&mut spin_rng, b as u32)))).unwrap();
+            let rolled = roll_minefall_reel(streak >= MINEFALL_PITY_LIMIT, |bound| {
+                Ok(u64::from(minefall_rng_below(&mut rng, bound as u32)))
+            })
+            .unwrap();
             match rolled {
-                Some(p) => {
+                Some(pick) => {
                     streak = 0;
-                    let seed = minefall_rng_next(&mut spin_rng);
-                    let res = simulate_minefall_physics(p, seed, 0);
-                    total_spin_mult += res.multiplier_x100;
+                    total += averages[pick as usize];
                 }
-                None => {
-                    streak = (streak + 1).min(MINEFALL_PITY_LIMIT);
-                }
+                None => streak = (streak + 1).min(MINEFALL_PITY_LIMIT),
             }
         }
-        let spin_rtp = (total_spin_mult as f64) / ((spins as f64) * 100.0);
-        println!("Spin RTP over {spins} spins: {:.2}%", spin_rtp * 100.0);
-        assert!(
-            (0.75..=1.60).contains(&spin_rtp),
-            "Spin RTP out of bounds: {:.4}",
-            spin_rtp
-        );
+        let spin_rtp = total / (f64::from(spins) * 100.0);
+        assert!((0.90..=0.99).contains(&spin_rtp), "the reel returns {spin_rtp:.4}");
+    }
+
+    #[test]
+    fn minefall_policy_and_pool_never_push_the_return_past_the_house_margin() {
+        assert_eq!(minefall_payout_scale_bps(0, 10_000), 10_000);
+        // A more generous level pays more, a fuller pool pays more.
+        assert!(minefall_payout_scale_bps(1, 10_000) > minefall_payout_scale_bps(0, 10_000));
+        assert!(minefall_payout_scale_bps(-1, 10_000) < minefall_payout_scale_bps(0, 10_000));
+        for level in -3..=3 {
+            for balance in [0, CASINO_POOL_LOW, CASINO_POOL_SEED, CASINO_POOL_HIGH, CASINO_POOL_HIGH * 10] {
+                let scale = minefall_payout_scale_bps(level, casino_pool_rtp_scale_bps(balance));
+                let rtp = MINEFALL_BASE_RTP_X10000 * scale / 10_000;
+                assert!((7_000..=MINEFALL_MAX_RTP_X10000).contains(&rtp), "level {level}, pool {balance}: {rtp}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn minefall_guarantee_only_covers_the_stakes_that_built_it() -> TestResult {
+        let pool = connect().await?;
+        let (email, _cookie, uuid) = paid_player(&pool, 1_000).await?;
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email=$1")
+            .bind(&email).fetch_one(&pool).await?;
+        let empty = minefall_pity_max_bet(&pool, user_id, 0).await;
+        // Oldest first: one cheap spin before the streak, then stakes of 200 and more.
+        for (age, bet) in [(9, 10), (7, 500), (6, 200), (5, 900), (4, 200), (3, 300), (2, 250), (1, 400)] {
+            sqlx::query("INSERT INTO minigame_rounds(id,client_id,user_id,uuid,game,bet,status,payout,outcome,state,created_at,settled_at)
+                 VALUES($1::uuid,$2::uuid,$3,$4,'minefall',$5,'settled',0,'lost','{\"mode\":\"spin\"}'::jsonb,now()-make_interval(mins=>$6),now())")
+                .bind(new_round_id().unwrap()).bind(new_round_id().unwrap()).bind(user_id).bind(&uuid)
+                .bind(i64::from(bet)).bind(age).execute(&pool).await?;
+        }
+        // A bonus buy neither builds nor weakens the streak.
+        sqlx::query("INSERT INTO minigame_rounds(id,client_id,user_id,uuid,game,bet,status,payout,outcome,state,settled_at)
+             VALUES($1::uuid,$2::uuid,$3,$4,'minefall',18,'settled',0,'lost','{\"mode\":\"bonus_buy\"}'::jsonb,now())")
+            .bind(new_round_id().unwrap()).bind(new_round_id().unwrap()).bind(user_id).bind(&uuid).execute(&pool).await?;
+        let covered = minefall_pity_max_bet(&pool, user_id, MINEFALL_PITY_LIMIT).await;
+        delete_player_stats(&pool, &uuid).await?;
+        delete_user(&pool, &email).await?;
+        assert_eq!(empty, Ok(0));
+        assert_eq!(covered, Ok(200));
+        Ok(())
     }
 
     #[tokio::test]

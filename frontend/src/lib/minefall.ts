@@ -41,30 +41,36 @@ export const PICKAXE_CONFIGS: Record<PickaxeTier, PickaxeConfig> = {
     tier: 'wooden',
     name: 'Wooden Pickaxe',
     durability: 100,
-    buyMultiplierX100: 299,
+    buyMultiplierX100: 185,
     description: '100 HP. Agile starter pickaxe with reliable early-strata digs.',
   },
   stone: {
     tier: 'stone',
     name: 'Stone Pickaxe',
     durability: 150,
-    buyMultiplierX100: 565,
+    buyMultiplierX100: 343,
     description: '150 HP. Breaks cleanly into mid-strata gold and diamond veins.',
   },
   iron: {
     tier: 'iron',
     name: 'Iron Pickaxe',
     durability: 200,
-    buyMultiplierX100: 844,
+    buyMultiplierX100: 530,
     description: '200 HP. Reaches deep caverns, chained TNT pockets, and emerald veins.',
   },
   diamond: {
     tier: 'diamond',
     name: 'Diamond Pickaxe',
     durability: 400,
-    buyMultiplierX100: 1050,
+    buyMultiplierX100: 709,
     description: '400 HP. Apex durability for marathon plunges into deep emerald strata.',
   },
+}
+
+/** The price the server will charge; the local table is only the demo fallback. */
+export function minefallBuyMultiplierX100(rules: MinefallRules | undefined, tier: PickaxeTier): number {
+  return rules?.pickaxes?.find((p) => p.id === tier)?.buy_multiplier_x100
+    ?? PICKAXE_CONFIGS[tier].buyMultiplierX100
 }
 
 export type BlockConfig = {
@@ -81,11 +87,11 @@ export const BLOCK_CONFIGS: Record<BlockType, BlockConfig> = {
   dirt: { id: 'dirt', name: 'Dirt', hp: 1, multiplierX100: 0, isOre: false },
   stone: { id: 'stone', name: 'Stone', hp: 1, multiplierX100: 0, isOre: false },
   deepslate: { id: 'deepslate', name: 'Deepslate', hp: 1, multiplierX100: 0, isOre: false },
-  copper_ore: { id: 'copper_ore', name: 'Copper Ore', hp: 2, multiplierX100: 1, isOre: true },
+  copper_ore: { id: 'copper_ore', name: 'Copper Ore', hp: 2, multiplierX100: 2, isOre: true },
   redstone_ore: { id: 'redstone_ore', name: 'Redstone Ore', hp: 2, multiplierX100: 5, isOre: true },
-  gold_ore: { id: 'gold_ore', name: 'Gold Ore', hp: 3, multiplierX100: 20, isOre: true },
-  diamond_ore: { id: 'diamond_ore', name: 'Diamond Ore', hp: 4, multiplierX100: 100, isOre: true },
-  emerald_ore: { id: 'emerald_ore', name: 'Emerald Ore', hp: 6, multiplierX100: 500, isOre: true },
+  gold_ore: { id: 'gold_ore', name: 'Gold Ore', hp: 3, multiplierX100: 15, isOre: true },
+  diamond_ore: { id: 'diamond_ore', name: 'Diamond Ore', hp: 4, multiplierX100: 45, isOre: true },
+  emerald_ore: { id: 'emerald_ore', name: 'Emerald Ore', hp: 6, multiplierX100: 120, isOre: true },
   tnt: { id: 'tnt', name: 'TNT', hp: 1, multiplierX100: 0, isOre: false },
   upgrade_arrow: { id: 'upgrade_arrow', name: 'Enlarge Potion / Arrow', hp: 1, multiplierX100: 0, isOre: false },
   workbench: { id: 'workbench', name: 'Crafting Table', hp: 1, multiplierX100: 0, isOre: false },
@@ -199,10 +205,9 @@ function stampMinefallVein(
   }
 }
 
-export function generateMinefallGrid(seed: number, level = 0): BlockType[][] {
+export function generateMinefallGrid(seed: number): BlockType[][] {
   const s = seed >>> 0
   const rng = { value: s === 0 ? 0x9e3779b9 : s }
-  const rtpAdj = Math.max(-3, Math.min(3, Math.trunc(level)))
   const grid: BlockType[][] = Array.from({ length: MINEFALL_ROWS }, () =>
     Array.from({ length: MINEFALL_COLS }, () => 'stone' as BlockType),
   )
@@ -236,25 +241,25 @@ export function generateMinefallGrid(seed: number, level = 0): BlockType[][] {
       const [h, w] = shape === 0 ? [3, 3] : shape === 1 ? [3, 4] : shape === 2 ? [2, 3] : [2, 2]
 
       if (r < 28) {
-        if (roll < 212 + rtpAdj * 6) stampMinefallVein(grid, rng, r, c, h, w, 'copper_ore')
-        else if (roll < 302 + rtpAdj * 4) stampMinefallVein(grid, rng, r, c, 2, 3, 'redstone_ore')
-        else if (roll < 386 + rtpAdj * 3) stampMinefallVein(grid, rng, r, c, 2, 3, 'gold_ore')
-        else if (r >= 4 && roll < 420 + rtpAdj * 2) stampMinefallVein(grid, rng, r, c, 2, 2, 'diamond_ore')
+        if (roll < 212) stampMinefallVein(grid, rng, r, c, h, w, 'copper_ore')
+        else if (roll < 302) stampMinefallVein(grid, rng, r, c, 2, 3, 'redstone_ore')
+        else if (roll < 386) stampMinefallVein(grid, rng, r, c, 2, 3, 'gold_ore')
+        else if (r >= 4 && roll < 420) stampMinefallVein(grid, rng, r, c, 2, 2, 'diamond_ore')
       } else if (r < 95) {
-        if (roll < 215 + rtpAdj * 4) stampMinefallVein(grid, rng, r, c, h, w, 'copper_ore')
-        else if (roll < 322 + rtpAdj * 4) stampMinefallVein(grid, rng, r, c, 2, 3, 'redstone_ore')
-        else if (roll < 390 + rtpAdj * 3) stampMinefallVein(grid, rng, r, c, 2, 2, 'gold_ore')
-        else if (roll < 412 + rtpAdj * 2) stampMinefallVein(grid, rng, r, c, 2, 2, 'diamond_ore')
-        else if (roll < 418 + rtpAdj) stampMinefallVein(grid, rng, r, c, 1, 2, 'emerald_ore')
+        if (roll < 215) stampMinefallVein(grid, rng, r, c, h, w, 'copper_ore')
+        else if (roll < 322) stampMinefallVein(grid, rng, r, c, 2, 3, 'redstone_ore')
+        else if (roll < 390) stampMinefallVein(grid, rng, r, c, 2, 2, 'gold_ore')
+        else if (roll < 412) stampMinefallVein(grid, rng, r, c, 2, 2, 'diamond_ore')
+        else if (roll < 418) stampMinefallVein(grid, rng, r, c, 1, 2, 'emerald_ore')
       } else if (roll < 185) {
         stampMinefallVein(grid, rng, r, c, h, w, 'copper_ore')
-      } else if (roll < 265 + rtpAdj * 3) {
+      } else if (roll < 265) {
         stampMinefallVein(grid, rng, r, c, 2, 3, 'redstone_ore')
-      } else if (roll < 308 + rtpAdj * 3) {
+      } else if (roll < 308) {
         stampMinefallVein(grid, rng, r, c, 2, 2, 'gold_ore')
-      } else if (roll < 322 + rtpAdj * 2) {
+      } else if (roll < 322) {
         stampMinefallVein(grid, rng, r, c, 2, 2, 'diamond_ore')
-      } else if (roll < 327 + rtpAdj) {
+      } else if (roll < 327) {
         stampMinefallVein(grid, rng, r, c, 1, 2, 'emerald_ore')
       }
     }
@@ -299,9 +304,8 @@ export type MinefallSimState = {
 export function createMinefallSim(
   startPickaxe: PickaxeTier,
   seed: number,
-  level = 0,
 ): MinefallSimState {
-  const grid = generateMinefallGrid(seed, level)
+  const grid = generateMinefallGrid(seed)
   const hpGrid = grid.map((row) => row.map((block) => BLOCK_CONFIGS[block].hp))
   const cooldownGrid = Array.from({ length: MINEFALL_ROWS }, () =>
     Array.from({ length: MINEFALL_COLS }, () => 0),
@@ -604,9 +608,8 @@ export function minefallPickaxeAngularDelta(vx: number, dtMs: number, turbo: boo
 export function runMinefallSimToCompletion(
   startPickaxe: PickaxeTier,
   seed: number,
-  level = 0,
 ): MinefallSimState {
-  const sim = createMinefallSim(startPickaxe, seed, level)
+  const sim = createMinefallSim(startPickaxe, seed)
   while (!sim.done) {
     stepMinefallTick(sim)
   }
