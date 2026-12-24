@@ -13646,7 +13646,10 @@ async fn economy_contract(
         }
         if !kind.starts_with("starter_") && remaining.is_some() && reward > 0 {
             sqlx::query("UPDATE economy_allowances SET reserved=reserved+$2 WHERE day=current_date AND uuid=$1").bind(&body.uuid).bind(reward).execute(&mut *tx).await.map_err(market_db)?;
-            sqlx::query("UPDATE economy_budgets SET reserved=reserved+$1 WHERE day=current_date")
+            // The newcomer minimum is promised on top of the day's fair shares, so a
+            // small budget grows by exactly what is reserved beyond it. Allowances
+            // still bound every player, and with them the day's total issuance.
+            sqlx::query("UPDATE economy_budgets SET budget=greatest(budget,reserved+issued+$1),reserved=reserved+$1 WHERE day=current_date")
                 .bind(reward)
                 .execute(&mut *tx)
                 .await
@@ -33664,6 +33667,54 @@ mod test {
             .await?;
         Ok(post_internal(pool,"/internal/economy/report",Some(&test_service_token()),serde_json::json!({"id":id,"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":300,"kills":contract["target"],"iron_mined":contract["target"],"iron_smelted":contract["target"],"contract_id":contract["id"]}]}),&random_ip()).await?.status())
     }
+    #[tokio::test]
+    async fn newcomers_get_daily_quests_even_when_the_budget_is_empty() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let uuid = test_uuid(&random_ip());
+        budget_identity(&pool, &uuid).await?;
+        // The state of a fresh server: nobody was eligible yesterday.
+        let before: i64 = sqlx::query_scalar("SELECT budget FROM economy_budgets WHERE day=current_date")
+            .fetch_one(&pool).await?;
+        assert_eq!(before, 0);
+        let mut earned = 0;
+        for _ in 0..ECONOMY_DAILY_CONTRACT_LIMIT {
+            let response = post_internal(&pool, "/internal/economy/contract", Some(&test_service_token()),
+                serde_json::json!({"uuid":uuid,"username":"BudgetHunter","start":true}), &random_ip()).await?;
+            if response.status() == StatusCode::PAYMENT_REQUIRED { break; }
+            assert_eq!(response.status(), StatusCode::OK);
+            let contract = body_json(response).await?;
+            earned += contract["reward"].as_i64().unwrap();
+            assert_eq!(budget_complete(&pool, &uuid, &contract, &test_uuid(&random_ip())).await?, StatusCode::OK);
+        }
+        assert!(earned > 0 && earned <= ECONOMY_NEWCOMER_MIN_ALLOWANCE, "earned {earned}");
+        let book: (i64, i64, i64) = sqlx::query_as("SELECT budget,reserved,issued FROM economy_budgets WHERE day=current_date")
+            .fetch_one(&pool).await?;
+        assert_eq!(book, (earned, 0, earned), "the budget grew by exactly what was paid");
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn the_launch_reset_clears_test_averages_once_and_keeps_every_balance() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let script = std::fs::read_to_string("scripts/reset-economy-averages.sql")?;
+        let uuid = test_uuid(&random_ip());
+        budget_identity(&pool, &uuid).await?;
+        let coins = coins_of(&pool, &uuid).await?;
+        sqlx::query("UPDATE economy_policy SET level=2,commission_bps=425,active_ema=231,money_ema=137259479,burn_ema=5524378437,signal=1,signal_days=4")
+            .execute(&pool).await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(script.clone())).execute(&pool).await?;
+        let policy: (i32, i32, i64, i64, i64, i32) = sqlx::query_as("SELECT level,commission_bps,active_ema,money_ema,burn_ema,signal_days FROM economy_policy")
+            .fetch_one(&pool).await?;
+        assert_eq!(policy, (0, 200, 0, 0, 0, 0));
+        assert_eq!(coins_of(&pool, &uuid).await?, coins);
+        // Believable averages are never wiped.
+        sqlx::query("UPDATE economy_policy SET money_ema=900000").execute(&pool).await?;
+        assert!(sqlx::raw_sql(sqlx::AssertSqlSafe(script)).execute(&pool).await.is_err());
+        let kept: i64 = sqlx::query_scalar("SELECT money_ema FROM economy_policy").fetch_one(&pool).await?;
+        assert_eq!(kept, 900_000);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
     #[tokio::test]
     async fn quest_upgrade_preserves_accepted_hunts_rewards_and_immutable_old_receipts()
     -> TestResult {
