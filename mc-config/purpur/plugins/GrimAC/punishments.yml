@@ -125,9 +125,3 @@ Punishments:
       - "8:4 [webhook]"
       - "8:4 [proxy]"
       - "12:0 kick %player% Подозрительная активность (Aim / KillAura)"
-  # As of 2.2.10, there are no AutoClicker checks and this is a placeholder. Grim will include AutoClicker checks in the future.
-  Autoclicker:
-    remove-violations-after: 300
-    checks:
-      - "Autoclicker"
-    commands:
