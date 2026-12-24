@@ -13237,6 +13237,12 @@ const STARTER_QUESTS: [(&str, i32, i64); 36] = [
     ("starter_iron", 10, 250),
     ("starter_14", 1, 200),
     ("starter_15", 4, 220),
+    ("starter_25", 12, 300),
+    ("starter_26", 8, 300),
+    ("starter_27", 12, 325),
+    ("starter_28", 12, 325),
+    ("starter_29", 4, 400),
+    ("starter_36", 24, 600),
     ("starter_23", 16, 250),
     ("starter_18", 8, 250),
     ("starter_17", 12, 220),
@@ -13249,18 +13255,12 @@ const STARTER_QUESTS: [(&str, i32, i64); 36] = [
     ("starter_22", 32, 275),
     ("starter_24", 1, 300),
     ("starter_16", 5, 220),
-    ("starter_25", 12, 300),
-    ("starter_26", 8, 300),
-    ("starter_27", 12, 325),
-    ("starter_28", 12, 325),
-    ("starter_29", 4, 400),
     ("starter_30", 1, 425),
     ("starter_32", 8, 450),
     ("starter_31", 3, 425),
     ("starter_33", 16, 450),
     ("starter_34", 15, 500),
     ("starter_35", 10, 500),
-    ("starter_36", 24, 600),
 ];
 fn is_daily_quest_kind(kind: &str) -> bool {
     matches!(
@@ -33881,7 +33881,7 @@ mod test {
         assert_eq!(b?.status(), StatusCode::OK);
         assert_eq!(coins_of(&pool, &uuid).await?, 1135);
 
-        // Jump to Stage 36 (Grand Miner) and verify completion unlocks daily board
+        // Jump to Stage 36 (Master Angler) and verify completion unlocks daily board
         sqlx::query("UPDATE economy_players SET starter_step=36 WHERE uuid=$1")
             .bind(&uuid)
             .execute(&pool)
@@ -33897,23 +33897,23 @@ mod test {
             .await?,
         )
         .await?;
-        assert_eq!(stage36["kind"], "starter_36");
-        assert_eq!(stage36["target"], 24);
-        assert_eq!(stage36["reward"], 600);
+        assert_eq!(stage36["kind"], "starter_35");
+        assert_eq!(stage36["target"], 10);
+        assert_eq!(stage36["reward"], 500);
         let id36 = stage36["id"].as_str().unwrap();
         assert_eq!(
             post_internal(
                 &pool,
                 "/internal/economy/report",
                 Some(&token),
-                send_all(id36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24),
+                send_all(id36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10),
                 &ip,
             )
             .await?
             .status(),
             StatusCode::OK
         );
-        assert_eq!(coins_of(&pool, &uuid).await?, 1735);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1635);
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT starter_completed FROM economy_players WHERE uuid=$1"
@@ -33988,7 +33988,7 @@ mod test {
                 "paid"
             );
         }
-        assert_eq!(coins_of(&pool, &uuid).await?, 2735);
+        assert_eq!(coins_of(&pool, &uuid).await?, 2635);
         let overview_resp = post_internal(
             &pool,
             "/internal/economy/quests/overview",
@@ -34004,7 +34004,7 @@ mod test {
         assert_eq!(overview["starter_total"], 36);
         assert_eq!(overview["daily_completed_today"], 2);
         assert_eq!(overview["daily_limit"], 2);
-        assert_eq!(overview["coins"], 2735);
+        assert_eq!(overview["coins"], 2635);
         assert_eq!(overview["mining_target"], 12);
         assert_eq!(overview["lumberjack_target"], 20);
         assert_eq!(overview["smelting_target"], 16);
