@@ -9247,7 +9247,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private void teleportRandom(Player player, org.bukkit.World world, double minDist, double maxDist, int attempt, int maxAttempts) {
         if (!player.isOnline() || attempt >= maxAttempts) {
             if (player.isOnline()) {
-                player.sendMessage("§c[RTP] Не удалось найти безопасное место, попробуйте ещё раз.");
+                player.sendMessage(tr(player,
+                    "§c[RTP] Не удалось найти безопасное место, попробуйте ещё раз.",
+                    "§c[RTP] Could not find a safe location, please try again."));
             }
             return;
         }
@@ -9292,7 +9294,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 player.teleport(dest);
                 player.playSound(dest, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
-                player.sendMessage("§a[RTP] §7Вы телепортированы на §f" + tx + " " + (hy + 1) + " " + tz);
+                player.sendMessage(tr(player,
+                    "§a[RTP] §7Вы телепортированы на §f" + tx + " " + (hy + 1) + " " + tz,
+                    "§a[RTP] §7Teleported to §f" + tx + " " + (hy + 1) + " " + tz));
             })
         );
     }
@@ -9366,7 +9370,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private boolean checkCombatAndCooldown(Player player, java.util.Map<java.util.UUID, Long> map, long defaultMs, String label) {
         java.util.UUID id = player.getUniqueId();
         if (isInPvpCombat(player)) {
-            player.sendMessage("§c[Телепорт] §7Нельзя телепортироваться в режиме PvP!");
+            player.sendMessage(tr(player,
+                "§c[Телепорт] §7Нельзя телепортироваться в режиме PvP!",
+                "§c[Teleport] §7You cannot teleport while in PvP combat!"));
             return false;
         }
         Long until = map.get(id);
@@ -9375,8 +9381,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             long left = (until - now + 999L) / 1000L;
             long mins = left / 60L;
             long secs = left % 60L;
-            String timeStr = mins > 0 ? (mins + " мин " + secs + " сек") : (secs + " сек");
-            player.sendMessage("§e[" + label + "] §7Перезарядка! Повторно через §f" + timeStr + "§7.");
+            String timeStrRu = mins > 0 ? (mins + " мин " + secs + " сек") : (secs + " сек");
+            String timeStrEn = mins > 0 ? (mins + "m " + secs + "s") : (secs + "s");
+            player.sendMessage(tr(player,
+                "§e[" + label + "] §7Перезарядка! Повторно через §f" + timeStrRu + "§7.",
+                "§e[" + label + "] §7Cooldown! Try again in §f" + timeStrEn + "§7."));
             return false;
         }
         return true;
@@ -9391,7 +9400,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         final org.bukkit.Location start = player.getLocation().clone();
         final double startHealth = player.getHealth();
         final int[] secondsLeft = {5};
-        player.sendMessage("§b[Телепорт] §7Стойте на месте! Перенос на §f" + targetName + "§7 через §f5 сек§7...");
+        player.sendMessage(tr(player,
+            "§b[Телепорт] §7Стойте на месте! Перенос на §f" + targetName + "§7 через §f5 сек§7...",
+            "§b[Teleport] §7Stand still! Teleporting to §f" + targetName + "§7 in §f5s§7..."));
 
         final org.bukkit.scheduler.BukkitTask[] holder = new org.bukkit.scheduler.BukkitTask[1];
         holder[0] = getServer().getScheduler().runTaskTimer(this, () -> {
@@ -9401,7 +9412,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return;
             }
             if (isInPvpCombat(player)) {
-                player.sendMessage("§c[Телепорт] §7Отменено: вы вступили в бой!");
+                player.sendMessage(tr(player,
+                    "§c[Телепорт] §7Отменено: вы вступили в бой!",
+                    "§c[Teleport] §7Cancelled: you entered PvP combat!"));
                 if (holder[0] != null) holder[0].cancel();
                 activeWarmups.remove(id);
                 return;
@@ -9410,7 +9423,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (cur.getWorld() != start.getWorld()
                     || cur.distanceSquared(start) > 0.04
                     || player.getHealth() < startHealth - 0.01) {
-                player.sendMessage("§c[Телепорт] §7Отменено: вы сдвинулись или получили урон.");
+                player.sendMessage(tr(player,
+                    "§c[Телепорт] §7Отменено: вы сдвинулись или получили урон.",
+                    "§c[Teleport] §7Cancelled: you moved or took damage."));
                 if (holder[0] != null) holder[0].cancel();
                 activeWarmups.remove(id);
                 return;
@@ -9670,7 +9685,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             td.setAlignment(org.bukkit.entity.TextDisplay.TextAlignment.CENTER);
             td.setShadowed(spec.shadow());
             td.setSeeThrough(false);
-            td.setLineWidth(400);
+            td.setLineWidth(1000);
             td.setViewRange(2.0f);
             td.setBackgroundColor(org.bukkit.Color.fromARGB(0, 0, 0, 0));
             td.setPersistent(false);
@@ -9927,7 +9942,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Long until = spawnPvpBarrierMsgCooldown.get(player.getUniqueId());
         if (until == null || now >= until) {
             spawnPvpBarrierMsgCooldown.put(player.getUniqueId(), now + 2000L);
-            player.sendMessage("§c[Спавн] §7Нельзя зайти на спавн в режиме PvP!");
+            player.sendMessage(tr(player,
+                "§c[Спавн] §7Нельзя зайти на спавн в режиме PvP!",
+                "§c[Spawn] §7You cannot enter spawn while in PvP combat!"));
         }
     }
 
