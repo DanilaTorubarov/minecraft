@@ -3,15 +3,17 @@ name: Test and deploy
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Do not interrupt a deployment while it is changing running services.
+# Do not interrupt a deployment while it is changing running services. A pull request
+# only runs tests: it has its own queue, and a newer push replaces the older run.
 concurrency:
-  group: production
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend-and-scripts:
@@ -53,6 +55,28 @@ jobs:
       - name: Check Minecraft plugin build
         run: ./scripts/build-plugin.sh
 
+  bots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        bot: [bot, tg-bot]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Cargo dependencies and build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ matrix.bot }}/target
+          key: ${{ matrix.bot }}-tests-${{ runner.os }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.bot)) }}
+          restore-keys: |
+            ${{ matrix.bot }}-tests-${{ runner.os }}-
+      - name: Test bot
+        working-directory: ${{ matrix.bot }}
+        run: cargo test --locked
+
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -87,7 +111,7 @@ jobs:
           docker compose -p oasis-ci --env-file .env.docker run --rm \
             -e CARGO_HOME=/app/.cargo-cache \
             tests \
-            sh -c 'cargo check --tests && cargo test'
+            cargo test --locked
       - name: Prepare Cargo cache for saving
         run: |
           sudo chown -R "$(id -u):$(id -g)" .cargo-cache target 2>/dev/null || true
@@ -121,8 +145,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=app-image
 
   deploy:
-    needs: [frontend-and-scripts, plugin, backend, docker-image]
-    if: github.ref == 'refs/heads/main'
+    needs: [frontend-and-scripts, plugin, bots, backend, docker-image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: production

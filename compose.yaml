@@ -1,5 +1,13 @@
+# Docker keeps container logs forever by default. This caps each service at 100 MB.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   proxy:
+    logging: *logging
     image: dhi.io/caddy:2
     restart: unless-stopped
     ports:
@@ -15,6 +23,7 @@ services:
       - app
 
   app:
+    logging: *logging
     build: .
     restart: unless-stopped
     env_file: .env.docker
@@ -23,6 +32,7 @@ services:
         condition: service_healthy
 
   db:
+    logging: *logging
     image: dhi.io/postgres:18
     restart: unless-stopped
     environment:
@@ -35,6 +45,7 @@ services:
       interval: 5s
       retries: 10
   tests:
+    logging: *logging
     image: dhi.io/rust:1-dev
     profiles: ["tests"]
     working_dir: /app
@@ -58,12 +69,13 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
-    command: cargo test -- --skip economy
+    command: cargo test --locked
 
 
   # Development-only email catcher. No SMTP port is published, and its inbox is
   # reachable only from this machine. Use a real SMTP provider in production.
   mailpit:
+    logging: *logging
     image: ghcr.io/axllent/mailpit:v1.29
     profiles: ["tests", "dev"]
     restart: unless-stopped
@@ -74,6 +86,7 @@ services:
   # Only Velocity publishes a port. The backend has none, so it can only be
   # reached through the proxy, which is what makes modern forwarding trustworthy.
   velocity:
+    logging: *logging
     image: itzg/mc-proxy
     restart: unless-stopped
     stdin_open: true
@@ -110,6 +123,7 @@ services:
   # Purpur is a Paper fork (Paper plugins run unchanged). Swap TYPE to PUFFERFISH
   # later if you want — nothing else here changes.
   purpur:
+    logging: *logging
     image: itzg/minecraft-server
     restart: unless-stopped
     stdin_open: false
@@ -197,12 +211,14 @@ services:
       - ./mc-config/purpur:/config:ro
 
   bot:
+    logging: *logging
     build: ./bot
     profiles: ["bot"]
     restart: unless-stopped
     env_file: .env.docker
 
   tg-bot:
+    logging: *logging
     build: ./tg-bot
     profiles: ["tg-bot"]
     restart: unless-stopped
