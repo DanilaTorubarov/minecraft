@@ -1483,30 +1483,26 @@ function Shell() {
 
         {openWindows.length > 0 && (
           <nav className="mobile-open-strip" aria-label={t('shell.dockNav')}>
-            {openWindows.map((winId) => {
-              const app = mobileApps.find((entry) => entry.id === winId)
-              if (!app) return null
-              return (
-                <button
-                  key={winId}
-                  type="button"
-                  className="mobile-open-pill"
-                  data-active={active === winId}
-                  aria-label={app.title}
-                  title={app.title}
-                  onClick={() => {
-                    app.action()
-                    setMobileAppsOpen(false)
-                    requestAnimationFrame(() => {
-                      window.scrollTo({ top: 0, behavior: 'smooth' })
-                    })
-                  }}
-                >
-                  {app.icon}
-                  {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
-                </button>
-              )
-            })}
+            {mobileApps.filter((app) => openWindows.includes(app.id as DesktopWindowId)).map((app) => (
+              <button
+                key={app.id}
+                type="button"
+                className="mobile-open-pill"
+                data-active={active === app.id}
+                aria-label={app.title}
+                title={app.title}
+                onClick={() => {
+                  app.action()
+                  setMobileAppsOpen(false)
+                  requestAnimationFrame(() => {
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  })
+                }}
+              >
+                {app.icon}
+                {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
+              </button>
+            ))}
           </nav>
         )}
 

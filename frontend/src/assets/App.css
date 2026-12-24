@@ -5566,6 +5566,53 @@ html[data-low-performance='true'] .notification-dropdown {
 }
 
 @media (max-width: 640px) {
+  .mines-workspace .game-layout {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .mines-workspace .game-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .mines-workspace .mine-machine.mine-machine-aero {
+    padding: 10px;
+  }
+
+  .mines-workspace .mine-scoreboard {
+    gap: 6px;
+    padding: 6px 8px;
+    flex-wrap: wrap;
+  }
+
+  .mines-workspace .mine-board {
+    max-width: 320px;
+    margin-inline: auto;
+    gap: 4px;
+    padding: 5px;
+  }
+
+  .mines-workspace .mine-cell {
+    min-height: 44px;
+    border-radius: 6px;
+  }
+
+  .mines-workspace .mine-cell img {
+    width: 22px;
+    height: 22px;
+  }
+
+  .mines-workspace .mine-ore-mini-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mines-workspace .mine-difficulty > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
   nav[role='tablist'].aero-tabs {
     flex-wrap: nowrap;
     overflow-x: auto;

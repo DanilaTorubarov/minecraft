@@ -35,30 +35,19 @@ function BubbleReel({ symbol, phase, index }: { symbol: string; phase: 'idle' | 
   useEffect(() => {
     const element = track.current
     if (!element) return
-    const step = element.firstElementChild?.getBoundingClientRect().height ?? 100
     const from = getComputedStyle(element).transform
     motion.current?.cancel()
-    const end = `translateY(${-24 * step}px)`
+    const end = 'translateY(calc(-24 * var(--slot-step)))'
     if (phase === 'idle' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       element.style.transform = end
       return
     }
     const animation = phase === 'spinning'
-      ? element.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-8 * step}px)` }], { duration: 650, iterations: 12, fill: 'forwards' })
+      ? element.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(calc(-8 * var(--slot-step)))' }], { duration: 650, iterations: 12, fill: 'forwards' })
       : element.animate([{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: end }], { duration: 1050 + index * 240, easing: 'cubic-bezier(.12,.65,.2,1)', fill: 'forwards' })
     motion.current = animation
     if (document.hidden || element.closest('[hidden]')) animation.pause()
   }, [phase, symbol, index])
-  useEffect(() => {
-    const observer = new ResizeObserver(() => {
-      if (phase === 'idle' && track.current) {
-        const step = track.current.firstElementChild?.getBoundingClientRect().height ?? 100
-        track.current.style.transform = `translateY(${-24 * step}px)`
-      }
-    })
-    if (track.current?.parentElement) observer.observe(track.current.parentElement)
-    return () => observer.disconnect()
-  }, [phase])
   useEffect(() => {
     const visibility = () => {
       if (document.hidden || track.current?.closest('[hidden]')) motion.current?.pause()
@@ -71,8 +60,7 @@ function BubbleReel({ symbol, phase, index }: { symbol: string; phase: 'idle' | 
     const reduce = () => {
       if (preference.matches && track.current) {
         motion.current?.cancel()
-        const step = track.current.firstElementChild?.getBoundingClientRect().height ?? 100
-        track.current.style.transform = `translateY(${-24 * step}px)`
+        track.current.style.transform = 'translateY(calc(-24 * var(--slot-step)))'
       }
     }
     preference.addEventListener('change', reduce)
