@@ -16679,23 +16679,28 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!(lower.contains("grim") && (lower.contains("failed ") || lower.contains("flagged ")))) {
             return;
         }
-        // Ignore LinkBridge's own log echo to prevent duplicate alerts.
-        if (lower.contains("[anticheat]")) return;
+        // Ignore LinkBridge's own log echo and server startup errors/stacktraces.
+        if (lower.contains("[anticheat]")
+                || lower.contains("[error]")
+                || lower.contains("exception")
+                || lower.contains("brigadier")
+                || lower.contains(".jar//")) {
+            return;
+        }
         String clean = line.replaceAll("§[0-9a-fk-orA-FK-OR]", "").trim();
         if (clean.length() > 220) clean = clean.substring(0, 220);
         // Extract player name heuristically from "Grim » <player> failed <check> (x<vl>) ..."
-        String player = "unknown";
-        String check = "GrimAC";
-        int vl = 0;
         java.util.regex.Matcher m = java.util.regex.Pattern
             .compile("([A-Za-z0-9_.]{2,17})\\s+(?:failed|flagged)\\s+([A-Za-z0-9_.-]+)(?:\\s*\\(?[x×]?(\\d+)\\)?)?", java.util.regex.Pattern.CASE_INSENSITIVE)
             .matcher(clean);
-        if (m.find()) {
-            player = m.group(1);
-            check = m.group(2);
-            if (m.group(3) != null) {
-                try { vl = Integer.parseInt(m.group(3)); } catch (NumberFormatException ignored) {}
-            }
+        if (!m.find()) {
+            return;
+        }
+        String player = m.group(1);
+        String check = m.group(2);
+        int vl = 0;
+        if (m.group(3) != null) {
+            try { vl = Integer.parseInt(m.group(3)); } catch (NumberFormatException ignored) {}
         }
         reportAntiCheatAlertAsync(player, check, clean, "flag", vl);
     }
