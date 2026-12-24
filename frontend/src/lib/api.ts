@@ -1050,6 +1050,22 @@ export async function adminUnbanPlayer(username: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+export async function adminTeleportPlayer(
+  targetUsername: string,
+  destinationUsername?: string,
+): Promise<{ ok: boolean; target_username: string; destination_username: string }> {
+  const response = await send('POST', '/api/admin/moderation/teleport', {
+    target_username: targetUsername,
+    destination_username: destinationUsername,
+  })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as {
+    ok: boolean
+    target_username: string
+    destination_username: string
+  }
+}
+
 export async function adminMutePlayer(input: {
   username: string
   uuid?: string
@@ -1583,6 +1599,23 @@ export async function getAdminSecurityAudit(query?: {
   if (query?.beforeId) params.set('before_id', String(query.beforeId))
   const qs = params.toString()
   const response = await send('GET', `/api/admin/security/audit${qs ? `?${qs}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as AdminSecurityAuditResponse
+}
+
+export async function getAdminAnticheatLogs(query?: {
+  q?: string
+  event?: string
+  limit?: number
+  beforeId?: number
+}): Promise<AdminSecurityAuditResponse> {
+  const params = new URLSearchParams()
+  if (query?.q?.trim()) params.set('q', query.q.trim())
+  if (query?.event?.trim()) params.set('event', query.event.trim())
+  if (query?.limit) params.set('limit', String(query.limit))
+  if (query?.beforeId) params.set('before_id', String(query.beforeId))
+  const qs = params.toString()
+  const response = await send('GET', `/api/admin/anticheat/logs${qs ? `?${qs}` : ''}`)
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as AdminSecurityAuditResponse
 }

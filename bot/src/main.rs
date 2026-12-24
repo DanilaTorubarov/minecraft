@@ -976,6 +976,9 @@ async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
 
 fn audit_category(event: &str) -> (&'static str, &'static str) {
     match event {
+        e if e.starts_with("anticheat") || e.contains("anticheat") => {
+            ("anticheat", "🚨・античит")
+        }
         e if e.contains("password")
             || e.contains("email")
             || e.contains("session")
