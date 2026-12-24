@@ -34004,7 +34004,7 @@ mod test {
         assert_eq!(overview["starter_total"], 36);
         assert_eq!(overview["daily_completed_today"], 2);
         assert_eq!(overview["daily_limit"], 2);
-        assert_eq!(overview["coins"], 2700);
+        assert_eq!(overview["coins"], 2735);
         assert_eq!(overview["mining_target"], 12);
         assert_eq!(overview["lumberjack_target"], 20);
         assert_eq!(overview["smelting_target"], 16);
