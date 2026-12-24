@@ -2493,6 +2493,8 @@ async fn unlink_discord(
     SessionUser { user_id }: SessionUser,
     State(pool): State<sqlx::PgPool>,
 ) -> Result<StatusCode, StatusCode> {
+    // Unlinking would turn a muted player into an anonymous, unmuted sender.
+    bridge_sender_may_write(&pool, Some(user_id)).await?;
     sqlx::query("DELETE FROM discord_accounts WHERE user_id = $1")
         .bind(user_id)
         .execute(&pool)
@@ -3673,6 +3675,8 @@ async fn internal_discord_chat_send(
         }
     };
 
+    bridge_sender_may_write(&pool, user_id).await?;
+
     if let Some(tid) = body.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let Some(uid) = user_id else {
             return Err(StatusCode::FORBIDDEN);
@@ -4347,6 +4351,8 @@ async fn unlink_telegram(
     SessionUser { user_id }: SessionUser,
     State(pool): State<sqlx::PgPool>,
 ) -> Result<StatusCode, StatusCode> {
+    // Unlinking would turn a muted player into an anonymous, unmuted sender.
+    bridge_sender_may_write(&pool, Some(user_id)).await?;
     sqlx::query("DELETE FROM telegram_accounts WHERE user_id = $1")
         .bind(user_id)
         .execute(&pool)
@@ -5691,6 +5697,8 @@ async fn internal_telegram_chat_send(
         }
     };
 
+    bridge_sender_may_write(&pool, user_id).await?;
+
     if let Some(cid) = body.conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if !is_uuid(cid) {
             return Err(StatusCode::BAD_REQUEST);
@@ -6775,6 +6783,11 @@ async fn unlink_account(
     Path(uuid): Path<String>
 ) -> Result<StatusCode, StatusCode> {
     let uuid = uuid.trim().to_lowercase();
+    // A mute belongs to the Minecraft account; without the link it would no longer
+    // reach this user's website, Discord or Telegram messages.
+    if user_is_chat_restricted(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let mut tx = pool.begin().await.map_err(market_db)?;
     sqlx::query("SELECT uuid FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2 FOR UPDATE")
         .bind(&uuid).bind(user_id).fetch_optional(&mut *tx).await.map_err(market_db)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -20608,6 +20621,19 @@ async fn user_is_chat_restricted(pool: &sqlx::PgPool, user_id: i64) -> Result<bo
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Discord and Telegram relay into the same rooms as the website, so a mute, game
+/// ban or website ban must hold there too. Unlinked senders have no account to check.
+async fn bridge_sender_may_write(pool: &sqlx::PgPool, user_id: Option<i64>) -> Result<(), StatusCode> {
+    if let Some(user_id) = user_id {
+        if user_is_chat_restricted(pool, user_id).await?
+            || active_web_ban(pool, user_id).await?.is_some()
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(())
+}
+
 struct WebChatSpamState {
     last_sent_ms: u64,
     recent_ms: std::collections::VecDeque<u64>,
@@ -33667,6 +33693,34 @@ mod test {
             .await?;
         Ok(post_internal(pool,"/internal/economy/report",Some(&test_service_token()),serde_json::json!({"id":id,"uuid":uuid,"username":"BudgetHunter","days":[{"day":day,"active_seconds":300,"kills":contract["target"],"iron_mined":contract["target"],"iron_smelted":contract["target"],"contract_id":contract["id"]}]}),&random_ip()).await?.status())
     }
+    #[tokio::test]
+    async fn a_mute_also_silences_the_discord_and_telegram_bridges() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (email, cookie, uuid) = paid_player(&pool, 100).await?;
+        let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email=$1").bind(&email).fetch_one(&pool).await?;
+        sqlx::query("INSERT INTO discord_accounts(user_id,discord_id,discord_username) VALUES($1,'777001','muted')").bind(user_id).execute(&pool).await?;
+        sqlx::query("INSERT INTO telegram_accounts(user_id,telegram_id,telegram_username) VALUES($1,777002,'muted')").bind(user_id).execute(&pool).await?;
+        let relay = async || -> Result<[StatusCode; 2], Box<dyn std::error::Error>> {
+            let token = test_service_token();
+            let discord = post_internal(&pool, "/internal/discord/chat/send", Some(&token), serde_json::json!({
+                "discord_id":"777001","discord_username":"muted","discord_message_id":"1","text":"hello"}), &random_ip()).await?;
+            let telegram = post_internal(&pool, "/internal/telegram/chat/send", Some(&token), serde_json::json!({
+                "telegram_id":777002,"telegram_username":"muted","telegram_message_id":"1","text":"hello"}), &random_ip()).await?;
+            Ok([discord.status(), telegram.status()])
+        };
+        assert_eq!(relay().await?, [StatusCode::CREATED; 2]);
+
+        sqlx::query("INSERT INTO player_mutes(uuid,username,reason,active) VALUES($1,'MutedPlayer','test',true)").bind(&uuid).execute(&pool).await?;
+        assert_eq!(relay().await?, [StatusCode::FORBIDDEN; 2]);
+        // Nor can the player shake the mute off by unlinking.
+        for path in [format!("/api/link/{uuid}"), "/api/discord/link".to_owned(), "/api/telegram/link".to_owned()] {
+            assert_eq!(send(&pool, "DELETE", &path, Some(&cookie), None).await?.status(), StatusCode::FORBIDDEN, "{path}");
+        }
+        sqlx::query("UPDATE player_mutes SET active=false WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
+        assert_eq!(relay().await?, [StatusCode::CREATED; 2]);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
     #[tokio::test]
     async fn newcomers_get_daily_quests_even_when_the_budget_is_empty() -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
