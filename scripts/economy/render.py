@@ -111,8 +111,8 @@ def render(root: Path):
         variants = list(dict.fromkeys(r["variant"] for r in comparison))
         flows = ["# Experimental coin flows", "",
                  "Arithmetic means of 16 normal-population runs per row (stable/growing, all eight seeds). Individual runs reconcile exactly. Rounded displayed means can differ by a coin. These are simulated flows, not server revenue.", "",
-                 "| Variant / assumptions | Starter grants | Quest coins | Market fees removed | Services removed | Net games removed | Final total coins | NPC iron / food |",
-                 "|---|---:|---:|---:|---:|---:|---:|---:|"]
+                 "| Variant / assumptions | Starter grants | Starter quest coins | Daily quest coins | Market fees removed | Services removed | Net games removed | Final total coins | NPC iron / food |",
+                 "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
         for variant in variants:
             for model in models:
                 group = [r for r in comparison if r["variant"] == variant and r["model"]["name"] == model
@@ -123,7 +123,7 @@ def render(root: Path):
                 final = statistics.mean(r["final_day"]["total_money"] for r in group)
                 iron = statistics.mean(r["accounting"]["contract_goods"][0] for r in group)
                 food = statistics.mean(r["accounting"]["contract_goods"][1] for r in group)
-                flows.append(f"| {variant} / {model} | {average('grants'):.0f} | {average('quests'):.0f} | {average('commission'):.0f} | {average('services'):.0f} | {games:.0f} | {final:.0f} | {iron:.1f} / {food:.1f} |")
+                flows.append(f"| {variant} / {model} | {average('grants'):.0f} | {average('starter_quests'):.0f} | {average('quests'):.0f} | {average('commission'):.0f} | {average('services'):.0f} | {games:.0f} | {final:.0f} | {iron:.1f} / {food:.1f} |")
         (root / "flows-comparison.md").write_text("\n".join(flows)+"\n")
 
         stress = ["# Experimental stress comparisons", "",

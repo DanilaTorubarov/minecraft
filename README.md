@@ -721,7 +721,7 @@ Migration `0015_market_task_rotation.sql` adds the last-checked time for Marketp
 
 ### Economy simulation
 
-Run `./scripts/simulate-economy.sh` for 3,840 seeded virtual years across controls and six candidate policies without a running
+Run `./scripts/simulate-economy.sh` for 4,320 seeded virtual years across controls and seven candidate policies without a running
 game or database. Add `--strict` to enforce the economic release objectives.
 Reports are saved under `reports/economy/`; `comparison.md` compares experimental
 issuance budgets, optional services and finite starter materials. [ECONOMY.md](ECONOMY.md#reproducible-virtual-world-simulation-and-ci)

@@ -33403,9 +33403,8 @@ mod test {
     }
 
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_grants_and_contract_reports_are_atomic_and_idempotent() -> TestResult {
-        let pool = connect().await?;
+        let (admin, pool, schema) = isolated_budget_pool().await?;
         let uuid = test_uuid(&random_ip());
         let token = test_service_token();
         let ip = random_ip();
@@ -33592,26 +33591,10 @@ mod test {
             .status(),
             StatusCode::TOO_MANY_REQUESTS
         );
-        sqlx::query("DELETE FROM economy_allowances WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
-        sqlx::query("DELETE FROM economy_tasks WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
-        sqlx::query("DELETE FROM economy_contracts WHERE uuid=$1")
-            .bind(&uuid)
-            .execute(&pool)
-            .await?;
-        sqlx::query("DELETE FROM economy_activity WHERE uuid=$1")
-            .bind(&uuid)
-            .execute(&pool)
-            .await?;
-        sqlx::query("DELETE FROM economy_players WHERE uuid=$1")
-            .bind(&uuid)
-            .execute(&pool)
-            .await?;
-        delete_player_stats(&pool, &uuid).await?;
-        Ok(())
+        drop_budget_pool(admin, pool, schema).await
     }
 
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_market_quotes_are_server_calculated_and_rates_are_explicit() -> TestResult {
         let pool = connect().await?;
         let (email, cookie) = fresh_user(&pool).await?;
@@ -33641,7 +33624,6 @@ mod test {
     }
 
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_policy_uses_qualified_activity_held_stakes_and_slow_daily_adjustments()
     -> TestResult {
         let pool = connect().await?;
@@ -33732,7 +33714,6 @@ mod test {
     }
 
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_rule_quotes_and_paid_rounds_survive_policy_changes() -> TestResult {
         // A private schema lets this test change global policy while the rest of
         // the suite continues to exercise the neutral rules concurrently.
@@ -33876,6 +33857,11 @@ mod test {
         .await?;
         assert_eq!(response.status(), StatusCode::OK);
         sqlx::query("UPDATE economy_players SET starter_completed=true WHERE uuid=$1")
+            .bind(uuid)
+            .execute(pool)
+            .await?;
+        // Signing in opens the first starter quest; a player past onboarding has none.
+        sqlx::query("DELETE FROM economy_contracts WHERE uuid=$1 AND kind LIKE 'starter_%'")
             .bind(uuid)
             .execute(pool)
             .await?;
@@ -34723,7 +34709,6 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_budget_reserves_once_pays_promises_and_releases_expired_funding() -> TestResult
     {
         let (admin, pool, schema) = isolated_budget_pool().await?;
@@ -34843,7 +34828,6 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_late_report_settles_its_original_day_and_reward_delivery_is_ordered()
     -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
@@ -34944,15 +34928,16 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_budget_freezes_fair_daily_shares_and_counts_commitments() -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
         let a = test_uuid(&random_ip());
         let b = test_uuid(&random_ip());
         let arrival = test_uuid(&random_ip());
-        for uuid in [&a, &b] {
+        // `a` is past the newcomer period and gets only the fair share; `b` is
+        // still a newcomer and is raised to the guaranteed minimum.
+        for (uuid, days) in [(&a, 20), (&b, 2)] {
             budget_identity(&pool, uuid).await?;
-            sqlx::query("UPDATE economy_players SET starter_granted_at=now()-interval '2 days' WHERE uuid=$1").bind(uuid).execute(&pool).await?;
+            sqlx::query("UPDATE economy_players SET starter_granted_at=now()-$2*interval '1 day' WHERE uuid=$1").bind(uuid).bind(days).execute(&pool).await?;
             sqlx::query("INSERT INTO economy_activity(uuid,day,active_seconds) SELECT $1,current_date-d,2400 FROM generate_series(1,3)d").bind(uuid).execute(&pool).await?;
         }
         sqlx::query("DELETE FROM economy_budgets WHERE day=current_date")
@@ -34963,11 +34948,22 @@ mod test {
             .await?;
         sqlx::query("UPDATE economy_policy SET reviewed_day=NULL,active_ema=0,money_ema=0,issuance_budget=0,burn_ema=0 WHERE singleton").execute(&pool).await?;
         review_economy(&pool).await.unwrap();
-        let rows: Vec<i64> =
-            sqlx::query_scalar("SELECT allowance FROM economy_allowances ORDER BY uuid")
-                .fetch_all(&pool)
+        let budget: i64 =
+            sqlx::query_scalar("SELECT budget FROM economy_budgets WHERE day=current_date")
+                .fetch_one(&pool)
                 .await?;
-        assert_eq!(rows, vec![25, 25]);
+        assert_eq!(budget, 50);
+        let mut rows = Vec::new();
+        for uuid in [&a, &b] {
+            rows.push(
+                sqlx::query_scalar::<_, i64>("SELECT allowance FROM economy_allowances WHERE uuid=$1")
+                    .bind(uuid)
+                    .fetch_one(&pool)
+                    .await?,
+            );
+        }
+        // Eighty percent is shared by both, the newcomer fifth goes to `b` alone.
+        assert_eq!(rows, vec![20, ECONOMY_NEWCOMER_MIN_ALLOWANCE]);
         budget_identity(&pool, &arrival).await?;
         sqlx::query("UPDATE economy_players SET starter_completed=false WHERE uuid=$1")
             .bind(&arrival)
@@ -34984,7 +34980,7 @@ mod test {
             2
         );
         let accepted = budget_contract(&pool, &a, true).await?;
-        assert_eq!(accepted["reward"], 25);
+        assert_eq!(accepted["reward"], 20);
         let mut tx = pool.begin().await?;
         sqlx::query("UPDATE economy_policy SET reviewed_day=NULL WHERE singleton")
             .execute(&mut *tx)
@@ -34998,14 +34994,13 @@ mod test {
                 .fetch_one(&mut *tx)
                 .await?;
         assert_eq!(
-            money, 225,
+            money, 220,
             "reserved rewards are committed supply, not an invisible future mint"
         );
         tx.rollback().await?;
         drop_budget_pool(admin, pool, schema).await
     }
     #[tokio::test]
-    #[ignore = "economy test"]
     async fn economy_repairs_are_quoted_idempotent_refundable_and_travel_is_unavailable()
     -> TestResult {
         let (admin, pool, schema) = isolated_budget_pool().await?;
@@ -35029,7 +35024,7 @@ mod test {
             .await?,
         )
         .await?;
-        assert_eq!(quote["price"], 30);
+        assert_eq!(quote["price"], 3 * ECONOMY_REPAIR_PRICE);
         body["expected_price"] = quote["price"].clone();
         body["expected_units"] = quote["units"].clone();
         body["quote_expires"] = quote["quote_expires"].clone();
@@ -35051,7 +35046,7 @@ mod test {
         );
         assert_eq!(a?.status(), StatusCode::OK);
         assert_eq!(b?.status(), StatusCode::OK);
-        assert_eq!(coins_of(&pool, &uuid).await?, 1970);
+        assert_eq!(coins_of(&pool, &uuid).await?, 2000 - 3 * ECONOMY_REPAIR_PRICE);
         assert_eq!(
             post_internal(
                 &pool,
@@ -38087,6 +38082,10 @@ mod economy_simulation {
         food_per_hour: i64,
         kills_per_minute: i64,
         iron_wear_per_hour: i64,
+        // How players value a minute of their time, in percent of what a first
+        // daily quest pays per minute. It sets the lowest price a seller accepts
+        // and the highest a buyer pays. Unmeasured; see TIME_VALUE_SENSITIVITY.
+        time_value_percent: [i64; 2],
     }
     const MODELS: [Model; 5] = [
         Model {
@@ -38095,6 +38094,7 @@ mod economy_simulation {
             food_per_hour: 12,
             kills_per_minute: 2,
             iron_wear_per_hour: 2,
+            time_value_percent: [10, 100],
         },
         Model {
             name: "constrained_supply",
@@ -38102,6 +38102,7 @@ mod economy_simulation {
             food_per_hour: 3,
             kills_per_minute: 2,
             iron_wear_per_hour: 2,
+            time_value_percent: [10, 100],
         },
         Model {
             name: "productive_supply",
@@ -38109,6 +38110,7 @@ mod economy_simulation {
             food_per_hour: 36,
             kills_per_minute: 2,
             iron_wear_per_hour: 2,
+            time_value_percent: [10, 100],
         },
         Model {
             name: "slow_combat",
@@ -38116,6 +38118,7 @@ mod economy_simulation {
             food_per_hour: 12,
             kills_per_minute: 1,
             iron_wear_per_hour: 2,
+            time_value_percent: [10, 100],
         },
         Model {
             name: "high_wear",
@@ -38123,8 +38126,46 @@ mod economy_simulation {
             food_per_hour: 12,
             kills_per_minute: 2,
             iron_wear_per_hour: 6,
+            time_value_percent: [10, 100],
         },
     ];
+
+    const TIME_VALUE_SENSITIVITY: [Model; 2] = [
+        Model { name: "cheap_time", time_value_percent: [5, 30], ..MODELS[0] },
+        Model { name: "expensive_time", time_value_percent: [50, 150], ..MODELS[0] },
+    ];
+
+    // Assumed minutes per starter quest at the reference rates, in the order of
+    // STARTER_QUESTS. Ore and Food scale with the model's gathering rates; Kills
+    // uses its combat rate. Rewards always come from the production table.
+    #[derive(Clone, Copy)]
+    enum Work { Fixed(i64), Ore(i64), Food(i64), Kills(i64), Iron }
+    use Work::{Fixed, Food, Iron, Kills, Ore};
+    const STARTER_WORK: [Work; STARTER_QUEST_COUNT as usize] = [
+        Fixed(4), Fixed(3), Fixed(3), Fixed(2), Ore(10), Fixed(2), Fixed(8), Fixed(3), Ore(10),
+        Iron, Fixed(2), Fixed(3), Ore(15), Ore(15), Ore(20), Fixed(3), Ore(30), Ore(10),
+        Fixed(6), Kills(8), Fixed(8), Fixed(5), Fixed(6), Food(10), Food(8), Fixed(8),
+        Fixed(8), Food(12), Fixed(15), Fixed(3), Fixed(3), Fixed(10), Fixed(25), Ore(15),
+        Kills(15), Fixed(5),
+    ];
+    const STARTER_SMELTING_MINUTES: i64 = 5;
+    // Placing a private core needs one bought first; four armor pieces need iron.
+    const STARTER_CORE_STEP: usize = 7;
+    const STARTER_IRON_STEP: usize = 9;
+    const STARTER_ARMOR_STEP: usize = 11;
+    const STARTER_ARMOR_IRON: i64 = 24;
+    fn div_up(value: i64, by: i64) -> i64 {
+        (value + by - 1) / by
+    }
+    fn starter_minutes(step: usize, model: Model) -> i64 {
+        match STARTER_WORK[step] {
+            Fixed(minutes) => minutes,
+            Ore(minutes) => div_up(minutes * MODELS[0].iron_per_hour, model.iron_per_hour),
+            Food(minutes) => div_up(minutes * MODELS[0].food_per_hour, model.food_per_hour),
+            Kills(kills) => contract_minutes(kills, model),
+            Iron => div_up(600, model.iron_per_hour) + STARTER_SMELTING_MINUTES,
+        }
+    }
 
     #[derive(Clone, Copy, Debug, serde::Serialize)]
     struct Experiment {
@@ -38134,9 +38175,12 @@ mod economy_simulation {
         starter_materials: bool,
         travel_available: bool,
         production_timing: bool,
+        // Whether coins spent on cores, pickaxes and raid items fund later quests.
+        // Production counts only commission, repairs and casino losses.
+        shops_fund_quests: bool,
     }
-    const IMPLEMENTED: Experiment = Experiment { name: "implemented", recovery_days: ECONOMY_RECOVERY_DAYS, service_uptake_percent: 35, starter_materials: false, travel_available: false, production_timing: true };
-    const EXPERIMENTS: [Experiment; 6] = [
+    const IMPLEMENTED: Experiment = Experiment { name: "implemented", recovery_days: ECONOMY_RECOVERY_DAYS, service_uptake_percent: 35, starter_materials: false, travel_available: false, production_timing: true, shops_fund_quests: false };
+    const EXPERIMENTS: [Experiment; 7] = [
         Experiment {
             name: "budget_30",
             recovery_days: 30,
@@ -38144,6 +38188,7 @@ mod economy_simulation {
             starter_materials: false,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
         Experiment {
             name: "budget_60",
@@ -38152,6 +38197,7 @@ mod economy_simulation {
             starter_materials: false,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
         Experiment {
             name: "budget_120",
@@ -38160,6 +38206,7 @@ mod economy_simulation {
             starter_materials: false,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
         Experiment {
             name: "services_35",
@@ -38168,6 +38215,7 @@ mod economy_simulation {
             starter_materials: false,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
         Experiment {
             name: "services_70",
@@ -38176,6 +38224,7 @@ mod economy_simulation {
             starter_materials: false,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
         Experiment {
             name: "starter_materials",
@@ -38184,7 +38233,10 @@ mod economy_simulation {
             starter_materials: true,
             travel_available: true,
             production_timing: false,
+            shops_fund_quests: true,
         },
+        // The live rules with one change, to show what that change alone does.
+        Experiment { name: "shops_fund_quests", shops_fund_quests: true, ..IMPLEMENTED },
     ];
     const TRAVEL_PRICE: i64 = ECONOMY_TRAVEL_PRICE;
     const REPAIR_PRICE: i64 = ECONOMY_REPAIR_PRICE;
@@ -38193,8 +38245,8 @@ mod economy_simulation {
     const BREACH_PRICE: i64 = BREACH_CHARGE_PRICE;
     const TNT_PRICE: i64 = RAID_TNT_PRICE;
     const SERVICE_RESERVE: i64 = ECONOMY_SERVICE_RESERVE;
-    const NEWCOMER_DAYS: usize = 14;
-    const MAX_DAILY_ALLOWANCE: i64 = 1200;
+    const NEWCOMER_DAYS: usize = ECONOMY_NEWCOMER_DAYS as usize;
+    const MAX_DAILY_ALLOWANCE: i64 = ECONOMY_MAX_ALLOWANCE;
 
     // Production arithmetic is shared; historical candidates also explore same-day grants.
     fn issuance_budget(
@@ -38267,9 +38319,13 @@ mod economy_simulation {
         needs: [i64; 2],
         contracts_done: i64,
         mining_minutes: i64,
+        time_position: i64, // place inside the model's time_value_percent range
+        cost: [i64; 2],     // coins the player's own time makes one unit worth today
+        starter_step: usize,
+        starter_minutes: i64,
         starter_mined: i64,
-        starter_smelting_minutes: i64,
-        starter_done: bool,
+        minefall_streak: i32,
+        minefall_streak_min_bet: i64,
         private_blocks: usize,
         pickaxe_tier: usize,
     }
@@ -38284,7 +38340,7 @@ mod economy_simulation {
                 grant_count: 1,
                 activity: [0; 14],
                 stock: [0; 2],
-                asks: [8 + rng.n(9) as i64, 15 + rng.n(16) as i64],
+                asks: [0; 2],
                 sold: [0; 2],
                 kit_iron: 0,
                 kit_food: 0,
@@ -38295,14 +38351,18 @@ mod economy_simulation {
                 kit_minutes: None,
                 active_minutes: 0,
                 skill_pct: 75 + rng.n(51) as i64,
+                time_position: rng.n(101) as i64,
+                cost: [1; 2],
                 production_remainder: [0; 2],
                 wear_remainder: [0; 2],
                 needs: [27, 1],
                 contracts_done: 0,
                 mining_minutes: 0,
+                starter_step: 0,
+                starter_minutes: 0,
                 starter_mined: 0,
-                starter_smelting_minutes: 0,
-                starter_done: false,
+                minefall_streak: 0,
+                minefall_streak_min_bet: i64::MAX,
                 private_blocks: 0,
                 pickaxe_tier: 0,
             }
@@ -38328,6 +38388,33 @@ mod economy_simulation {
                 }
             }
         }
+        fn onboarded(&self) -> bool {
+            self.starter_step >= STARTER_QUESTS.len()
+        }
+        /// Coins a player keeps aside until the required private core is placed.
+        fn core_reserve(&self) -> i64 {
+            if self.starter_step <= STARTER_CORE_STEP && self.private_blocks == 0 {
+                PRIVATE_PRICES[0]
+            } else {
+                0
+            }
+        }
+        /// What one minute of this player's time is worth to them, in coins.
+        fn wage(&self, model: Model) -> f64 {
+            let [low, high] = model.time_value_percent;
+            let percent = low as f64 + (high - low) as f64 * self.time_position as f64 / 100.0;
+            let (kills, reward) = contract_terms(0, 0);
+            reward as f64 / contract_minutes(i64::from(kills), model) as f64 * percent / 100.0
+        }
+        /// Today's own cost of one unit. Nobody sells below it: they would rather
+        /// keep the time. Nobody buys above it: they would rather gather.
+        fn price_own_time(&mut self, rates: [i64; 2], model: Model) {
+            let wage = self.wage(model);
+            self.cost = rates.map(|rate| (wage * 6000.0 / rate as f64).ceil().max(1.0) as i64);
+            for good in 0..2 {
+                self.asks[good] = self.asks[good].max(self.cost[good]);
+            }
+        }
         fn qualifies(&self) -> bool {
             EconomyActivityRules::default().qualifies(&self.activity)
         }
@@ -38336,6 +38423,8 @@ mod economy_simulation {
     struct Accounting {
         opening: i64,
         grants: i64,
+        starter_quests: i64,
+        starter_steps: usize,
         quests: i64,
         stakes: i64,
         payouts: i64,
@@ -38350,6 +38439,9 @@ mod economy_simulation {
         contracts: usize,
         quest_minutes: i64,
         gathering_minutes: i64,
+        // Play time spent on neither quests nor tradable goods.
+        own_time_minutes: i64,
+        minefall_rounds: usize,
         self_supplied: [i64; 2],
         produced: [i64; 2],
         consumed: [i64; 2],
@@ -38371,7 +38463,9 @@ mod economy_simulation {
         target: i64,
         level: i32,
         fee_bps: i32,
-        issued: i64,
+        issued: i64, // daily quests, paid from the budget
+        starter_issued: i64, // starter quests, outside the budget
+        casino_pool: i64,
         net_games: i64,
         fees: i64,
         trade_volume: i64,
@@ -38388,6 +38482,7 @@ mod economy_simulation {
         unmet_iron: i64,
         quest_minutes: i64,
         gathering_minutes: i64,
+        own_time_minutes: i64,
         issuance_budget: Option<i64>,
         unused_allowance: Option<i64>,
         newcomer_issued: i64,
@@ -38487,26 +38582,45 @@ mod economy_simulation {
         [30, 20, 60, 120, 60, 90, 90][kind]
     }
 
-    // A hypothetical fresh player starts with the actual grant and completes the
-    // actual progression curve. Prices/level are held at today's observed quote;
+    // A hypothetical fresh player: the real grant, the real starter quests in order,
+    // then daily quests. It buys the basket with those coins and mines iron itself only
+    // where the armor quest needs more than it can pay for. Prices, level and allowance are held at today's values;
     // this is an affordability probe, not additional coins in the simulated world.
-    fn affordability(price: i64, level: i32, model: Model) -> Option<(i64, usize)> {
-        affordability_with_allowance(price, level, model, None)
-    }
-    fn affordability_with_allowance(
+    fn affordability(
         price: i64,
         level: i32,
         model: Model,
         allowance: Option<i64>,
     ) -> Option<(i64, usize)> {
-        affordability_with_delay(price, level, model, allowance, 0)
-    }
-    fn affordability_with_delay(price:i64, level:i32, model:Model, allowance:Option<i64>, delay:usize)->Option<(i64,usize)> {
         let (mut balance, mut earned, mut time) = (ECONOMY_STARTER_GRANT, 0, 0);
         if balance >= price {
             return Some((0, 0));
         }
-        for day in (1+delay)..=DAYS {
+        let mut owed = price;
+        let session = minutes(0);
+        for (step, &(_, _, reward)) in STARTER_QUESTS.iter().enumerate() {
+            if step == STARTER_CORE_STEP {
+                balance -= PRIVATE_PRICES[0];
+            } else if step == STARTER_ARMOR_STEP {
+                let unit = div_up(price, 28); // 27 iron and one food bundle
+                let bought = (balance / unit).min(STARTER_ARMOR_IRON);
+                balance -= bought * unit;
+                time += div_up((STARTER_ARMOR_IRON - bought) * 60, model.iron_per_hour);
+                owed = (owed - STARTER_ARMOR_IRON * unit).max(0);
+            }
+            if balance < 0 {
+                return None;
+            }
+            time += starter_minutes(step, model);
+            balance += reward;
+            earned += reward;
+            // The core must be paid for before the quest after it counts as spare.
+            let kept = if step < STARTER_CORE_STEP { PRIVATE_PRICES[0] } else { 0 };
+            if balance - kept >= owed {
+                return Some((time, div_up(time, session) as usize));
+            }
+        }
+        for day in div_up(time, session) as usize + 1..=DAYS {
             let mut left = allowance.unwrap_or(i64::MAX);
             for _ in 0..ECONOMY_DAILY_CONTRACT_LIMIT {
                 let (kills, base) = contract_terms(earned, level);
@@ -38518,7 +38632,7 @@ mod economy_simulation {
                 balance += reward;
                 earned += reward;
                 left -= reward;
-                if balance >= price {
+                if balance >= owed {
                     return Some((time, day));
                 }
             }
@@ -38528,22 +38642,27 @@ mod economy_simulation {
     fn contract_minutes(kills: i64, model: Model) -> i64 {
         3 + (kills + model.kills_per_minute - 1) / model.kills_per_minute
     }
-    // Private use values are at the player's own reservation price. Sale values
-    // use yesterday's posted price and a lagged, observed sell-through fraction.
-    // Agents never inspect future transactions or unopened minigame cells.
-    fn gather_choice(a: &Agent, rates: [i64; 2], sell_through: [f64; 2], bps: i32) -> (usize, f64) {
+    // A unit for private use is worth the player's own time, or the market price when
+    // that is lower, affordable and in stock. Sale value uses the player's posted
+    // price and the lagged, observed sell-through. Agents never inspect future
+    // transactions or unopened minigame cells.
+    fn gather_choice(
+        a: &Agent,
+        rates: [i64; 2],
+        sell_through: [f64; 2],
+        market: [Option<i64>; 2],
+        bps: i32,
+    ) -> (usize, f64) {
         (0..2)
             .map(|g| {
-                let demand = if a.needs[g] > 0 { 1.0 } else { sell_through[g] };
-                let net = if a.needs[g] > 0 {
-                    1.0
+                let unit = if a.needs[g] > 0 {
+                    market[g]
+                        .filter(|&price| a.balance - a.core_reserve() >= price * a.needs[g])
+                        .map_or(a.cost[g], |price| price.min(a.cost[g])) as f64
                 } else {
-                    1.0 - f64::from(bps) / 10000.0
+                    a.asks[g] as f64 * sell_through[g] * (1.0 - f64::from(bps) / 10000.0)
                 };
-                (
-                    g,
-                    rates[g] as f64 / 6000.0 * a.asks[g] as f64 * demand * net,
-                )
+                (g, rates[g] as f64 / 6000.0 * unit)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap()
@@ -38614,6 +38733,9 @@ mod economy_simulation {
         let mut remaining = wanted;
         for seller in offers {
             let price = agents[seller].asks[good];
+            if price > agents[buyer].cost[good] {
+                break; // gathering it is cheaper than this and every later offer
+            }
             let amount = remaining
                 .min(agents[seller].stock[good])
                 .min(agents[buyer].balance.min(budget) / price);
@@ -38641,12 +38763,26 @@ mod economy_simulation {
         }
         wanted - remaining
     }
+    /// Multipliers of real production drops, computed once per pickaxe: replaying the
+    /// physics for every bet of every virtual year would take hours in CI.
+    fn minefall_drops() -> &'static [Vec<i64>; 4] {
+        static DROPS: std::sync::OnceLock<[Vec<i64>; 4]> = std::sync::OnceLock::new();
+        DROPS.get_or_init(|| {
+            use MinefallPickaxe::{Diamond, Iron, Stone, Wooden};
+            [Wooden, Stone, Iron, Diamond].map(|pickaxe| {
+                let mut rng = SimRng(0x6d696e65);
+                let seeds: Vec<u32> = (0..4096).map(|_| rng.n(1 << 32) as u32).collect();
+                in_parallel(&seeds, |&seed| simulate_minefall_physics(pickaxe, seed).multiplier_x100)
+            })
+        })
+    }
     fn play(
         agents: &mut [Agent],
         id: usize,
         level: i32,
         heavy: bool,
         rng: &mut SimRng,
+        pool: &mut i64,
         accounting: &mut Accounting,
     ) {
         let rounds = if heavy {
@@ -38657,35 +38793,66 @@ mod economy_simulation {
             1
         };
         for round in 0..rounds {
-            if agents[id].balance < MINIGAME_MIN_BET {
+            let a = &mut agents[id];
+            let fraction = if heavy { 10 } else { 4 };
+            let bet = (a.balance * fraction / 100).clamp(MINIGAME_MIN_BET, effective_max_bet(*pool));
+            if a.balance - a.core_reserve() < bet {
                 break;
             }
-            let fraction = if heavy { 10 } else { 4 };
-            let bet = (agents[id].balance * fraction / 100).max(MINIGAME_MIN_BET);
-            agents[id].balance -= bet;
-            accounting.stakes += bet;
-            accounting.rounds += 1;
-            let multiplier = if round % 2 == 0 {
-                spin_chest_using(level, |b| rng.below(b)).unwrap().mult_x100
-            } else {
-                let preset = &MINES_PRESETS[rng.n(4) as usize];
-                let board = new_mines_state_using(preset, level, |b| rng.below(b)).unwrap();
-                let mut multiplier = MINES_START_X100;
-                // Blind, fixed-depth strategy: no access to unopened values when
-                // choosing cells. Reveals use the production Fisher-Yates deal.
-                let depth = if heavy { 2 + rng.n(3) as usize } else { 2 };
-                for content in board.board.iter().take(depth) {
-                    if content == "tnt" {
-                        multiplier = 0;
-                        break;
+            let scale = casino_pool_rtp_scale_bps(*pool);
+            let multiplier = match round % 3 {
+                0 => spin_chest_using_pool(level, scale, |b| rng.below(b)).unwrap().mult_x100,
+                1 => {
+                    let preset = &MINES_PRESETS[rng.n(4) as usize];
+                    let board =
+                        new_mines_state_using_pool(preset, level, scale, |b| rng.below(b)).unwrap();
+                    let mut multiplier = MINES_START_X100;
+                    // Blind, fixed-depth strategy: no access to unopened values when
+                    // choosing cells. Reveals use the production Fisher-Yates deal.
+                    let depth = if heavy { 2 + rng.n(3) as usize } else { 2 };
+                    for content in board.board.iter().take(depth) {
+                        if content == "tnt" {
+                            multiplier = 0;
+                            break;
+                        }
+                        multiplier += mines_boost(preset, content);
                     }
-                    multiplier += mines_boost(preset, content);
+                    multiplier
                 }
-                multiplier
+                _ => {
+                    accounting.minefall_rounds += 1;
+                    let guaranteed = a.minefall_streak >= MINEFALL_PITY_LIMIT
+                        && bet <= a.minefall_streak_min_bet;
+                    match roll_minefall_reel(guaranteed, |b| rng.below(b)).unwrap() {
+                        Some(pickaxe) => {
+                            a.minefall_streak = 0;
+                            a.minefall_streak_min_bet = i64::MAX;
+                            let drops = &minefall_drops()[pickaxe as usize];
+                            let found = drops[rng.n(drops.len() as u64) as usize];
+                            if found > 0 {
+                                (found * minefall_payout_scale_bps(level, scale) / 10_000).max(1)
+                            } else {
+                                0
+                            }
+                        }
+                        None => {
+                            a.minefall_streak = (a.minefall_streak + 1).min(MINEFALL_PITY_LIMIT);
+                            a.minefall_streak_min_bet = a.minefall_streak_min_bet.min(bet);
+                            0
+                        }
+                    }
+                }
             };
-            let payout = bet * multiplier / 100;
-            agents[id].balance += payout;
+            // Same split as casino_pool_credit_stake/casino_pool_debit_payout: part of
+            // the stake is burned, the rest funds payouts, which the pool caps.
+            a.balance -= bet;
+            *pool += bet - (bet * CASINO_HOUSE_BURN_BPS + 5_000) / 10_000;
+            let payout = minigame_payout_round(bet, multiplier).min(*pool);
+            *pool -= payout;
+            a.balance += payout;
+            accounting.stakes += bet;
             accounting.payouts += payout;
+            accounting.rounds += 1;
         }
     }
     fn median(values: &mut [i64]) -> Option<i64> {
@@ -38741,6 +38908,8 @@ mod economy_simulation {
         }
         let mut policy = EconomyControl::default();
         let mut trace = Vec::new();
+        let mut casino_pool = CASINO_POOL_SEED;
+        let mut market: [Option<i64>; 2] = [None; 2]; // yesterday's cheapest closing offer
         let mut sell_through = [0.25_f64; 2]; // unmeasured initial expectation; updated from actual offers/sales
         let mut burn_ema = 0;
         let mut previous_budget = 0;
@@ -38778,7 +38947,11 @@ mod economy_simulation {
             }
             // Review at the start of the UTC day, as the production worker does.
             let qualified: Vec<&Agent> = agents.iter().filter(|a| a.qualifies()).collect();
-            let active_money = qualified.iter().map(|a| a.balance).sum();
+            // An open starter quest is a promised reward, which production counts too.
+            let active_money = qualified
+                .iter()
+                .map(|a| a.balance + STARTER_QUESTS.get(a.starter_step).map_or(0, |q| q.2))
+                .sum();
             let active = qualified.len() as i64;
             let prior = policy;
             policy = next_economy_control(policy, active, active_money);
@@ -38815,18 +38988,37 @@ mod economy_simulation {
             previous_day_grants = accounting.grants - prior_grants;
             prior_grants = accounting.grants;
             previous_budget = budget.unwrap_or(0);
-            let mut allowances = budget.map(|b| allocate_budget(b, &eligible, &newcomer, day));
+            // Production raises every newcomer to a guaranteed daily minimum, on top of
+            // the shared budget when that is too small.
+            let floor = if experiment.is_some_and(|e| e.production_timing) {
+                ECONOMY_NEWCOMER_MIN_ALLOWANCE
+            } else {
+                0
+            };
+            let mut allowances = budget.map(|b| {
+                let mut shares = allocate_budget(b, &eligible, &newcomer, day);
+                for (id, share) in shares.iter_mut().enumerate() {
+                    if newcomer[id] && day >= agents[id].joined {
+                        *share = (*share).max(floor);
+                    }
+                }
+                shares
+            });
+            let promised: i64 = allowances.iter().flatten().sum();
             // Separate hypothetical entrant, not an extra wallet or a drawn grant.
             let fresh_allowance = budget.map(|b| {
                 let mut elig = eligible.clone();
                 elig.push(true);
                 let mut new = newcomer.clone();
                 new.push(true);
-                *allocate_budget(b, &elig, &new, day).last().unwrap()
+                (*allocate_budget(b, &elig, &new, day).last().unwrap()).max(floor)
             });
             let before_services = accounting.services;
             let mut newcomer_issued = 0;
             let before_issued = accounting.quests;
+            let before_starter = accounting.starter_quests;
+            let before_repairs = accounting.repaired_iron;
+            let before_own_time = accounting.own_time_minutes;
             let before_games = accounting.stakes - accounting.payouts;
             let before_fees = accounting.commission;
             let before_volume = accounting.trade_volume;
@@ -38858,6 +39050,22 @@ mod economy_simulation {
                 if afk {
                     continue;
                 }
+                let scarcity = if scenario == "item_shortage" && day >= 120 {
+                    8
+                } else {
+                    1
+                };
+                let supply = if scenario == "abundant_goods" { 3 } else { 1 };
+                let weather = 80 + daily_rng.n(41) as i64;
+                let rates = gathering_rates(
+                    model,
+                    agents[id].kind,
+                    agents[id].skill_pct,
+                    weather,
+                    supply,
+                    scarcity,
+                );
+                agents[id].price_own_time(rates, model);
                 let mut service_rng = SimRng(
                     seed ^ (day as u64 + 1).wrapping_mul(0x589965cc75374cc3)
                         ^ (id as u64 + 1).wrapping_mul(0x1d8e4e27c47d124f),
@@ -38888,7 +39096,9 @@ mod economy_simulation {
                 }
                 // Repair substitutes for wear demand, not tradable iron. The
                 // agent may decline, and protects its first 1,000 coins.
-                if uses_services && agents[id].has_kit && agents[id].asks[0] > REPAIR_PRICE {
+                if uses_services && agents[id].has_kit
+                    && market[0].map_or(agents[id].cost[0], |p| p.min(agents[id].cost[0])) > REPAIR_PRICE
+                {
                     let units = agents[id].needs[0]
                         .min(3)
                         .min((agents[id].balance - 1000).max(0) / REPAIR_PRICE);
@@ -38899,7 +39109,7 @@ mod economy_simulation {
                 }
                 // Modeled sinks for newly added features: Private Territory Cores, Prospector Pickaxes, and Raiding Equipment.
                 if uses_services {
-                    // 1. Private Territory Blocks (Core 1: 400 [no reserve], Core 2: 18k, Core 3: 55k)
+                    // 1. Private Territory Blocks (prices and reserves from production)
                     if agents[id].private_blocks < 3 {
                         let pb_index = agents[id].private_blocks;
                         let price = PRIVATE_PRICES[pb_index];
@@ -38918,11 +39128,12 @@ mod economy_simulation {
                         }
                     }
 
-                    // 2. Prospector Pickaxes (Tier 1: 200 [no reserve], Tier 2: 1.8k, Tier 3: 9.5k, Tier 4: 24k)
+                    // 2. Prospector Pickaxes (prices and reserves from production)
                     if agents[id].pickaxe_tier < 4 {
                         let pick_tier = agents[id].pickaxe_tier;
                         let price = PICKAXE_PRICES[pick_tier];
-                        let reserve = miner_pickaxe_reserve((pick_tier + 1) as i32);
+                        let reserve = miner_pickaxe_reserve((pick_tier + 1) as i32)
+                            .max(agents[id].core_reserve());
                         let wants_pickaxe = agents[id].kind == 4 || agents[id].has_kit || agents[id].mining_minutes >= 30;
                         if wants_pickaxe && agents[id].balance >= reserve + price {
                             agents[id].balance -= price;
@@ -38933,7 +39144,7 @@ mod economy_simulation {
                         }
                     }
 
-                    // 3. Raiding & Breaching Items (Breach Charge: 20k, Raid TNT: 5k)
+                    // 3. Raiding & Breaching Items (prices from production)
                     if agents[id].private_blocks >= 1 && (agents[id].kind == 3 || agents[id].kind == 5 || service_rng.n(100) < 15) {
                         if agents[id].balance >= SERVICE_RESERVE + BREACH_PRICE * 2 && service_rng.n(100) < 10 {
                             agents[id].balance -= BREACH_PRICE;
@@ -38948,43 +39159,12 @@ mod economy_simulation {
                         }
                     }
                 }
-                let scarcity = if scenario == "item_shortage" && day >= 120 {
-                    8
-                } else {
-                    1
-                };
-                let supply = if scenario == "abundant_goods" { 3 } else { 1 };
-                let weather = 80 + daily_rng.n(41) as i64;
-                let rates = gathering_rates(
-                    model,
-                    agents[id].kind,
-                    agents[id].skill_pct,
-                    weather,
-                    supply,
-                    scarcity,
-                );
                 let mut remaining = playing;
                 let mut completed = 0;
                 let mut gathered = 0;
                 let mut worked = 0;
+                let mut own_time = 0;
                 while remaining > 0 {
-                    if experiment.is_some_and(|e| e.production_timing) && !agents[id].starter_done {
-                        // Current onboarding produces its iron through actual shared labor;
-                        // it never gives NPC iron or extra XP. Five smelting minutes is an
-                        // explicit synthetic assumption, not a Minecraft benchmark.
-                        remaining-=1;
-                        if agents[id].starter_mined<10 {
-                            gathered+=1;agents[id].mining_minutes+=1;
-                            let units=produce_minute(&mut agents[id].production_remainder[0],rates[0]);
-                            agents[id].starter_mined+=units;agents[id].stock[0]+=units;accounting.produced[0]+=units;
-                        } else {
-                            worked+=1;agents[id].starter_smelting_minutes+=1;
-                            if agents[id].starter_smelting_minutes==5 {
-                                agents[id].starter_done=true;agents[id].contracts_done+=1;completed+=1;accounting.contracts+=1;
-                            }
-                        }
-                        continue;
-                    }
                     // Put existing reserves to use before considering a purchase.
                     for g in 0..2 {
                         let used = agents[id].stock[g].min(agents[id].needs[g]);
@@ -38994,6 +39174,66 @@ mod economy_simulation {
                         accounting.self_supplied[g] += used;
                     }
                     agents[id].milestones(day);
+                    let (good, gathering_value) = gather_choice(
+                        &agents[id], rates, sell_through, market, policy.commission_bps,
+                    );
+                    // Starter quests come one at a time, have no daily limit and are
+                    // not paid from the budget. Daily quests open after the last one,
+                    // so players follow the chain whenever the next step is possible.
+                    if !agents[id].onboarded() {
+                        let step = agents[id].starter_step;
+                        let reward = STARTER_QUESTS[step].2;
+                        let possible = match step {
+                            STARTER_CORE_STEP => agents[id].private_blocks > 0
+                                || agents[id].balance >= PRIVATE_PRICES[0],
+                            STARTER_ARMOR_STEP => agents[id].kit_iron >= STARTER_ARMOR_IRON,
+                            _ => true,
+                        };
+                        if possible {
+                            remaining -= 1;
+                            if step == STARTER_IRON_STEP && agents[id].starter_mined < 10 {
+                                // Real iron from shared labor, kept by the player.
+                                gathered += 1;
+                                agents[id].mining_minutes += 1;
+                                let units =
+                                    produce_minute(&mut agents[id].production_remainder[0], rates[0]);
+                                agents[id].starter_mined += units;
+                                agents[id].stock[0] += units;
+                                accounting.produced[0] += units;
+                                continue;
+                            }
+                            worked += 1;
+                            agents[id].starter_minutes += 1;
+                            let needed = if step == STARTER_IRON_STEP {
+                                STARTER_SMELTING_MINUTES
+                            } else {
+                                starter_minutes(step, model)
+                            };
+                            if agents[id].starter_minutes < needed {
+                                continue;
+                            }
+                            if step == STARTER_CORE_STEP && agents[id].private_blocks == 0 {
+                                agents[id].balance -= PRIVATE_PRICES[0];
+                                agents[id].private_blocks = 1;
+                                accounting.services += PRIVATE_PRICES[0];
+                                accounting.private_blocks_bought += 1;
+                                accounting.private_block_coins += PRIVATE_PRICES[0];
+                            }
+                            let goods = experimental_goods(&agents[id], experiment);
+                            for g in 0..2 {
+                                agents[id].stock[g] += goods[g];
+                                accounting.contract_goods[g] += goods[g];
+                            }
+                            agents[id].balance += reward;
+                            agents[id].earned += reward;
+                            agents[id].contracts_done += 1;
+                            agents[id].starter_minutes = 0;
+                            agents[id].starter_step += 1;
+                            accounting.starter_quests += reward;
+                            accounting.starter_steps += 1;
+                            continue;
+                        }
+                    }
                     let (target, base_reward) = contract_terms(agents[id].earned, policy.level);
                     let reward = allowances
                         .as_ref()
@@ -39017,9 +39257,8 @@ mod economy_simulation {
                         && utility * 2 > TRAVEL_PRICE * normal_duration;
                     let duration = normal_duration - if travel { 2 } else { 0 };
                     let travel_cost = if travel { TRAVEL_PRICE } else { 0 };
-                    let (good, gathering_value) =
-                        gather_choice(&agents[id], rates, sell_through, policy.commission_bps);
-                    if completed < ECONOMY_DAILY_CONTRACT_LIMIT
+                    if agents[id].onboarded()
+                        && completed < ECONOMY_DAILY_CONTRACT_LIMIT
                         && remaining >= duration
                         && utility > travel_cost
                         && (scenario == "hoarders"
@@ -39045,6 +39284,11 @@ mod economy_simulation {
                             agents[id].stock[g] += goods[g];
                             accounting.contract_goods[g] += goods[g];
                         }
+                    } else if gathering_value < agents[id].wage(model) {
+                        // Nothing here is worth the player's time today: they build,
+                        // explore or chat instead of piling up goods nobody buys.
+                        remaining -= 1;
+                        own_time += 1;
                     } else {
                         // One minute goes to ONE good. Fractional yield survives
                         // short sessions instead of disappearing on daily rounding.
@@ -39070,8 +39314,9 @@ mod economy_simulation {
                 agents[id].milestones(day);
                 accounting.quest_minutes += worked;
                 accounting.gathering_minutes += gathered;
+                accounting.own_time_minutes += own_time;
                 assert_eq!(
-                    worked + gathered,
+                    worked + gathered + own_time,
                     playing,
                     "labor cannot produce two goods and quest simultaneously"
                 );
@@ -39087,6 +39332,7 @@ mod economy_simulation {
                         policy.level,
                         scenario == "heavy_minigames",
                         &mut rng,
+                        &mut casino_pool,
                         &mut accounting,
                     );
                 }
@@ -39124,7 +39370,7 @@ mod economy_simulation {
                     // Established buyers spend at most half the current wallet on
                     // iron; newcomers prioritize completing their starter kit.
                     let budget = if new {
-                        agents[buyer].balance
+                        (agents[buyer].balance - agents[buyer].core_reserve()).max(0)
                     } else {
                         agents[buyer].balance / 2
                     };
@@ -39139,7 +39385,7 @@ mod economy_simulation {
                         &mut iron_prices,
                         budget,
                     );
-                    let budget = agents[buyer].balance;
+                    let budget = (agents[buyer].balance - agents[buyer].core_reserve()).max(0);
                     let food_wanted = agents[buyer].needs[1];
                     let food = buy(
                         &mut agents,
@@ -39157,28 +39403,48 @@ mod economy_simulation {
                     agents[buyer].milestones(day);
                 }
             }
-            for g in 0..2 {
-                let sold: i64 = agents.iter().map(|a| a.sold[g]).sum();
-                let observed = if offered[g] > 0 {
-                    sold as f64 / offered[g] as f64
-                } else {
-                    0.0
-                };
-                sell_through[g] = 0.75 * sell_through[g] + 0.25 * observed;
-            }
-            // Seller reservation prices respond to inventory and actual sales,
-            // never directly to the 70k monetary target. Bounds are platform coin
-            // limits, not an imposed price-stability result.
-            for (id, a) in agents.iter_mut().enumerate() {
-                if !present[id] {
-                    continue;
+            // Players learn from an open market only. An empty shelf with somebody
+            // still wanting the good is a shortage, not a lack of demand.
+            let mut shortage = [false; 2];
+            if trading_open {
+                let mut traded = [median(&mut iron_prices), median(&mut food_prices)];
+                for g in 0..2 {
+                    let open = || agents.iter().zip(&present).filter(|(_, p)| **p).map(|(a, _)| a);
+                    let left: i64 = open().map(|a| a.stock[g]).sum();
+                    let sold: i64 = open().map(|a| a.sold[g]).sum();
+                    shortage[g] = left == 0 && open().any(|a| a.needs[g] > 0 && a.balance > 0);
+                    if shortage[g] || offered[g] > 0 {
+                        let observed = if shortage[g] {
+                            1.0
+                        } else {
+                            sold as f64 / offered[g] as f64
+                        };
+                        sell_through[g] = 0.75 * sell_through[g] + 0.25 * observed;
+                    }
+                    market[g] = open().filter(|a| a.stock[g] > 0).map(|a| a.asks[g]).min();
+                    traded[g] = traded[g].or(market[g]);
                 }
-                for good in 0..2 {
-                    if a.sold[good] > 0 && a.stock[good] < 10 {
-                        a.asks[good] =
-                            (a.asks[good] + (a.asks[good] / 20).max(1)).min(1_000_000_000);
-                    } else if a.sold[good] == 0 && a.stock[good] > 20 {
-                        a.asks[good] = (a.asks[good] - (a.asks[good] / 50).max(1)).max(1);
+                // Asking prices respond to a seller's own sales and stock and to visible
+                // shortages, never to the 70k monetary target. The floor is the seller's
+                // own time, so unsold goods are not dumped for one coin.
+                for (id, a) in agents.iter_mut().enumerate() {
+                    if !present[id] {
+                        continue;
+                    }
+                    for good in 0..2 {
+                        let up = (a.asks[good] + (a.asks[good] / 20).max(1)).min(1_000_000_000);
+                        a.asks[good] = if (a.sold[good] > 0 && a.stock[good] < 10)
+                            || (a.stock[good] == 0 && shortage[good])
+                        {
+                            up
+                        } else if a.sold[good] == 0 && a.stock[good] > 0 {
+                            a.asks[good] - (a.asks[good] / 50).max(1)
+                        } else if a.stock[good] == 0 {
+                            traded[good].unwrap_or(a.asks[good])
+                        } else {
+                            a.asks[good]
+                        }
+                        .max(a.cost[good]);
                     }
                 }
             }
@@ -39186,7 +39452,8 @@ mod economy_simulation {
             assert!(agents.iter().all(|a| a.balance >= 0));
             assert_eq!(
                 total,
-                accounting.opening + accounting.grants + accounting.quests + accounting.payouts
+                accounting.opening + accounting.grants + accounting.starter_quests
+                    + accounting.quests + accounting.payouts
                     - accounting.stakes
                     - accounting.commission
                     - accounting.services,
@@ -39200,25 +39467,26 @@ mod economy_simulation {
                 );
             }
             let daily_issued = accounting.quests - before_issued;
-            if let Some(b) = budget {
-                assert!(daily_issued <= b);
-            }
+            // Accepting a quest above the shared budget grows that day's book, which only
+            // the newcomer minimum can cause.
+            let budget = budget.map(|b| {
+                assert!(daily_issued <= promised);
+                let floors = newcomer.iter().filter(|&&n| n).count() as i64 * floor;
+                assert!(daily_issued <= b + floors);
+                b.max(daily_issued)
+            });
+            let services = accounting.services - before_services;
+            let recycled = if experiment.is_some_and(|e| !e.shops_fund_quests) {
+                (accounting.repaired_iron - before_repairs) * REPAIR_PRICE
+            } else {
+                services
+            };
             let removed = accounting.stakes - accounting.payouts - before_games
                 + accounting.commission
                 - before_fees
-                + accounting.services
-                - before_services;
+                + recycled;
             burn_ema = (burn_ema * 6 + removed) / 7;
-            let probe = price.and_then(|p| {
-                if experiment.is_some() {
-                    let delay=usize::from(experiment.is_some_and(|e| e.production_timing));
-                    affordability_with_delay(p, policy.level, model, fresh_allowance, delay).map(|(minutes,days)| {
-                        if delay>0 && p>ECONOMY_STARTER_GRANT {(minutes+(600+model.iron_per_hour-1)/model.iron_per_hour+5,days)} else {(minutes,days)}
-                    })
-                } else {
-                    affordability(p, policy.level, model)
-                }
-            });
+            let probe = price.and_then(|p| affordability(p, policy.level, model, fresh_allowance));
             let mut balances: Vec<i64> = agents
                 .iter()
                 .zip(&present)
@@ -39242,7 +39510,9 @@ mod economy_simulation {
                 target: policy.active_ema * policy.target_per_player / 1000,
                 level: policy.level,
                 fee_bps: policy.commission_bps,
-                issued: accounting.quests - before_issued,
+                issued: daily_issued,
+                starter_issued: accounting.starter_quests - before_starter,
+                casino_pool,
                 net_games: accounting.stakes - accounting.payouts - before_games,
                 fees: accounting.commission - before_fees,
                 trade_volume: accounting.trade_volume - before_volume,
@@ -39276,10 +39546,11 @@ mod economy_simulation {
                     .sum(),
                 quest_minutes: accounting.quest_minutes - before_quest_minutes,
                 gathering_minutes: accounting.gathering_minutes - before_gathering_minutes,
+                own_time_minutes: accounting.own_time_minutes - before_own_time,
                 issuance_budget: budget,
                 unused_allowance: budget.map(|b| b - daily_issued),
                 newcomer_issued,
-                services: accounting.services - before_services,
+                services,
                 progression_unlocked: agents
                     .iter()
                     .zip(&present)
@@ -39370,7 +39641,8 @@ mod economy_simulation {
         assert!(
             a.days
                 .windows(2)
-                .all(|w| w[1].total_money >= w[0].total_money)
+                .all(|w| w[1].total_money + w[1].services >= w[0].total_money),
+            "only the core required by the starter quests ever leaves a wallet"
         );
         let afk = simulate("afk_accounts", 7, true, 30);
         assert!(afk.days.iter().all(|d| d.qualified <= 20));
@@ -39414,14 +39686,23 @@ mod economy_simulation {
         assert!(!prefer_contract(250, 8, 50.0));
         let mut a = Agent::new(0, 0, &mut SimRng(42));
         let rates = [2400, 1200]; // hundredths of a good/hour
-        let private = gather_choice(&a, rates, [0.0; 2], 500);
+        a.price_own_time(rates, MODELS[0]);
+        let none = [None; 2];
+        let private = gather_choice(&a, rates, [0.0; 2], none, 500);
         assert!(private.1 > 0.0, "private needs survive an empty market");
         a.needs = [0; 2];
-        assert_eq!(gather_choice(&a, rates, [0.0; 2], 500).1, 0.0);
+        assert_eq!(gather_choice(&a, rates, [0.0; 2], none, 500).1, 0.0);
         assert!(
-            gather_choice(&a, rates, [1.0; 2], 0).1 > gather_choice(&a, rates, [1.0; 2], 500).1
+            gather_choice(&a, rates, [1.0; 2], none, 0).1
+                > gather_choice(&a, rates, [1.0; 2], none, 500).1
         );
         a.needs = [27, 1];
+        a.starter_step = STARTER_CORE_STEP + 1;
+        a.balance = 10_000;
+        assert!(
+            gather_choice(&a, rates, [0.0; 2], [Some(1); 2], 500).1 < a.wage(MODELS[0]),
+            "a cheap stocked market beats gathering for private use"
+        );
         a.active_minutes = 30;
         a.use_goods(0, 3);
         a.milestones(0);
@@ -39454,8 +39735,10 @@ mod economy_simulation {
                 b.days.iter().map(|d| d.qualified).collect::<Vec<_>>()
             );
             assert_eq!(
-                a.accounting.quest_minutes + a.accounting.gathering_minutes,
+                a.accounting.quest_minutes + a.accounting.gathering_minutes
+                    + a.accounting.own_time_minutes,
                 b.accounting.quest_minutes + b.accounting.gathering_minutes
+                    + b.accounting.own_time_minutes
             );
         }
     }
@@ -39502,15 +39785,14 @@ mod economy_simulation {
             totals, [2; 3],
             "rounding cannot permanently favor login order"
         );
-        assert_eq!(
-            affordability_with_allowance(101, 0, MODELS[0], Some(0)),
-            None
-        );
-        assert_eq!(affordability_with_delay(101,0,MODELS[0],Some(1),1),Some((8,2)));
-        assert_eq!(
-            affordability_with_allowance(101, 0, MODELS[0], Some(1)),
-            Some((8, 1))
-        );
+        // Starter income is not budget funded: a zero allowance only stops daily quests.
+        let probe = |price, allowance| affordability(price, 0, MODELS[0], allowance);
+        assert_eq!(probe(100, Some(0)), Some((0, 0)));
+        let first_seven: i64 = (0..7).map(|step| starter_minutes(step, MODELS[0])).sum();
+        assert_eq!(probe(785, Some(0)), Some((first_seven, 2)), "the core is kept aside");
+        assert_eq!(probe(100_000_000, Some(0)), None);
+        assert!(probe(2_000, Some(0)).unwrap().0 > first_seven);
+        assert!(probe(1_000_000, Some(500)).unwrap().0 > probe(20_000, Some(500)).unwrap().0);
         let mut a = Agent::new(0, 0, &mut SimRng(42));
         a.balance = 1_000_000;
         a.contracts_done = 10;
@@ -39538,6 +39820,57 @@ mod economy_simulation {
         assert!(run.accounting.produced[0]>0 && run.accounting.gathering_minutes>0);
         assert!(run.days.iter().all(|day|day.issued<=day.issuance_budget.unwrap()));
     }
+
+    #[test]
+    fn economy_simulation_pays_every_starter_quest_and_the_newcomer_minimum() {
+        let total: i64 = STARTER_QUESTS.iter().map(|quest| quest.2).sum();
+        assert_eq!(STARTER_QUESTS[STARTER_CORE_STEP].0, "starter_private");
+        assert_eq!(STARTER_QUESTS[STARTER_IRON_STEP].0, "starter_iron");
+        assert_eq!(STARTER_QUESTS[STARTER_ARMOR_STEP].0, "starter_15");
+        let run = simulate("stable_20", 42, true, 120);
+        assert_eq!(run.accounting.starter_steps, 20 * STARTER_QUESTS.len());
+        assert_eq!(run.accounting.starter_quests, 20 * total);
+        assert_eq!(run.accounting.starter_quests, run.days.iter().map(|d| d.starter_issued).sum::<i64>());
+        // Nobody waits for a budget that starts at zero to earn the first coins.
+        assert!(run.days[0].starter_issued > 0 && run.days[0].issued == 0);
+        let growth = simulate("growth_5_to_20", 42, true, 170);
+        assert!(growth.days.iter().any(|d| d.newcomer_issued >= ECONOMY_NEWCOMER_MIN_ALLOWANCE));
+    }
+
+    #[test]
+    fn economy_simulation_market_stays_alive_and_never_sells_below_labor() {
+        for model in MODELS {
+            let run = simulate_model("stable_20", 42, true, 365, model);
+            let late = &run.days[180..];
+            let cheapest = late.iter().filter_map(|d| d.iron_sale_price).min();
+            assert!(cheapest.is_some_and(|p| p > 1), "{}: {cheapest:?}", model.name);
+            assert!(late.iter().map(|d| d.trade_volume).sum::<i64>() > 0, "{}", model.name);
+        }
+    }
+
+    #[test]
+    fn economy_simulation_minefall_pays_the_published_return() {
+        let share = [700, 200, 80, 20]; // the tiers of roll_minefall_reel
+        let average: f64 = minefall_drops()
+            .iter()
+            .zip(share)
+            .map(|(drops, share)| drops.iter().sum::<i64>() as f64 / drops.len() as f64 * share as f64)
+            .sum::<f64>() / 100_000.0;
+        // The seven-miss guarantee adds the last points to the published 95%.
+        let hit = MINEFALL_HIT_PER_1000 as f64 / 1000.0;
+        assert!((0.88..=0.98).contains(&(average * hit)), "minefall returns {}", average * hit);
+        let (mut agents, mut rng) = (vec![Agent::new(5, 0, &mut SimRng(1))], SimRng(11));
+        let mut books = Accounting::default();
+        agents[0].starter_step = STARTER_QUESTS.len();
+        for _ in 0..4_000 {
+            agents[0].balance = 25_000; // a 1,000-coin stake at the neutral pool
+            let mut pool = CASINO_POOL_SEED;
+            play(&mut agents, 0, 0, false, &mut rng, &mut pool, &mut books);
+        }
+        assert_eq!(books.minefall_rounds, 8_000);
+        let returned = books.payouts as f64 / books.stakes as f64;
+        assert!((0.85..0.99).contains(&returned), "all three games return {returned}");
+    }
     #[test]
     fn economy_experiment_variants_reconcile_and_do_not_require_service_use() {
         for experiment in EXPERIMENTS.into_iter().chain([IMPLEMENTED]) {
@@ -39554,7 +39887,7 @@ mod economy_simulation {
             );
             assert!(run.days.iter().all(|d| d.newcomer_issued <= d.issued));
             if experiment.service_uptake_percent == 0 {
-                assert_eq!(run.accounting.services, 0);
+                assert_eq!(run.accounting.services, 20 * PRIVATE_PRICES[0]);
             } else if experiment.travel_available {
                 assert!(run.accounting.travel_uses > 0);
             } else {
@@ -39566,7 +39899,7 @@ mod economy_simulation {
         }
         let no_sinks =
             simulate_experiment("hoarders", 7, true, DAYS, MODELS[0], Some(EXPERIMENTS[3]));
-        assert_eq!(no_sinks.accounting.services, 0);
+        assert_eq!(no_sinks.accounting.services, 23 * PRIVATE_PRICES[0]);
         assert_eq!(no_sinks.accounting.stakes, 0);
         assert!(
             no_sinks.days.last().unwrap().total_money < 2_000_000,
@@ -39638,17 +39971,42 @@ mod economy_simulation {
         assert!(run.accounting.services >= total_new_sinks);
 
         let final_coins = run.days.last().unwrap().total_money;
-        let expected_coins = run.accounting.opening + run.accounting.grants + run.accounting.quests + run.accounting.payouts
+        let expected_coins = run.accounting.opening + run.accounting.grants + run.accounting.starter_quests
+            + run.accounting.quests + run.accounting.payouts
             - run.accounting.stakes
             - run.accounting.commission
             - run.accounting.services;
         assert_eq!(final_coins, expected_coins, "coin conservation must hold with all new sinks");
 
         let hoarders = simulate_experiment("hoarders", 42, true, 90, MODELS[0], None);
-        assert_eq!(hoarders.accounting.private_blocks_bought, 0);
+        assert_eq!(hoarders.accounting.private_blocks_bought, 20, "only the starter quest's core");
         assert_eq!(hoarders.accounting.pickaxes_bought, 0);
         assert_eq!(hoarders.accounting.raid_items_bought, 0);
-        assert_eq!(hoarders.accounting.services, 0);
+        assert_eq!(hoarders.accounting.services, 20 * PRIVATE_PRICES[0]);
+    }
+
+    /// Runs independent worlds on all cores and returns them in input order, so
+    /// reports stay byte-identical regardless of scheduling.
+    fn in_parallel<T: Sync, R: Send>(jobs: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut mine = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(job) = jobs.get(i) else { return mine };
+                            mine.push((i, run(job)));
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        done.sort_by_key(|(i, _)| *i);
+        done.into_iter().map(|(_, r)| r).collect()
     }
 
     fn comparison_record(r: &Run, name: &str) -> serde_json::Value {
@@ -39668,21 +40026,17 @@ mod economy_simulation {
             .map(|r| comparison_record(r, "current"))
             .collect();
         for experiment in EXPERIMENTS {
-            let mut runs = Vec::new();
+            let mut jobs = Vec::new();
             for model in MODELS {
                 for scenario in SCENARIOS {
                     for seed in SEEDS {
-                        runs.push(simulate_experiment(
-                            scenario,
-                            seed,
-                            true,
-                            DAYS,
-                            model,
-                            Some(experiment),
-                        ));
+                        jobs.push((model, scenario, seed));
                     }
                 }
             }
+            let runs = in_parallel(&jobs, |&(model, scenario, seed)| {
+                simulate_experiment(scenario, seed, true, DAYS, model, Some(experiment))
+            });
             let directory = format!("{output}/experiments/{}", experiment.name);
             std::fs::create_dir_all(&directory).unwrap();
             std::fs::write(
@@ -39704,7 +40058,7 @@ mod economy_simulation {
         )
         .unwrap();
         let mut text = String::from(
-            "# Experimental economy comparison\n\nCurrent means the implemented coin-only budget policy and iron-work onboarding, with private-block travel disabled and prior-day eligibility. All assumptions, prices and service participation are uncalibrated. Each variant runs all five assumption sets, twelve scenarios and eight seeds; current production and frozen-neutral controls remain in the parent report. Candidate results cannot unlock the current release gate.\n\nNormal-population results below pool stable and growing populations: sixteen runs and 48 late newcomers per row. Money and market goals retain their previous thresholds; kit completion within 60 session minutes is an additional separate diagnostic. Unfinished players remain in the denominator.\n\n| Variant / assumptions | Money passed | Market affordability passed | Both passed | Late kits | Late kits within 60 min |\n|---|---:|---:|---:|---:|---:|\n",
+            "# Experimental economy comparison\n\nCurrent means the implemented coin-only budget policy, with private-block travel disabled, prior-day eligibility and the 500-coin newcomer minimum. Every variant pays the real starter quests. All assumptions, prices and service participation are uncalibrated. Each variant runs all five assumption sets, twelve scenarios and eight seeds; current production and frozen-neutral controls remain in the parent report. Candidate results cannot unlock the current release gate.\n\nNormal-population results below pool stable and growing populations: sixteen runs and 48 late newcomers per row. Money and market goals retain their previous thresholds; kit completion within 60 session minutes is an additional separate diagnostic. Unfinished players remain in the denominator.\n\n| Variant / assumptions | Money passed | Market affordability passed | Both passed | Late kits | Late kits within 60 min |\n|---|---:|---:|---:|---:|---:|\n",
         );
         let mut verdicts = Vec::new();
         for name in std::iter::once("current").chain(EXPERIMENTS.iter().map(|e| e.name)) {
@@ -39752,7 +40106,7 @@ mod economy_simulation {
             }
             verdicts.push(serde_json::json!({"variant":name,"normal_runs":80,"both_passed":full,"passed":full==80}));
         }
-        text.push_str("\n## Declared experiments\n\nIssuance replaces unlimited contract coins with recent signed net removal plus a smoothed target-supply correction over 30/60/120 days. New grants subtract from that budget; expansion/contraction is limited to max(10% of yesterday, 25 coins per eligible player) per day. Funding is capped at 1,200/eligible identity/day. Twenty percent is reserved for identities in their first fourteen days. Current uses known prior-day identities with five recent active minutes, whether present today or absent; historical candidates use present identities and immediate arrivals. Current subtracts yesterday's grants; historical candidates subtract same-day grants. Rounding priority rotates daily, no first-come pool. Unspent allowances expire, not promised rewards; there are no pending multi-day contracts in this model. Each offered reward is fixed before its simulated work.\n\nServices cost 25 coins to save two contract-travel minutes, or 10 coins per iron-equivalent repair (up to three/day). They require a protected 1,000-coin wallet reserve and economic benefit at the player's reservation values. Willingness is 0%, 35% or 70% per day; hoarders always refuse. Actual spend is lower than willingness, never automatically imposed. Repairs meet wear needs without creating tradable ingots. A starter-material variant grants 3/8/8/8 iron and one initial food bundle through at most the first four completed contracts while still unequipped: finite NPC-created goods, separately reconciled from mining.\n\nBudgeted variants value the first ten nontransferable contract progress points at an assumed five coins each, to model some noncurrency motivation. Difficulty retains the production lifetime-coin earning curve; noncurrency progression is tracked separately. The reported personal progression gate requires ten contracts and 120 iron-gathering minutes; it does not model advanced recipes, item trading or player demand for those recipes. It is not evidence that rich players will choose mining.\n\nMarket affordability probes use the actual candidate daily allowance for a hypothetical new entrant, fixed at the day's budget/price/policy for up to a year. Materials, self-gathering and service benefits are excluded from that coin-only probe and included in actual cohort progression. The baseline probe remains unchanged. Zero allowance is not treated as unlimited income.\n\nLimitations: daily allowances can offer smaller coin rewards; agents may choose gathering instead. Historical candidates include hypothetical travel; current production has no travel benefit or charge. Current has repairs and an iron-work starter objective; no new free materials or bonus XP. Historical material/XP assumptions remain candidate comparisons. The current agent model uses the hunting repeatable route; API/plugin tests cover fishing and farming, whose action rates are not calibrated here. SQL/API tests verify production reservations and durable delivery; multi-day promises, outages and multi-session quest progress are not represented in this agent model. Current coin-only affordability probes include a one-day onboarding delay; they then hold the hypothetical next-day share fixed. The repair benefit is approximated as iron-equivalent wear, rather than executing Bukkit durability rules. Historical XP has assumed utility; the diagnostic mining gate is not a production crafting restriction. Onboarding assumes acceptance on arrival (zero coins), ten personally gathered iron and five smelting minutes. Carried agent progress does not emulate 24-hour expiry or furnace parallelism; do not infer live completion times from it. Raw full traces are in experiments/<variant>/runs.json; comparison.json includes every scenario, accounting totals and censored cohorts. Do not deploy a candidate solely because its pooled averages look favorable.\n");
+        text.push_str("\n## Declared experiments\n\nIssuance replaces unlimited contract coins with recent signed net removal plus a smoothed target-supply correction over 30/60/120 days. New grants subtract from that budget; expansion/contraction is limited to max(10% of yesterday, 25 coins per eligible player) per day. Funding is capped at 1,200/eligible identity/day. Twenty percent is reserved for identities in their first fourteen days. Current uses known prior-day identities with five recent active minutes, whether present today or absent; historical candidates use present identities and immediate arrivals. Current subtracts yesterday's grants; historical candidates subtract same-day grants. Rounding priority rotates daily, no first-come pool. Unspent allowances expire, not promised rewards; there are no pending multi-day contracts in this model. Each offered reward is fixed before its simulated work.\n\nServices cost 25 coins to save two contract-travel minutes, or the production repair price per iron-equivalent (up to three/day). They require a protected 1,000-coin wallet reserve and economic benefit at the player's reservation values. Willingness is 0%, 35% or 70% per day; hoarders always refuse. Actual spend is lower than willingness, never automatically imposed. Repairs meet wear needs without creating tradable ingots. A starter-material variant grants 3/8/8/8 iron and one initial food bundle through at most the first four completed contracts while still unequipped: finite NPC-created goods, separately reconciled from mining.\n\nBudgeted variants value the first ten nontransferable contract progress points at an assumed five coins each, to model some noncurrency motivation. Difficulty retains the production lifetime-coin earning curve; noncurrency progression is tracked separately. The reported personal progression gate requires ten contracts and 120 iron-gathering minutes; it does not model advanced recipes, item trading or player demand for those recipes. It is not evidence that rich players will choose mining.\n\nMarket affordability probes use the actual candidate daily allowance for a hypothetical new entrant, fixed at the day's budget/price/policy for up to a year. Materials, self-gathering and service benefits are excluded from that coin-only probe and included in actual cohort progression. The baseline probe remains unchanged. Zero allowance is not treated as unlimited income.\n\nLimitations: daily allowances can offer smaller coin rewards; agents may choose gathering instead. Historical candidates include hypothetical travel; current production has no travel benefit or charge. Current has repairs; no new free materials or bonus XP. shops_fund_quests is the current policy with one change: coins spent on cores, pickaxes and raid items are counted as removed money and so fund later daily quests, which production does not do. Historical material/XP assumptions remain candidate comparisons. The current agent model uses the hunting repeatable route; API/plugin tests cover fishing and farming, whose action rates are not calibrated here. SQL/API tests verify production reservations and durable delivery; multi-day promises, outages and multi-session quest progress are not represented in this agent model. Affordability probes follow the starter quests, pay for the required core and armor iron, then hold the hypothetical share fixed. The repair benefit is approximated as iron-equivalent wear, rather than executing Bukkit durability rules. Historical XP has assumed utility; the diagnostic mining gate is not a production crafting restriction. Starter-quest minutes are assumptions; their rewards are the production table. Carried agent progress does not emulate 24-hour expiry or furnace parallelism; do not infer live completion times from it. Raw full traces are in experiments/<variant>/runs.json; comparison.json includes every scenario, accounting totals and censored cohorts. Do not deploy a candidate solely because its pooled averages look favorable.\n");
         std::fs::write(format!("{output}/comparison.md"), &text).unwrap();
         std::fs::write(
             format!("{output}/experiment-acceptance.json"),
@@ -39767,21 +40121,27 @@ mod economy_simulation {
         let output =
             std::env::var("ECONOMY_SIM_OUTPUT").unwrap_or_else(|_| "reports/economy".into());
         std::fs::create_dir_all(&output).unwrap();
+        let minutes: Vec<i64> =
+            (0..STARTER_QUESTS.len()).map(|step| starter_minutes(step, MODELS[0])).collect();
+        let assumptions = serde_json::json!({"calibration":"synthetic sensitivity envelope; no live measurements","labor":"minute budget shared between combat, iron and food; gathering adapts to private needs and lagged sell-through","eligible_kills_per_minute":"per model","travel_minutes_per_contract":3,"daily_play_minutes_by_kind":[30,20,60,120,60,90,90],"skill_percent_range":[75,125],"daily_productivity_percent_range":[80,120],"trader_productivity_percent":150,"time_value_percent_of_first_daily_quest":"per model, spread evenly over players","seller_floor_and_buyer_limit":"own time per unit at today's yield","starter_minutes_reference":minutes,"casino_pool_start":CASINO_POOL_SEED,"starter_axe_iron":3,"starter_iron":27,"starter_food_bundles":1,"food_use_per_active_hour":1,"outstanding_need_caps":[12,3],"sell_through_ema_new_weight":0.25,"initial_sell_through":0.25,"price_sample":"market open after self-use, before purchases; concurrent full basket availability","kit_probe_limit_contracts":DAYS*ECONOMY_DAILY_CONTRACT_LIMIT as usize,"cohort_timing":"active minutes measured through end of completion session, conservative; incomplete players censored","release_gate_scenarios":["stable_20","growth_5_to_20"],"release_gate_models":"all five; existing thresholds unchanged","paired_exogenous_streams":["attendance","productivity"],"limitations":["no measured Minecraft productivity","all 36 starter quests in order with production rewards but assumed minutes, then the hunting route; other daily routes uncalibrated","only the first core, 10 mined iron and 24 armor iron of the starter quests touch modeled goods","only iron and food are traded","private teleport, clans, gifts and core fuel are not modeled","gamblers play a fixed number of rounds a day","repair benefit approximates iron-equivalent wear; no equipment durability or crafting engine","pending commitments covered by SQL tests rather than agent model","diagnostic mining gate is not a production crafting restriction","no long-lived pinned listings","no causal claim from endogenous RNG branches"]});
         std::fs::write(format!("{output}/manifest.json"),serde_json::to_vec_pretty(&serde_json::json!({
-            "schema_version":5,"implemented_policy":IMPLEMENTED,"models":MODELS,"experiments":EXPERIMENTS,"experiment_rules":{"newcomer_days":NEWCOMER_DAYS,"newcomer_reserve_percent":20,"max_daily_allowance":MAX_DAILY_ALLOWANCE,"travel_price":TRAVEL_PRICE,"repair_price":REPAIR_PRICE,"private_block_prices":PRIVATE_PRICES,"miner_pickaxe_prices":PICKAXE_PRICES,"breach_charge_price":BREACH_PRICE,"raid_tnt_price":TNT_PRICE,"service_reserve":SERVICE_RESERVE,"daily_budget_step_percent":10,"daily_budget_step_floor_per_player":25,"burn_ema_new_weight":"1/7","progression_contracts":10,"progression_mining_minutes":120,"progression_point_assumed_coin_utility":5,"starter_contract_iron":[3,8,8,8],"starter_contract_food":[1,0,0,0],"release_gate":"implemented policy only; thresholds unchanged"},"rng":"SplitMix64 v1 with rejection sampling","days":DAYS,"seeds":SEEDS,"scenarios":SCENARIOS,
+            "schema_version":6,"implemented_policy":IMPLEMENTED,"models":MODELS,"experiments":EXPERIMENTS,"experiment_rules":{"newcomer_days":NEWCOMER_DAYS,"newcomer_reserve_percent":20,"max_daily_allowance":MAX_DAILY_ALLOWANCE,"travel_price":TRAVEL_PRICE,"repair_price":REPAIR_PRICE,"private_block_prices":PRIVATE_PRICES,"miner_pickaxe_prices":PICKAXE_PRICES,"breach_charge_price":BREACH_PRICE,"raid_tnt_price":TNT_PRICE,"service_reserve":SERVICE_RESERVE,"daily_budget_step_percent":10,"daily_budget_step_floor_per_player":25,"burn_ema_new_weight":"1/7","progression_contracts":10,"progression_mining_minutes":120,"progression_point_assumed_coin_utility":5,"starter_contract_iron":[3,8,8,8],"starter_contract_food":[1,0,0,0],"release_gate":"implemented policy only; thresholds unchanged"},"rng":"SplitMix64 v1 with rejection sampling","days":DAYS,"seeds":SEEDS,"scenarios":SCENARIOS,
             "source_sha256":hash_token(include_str!("main.rs")),"initial_policy":EconomyControl::default(),"activity_rules":EconomyActivityRules::default(),
-            "assumptions":{"calibration":"synthetic sensitivity envelope; no live measurements","labor":"minute budget shared between combat, iron and food; gathering adapts to private needs and lagged sell-through","eligible_kills_per_minute":"per model","travel_minutes_per_contract":3,"daily_play_minutes_by_kind":[30,20,60,120,60,90,90],"skill_percent_range":[75,125],"daily_productivity_percent_range":[80,120],"trader_productivity_percent":150,"starter_axe_iron":3,"starter_iron":27,"starter_food_bundles":1,"food_use_per_active_hour":1,"outstanding_need_caps":[12,3],"sell_through_ema_new_weight":0.25,"initial_sell_through":0.25,"price_sample":"market open after self-use, before purchases; concurrent full basket availability","kit_probe_limit_contracts":DAYS*ECONOMY_DAILY_CONTRACT_LIMIT as usize,"cohort_timing":"active minutes measured through end of completion session, conservative; incomplete players censored","release_gate_scenarios":["stable_20","growth_5_to_20"],"release_gate_models":"all five; existing thresholds unchanged","paired_exogenous_streams":["attendance","productivity"],"limitations":["no measured Minecraft productivity","current quests: iron-work starter then hunting route; fishing/farming action rates uncalibrated","current starter: 10 mined iron plus five assumed smelting minutes, no NPC items or XP; agent expiry not emulated","repair benefit approximates iron-equivalent wear; no equipment durability or crafting engine","pending commitments covered by SQL tests rather than agent model","diagnostic mining gate is not a production crafting restriction","no long-lived pinned listings","no causal claim from endogenous RNG branches"]}
+            "assumptions":assumptions
         })).unwrap()).unwrap();
-        let mut runs = Vec::new();
+        let mut jobs = Vec::new();
         for model in MODELS {
             for scenario in SCENARIOS {
                 for seed in SEEDS {
                     for adaptive in [true, false] {
-                        runs.push(simulate_model(scenario, seed, adaptive, DAYS, model));
+                        jobs.push((model, scenario, seed, adaptive));
                     }
                 }
             }
         }
+        let runs = in_parallel(&jobs, |&(model, scenario, seed, adaptive)| {
+            simulate_model(scenario, seed, adaptive, DAYS, model)
+        });
         let mut aggregate = BTreeMap::<String, Vec<&Run>>::new();
         for run in &runs {
             aggregate
@@ -39879,9 +40239,31 @@ mod economy_simulation {
                     .unwrap_or_else(|| "No completed kits".into())
             ));
         }
+        summary.push_str("\n### How much players value their time\n\nThe least certain assumption: sellers never go below their own time, buyers never above it. The live policy is rerun with cheaper and more expensive time (percent of a first daily quest's pay per minute). These runs inform, but do not change, the release gate.\n\n| Time value | Scenario | Money passed | Market affordability passed | Median money ratio, last 90 days | Median starter kit price, last 90 days |\n|---|---|---:|---:|---:|---:|\n");
+        for model in std::iter::once(MODELS[0]).chain(TIME_VALUE_SENSITIVITY) {
+            for scenario in ["stable_20", "growth_5_to_20"] {
+                let group = in_parallel(&SEEDS, |&seed| simulate_model(scenario, seed, true, DAYS, model));
+                let mut ratios: Vec<i64> = group
+                    .iter()
+                    .filter_map(|r| r.acceptance.tail_money_ratio.map(|v| (v * 100.0).round() as i64))
+                    .collect();
+                let mut kits: Vec<i64> = group
+                    .iter()
+                    .flat_map(|r| r.days.iter().rev().take(90).filter_map(|d| d.starter_quote))
+                    .collect();
+                let [low, high] = model.time_value_percent;
+                summary.push_str(&format!(
+                    "| {low}-{high}% | {scenario} | {}/8 | {}/8 | {:.2} | {} |\n",
+                    group.iter().filter(|r| r.acceptance.money_target_met).count(),
+                    group.iter().filter(|r| r.acceptance.starter_affordability_met).count(),
+                    median(&mut ratios).unwrap_or(0) as f64 / 100.0,
+                    median(&mut kits).map_or_else(|| "No complete kit".into(), |v| v.to_string()),
+                ));
+            }
+        }
         summary.push_str("\nAxes (3 iron), full kits, calendar days, active minutes and incomplete counts for starting and late cohorts are in runs.json. Day-301 newcomers face the actual evolving market, spend a finite play budget, self-gather and buy individual pieces; they do not use the frozen-price probe. Starter basket availability can fail while players successfully equip themselves. Labor choice uses posted personal reservation prices and lagged sales, without future information.\n");
-        summary.push_str("\nKnown limits: gathering rates, eligible kills/minute, demand, seller price changes and minigame participation are explicit behavioral assumptions. The model does not reproduce Minecraft navigation, AuthMe, spawn tagging, client behavior or bot detection. Empty markets have no invented price. Hoarding and inactive alternate accounts can break monetary targets; extra accounts are identities, not proven humans. Existing SQL tests cover transactional retries and concurrency; this suite covers long-run arithmetic and modeled behavior.\n");
-        summary.push_str("\n[Experimental policy comparison](comparison.md) evaluates six alternatives across all assumption sets and scenarios (2,880 additional virtual years). These experimental rules are not deployed; the current release gate above remains in force.\n");
+        summary.push_str("\nKnown limits: starter-quest minutes, the value of time, gathering rates, eligible kills/minute, demand, seller price changes and minigame participation are explicit behavioral assumptions. The model does not reproduce Minecraft navigation, AuthMe, spawn tagging, client behavior or bot detection. Empty markets have no invented price. Hoarding and inactive alternate accounts can break monetary targets; extra accounts are identities, not proven humans. Existing SQL tests cover transactional retries and concurrency; this suite covers long-run arithmetic and modeled behavior.\n");
+        summary.push_str("\n[Experimental policy comparison](comparison.md) evaluates seven alternatives across all assumption sets and scenarios (3,360 additional virtual years). These experimental rules are not deployed; the current release gate above remains in force.\n");
         std::fs::write(format!("{output}/summary.md"), &summary).unwrap();
         std::fs::write(
             format!("{output}/runs.json"),
@@ -39889,13 +40271,13 @@ mod economy_simulation {
         )
         .unwrap();
         let mut csv = String::from(
-            "model,scenario,mode,seed,day,identities,present,qualified,total_money,active_money,target,level,fee_bps,issued,net_games,fees,trade_volume,median_balance,top_tenth_share,starter_quote,beginner_minutes,beginner_days,beginner_beyond_year,iron_sale_price,food_sale_price,axes_owned,kits_owned,unmet_iron,quest_minutes,gathering_minutes\n",
+            "model,scenario,mode,seed,day,identities,present,qualified,total_money,active_money,target,level,fee_bps,issued,net_games,fees,trade_volume,median_balance,top_tenth_share,starter_quote,beginner_minutes,beginner_days,beginner_beyond_year,iron_sale_price,food_sale_price,axes_owned,kits_owned,unmet_iron,quest_minutes,gathering_minutes,starter_issued,own_time_minutes,casino_pool\n",
         );
         for r in &runs {
             for d in &r.days {
                 let opt = |v: Option<i64>| v.map(|x| x.to_string()).unwrap_or_default();
                 csv.push_str(&format!(
-                    "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{},{},{},{},{}\n",
+                    "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
                     r.model.name,
                     r.scenario,
                     r.mode,
@@ -39921,7 +40303,8 @@ mod economy_simulation {
                     d.beginner_beyond_year,
                     opt(d.iron_sale_price),
                     opt(d.food_sale_price),
-                    d.axes_owned, d.kits_owned, d.unmet_iron, d.quest_minutes, d.gathering_minutes
+                    d.axes_owned, d.kits_owned, d.unmet_iron, d.quest_minutes, d.gathering_minutes,
+                    d.starter_issued, d.own_time_minutes, d.casino_pool
                 ));
             }
         }
