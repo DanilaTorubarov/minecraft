@@ -11130,8 +11130,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             case "spawn" -> {
                 player.sendMessage(Component.text(en ? "Spawn, PvP Arena & Casino:" : "Спавн, PvP-арена и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
                 player.sendMessage(Component.text(en
-                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory (no graves), no mobs."
-                        : "  • Зона 200×200: без урона от падения, снег, keepInventory (без могил), без мобов.", NamedTextColor.GRAY));
+                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory, no mobs."
+                        : "  • Зона 200×200: без урона от падения, снег, keepInventory, без мобов.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Outside spawn, death graves (GravesSystem) can be looted by any player!"
+                        : "  • Вне спавна сундуки смерти (GravesSystem) могут лутать другие игроки!", NamedTextColor.YELLOW));
                 player.sendMessage(Component.text(en
                         ? "  • PvP combat (30s): BossBar timer; barrier knocks fighting players back outside spawn."
                         : "  • PvP-бой (30с): BossBar-таймер; барьер отталкивает бойцов от входа на спавн.", NamedTextColor.GRAY));
@@ -11149,9 +11152,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(helpCmdLine(player, "/ps gui", en ? "manage cores, members & fuel (up to 72h)" : "управление ядрами, участниками и топливом (до 72ч)", true));
                 player.sendMessage(helpCmdLine(player, "/ps border", en ? "highlight your private zone perimeter" : "подсветить границы привата частицами", true));
                 player.sendMessage(helpCmdLine(player, "/home", en ? "teleport to your placed & fueled core" : "телепорт к активному ядру привата", true));
-                player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine (4h CD, returns to entry spot)" : "шахта топлива 5 мин (КД 4ч, возврат на точку входа)", true));
-                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/24k)" : "кирки старателя (200 / 1 800 / 9 500 / 24 000)", true));
+                player.sendMessage(helpCmdLine(player, "/mine", en ? "5-min Fuel Mine with confirm GUI (4h CD)" : "шахта топлива 5 мин с GUI подтверждения (КД 4ч)", true));
+                player.sendMessage(helpCmdLine(player, "/minershop", en ? "Prospector Pickaxes (200/1.8k/9.5k/24k; free reclaim if destroyed)" : "кирки старателя (200/1.8k/9.5k/24k; возврат если пропала)", true));
                 player.sendMessage(helpCmdLine(player, "/raid", en ? "Breach Charge (10,000) & Raid TNT (4,000)" : "Пробивной заряд (10 000) и Рейд-TNT (4 000)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Off-map privates are compact (1×1 T1, 5×5 T4/1 core, 10×10 T4/3 cores); full sizes on the map."
+                        : "  • Вне карты приваты компактнее (1×1 1ур., 5×5 4ур./1 ядро, 10×10 4ур./3 ядра); на карте — полные.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Destroyed pickaxes (lava/despawn/void/break) are reclaimed free; stolen/stored ones are not."
+                        : "  • Возврат кирки работает только при уничтожении (лава/деспавн/бездна/поломка), не при краже.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Normal TNT cannot break privates. Raid TNT blasts obsidian/water/chests & auto-regenerates."
+                        : "  • Обычный TNT не ломает приваты. Рейд-TNT берёт обсидиан/воду/сундуки с автовосстановлением.", NamedTextColor.GRAY));
             }
             case "economy" -> {
                 player.sendMessage(Component.text(en ? "Economy · Coins, Market, Mail & Casino:" : "Экономика · Монеты, рынок, почта и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
@@ -11161,6 +11173,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(helpCmdLine(player, "/sell", en ? "list held item (/sell <price> [stack])" : "выставить предмет из руки (/sell <цена> [стак])", false));
                 player.sendMessage(helpCmdLine(player, "/mail", en ? "open offline mail & web parcel deliveries" : "проверить и забрать посылки с сайта (/mail)", true));
                 player.sendMessage(helpCmdLine(player, "/casino", en ? "roulette & minesweeper at spawn (10-100k bets)" : "рулетка и сапёр на спавне (ставки 10-100 000)", true));
+                player.sendMessage(Component.text(en
+                        ? "  • Shared Web Bank powers website Minefall (with demo mode). All custom items glow (glint)."
+                        : "  • Единый Web-банк работает и в Minefall на сайте (есть демо). Все кастом-предметы с эффектом чар.", NamedTextColor.GRAY));
             }
             case "clans" -> {
                 player.sendMessage(Component.text(en ? "Clans · Factions, Diplomacy & Treasury:" : "Кланы · Фракции, дипломатия и казна:", NamedTextColor.WHITE, TextDecoration.BOLD));
@@ -11178,6 +11193,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(Component.text(en
                         ? "  • Global chat bridges Game ↔ Web ↔ Discord ↔ Telegram. DMs stay private."
                         : "  • Общий чат связан: Игра ↔ Сайт ↔ Discord ↔ Telegram. ЛС приватны.", NamedTextColor.GRAY));
+                player.sendMessage(Component.text(en
+                        ? "  • Anti-spam: 1 msg / 2s, 5 msgs / 12s → auto-mute. Clients: Java 1.13–26.4.1 & Bedrock."
+                        : "  • Антиспам: 1 сообщ./2с, 5/12с → автомут. Клиенты: Java 1.13–26.4.1 и Bedrock.", NamedTextColor.GRAY));
                 if (!panelUrl.isBlank() && !panelUrl.contains("${")) {
                     player.sendMessage(Component.text(en ? "  • Web Panel, News & 3D Map: " : "  • Сайт, новости и 3D-карта: ", NamedTextColor.GRAY)
                             .append(Component.text(panelUrl, NamedTextColor.AQUA)));
