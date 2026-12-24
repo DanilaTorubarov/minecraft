@@ -2573,10 +2573,6 @@ async fn discord_oauth_callback(
     ) else {
         return Redirect::to("/cabinet?discord=error");
     };
-    let Some((client_id, client_secret, redirect_uri)) = discord_oauth_config() else {
-        return Redirect::to("/cabinet?discord=error");
-    };
-
     let state_hash = hash_token(&state);
     let state_row = sqlx::query(
         "DELETE FROM discord_oauth_states
@@ -2602,6 +2598,10 @@ async fn discord_oauth_callback(
         let _ = audit(&pool, "discord_link_refused", Some(user_id), Some("finished in another session"), None).await;
         return Redirect::to("/cabinet?discord=error");
     }
+
+    let Some((client_id, client_secret, redirect_uri)) = discord_oauth_config() else {
+        return Redirect::to("/cabinet?discord=error");
+    };
 
     let http = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -7928,11 +7928,10 @@ async fn record_activity(State(pool): State<sqlx::PgPool>, request: Request, nex
     let ip = (!internal).then(|| client_ip(&parts.headers));
     let path = route.is_some_and(|route| route.contains('{')).then(|| parts.uri.path().to_owned());
     let session = session_token_from_headers(&parts.headers).map(|token| hash_token(&token));
-    let small = parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
-        .is_some_and(|length| length <= ACTIVITY_MAX_BODY);
+    // Known in advance from Content-Length; a body of unknown size is not read here.
+    let small = axum::body::HttpBody::size_hint(&body)
+        .upper()
+        .is_some_and(|length| length <= ACTIVITY_MAX_BODY as u64);
     let is_json = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -30142,23 +30141,31 @@ mod test {
     async fn api_ddos_rate_limiter_blocks_abusive_bursts() -> TestResult {
         let pool = connect().await?;
         let ip = random_ip();
-        // Wait for the start of a fresh 10-second window so the burst never rolls over mid-loop.
-        while (now_unix() as u64) % API_DDOS_WINDOW_SECONDS >= 2 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        let mut response = None;
-        for _ in 0..=(API_DDOS_MAX_REQUESTS + 1) {
-            response = Some(
-                send_from(
-                    &pool,
-                    "GET",
-                    "/api/me",
-                    None,
-                    None,
-                    Some(&ip),
-                ).await?
-            );
-        }
+        // A busy machine may not fit the burst into one window; that says nothing about
+        // the limiter, so the burst is repeated in the next one.
+        let response = loop {
+            // Wait for the start of a fresh 10-second window so the burst never rolls over mid-loop.
+            while (now_unix() as u64) % API_DDOS_WINDOW_SECONDS >= 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let window = now_unix() as u64 / API_DDOS_WINDOW_SECONDS;
+            let mut response = None;
+            for _ in 0..=(API_DDOS_MAX_REQUESTS + 1) {
+                response = Some(
+                    send_from(
+                        &pool,
+                        "GET",
+                        "/api/me",
+                        None,
+                        None,
+                        Some(&ip),
+                    ).await?
+                );
+            }
+            if now_unix() as u64 / API_DDOS_WINDOW_SECONDS == window {
+                break response;
+            }
+        };
         let response = response.expect("at least one response");
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert!(response.headers().contains_key(axum::http::header::RETRY_AFTER));
@@ -37127,6 +37134,7 @@ mod test {
 
     #[tokio::test]
     async fn admin_panel_telemetry_console_and_moderation() -> TestResult {
+        let _turn = ADMIN_STATE_TURN.lock().await;
         let (admin, pool, schema) = isolated_budget_pool().await?;
         let token = test_service_token();
         let random = random_id();
@@ -38508,6 +38516,383 @@ mod test {
         drop_budget_pool(admin, pool, schema).await
     }
 
+
+    // The game server's state is one per process, so tests that queue or fetch actions
+    // take turns.
+    static ADMIN_STATE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    // Registers and signs in `name`; returns (user id, cookie, uuid of a linked player `name`).
+    async fn staff_test_user(
+        pool: &sqlx::PgPool,
+        name: &str,
+        role: &str,
+    ) -> Result<(i64, String, String), Box<dyn std::error::Error>> {
+        let login = name.to_lowercase();
+        let email = format!("{login}@example.com");
+        register_request(pool, name, &login, &email, "password12345").await?;
+        let cookie = login_cookie(pool, &email, "password12345").await?;
+        let id: i64 = sqlx::query_scalar(
+            "UPDATE users SET is_admin = ($2 = 'admin'), is_moderator = ($2 = 'moderator') WHERE email = $1 RETURNING id",
+        )
+        .bind(&email)
+        .bind(role)
+        .fetch_one(pool)
+        .await?;
+        let uuid = test_uuid(&email);
+        sqlx::query("INSERT INTO minecraft_accounts (user_id, uuid, username) VALUES ($1, $2, $3)")
+            .bind(id).bind(&uuid).bind(name).execute(pool).await?;
+        sqlx::query("INSERT INTO player_stats (uuid, username, coins) VALUES ($1, $2, 1000)")
+            .bind(&uuid).bind(name).execute(pool).await?;
+        Ok((id, cookie, uuid))
+    }
+
+    async fn events_named(pool: &sqlx::PgPool, event: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT COALESCE(detail, '') FROM audit_log WHERE event = $1 ORDER BY id")
+            .bind(event)
+            .fetch_all(pool)
+            .await
+    }
+
+    #[tokio::test]
+    async fn password_reset_answers_do_not_show_whether_an_account_exists() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (_, _, _) = staff_test_user(&pool, "ResetKnown", "player").await?;
+        for identifier in ["resetknown", "nobody_like_this"] {
+            for expected in [StatusCode::ACCEPTED, StatusCode::TOO_MANY_REQUESTS] {
+                let status = post_json(&pool, "/api/password-reset/start", serde_json::json!({ "identifier": identifier })).await?;
+                assert_eq!(status, expected, "{identifier}");
+            }
+        }
+        // The same account by its other name: accepted, but the first code stays valid.
+        let before: String = sqlx::query_scalar("SELECT code_hash FROM password_reset_codes").fetch_one(&pool).await?;
+        let status = post_json(&pool, "/api/password-reset/start", serde_json::json!({ "identifier": "resetknown@example.com" })).await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let after: String = sqlx::query_scalar("SELECT code_hash FROM password_reset_codes").fetch_one(&pool).await?;
+        assert_eq!(before, after);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn a_discord_link_cannot_be_finished_in_another_session() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (attacker, _, _) = staff_test_user(&pool, "LinkSender", "player").await?;
+        let (_, victim_cookie, _) = staff_test_user(&pool, "LinkVictim", "player").await?;
+        for cookie in [Some(victim_cookie.as_str()), None] {
+            sqlx::query("INSERT INTO discord_oauth_states (state_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '5 minutes')")
+                .bind(hash_token("state-value")).bind(attacker).execute(&pool).await?;
+            let response = get_with_cookie(&pool, "/api/discord/oauth/callback?code=abc&state=state-value", cookie).await?;
+            assert_eq!(response.headers()[header::LOCATION], "/cabinet?discord=error");
+        }
+        assert_eq!(events_named(&pool, "discord_link_refused").await?.len(), 2);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn staff_cannot_act_against_their_equals_or_the_owner() -> TestResult {
+        let _turn = ADMIN_STATE_TURN.lock().await;
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (_, admin_a, _) = staff_test_user(&pool, "RankAdminA", "admin").await?;
+        let (admin_b_id, _, admin_b_uuid) = staff_test_user(&pool, "RankAdminB", "admin").await?;
+        let (_, moder, _) = staff_test_user(&pool, "RankModer", "moderator").await?;
+        let (moder_b_id, _, _) = staff_test_user(&pool, "RankModerB", "moderator").await?;
+        let (player_id, _, _) = staff_test_user(&pool, "RankPlayer", "player").await?;
+
+        let kick = |cookie: String, body: serde_json::Value| {
+            let pool = pool.clone();
+            async move { send(&pool, "POST", "/api/admin/moderation/kick", Some(&cookie), Some(body)).await.map(|r| r.status()) }
+        };
+        assert_eq!(kick(moder.clone(), serde_json::json!({ "username": "RankPlayer" })).await?, StatusCode::OK);
+        assert_eq!(kick(moder.clone(), serde_json::json!({ "username": "RankModerB" })).await?, StatusCode::FORBIDDEN);
+        assert_eq!(kick(admin_a.clone(), serde_json::json!({ "username": "RankModerB" })).await?, StatusCode::OK);
+        assert_eq!(kick(admin_a.clone(), serde_json::json!({ "username": "rankadminb" })).await?, StatusCode::FORBIDDEN);
+        // The UUID counts even when the typed name belongs to nobody.
+        assert_eq!(kick(admin_a.clone(), serde_json::json!({ "username": "Nobody", "uuid": admin_b_uuid })).await?, StatusCode::FORBIDDEN);
+
+        let ban = |id: i64, minutes: i64| {
+            let (pool, cookie) = (pool.clone(), admin_a.clone());
+            async move {
+                send(&pool, "POST", &format!("/api/admin/security/users/{id}/ban"), Some(&cookie),
+                    Some(serde_json::json!({ "reason": "test", "duration_minutes": minutes }))).await.map(|r| r.status())
+            }
+        };
+        assert_eq!(ban(admin_b_id, 60).await?, StatusCode::FORBIDDEN);
+        assert_eq!(ban(player_id, 0).await?, StatusCode::BAD_REQUEST);
+        assert_eq!(ban(player_id, 60).await?, StatusCode::OK);
+        assert_eq!(ban(moder_b_id, 60).await?, StatusCode::OK);
+        let sessions = send(&pool, "DELETE", &format!("/api/admin/security/users/{admin_b_id}/sessions"), Some(&admin_a), None).await?;
+        assert_eq!(sessions.status(), StatusCode::FORBIDDEN);
+        assert_eq!(events_named(&pool, "staff_action_refused").await?.len(), 5);
+
+        // A mute by an admin is not a moderator's to lift.
+        let mute = |cookie: String, action: &'static str| {
+            let pool = pool.clone();
+            async move {
+                send(&pool, "POST", &format!("/api/admin/moderation/{action}"), Some(&cookie),
+                    Some(serde_json::json!({ "username": "RankPlayer", "duration_seconds": 600 }))).await.map(|r| r.status())
+            }
+        };
+        assert_eq!(mute(admin_a.clone(), "mute").await?, StatusCode::OK);
+        assert_eq!(mute(moder.clone(), "unmute").await?, StatusCode::FORBIDDEN);
+        assert_eq!(mute(admin_a.clone(), "unmute").await?, StatusCode::OK);
+
+        // The owner's unlocked session may.
+        elevate_test_cookie(&admin_a).await;
+        assert_eq!(ban(admin_b_id, 60).await?, StatusCode::OK);
+        let mut state = GLOBAL_ADMIN_STATE.write().await;
+        state.pending_moderation_actions.clear();
+        drop(state);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn admin_mail_is_limited_and_a_cancelled_player_parcel_goes_back() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (admin_id, cookie, _) = staff_test_user(&pool, "MailAdmin", "admin").await?;
+        let (player_id, _, player) = staff_test_user(&pool, "MailPlayer", "player").await?;
+        let mail = |body: serde_json::Value| {
+            let (pool, cookie) = (pool.clone(), cookie.clone());
+            async move { send(&pool, "POST", "/api/admin/mail/send", Some(&cookie), Some(body)).await.map(|r| r.status()) }
+        };
+        let to_player = |coins: i64| serde_json::json!({ "recipient_uuid": player, "coins": coins });
+        assert_eq!(mail(serde_json::json!({ "broadcast_all": true, "coins": 1 })).await?, StatusCode::FORBIDDEN);
+        assert_eq!(mail(to_player(10_001)).await?, StatusCode::FORBIDDEN);
+        for _ in 0..5 {
+            assert_eq!(mail(to_player(10_000)).await?, StatusCode::OK);
+        }
+        assert_eq!(mail(to_player(1)).await?, StatusCode::TOO_MANY_REQUESTS);
+        elevate_test_cookie(&cookie).await;
+        assert_eq!(mail(to_player(1_000_000)).await?, StatusCode::OK);
+
+        // Cancelling a staff parcel destroys it; a player's own coins return to the player.
+        let cancel = |id: String| {
+            let (pool, cookie) = (pool.clone(), cookie.clone());
+            async move {
+                body_json(send(&pool, "POST", &format!("/api/admin/mail/parcels/{id}/cancel"), Some(&cookie), Some(serde_json::json!({}))).await?).await
+            }
+        };
+        let staff_parcel: String = sqlx::query_scalar("SELECT id::text FROM mail_parcels WHERE sender_user_id = $1 LIMIT 1")
+            .bind(admin_id).fetch_one(&pool).await?;
+        assert_eq!(cancel(staff_parcel).await?["returned"], false);
+        let own: String = sqlx::query_scalar(
+            "INSERT INTO mail_parcels (sender_user_id, sender_uuid, sender_username, recipient_uuid, recipient_username, coins, quantity, status, source)
+             VALUES ($1, $2, 'MailPlayer', $3, 'MailAdmin', 70, 0, 'pending', 'direct') RETURNING id::text",
+        )
+        .bind(player_id).bind(&player).bind(test_uuid("mailadmin@example.com")).fetch_one(&pool).await?;
+        assert_eq!(cancel(own).await?["returned"], true);
+        let waiting: i64 = sqlx::query_scalar("SELECT COALESCE(sum(coins), 0)::bigint FROM mail_parcels WHERE recipient_uuid = $1 AND status = 'pending' AND coins = 70")
+            .bind(&player).fetch_one(&pool).await?;
+        assert_eq!(waiting, 70);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn a_balance_edit_never_overwrites_coins_earned_meanwhile() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (_, cookie, uuid) = staff_test_user(&pool, "RaceAdmin", "admin").await?;
+        elevate_test_cookie(&cookie).await;
+        let mut earning = pool.begin().await?;
+        sqlx::query("UPDATE player_stats SET coins = coins + 500 WHERE uuid = $1").bind(&uuid).execute(&mut *earning).await?;
+        let edit = tokio::spawn({
+            let (pool, uuid) = (pool.clone(), uuid.clone());
+            async move {
+                send(&pool, "POST", "/api/admin/balance", Some(&cookie), Some(serde_json::json!({
+                    "uuid": uuid, "operation": "add", "amount": 100
+                }))).await.map(|r| r.status()).map_err(|e| e.to_string())
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(!edit.is_finished(), "the edit must wait for the open transaction");
+        earning.commit().await?;
+        assert_eq!(edit.await??, StatusCode::OK);
+        assert_eq!(coins_of(&pool, &uuid).await?, 1600);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn admin_sync_repeats_unconfirmed_actions_and_never_sends_empty_ban_lists() -> TestResult {
+        let _turn = ADMIN_STATE_TURN.lock().await;
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (_, cookie, _) = staff_test_user(&pool, "SyncAdmin", "admin").await?;
+        let sync = |body: serde_json::Value| {
+            let pool = pool.clone();
+            async move { post_internal(&pool, "/internal/admin/sync", Some(&test_service_token()), body, &random_ip()).await }
+        };
+        body_json(sync(serde_json::json!({})).await?).await?;
+        let ban = send(&pool, "POST", "/api/admin/moderation/ban", Some(&cookie), Some(serde_json::json!({ "username": "SyncGriefer" }))).await?;
+        assert_eq!(ban.status(), StatusCode::OK);
+
+        // The answer was lost: the same action, with the same id, comes again.
+        let first = body_json(sync(serde_json::json!({ "received_ids": [] })).await?).await?;
+        let again = body_json(sync(serde_json::json!({ "received_ids": [] })).await?).await?;
+        let id = first["pending_moderations"][0]["id"].clone();
+        assert_eq!(again["pending_moderations"][0]["id"], id);
+        assert_eq!(first["active_bans"], serde_json::json!(["syncgriefer"]));
+        let confirmed = body_json(sync(serde_json::json!({ "received_ids": [id] })).await?).await?;
+        assert_eq!(confirmed["pending_moderations"], serde_json::json!([]));
+
+        // Joins and leaves come from comparing two reports.
+        let player = serde_json::json!({ "uuid": test_uuid("sync-joiner"), "username": "Joiner", "ping": 1, "world": "world",
+            "x": 0, "y": 0, "z": 0, "health": 20.0, "is_muted": false });
+        sync(serde_json::json!({ "online_players": [player] })).await?;
+        sync(serde_json::json!({ "console_logs": ["[ERROR] Could not save region 12", "[ERROR] Could not save region 13", "[INFO] fine"] })).await?;
+        assert_eq!(events_named(&pool, "player_joined").await?.len(), 1);
+        assert_eq!(events_named(&pool, "player_left").await?.len(), 1);
+        assert_eq!(events_named(&pool, "game_error").await?, ["Could not save region 12"]);
+
+        // A database failure must be an error, not "nobody is banned". The queued action
+        // is still there afterwards.
+        send(&pool, "POST", "/api/admin/moderation/kick", Some(&cookie), Some(serde_json::json!({ "username": "SyncGriefer" }))).await?;
+        sqlx::query("ALTER TABLE player_bans RENAME TO player_bans_gone").execute(&pool).await?;
+        assert_eq!(sync(serde_json::json!({ "received_ids": [] })).await?.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let errors = events_named(&pool, "server_error").await?;
+        assert!(errors.iter().any(|e| e.contains("POST /internal/admin/sync -> 500") && e.contains("player_bans")), "{errors:?}");
+        sqlx::query("ALTER TABLE player_bans_gone RENAME TO player_bans").execute(&pool).await?;
+        let recovered = body_json(sync(serde_json::json!({})).await?).await?;
+        assert_eq!(recovered["pending_moderations"][0]["action"], "kick");
+        assert_eq!(recovered["active_bans"], serde_json::json!(["syncgriefer"]));
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn game_chat_keeps_long_russian_text_and_private_messages_stay_private() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        let (_, _, sender) = staff_test_user(&pool, "ChatSender", "player").await?;
+        let (_, reader_cookie, _) = staff_test_user(&pool, "ChatReader", "player").await?;
+        for name in ["TwinOne", "TwinTwo"] {
+            let (id, _, _) = staff_test_user(&pool, name, "player").await?;
+            sqlx::query("UPDATE users SET displayed_nickname = 'Близнец' WHERE id = $1").bind(id).execute(&pool).await?;
+        }
+        for bot in ["discord", "telegram"] {
+            // The first poll only sets the starting point.
+            send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+        }
+        let long = "ж".repeat(CHAT_MAX_TEXT_LEN);
+        let dm = |to: &str, text: &str| serde_json::json!({
+            "id": test_uuid(text), "sender_name": "ChatSender", "sender_uuid": sender, "recipient_name": to, "text": text
+        });
+        let batch = serde_json::json!({
+            "incoming": [{ "id": test_uuid("line"), "sender_name": "ChatSender", "uuid": sender, "text": long }],
+            "incoming_dms": [dm("ChatReader", "секрет"), dm("Близнец", "кому?")]
+        });
+        // The plugin repeats a batch when the answer got lost.
+        for _ in 0..2 {
+            let response = post_internal(&pool, "/internal/chat/sync", Some(&token), batch.clone(), &random_ip()).await?;
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let stored: Vec<(String, bool)> = sqlx::query_as("SELECT text, conversation_id IS NOT NULL FROM chat_messages ORDER BY id")
+            .fetch_all(&pool).await?;
+        assert_eq!(stored, [(long.clone(), false), ("секрет".to_owned(), true)]);
+        let conversations = body_json(get_with_cookie(&pool, "/api/chat/conversations", Some(&reader_cookie)).await?).await?;
+        assert_eq!(conversations.as_array().unwrap().len(), 1);
+
+        sqlx::query("UPDATE chat_messages SET created_at = now() - interval '1 minute'").execute(&pool).await?;
+        for bot in ["discord", "telegram"] {
+            let polled = send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+            let texts: Vec<_> = polled["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+            assert_eq!(texts, [long.as_str()], "{bot}");
+        }
+        let reply = post_internal(&pool, "/internal/discord/chat/send", Some(&token), serde_json::json!({
+            "discord_id": "1", "discord_username": "x", "discord_message_id": "2", "text": "hi", "thread_id": "3"
+        }), &random_ip()).await?;
+        assert_eq!(reply.status(), StatusCode::GONE);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    async fn send_service_get(
+        pool: &sqlx::PgPool,
+        uri: &str,
+        token: &str,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let request = Request::builder()
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())?;
+        let response = app(pool.clone()).oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        body_json(response).await
+    }
+
+    #[tokio::test]
+    async fn actions_are_logged_and_admins_can_filter_them() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        let (_, admin_cookie, _) = staff_test_user(&pool, "LogAdmin", "admin").await?;
+        let (player_id, cookie, uuid) = staff_test_user(&pool, "LogPlayer", "player").await?;
+        send_service_get(&pool, "/internal/telegram/audit/poll", &token).await?;
+
+        let deposit = |amount: i64| serde_json::json!({ "uuid": uuid, "amount": amount, "password": "never-logged" });
+        assert_eq!(post_session(&pool, "/api/bank/deposit", &cookie, deposit(40)).await?.status(), StatusCode::OK);
+        // A refused action is not an action.
+        assert_eq!(post_session(&pool, "/api/bank/deposit", &cookie, deposit(1_000_000)).await?.status(), StatusCode::CONFLICT);
+        let (user, category, detail): (Option<i64>, String, String) =
+            sqlx::query_as("SELECT user_id, category, detail FROM audit_log WHERE event = 'bank_deposit'").fetch_one(&pool).await?;
+        assert_eq!((user, category.as_str()), (Some(player_id), "economy"));
+        assert_eq!(detail, format!("amount=40 uuid={uuid}"));
+
+        audit(&pool, "backup_failed", None, Some("disk full"), None).await?;
+        let list = |query: &'static str| {
+            let (pool, cookie) = (pool.clone(), admin_cookie.clone());
+            async move {
+                let body = body_json(get_with_cookie(&pool, &format!("/api/admin/security/audit?{query}"), Some(&cookie)).await?).await?;
+                let names: Vec<String> = body["entries"].as_array().unwrap().iter().map(|e| e["event"].as_str().unwrap().to_owned()).collect();
+                Ok::<_, Box<dyn std::error::Error>>((names, body["events"].clone()))
+            }
+        };
+        assert_eq!(list("category=economy").await?.0, ["bank_deposit"]);
+        let (problems, known) = list("problems=true").await?;
+        assert_eq!(problems, ["backup_failed"]);
+        assert!(known.as_array().unwrap().contains(&serde_json::json!("login_success")), "{known}");
+        assert_eq!(get_with_cookie(&pool, "/api/admin/security/audit", Some(&cookie)).await?.status(), StatusCode::FORBIDDEN);
+
+        let recent = body_json(post_internal(&pool, "/internal/telegram/audit/recent", Some(&token), serde_json::json!({ "filter": "problems" }), &random_ip()).await?).await?;
+        assert_eq!(recent["events"][0]["event"], "backup_failed");
+        assert_eq!(recent["events"][0]["level"], "error");
+        sqlx::query("UPDATE audit_log SET at = now() - interval '1 minute'").execute(&pool).await?;
+        let polled = send_service_get(&pool, "/internal/telegram/audit/poll", &token).await?;
+        assert!(polled["events"].as_array().unwrap().iter().any(|e| e["event"] == "bank_deposit" && e["category"] == "economy"));
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn silent_backups_raise_one_alert() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        assert!(!check_backups(&pool).await?, "a server that never had backups is not nagged");
+        audit(&pool, "backup_ok", None, None, None).await?;
+        assert!(!check_backups(&pool).await?);
+        sqlx::query("UPDATE audit_log SET at = now() - interval '6 hours' WHERE event = 'backup_ok'").execute(&pool).await?;
+        assert!(check_backups(&pool).await?);
+        assert!(!check_backups(&pool).await?);
+        assert_eq!(events_named(&pool, "backup_missing").await?.len(), 1);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[test]
+    fn log_entries_get_the_right_place_and_never_hold_secrets() {
+        assert_eq!(audit_category("admin_bank_adjustment"), "economy");
+        assert_eq!(audit_category("admin_ban"), "moderation");
+        assert_eq!(audit_category("mail_failed"), "errors");
+        assert_eq!(audit_category("mail_sent"), "economy");
+        assert_eq!(audit_category("clan_bank_deposit"), "activity");
+        assert_eq!(audit_category("link_claimed"), "links");
+        assert_eq!(audit_category("backup_failed"), "server");
+        assert_eq!(audit_level("anticheat_flag"), "warning");
+        assert_eq!(audit_level("login_success"), "info");
+
+        for secret in ["login hunter2", "/authme:register hunter2 hunter2", "authme changepassword Bob hunter2", "website link 123456"] {
+            let shown = redact_command(secret);
+            assert!(!shown.contains("hunter2") && !shown.contains("123456"), "{shown}");
+        }
+        assert_eq!(redact_command("ban Bob griefing"), "ban Bob griefing");
+
+        let staff = std::collections::HashSet::from(["boss".to_owned()]);
+        assert_eq!(
+            console_event("[INFO] Boss issued server command: /gamemode creative", &staff),
+            Some(("staff_game_command", "Boss /gamemode creative".to_owned()))
+        );
+        assert_eq!(console_event("[INFO] Steve issued server command: /spawn", &staff), None);
+        assert_eq!(describe_activity(&serde_json::json!({ "password": "hunter2", "message": "private", "coins": 5 }), None), "coins=5");
+    }
 }
 
 // Test-only virtual world. There is no route, production RNG seed or real wallet.
