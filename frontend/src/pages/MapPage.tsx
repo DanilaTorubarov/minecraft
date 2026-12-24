@@ -50,6 +50,9 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
   const [camera, setCamera] = useState<CameraMode>('perspective')
   const [copiedTarget, setCopiedTarget] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  // BlueMap is a whole 3D app: load it when the Map is first opened, then keep it.
+  const [opened, setOpened] = useState(visible)
+  if (visible && !opened) setOpened(true)
   const [seenFocusActivation, setSeenFocusActivation] = useState(focusTarget?.activation ?? 0)
   if (focusTarget && focusTarget.activation !== seenFocusActivation) {
     setSeenFocusActivation(focusTarget.activation)
@@ -280,9 +283,8 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
               </span>
               <button
                 type="button"
-                className="btn btn-quiet btn-sm"
+                className="btn btn-quiet btn-xs"
                 onClick={() => { void handleCopyFocus() }}
-                style={{ padding: '1px 6px', minHeight: 0, fontSize: 11 }}
               >
                 {copiedTarget ? t('map.copiedBtn') : t('map.copyBtn')}
               </button>
@@ -308,7 +310,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
             </div>
           </div>
         )}
-        <iframe
+        {opened && <iframe
           ref={iframeRef}
           key={`${iframeKey}-${locale}`}
           src={src}
@@ -316,7 +318,7 @@ export default function MapPage({ visible, focusTarget = null }: Props) {
           title={t('map.iframeTitle', { mode: view === '2d' ? '2D' : '3D' })}
           allow="fullscreen; accelerometer; gyroscope; xr-spatial-tracking"
           onLoad={() => setLoading(false)}
-        />
+        />}
       </div>
 
       {/* Bottom Aero Status Footnote */}
