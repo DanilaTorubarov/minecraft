@@ -1059,8 +1059,9 @@ export default function AdminPage({ visible }: Props) {
         </div>
       </div>
 
-      {/* Tabs Navigation */}
-      <nav role="tablist" className="aero-tabs">
+      {/* Shell: Sidebar nav + Content */}
+      <div className="admin-shell">
+      <nav role="tablist" className="aero-tabs admin-sidebar-nav">
         {(
           isModeratorOnly
             ? ([
@@ -1119,6 +1120,7 @@ export default function AdminPage({ visible }: Props) {
         })}
       </nav>
 
+      <div className="admin-shell-content">
       {/* Global Alerts */}
       {error && (
         <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
@@ -1137,7 +1139,6 @@ export default function AdminPage({ visible }: Props) {
       {/* ==================================================================== */}
       {activeTab === 'metrics' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <StaffCharacterCard visible={visible} />
           {/* Telemetry Cards Row */}
           <div
             style={{
@@ -1268,6 +1269,8 @@ export default function AdminPage({ visible }: Props) {
               </div>
             </div>
           </div>
+
+          <StaffCharacterCard visible={visible} />
 
           {/* Online Players Table & Actions */}
           <section
@@ -3449,6 +3452,8 @@ export default function AdminPage({ visible }: Props) {
           </div>
         </div>
       )}
+      </div>
+      </div>
     </div>
   )
 }

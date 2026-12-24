@@ -21,6 +21,7 @@ export default function MusicPlayer({
   const [settings, setSettings] = useState<PlayerSettings>(readPlayerSettings)
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(true)
+  const [shuffle, setShuffle] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [creditsOpen, setCreditsOpen] = useState(false)
@@ -121,10 +122,19 @@ export default function MusicPlayer({
   }
 
   function step(delta: number) {
-    setSettings((current) => ({
-      ...current,
-      track: (current.track + delta + TRACKS.length) % TRACKS.length,
-    }))
+    setSettings((current) => {
+      if (shuffle && delta > 0 && TRACKS.length > 1) {
+        let next = current.track
+        while (next === current.track) {
+          next = Math.floor(Math.random() * TRACKS.length)
+        }
+        return { ...current, track: next }
+      }
+      return {
+        ...current,
+        track: (current.track + delta + TRACKS.length) % TRACKS.length,
+      }
+    })
   }
 
   return (
@@ -153,21 +163,34 @@ export default function MusicPlayer({
         onEnded={() => { wantsPlayback.current = true; step(1) }}
         onError={() => { wantsPlayback.current = false; setPlaying(false) }}
       />
-      <div className="music-header">
-        <span className="music-visualizer" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-        <label className="music-track-select">
-          <span className="visually-hidden">{t('music.chooseTrack')}</span>
-          <select value={settings.track} title={track.title + ' — ' + track.artist}
-            onChange={(event) => setSettings((current) => ({ ...current, track: Number(event.target.value) }))}>
-            {TRACKS.map((entry, index) => (
-              <option key={entry.id} value={index}>{entry.title} — {entry.artist}</option>
-            ))}
-          </select>
-        </label>
-        <button ref={creditsRef} type="button" className="music-credits-toggle"
-          aria-expanded={creditsOpen} aria-controls="music-credits"
-          onClick={() => setCreditsOpen((value) => !value)}>{t('music.credits')}</button>
-      </div>
+      {embedded ? (
+        <div className="music-now-playing">
+          <span className="music-visualizer" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          <div className="music-now-meta">
+            <strong>{track.title}</strong>
+            <span>{track.artist}</span>
+          </div>
+          <button ref={creditsRef} type="button" className="music-credits-toggle"
+            aria-expanded={creditsOpen} aria-controls="music-credits"
+            onClick={() => setCreditsOpen((value) => !value)}>{t('music.credits')}</button>
+        </div>
+      ) : (
+        <div className="music-header">
+          <span className="music-visualizer" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          <label className="music-track-select">
+            <span className="visually-hidden">{t('music.chooseTrack')}</span>
+            <select value={settings.track} title={track.title + ' — ' + track.artist}
+              onChange={(event) => setSettings((current) => ({ ...current, track: Number(event.target.value) }))}>
+              {TRACKS.map((entry, index) => (
+                <option key={entry.id} value={index}>{entry.title} — {entry.artist}</option>
+              ))}
+            </select>
+          </label>
+          <button ref={creditsRef} type="button" className="music-credits-toggle"
+            aria-expanded={creditsOpen} aria-controls="music-credits"
+            onClick={() => setCreditsOpen((value) => !value)}>{t('music.credits')}</button>
+        </div>
+      )}
       <div className="music-controls">
         <button type="button" className="music-btn" onClick={() => step(-1)} aria-label={t('music.prev')} title={t('music.prev')}>
           <span className="music-glyph glyph-prev" aria-hidden="true" />
@@ -194,6 +217,10 @@ export default function MusicPlayer({
           aria-pressed={loop} aria-label={loop ? t('music.loopOn') : t('music.loopOff')} title={t('music.loopTitle')}>
           <span className="music-glyph glyph-loop" aria-hidden="true">↻</span>
         </button>
+        <button type="button" className="music-btn music-loop" onClick={() => setShuffle((value) => !value)}
+          aria-pressed={shuffle} aria-label="Shuffle" title="Shuffle">
+          <span className="music-glyph" aria-hidden="true">⇄</span>
+        </button>
       </div>
       <div className="music-progress-row">
         <input className="music-progress" type="range" min={0} max={Math.max(1, Math.floor(duration))} step={1}
@@ -213,6 +240,34 @@ export default function MusicPlayer({
           <p>{track.artist}</p>
           <p className="music-credit">{track.credit}</p>
         </div>
+      )}
+      {embedded && (
+        <ul className="music-playlist" aria-label={t('music.chooseTrack')}>
+          {TRACKS.map((entry, index) => {
+            const active = settings.track === index
+            return (
+              <li key={entry.id}>
+                <button
+                  type="button"
+                  className={`music-playlist-item${active ? ' is-active' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => {
+                    setSettings((current) => ({ ...current, track: index }))
+                    wantsPlayback.current = true
+                    void audioRef.current?.play().catch(() => {})
+                  }}
+                >
+                  <span className="music-playlist-num">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="music-playlist-copy">
+                    <strong>{entry.title}</strong>
+                    <small>{entry.artist}</small>
+                  </span>
+                  {active && <span className="music-playlist-dot" aria-hidden="true" />}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
       )}
     </aside>
     </>

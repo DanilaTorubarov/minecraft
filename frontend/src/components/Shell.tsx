@@ -1341,11 +1341,17 @@ function Shell() {
         <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} zIndex={10 + Math.max(0, openWindows.indexOf('settings'))} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
           <div className="settings-content">
             <div className="settings-heading"><img src={personalizationIcon} alt="" /><div><h1>{t('settings.title')}</h1><p>{t('settings.subtitle')}</p></div></div>
-            <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
-            <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
-            <section className="settings-appearance" aria-labelledby="wallpaper-heading"><h2 id="wallpaper-heading">{t('settings.wallpaper')}</h2><p>{t('settings.wallpaperDesc')}</p><WallpaperControl /></section>
-            <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
-            <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
+            <div className="settings-grid">
+              <div className="settings-col">
+                <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
+                <section className="settings-appearance" aria-labelledby="wallpaper-heading"><h2 id="wallpaper-heading">{t('settings.wallpaper')}</h2><p>{t('settings.wallpaperDesc')}</p><WallpaperControl /></section>
+              </div>
+              <div className="settings-col">
+                <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
+                <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
+                <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
+              </div>
+            </div>
             <p className="settings-footnote">{t('settings.footnote')}</p>
           </div>
         </DesktopWindow>

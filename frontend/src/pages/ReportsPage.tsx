@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import warningIcon from '../assets/icons/vista-warning.png'
 import { useAuth } from '../lib/auth-context'
 import { getMyReports, replyToMyReport, submitReport, type Report } from '../lib/api'
 import { formatDateTime, type Locale } from '../lib/i18n'
@@ -157,81 +158,99 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <div className="page-head">
-          <h1>{t('reports.title')}</h1>
-          <p className="page-sub">{t('reports.userSub')}</p>
-        </div>
+        <section className="reports-hero">
+          <img src={warningIcon} alt="" className="reports-hero-icon" draggable={false} />
+          <div>
+            <h1>{t('reports.title')}</h1>
+            <p className="page-sub">{t('reports.userSub')}</p>
+          </div>
+        </section>
 
         {successNote && <p className="note" data-tone="success" role="status">{successNote}</p>}
         {formError && <p className="note" data-tone="error" role="alert">{formError}</p>}
 
-        <form className="section" onSubmit={submit}>
-          <div className="section-head"><h2>{t('reports.newTitle')}</h2></div>
-          <div className="field" style={{ maxWidth: 420 }}>
-            <label htmlFor="report-kind">{t('reports.kindLabel')}</label>
-            <select id="report-kind" value={kind} onChange={(event) => setKind(event.target.value as ReportKind)}>
-              {REPORT_KINDS.map((value) => (
-                <option key={value} value={value}>{reportKindLabel(value, locale)}</option>
-              ))}
-            </select>
-          </div>
-          {kind === 'player' && (
-            <div className="field" style={{ maxWidth: 320, marginTop: 10 }}>
-              <label htmlFor="report-target">{t('reports.targetLabel')}</label>
-              <input
-                id="report-target"
-                maxLength={20}
-                placeholder={t('reports.targetPlaceholder')}
-                value={target}
-                onChange={(event) => setTarget(event.target.value)}
-              />
-              <span className="field-hint">{t('reports.targetHint')}</span>
+        <div className="reports-grid">
+          <form className="reports-card" onSubmit={submit}>
+            <div className="reports-card-head">
+              <h2>{t('reports.newTitle')}</h2>
             </div>
-          )}
-          <div className="field" style={{ marginTop: 10 }}>
-            <label htmlFor="report-subject">{t('reports.subjectLabel')}</label>
-            <input
-              id="report-subject"
-              maxLength={MAX_REPORT_SUBJECT}
-              placeholder={t('reports.subjectPlaceholder')}
-              value={subject}
-              onChange={(event) => setSubject(event.target.value)}
-              aria-invalid={formError !== '' && validation !== null}
-            />
-            <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_SUBJECT - subject.length })}</span>
-          </div>
-          <div className="field" style={{ marginTop: 10 }}>
-            <label htmlFor="report-body">{t('reports.bodyLabel')}</label>
-            <textarea
-              id="report-body"
-              rows={5}
-              maxLength={MAX_REPORT_BODY}
-              placeholder={t('reports.bodyPlaceholder')}
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-            />
-            <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_BODY - body.length })}</span>
-          </div>
-          <p style={{ marginTop: 12 }}>
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? t('reports.sendingBtn') : t('reports.sendBtn')}
-            </button>
-          </p>
-        </form>
+            <div className="field">
+              <span className="reports-field-label">{t('reports.kindLabel')}</span>
+              <div className="reports-kind-pills" role="radiogroup" aria-label={t('reports.kindLabel')}>
+                {REPORT_KINDS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={kind === value}
+                    className={`stats-filter-pill${kind === value ? ' is-active' : ''}`}
+                    onClick={() => setKind(value)}
+                  >
+                    {reportKindLabel(value, locale)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {kind === 'player' && (
+              <div className="field" style={{ maxWidth: 320 }}>
+                <label htmlFor="report-target">{t('reports.targetLabel')}</label>
+                <input
+                  id="report-target"
+                  maxLength={20}
+                  placeholder={t('reports.targetPlaceholder')}
+                  value={target}
+                  onChange={(event) => setTarget(event.target.value)}
+                />
+                <span className="field-hint">{t('reports.targetHint')}</span>
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="report-subject">{t('reports.subjectLabel')}</label>
+              <input
+                id="report-subject"
+                maxLength={MAX_REPORT_SUBJECT}
+                placeholder={t('reports.subjectPlaceholder')}
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+                aria-invalid={formError !== '' && validation !== null}
+              />
+              <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_SUBJECT - subject.length })}</span>
+            </div>
+            <div className="field">
+              <label htmlFor="report-body">{t('reports.bodyLabel')}</label>
+              <textarea
+                id="report-body"
+                rows={5}
+                maxLength={MAX_REPORT_BODY}
+                placeholder={t('reports.bodyPlaceholder')}
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+              />
+              <span className="field-hint">{t('reports.charsLeft', { count: MAX_REPORT_BODY - body.length })}</span>
+            </div>
+            <div className="reports-submit-row">
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? t('reports.sendingBtn') : t('reports.sendBtn')}
+              </button>
+            </div>
+          </form>
 
-        <section className="section" aria-labelledby="my-reports-heading">
-          <div className="section-head">
-            <h2 id="my-reports-heading">{t('reports.listTitle')}</h2>
-            <button type="button" className="btn btn-quiet" onClick={() => setListAttempt((value) => value + 1)}>
-              {t('reports.refresh')}
-            </button>
-          </div>
-          {reports === null && !listError && <p className="loading">{t('reports.loadingList')}</p>}
-          {reports !== null && reports.length === 0 && (
-            <p className="muted">{t('reports.emptyList')}</p>
-          )}
-          {reports !== null && reports.length > 0 && (
-            <ul className="aero-list">
+          <section className="reports-card" aria-labelledby="my-reports-heading">
+            <div className="reports-card-head">
+              <h2 id="my-reports-heading">{t('reports.listTitle')}</h2>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setListAttempt((value) => value + 1)}>
+                {t('reports.refresh')}
+              </button>
+            </div>
+            {reports === null && !listError && <p className="loading">{t('reports.loadingList')}</p>}
+            {reports !== null && reports.length === 0 && (
+              <div className="reports-empty">
+                <img src={warningIcon} alt="" draggable={false} />
+                <p>{t('reports.emptyList')}</p>
+              </div>
+            )}
+            {reports !== null && reports.length > 0 && (
+              <ul className="aero-list">
               {reports.map((report) => (
                 <li key={report.id} className="aero-item-row">
                   <div className="aero-item-main">
@@ -331,6 +350,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
           {replyNotice && <p className="note" data-tone="success" role="status">{replyNotice}</p>}
           {listError && <p className="note" data-tone="error" role="alert">{listError}</p>}
         </section>
+        </div>
       </main>
     </div>
   )
