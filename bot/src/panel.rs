@@ -118,6 +118,10 @@ pub struct AuditEvent {
     pub user_login: Option<String>,
     pub detail: Option<String>,
     pub ip: Option<String>,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub level: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,18 +157,9 @@ struct NotificationsAckRequest<'a> {
 
 #[derive(Debug, Deserialize)]
 pub struct ChatMessageDto {
-    #[allow(dead_code)]
-    pub id: i64,
     pub sender_name: String,
     pub text: String,
-    #[allow(dead_code)]
     pub source: String,
-    pub conversation_id: Option<String>,
-    #[allow(dead_code)]
-    pub conversation_kind: Option<String>,
-    pub conversation_title: Option<String>,
-    pub thread_id: Option<String>,
-    pub participant_discord_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,18 +174,11 @@ struct ChatAckRequest {
 }
 
 #[derive(Serialize)]
-struct ChatThreadRequest<'a> {
-    conversation_id: &'a str,
-    thread_id: &'a str,
-}
-
-#[derive(Serialize)]
 struct ChatSendRequest<'a> {
     discord_id: &'a str,
     discord_username: &'a str,
     discord_message_id: &'a str,
     text: &'a str,
-    thread_id: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -549,28 +537,12 @@ impl PanelClient {
         .await
     }
 
-    pub async fn save_chat_thread(
-        &self,
-        conversation_id: &str,
-        thread_id: &str,
-    ) -> Result<(), PanelError> {
-        self.post_json(
-            format!("{}/internal/discord/chat/thread", self.base_url),
-            &ChatThreadRequest {
-                conversation_id,
-                thread_id,
-            },
-        )
-        .await
-    }
-
     pub async fn send_chat(
         &self,
         discord_id: &str,
         discord_username: &str,
         discord_message_id: &str,
         text: &str,
-        thread_id: Option<&str>,
     ) -> Result<(), PanelError> {
         self.post_json(
             format!("{}/internal/discord/chat/send", self.base_url),
@@ -579,7 +551,6 @@ impl PanelClient {
                 discord_username,
                 discord_message_id,
                 text,
-                thread_id,
             },
         )
         .await

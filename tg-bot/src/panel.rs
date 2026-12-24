@@ -248,9 +248,23 @@ pub struct ChatMessageDto {
     pub sender_name: String,
     pub text: String,
     pub source: String,
-    pub conversation_id: Option<String>,
-    pub conversation_title: Option<String>,
-    pub participant_telegram_ids: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditEvent {
+    pub id: i64,
+    pub at: String,
+    pub event: String,
+    pub user_login: Option<String>,
+    pub detail: Option<String>,
+    pub ip: Option<String>,
+    pub category: String,
+    pub level: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditEventsResponse {
+    pub events: Vec<AuditEvent>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -553,7 +567,6 @@ impl PanelClient {
         telegram_username: &str,
         telegram_message_id: &str,
         text: &str,
-        conversation_id: Option<&str>,
     ) -> Result<(), PanelError> {
         self.post_empty(
             format!("{}/internal/telegram/chat/send", self.base_url),
@@ -562,10 +575,35 @@ impl PanelClient {
                 "telegram_username": telegram_username,
                 "telegram_message_id": telegram_message_id,
                 "text": text,
-                "conversation_id": conversation_id,
             }),
         )
         .await
+    }
+
+    pub async fn poll_audit(&self, limit: i64) -> Result<Vec<AuditEvent>, PanelError> {
+        let res: AuditEventsResponse = self
+            .get_json(format!("{}/internal/telegram/audit/poll?limit={limit}", self.base_url))
+            .await?;
+        Ok(res.events)
+    }
+
+    pub async fn ack_audit(&self, last_id: i64) -> Result<(), PanelError> {
+        self.post_empty(
+            format!("{}/internal/telegram/audit/ack", self.base_url),
+            &serde_json::json!({ "last_id": last_id }),
+        )
+        .await
+    }
+
+    /// The newest log entries, newest first. `filter` is empty, `problems` or a category.
+    pub async fn recent_audit(&self, filter: &str) -> Result<Vec<AuditEvent>, PanelError> {
+        let res: AuditEventsResponse = self
+            .post_json(
+                format!("{}/internal/telegram/audit/recent", self.base_url),
+                &serde_json::json!({ "filter": filter }),
+            )
+            .await?;
+        Ok(res.events)
     }
 
     pub async fn pending_reports(&self) -> Result<ReportsPendingResponse, PanelError> {

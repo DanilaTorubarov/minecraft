@@ -7707,6 +7707,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     Player player = getServer().getPlayer(uuid);
                     if (player == null || !player.isOnline() || !isAuthenticated(player)) continue;
 
+                    // The receipt is saved in the same player file as the crystals. A
+                    // delivery whose confirmation got lost is confirmed again, not given again.
+                    var pdc = player.getPersistentDataContainer();
+                    var receiptKey = new NamespacedKey(this, "fuel_deliveries");
+                    List<String> receipts = new ArrayList<>(List.of(pdc.getOrDefault(receiptKey,
+                        org.bukkit.persistence.PersistentDataType.STRING, "").split(",")));
+                    receipts.removeIf(String::isEmpty);
+                    if (receipts.contains(id)) {
+                        delivered.add(id);
+                        continue;
+                    }
+
                     ItemStack proto = createFuelCrystalItem(tier, getPlayerLang(player));
                     int maxStack = Math.max(1, proto.getMaxStackSize());
                     int remaining = amount;
@@ -7720,6 +7732,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                             player.getWorld().dropItemNaturally(player.getLocation(), drop);
                         }
                     }
+                    receipts.add(id);
+                    // The panel offers at most 50 unconfirmed deliveries at once.
+                    if (receipts.size() > 100) receipts = receipts.subList(receipts.size() - 100, receipts.size());
+                    pdc.set(receiptKey, org.bukkit.persistence.PersistentDataType.STRING, String.join(",", receipts));
                     player.saveData();
                     player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 1.0f, 1.2f);
                     player.sendMessage(isEnglish(player)
@@ -7735,7 +7751,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 var idArr = new com.google.gson.JsonArray();
                 for (String id : ackIds) idArr.add(id);
                 ackBody.add("ids", idArr);
-                post(internalBase + "/private/fuel-deliveries/ack", ackBody.toString(), requestTimeout);
+                var acked = post(internalBase + "/private/fuel-deliveries/ack", ackBody.toString(), requestTimeout);
+                if (acked == null || acked.statusCode() != 200) {
+                    getLogger().warning("Fuel delivery confirmation was not accepted; it is repeated on the next pass.");
+                }
             }
         } catch (Exception error) {
             getLogger().warning("Fuel delivery sync failed: " + error.getClass().getSimpleName());
@@ -16464,8 +16483,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, String> lastDmPartner = new ConcurrentHashMap<>();
     private volatile List<String> cachedOnlineAuthUuids = List.of();
 
-    record ChatSyncItem(String senderName, String uuid, String text) {}
-    record DmSyncItem(String senderName, String senderUuid, String recipientName, String text) {}
+    /** Chat waiting while the panel is down. Enough for a long outage, still bounded. */
+    private static final int CHAT_QUEUE_LIMIT = 5000;
+    record ChatSyncItem(String id, String senderName, String uuid, String text) {}
+    record DmSyncItem(String id, String senderName, String senderUuid, String recipientName, String text) {}
 
     private void tellCommand(Player player, String[] args) {
         if (args.length < 2) {
@@ -16572,8 +16593,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         lastDmPartner.put(sender.getUniqueId(), resolvedRecipient);
-        if (outgoingDmQueue.size() < 200) {
-            outgoingDmQueue.add(new DmSyncItem(sender.getName(), sender.getUniqueId().toString(), resolvedRecipient, cleanText));
+        if (outgoingDmQueue.size() < CHAT_QUEUE_LIMIT) {
+            outgoingDmQueue.add(new DmSyncItem(UUID.randomUUID().toString(), sender.getName(), sender.getUniqueId().toString(), resolvedRecipient, cleanText));
         }
     }
 
@@ -16584,8 +16605,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (text.isEmpty() || text.length() > 256) return;
         String username = event.getPlayer().getName();
         String uuid = event.getPlayer().getUniqueId().toString();
-        if (outgoingChatQueue.size() < 200) {
-            outgoingChatQueue.add(new ChatSyncItem(username, uuid, text));
+        if (outgoingChatQueue.size() < CHAT_QUEUE_LIMIT) {
+            outgoingChatQueue.add(new ChatSyncItem(UUID.randomUUID().toString(), username, uuid, text));
         }
     }
 
@@ -16593,12 +16614,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (internalBase == null || internalBase.isBlank() || serviceToken == null || serviceToken.isBlank()) return;
         List<ChatSyncItem> batch = new ArrayList<>();
         ChatSyncItem item;
-        while ((item = outgoingChatQueue.poll()) != null && batch.size() < 50) {
+        while (batch.size() < 50 && (item = outgoingChatQueue.poll()) != null) {
             batch.add(item);
         }
         List<DmSyncItem> dmBatch = new ArrayList<>();
         DmSyncItem dmItem;
-        while ((dmItem = outgoingDmQueue.poll()) != null && dmBatch.size() < 50) {
+        while (dmBatch.size() < 50 && (dmItem = outgoingDmQueue.poll()) != null) {
             dmBatch.add(dmItem);
         }
 
@@ -16606,6 +16627,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         com.google.gson.JsonArray incomingArr = new com.google.gson.JsonArray();
         for (ChatSyncItem c : batch) {
             com.google.gson.JsonObject obj = new com.google.gson.JsonObject();
+            obj.addProperty("id", c.id());
             obj.addProperty("sender_name", c.senderName());
             obj.addProperty("uuid", c.uuid());
             obj.addProperty("text", c.text());
@@ -16622,6 +16644,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         com.google.gson.JsonArray dmArr = new com.google.gson.JsonArray();
         for (DmSyncItem d : dmBatch) {
             com.google.gson.JsonObject obj = new com.google.gson.JsonObject();
+            obj.addProperty("id", d.id());
             obj.addProperty("sender_name", d.senderName());
             obj.addProperty("sender_uuid", d.senderUuid());
             obj.addProperty("recipient_name", d.recipientName());
@@ -16724,20 +16747,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     });
                 }
             } else {
-                if (outgoingChatQueue.size() < 100) {
-                    outgoingChatQueue.addAll(batch);
-                }
-                if (outgoingDmQueue.size() < 100) {
-                    outgoingDmQueue.addAll(dmBatch);
-                }
-            }
-        } catch (Exception e) {
-            if (outgoingChatQueue.size() < 100) {
+                // Repeating is safe: the panel stores each id once.
                 outgoingChatQueue.addAll(batch);
-            }
-            if (outgoingDmQueue.size() < 100) {
                 outgoingDmQueue.addAll(dmBatch);
             }
+        } catch (Exception e) {
+            outgoingChatQueue.addAll(batch);
+            outgoingDmQueue.addAll(dmBatch);
         }
     }
 
@@ -16768,6 +16784,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final List<String> commandOutputStream = new ArrayList<>();
     private volatile Thread commandOutputThread;
     private volatile boolean adminSyncStartedLogged;
+    /** Actions already taken from the panel but not confirmed to it yet. The panel repeats
+     *  an action until it is confirmed, so an id in here must not run a second time. */
+    private final Set<String> receivedAdminActions = ConcurrentHashMap.newKeySet();
     private volatile String lastAdminSyncWarning = "";
     private volatile long lastAdminSyncWarningAt;
 
@@ -17160,7 +17179,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Drain console logs
         List<String> logBatch = new ArrayList<>();
         String logLine;
-        while ((logLine = adminConsoleLogQueue.poll()) != null && logBatch.size() < 100) {
+        while (logBatch.size() < 100 && (logLine = adminConsoleLogQueue.poll()) != null) {
             logBatch.add(logLine);
         }
         com.google.gson.JsonArray logsJson = new com.google.gson.JsonArray();
@@ -17171,7 +17190,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Drain command results
         List<CommandResult> resultBatch = new ArrayList<>();
         CommandResult cr;
-        while ((cr = completedCommandsQueue.poll()) != null && resultBatch.size() < 25) {
+        while (resultBatch.size() < 25 && (cr = completedCommandsQueue.poll()) != null) {
             resultBatch.add(cr);
         }
         com.google.gson.JsonArray resultsJson = new com.google.gson.JsonArray();
@@ -17196,6 +17215,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         root.add("online_players", playersJson);
         root.add("console_logs", logsJson);
         root.add("command_results", resultsJson);
+        List<String> confirming = List.copyOf(receivedAdminActions);
+        com.google.gson.JsonArray receivedJson = new com.google.gson.JsonArray();
+        confirming.forEach(receivedJson::add);
+        root.add("received_ids", receivedJson);
 
         try {
             HttpResponse<String> response = post(internalBase + "/admin/sync", root.toString(), requestTimeout);
@@ -17252,6 +17275,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (resObj.has("pending_commands") || resObj.has("pending_moderations")) {
                     com.google.gson.JsonArray commandsArr = resObj.has("pending_commands") ? resObj.getAsJsonArray("pending_commands") : new com.google.gson.JsonArray();
                     com.google.gson.JsonArray moderationsArr = resObj.has("pending_moderations") ? resObj.getAsJsonArray("pending_moderations") : new com.google.gson.JsonArray();
+
+                    commandsArr.asList().removeIf(el -> !receivedAdminActions.add(el.getAsJsonObject().get("request_id").getAsString()));
+                    moderationsArr.asList().removeIf(el -> !receivedAdminActions.add(el.getAsJsonObject().get("id").getAsString()));
+                    // Confirmed by this accepted request: the panel no longer repeats them.
+                    receivedAdminActions.removeAll(confirming);
 
                     if (commandsArr.size() > 0 || moderationsArr.size() > 0) {
                         getServer().getScheduler().runTask(this, () -> {

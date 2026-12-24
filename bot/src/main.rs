@@ -7,7 +7,7 @@ use config::Config;
 use panel::{AuditEvent, PanelClient};
 use poise::serenity_prelude::{
     self as serenity, ActionRowComponent, ActivityData, ButtonStyle, ChannelId, ChannelType,
-    ComponentInteraction, ComponentInteractionDataKind, CreateActionRow, CreateButton, CreateEmbed,
+    ComponentInteraction, ComponentInteractionDataKind, CreateActionRow, CreateAllowedMentions, CreateButton, CreateEmbed,
     CreateEmbedFooter, CreateInputText, CreateInteractionResponse,
     CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateThread, EditMessage,
     EditThread, FullEvent, GatewayIntents, GuildId, InputTextStyle, Member, Message, MessageId,
@@ -22,7 +22,6 @@ use tracing::{error, info, warn};
 pub struct Data {
     pub config: Config,
     pub panel: PanelClient,
-    pub dm_threads: Arc<RwLock<HashSet<ChannelId>>>,
 }
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -50,7 +49,6 @@ async fn main() {
     let token = config.token.clone();
     let guild_id = config.guild_id;
     let panel = PanelClient::new(config.panel_url.clone(), config.service_token.clone());
-    let dm_threads: Arc<RwLock<HashSet<ChannelId>>> = Arc::new(RwLock::new(HashSet::new()));
 
     let intents = GatewayIntents::GUILDS
         | GatewayIntents::GUILD_MEMBERS
@@ -61,6 +59,8 @@ async fn main() {
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
+            // Replies repeat what players typed, so they never ping anyone.
+            allowed_mentions: Some(CreateAllowedMentions::new()),
             commands: vec![
                 commands::setup_rules(),
                 commands::setup_tickets(),
@@ -151,9 +151,8 @@ async fn main() {
                     if let Some(chat_bridge_channel_id) = config.channel_chat_bridge_id {
                         let http = Arc::clone(&ctx.http);
                         let chat_panel = panel.clone();
-                        let threads_ref = Arc::clone(&dm_threads);
                         tokio::spawn(async move {
-                            chat_bridge_loop(http, chat_bridge_channel_id, chat_panel, threads_ref)
+                            chat_bridge_loop(http, chat_bridge_channel_id, chat_panel)
                                 .await;
                         });
                     } else {
@@ -184,7 +183,6 @@ async fn main() {
                 Ok(Data {
                     config,
                     panel,
-                    dm_threads,
                 })
             })
         })
@@ -217,7 +215,7 @@ async fn event_handler(
             handle_member_join(ctx, new_member, data).await;
         }
         FullEvent::Message { new_message } => {
-            handle_chat_message(ctx, new_message, data).await;
+            handle_chat_message(new_message, data).await;
         }
         FullEvent::InteractionCreate { interaction } => {
             if let Some(component) = interaction.as_message_component() {
@@ -974,53 +972,51 @@ async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
     }
 }
 
-fn audit_category(event: &str) -> (&'static str, &'static str) {
-    match event {
-        e if e.starts_with("anticheat") || e.contains("anticheat") => {
-            ("anticheat", "🚨・античит")
-        }
-        e if e.contains("password")
-            || e.contains("email")
-            || e.contains("session")
-            || e.contains("login")
-            || e.contains("unlock")
-            || e.contains("ban")
-            || e.contains("unban")
-            || e.contains("elevation") =>
-        {
-            ("auth", "🔐・авторизация-и-безопасность")
-        }
-        e if e.contains("link") || e.contains("discord") => {
-            ("links", "🔗・привязки-аккаунтов")
-        }
-        e if e.contains("report")
-            || e.contains("role")
-            || e.contains("moderat")
-            || e.contains("mute")
-            || e.contains("kick") =>
-        {
-            ("moderation", "🛡️・модерация-и-жалобы")
-        }
-        e if e.contains("market")
-            || e.contains("mail")
-            || e.contains("parcel")
-            || e.contains("coin")
-            || e.contains("bank")
-            || e.contains("economy") =>
-        {
-            ("economy", "💰・экономика-и-маркет")
-        }
-        e if e.contains("console")
-            || e.contains("server")
-            || e.contains("whitelist")
-            || e.contains("maintenance")
-            || e.contains("world")
-            || e.contains("broadcast") =>
-        {
-            ("server", "⚙️・сервер-и-консоль")
-        }
+/// The thread of one log category. The panel decides the category; a new one it adds
+/// before the bot knows it lands in the "other" thread.
+fn audit_thread(category: &str) -> (&'static str, &'static str) {
+    match category {
+        "anticheat" => ("anticheat", "🚨・античит"),
+        "auth" => ("auth", "🔐・авторизация-и-безопасность"),
+        "links" => ("links", "🔗・привязки-аккаунтов"),
+        "moderation" => ("moderation", "🛡️・модерация-и-жалобы"),
+        "economy" => ("economy", "💰・экономика-и-маркет"),
+        "server" => ("server", "⚙️・сервер-и-консоль"),
+        "activity" => ("activity", "🎮・действия-игроков"),
+        "errors" => ("errors", "🔥・ошибки"),
         _ => ("other", "📋・прочие-логи"),
     }
+}
+
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut short: String = text.chars().take(limit - 1).collect();
+    short.push('…');
+    short
+}
+
+/// Joins neighbouring events of one category into messages of at most 1900 characters:
+/// (category, id of the last event inside, text). Order is kept, so the cursor can move
+/// after each message.
+fn batch_audit_lines(events: &[AuditEvent]) -> Vec<(String, i64, String)> {
+    let mut batches: Vec<(String, i64, String)> = Vec::new();
+    for ev in events {
+        let line = format_audit_plain_text(ev);
+        match batches.last_mut() {
+            Some((category, last_id, text))
+                if *category == ev.category
+                    && text.chars().count() + 1 + line.chars().count() <= 1900 =>
+            {
+                *last_id = ev.id;
+                text.push('\n');
+                text.push_str(&line);
+            }
+            _ => batches.push((ev.category.clone(), ev.id, line)),
+        }
+    }
+    batches
 }
 
 fn format_audit_plain_text(ev: &AuditEvent) -> String {
@@ -1031,28 +1027,25 @@ fn format_audit_plain_text(ev: &AuditEvent) -> String {
         .or_else(|| ev.at.split('T').nth(1))
         .and_then(|t| t.get(..8))
         .unwrap_or(&ev.at);
+    let mark = match ev.level.as_str() {
+        "error" => "🔴 ",
+        "warning" => "🟠 ",
+        _ => "",
+    };
 
-    let mut parts = vec![format!("`{time}` **{}**", ev.event)];
+    let mut parts = vec![format!("{mark}`{time}` **{}**", ev.event)];
     if let Some(login) = ev.user_login.as_deref().filter(|s| !s.is_empty()) {
         parts.push(format!("user: `{login}`"));
     }
     if let Some(detail) = ev.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let clean = detail.replace('\n', " ");
-        parts.push(clean);
+        parts.push(detail.replace('\n', " "));
     }
     if let Some(ip) = ev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(format!("ip: `{ip}`"));
     }
-
-    let joined = parts.join(" · ");
-    if joined.chars().count() > 1900 {
-        let mut s: String = joined.chars().take(1897).collect();
-        s.push('…');
-        s
-    } else {
-        joined
-    }
+    shorten(&parts.join(" · "), 1900)
 }
+
 
 async fn resolve_audit_thread(
     http: &serenity::Http,
@@ -1175,9 +1168,11 @@ async fn audit_log_threads_loop(
             continue;
         }
 
+        // Neighbouring events of one thread go out as one message. Discord allows about
+        // five messages in five seconds per channel, and joins alone can exceed that.
         let mut max_acked_id = 0i64;
-        for ev in events {
-            let (slug, thread_name) = audit_category(&ev.event);
+        for (category, last_id, text) in batch_audit_lines(&events) {
+            let (slug, thread_name) = audit_thread(&category);
             let Some(thread_id) = resolve_audit_thread(
                 &http,
                 guild_id,
@@ -1191,16 +1186,10 @@ async fn audit_log_threads_loop(
             else {
                 break;
             };
-            let line = format_audit_plain_text(&ev);
-            match thread_id
-                .send_message(&http, CreateMessage::new().content(line))
-                .await
-            {
-                Ok(_) => {
-                    max_acked_id = max_acked_id.max(ev.id);
-                }
+            match thread_id.send_message(&http, quiet_message(text)).await {
+                Ok(_) => max_acked_id = last_id,
                 Err(err) => {
-                    warn!(error = %err, thread = %thread_id, event_id = ev.id, "Failed to post audit event to thread");
+                    warn!(error = %err, thread = %thread_id, event_id = last_id, "Failed to post audit events to thread");
                     cache.remove(slug);
                     break;
                 }
@@ -1215,82 +1204,59 @@ async fn audit_log_threads_loop(
     }
 }
 
-// --- Stage 4: Chat bridge, private DM/group threads, and reports -------------
+// --- Chat bridge (realm room only) and reports --------------------------------
 
-async fn handle_chat_message(ctx: &serenity::Context, msg: &Message, data: &Data) {
+/// A message that carries text written by players. Without the empty mention list
+/// anybody could ping the whole Discord by typing `@everyone` in the game chat.
+fn quiet_message(content: impl Into<String>) -> CreateMessage {
+    CreateMessage::new()
+        .content(content)
+        .allowed_mentions(CreateAllowedMentions::new())
+}
+
+async fn handle_chat_message(msg: &Message, data: &Data) {
     if msg.author.bot || !data.panel.is_configured() {
         return;
     }
-    let Some(bridge_channel_id) = data.config.channel_chat_bridge_id else {
-        return;
-    };
-    if msg.guild_id != Some(data.config.guild_id) {
+    if data.config.channel_chat_bridge_id != Some(msg.channel_id)
+        || msg.guild_id != Some(data.config.guild_id)
+    {
         return;
     }
     let content = msg.content.trim();
     if content.is_empty() {
         return;
     }
-
-    if msg.channel_id == bridge_channel_id {
-        if let Err(err) = data
-            .panel
-            .send_chat(
-                &msg.author.id.to_string(),
-                &msg.author.name,
-                &msg.id.to_string(),
-                content,
-                None,
-            )
-            .await
-        {
-            warn!(error = %err, user = %msg.author.id, "Failed to relay global Discord chat message");
-        }
-        return;
+    if let Err(err) = data
+        .panel
+        .send_chat(
+            &msg.author.id.to_string(),
+            &msg.author.name,
+            &msg.id.to_string(),
+            content,
+        )
+        .await
+    {
+        warn!(error = %err, user = %msg.author.id, "Failed to relay global Discord chat message");
     }
+}
 
-    let mut is_dm_thread = data.dm_threads.read().await.contains(&msg.channel_id);
-    if !is_dm_thread {
-        let parent_matches = ctx
-            .cache
-            .guild(data.config.guild_id)
-            .and_then(|g| {
-                g.threads
-                    .iter()
-                    .find(|t| t.id == msg.channel_id)
-                    .map(|t| t.parent_id == Some(bridge_channel_id))
-            })
-            .unwrap_or(false);
-        if parent_matches {
-            data.dm_threads.write().await.insert(msg.channel_id);
-            is_dm_thread = true;
-        }
-    }
-
-    if is_dm_thread {
-        if let Err(err) = data
-            .panel
-            .send_chat(
-                &msg.author.id.to_string(),
-                &msg.author.name,
-                &msg.id.to_string(),
-                content,
-                Some(&msg.channel_id.to_string()),
-            )
-            .await
-        {
-            warn!(error = %err, user = %msg.author.id, thread = %msg.channel_id, "Failed to relay DM thread message");
-        }
-    }
+fn chat_line(source: &str, sender: &str, text: &str) -> String {
+    let source_tag = match source {
+        "game" => "[Игра] ",
+        "web" => "[Сайт] ",
+        "telegram" => "[TG] ",
+        "system" => "[Система] ",
+        _ => "",
+    };
+    shorten(&format!("{source_tag}**{sender}:** {text}"), 1950)
 }
 
 async fn chat_bridge_loop(
     http: Arc<serenity::Http>,
     bridge_channel_id: ChannelId,
     panel: PanelClient,
-    dm_threads: Arc<RwLock<HashSet<ChannelId>>>,
 ) {
-    let mut thread_cache: HashMap<String, ChannelId> = HashMap::new();
     let mut interval = tokio::time::interval(Duration::from_secs(3));
 
     loop {
@@ -1302,107 +1268,16 @@ async fn chat_bridge_loop(
                 continue;
             }
         };
-        if res.messages.is_empty() {
-            if res.max_id > 0 {
-                let _ = panel.ack_chat(res.max_id).await;
-            }
-            continue;
-        }
-
-        for msg in res.messages {
-            let source_tag = if msg.conversation_id.is_none() {
-                match msg.source.as_str() {
-                    "game" => "[Игра] ",
-                    "web" => "[Сайт] ",
-                    "telegram" => "[TG] ",
-                    "system" => "[Система] ",
-                    _ => "",
-                }
-            } else {
-                ""
-            };
-            let text_line = format!("{source_tag}**{}:** {}", msg.sender_name, msg.text);
-            let safe_line = if text_line.chars().count() > 1950 {
-                let mut s: String = text_line.chars().take(1947).collect();
-                s.push('…');
-                s
-            } else {
-                text_line
-            };
-
-            let target_channel = if let Some(conv_id) = msg.conversation_id.as_deref() {
-                let existing = thread_cache
-                    .get(conv_id)
-                    .copied()
-                    .or_else(|| {
-                        msg.thread_id
-                            .as_deref()
-                            .and_then(|s| s.parse::<u64>().ok())
-                            .map(ChannelId::new)
-                    });
-
-                let tid = match existing {
-                    Some(id) => {
-                        thread_cache.insert(conv_id.to_string(), id);
-                        dm_threads.write().await.insert(id);
-                        id
-                    }
-                    None => {
-                        let raw_title = msg
-                            .conversation_title
-                            .as_deref()
-                            .unwrap_or("dm-chat");
-                        let title: String = raw_title.chars().take(90).collect();
-                        match bridge_channel_id
-                            .create_thread(
-                                &http,
-                                CreateThread::new(title)
-                                    .kind(ChannelType::PrivateThread)
-                                    .invitable(false),
-                            )
-                            .await
-                        {
-                            Ok(thread) => {
-                                let _ = panel
-                                    .save_chat_thread(conv_id, &thread.id.to_string())
-                                    .await;
-                                thread_cache.insert(conv_id.to_string(), thread.id);
-                                dm_threads.write().await.insert(thread.id);
-                                thread.id
-                            }
-                            Err(err) => {
-                                warn!(error = %err, conv = conv_id, "Failed to create private DM/group thread");
-                                continue;
-                            }
-                        }
-                    }
-                };
-
-                for did_str in &msg.participant_discord_ids {
-                    if let Ok(uid) = did_str.parse::<u64>() {
-                        let _ = tid.add_thread_member(&http, UserId::new(uid)).await;
-                    }
-                }
-                tid
-            } else {
-                bridge_channel_id
-            };
-
-            if let Err(err) = target_channel
-                .send_message(&http, CreateMessage::new().content(safe_line))
-                .await
-            {
-                warn!(error = %err, channel = %target_channel, "Failed to relay chat message to Discord");
-                if msg.conversation_id.is_some() {
-                    if let Some(conv_id) = msg.conversation_id.as_deref() {
-                        thread_cache.remove(conv_id);
-                    }
-                }
+        for msg in &res.messages {
+            let line = chat_line(&msg.source, &msg.sender_name, &msg.text);
+            if let Err(err) = bridge_channel_id.send_message(&http, quiet_message(line)).await {
+                warn!(error = %err, channel = %bridge_channel_id, "Failed to relay chat message to Discord");
             }
         }
-
-        if let Err(err) = panel.ack_chat(res.max_id).await {
-            warn!(error = %err, last_id = res.max_id, "Failed to acknowledge chat bridge cursor");
+        if res.max_id > 0 {
+            if let Err(err) = panel.ack_chat(res.max_id).await {
+                warn!(error = %err, last_id = res.max_id, "Failed to acknowledge chat bridge cursor");
+            }
         }
     }
 }
@@ -1860,5 +1735,53 @@ async fn news_bridge_loop(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: i64, category: &str, detail: &str) -> AuditEvent {
+        AuditEvent {
+            id,
+            at: "2026-12-25 18:30:00".into(),
+            event: "something".into(),
+            user_id: None,
+            user_login: None,
+            detail: Some(detail.into()),
+            ip: None,
+            category: category.into(),
+            level: "info".into(),
+        }
+    }
+
+    #[test]
+    fn audit_events_are_joined_by_thread_and_keep_their_order() {
+        let events = [
+            event(1, "activity", "a"),
+            event(2, "activity", "b"),
+            event(3, "errors", "c"),
+            event(4, "activity", "d"),
+        ];
+        let batches = batch_audit_lines(&events);
+        let shape: Vec<_> = batches.iter().map(|(c, id, _)| (c.as_str(), *id)).collect();
+        assert_eq!(shape, [("activity", 2), ("errors", 3), ("activity", 4)]);
+        assert_eq!(batches[0].2.lines().count(), 2);
+    }
+
+    #[test]
+    fn long_russian_text_never_exceeds_the_discord_limit() {
+        let events: Vec<_> = (1..=5).map(|id| event(id, "activity", &"ж".repeat(1500))).collect();
+        let batches = batch_audit_lines(&events);
+        assert_eq!(batches.len(), 5);
+        assert!(batches.iter().all(|(_, _, text)| text.chars().count() <= 2000));
+        assert!(chat_line("game", "Игрок", &"я".repeat(3000)).chars().count() <= 2000);
+    }
+
+    #[test]
+    fn player_text_can_never_ping_anyone() {
+        let body = serde_json::to_value(quiet_message("@everyone")).unwrap();
+        assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]));
     }
 }
