@@ -47,6 +47,13 @@ export function crystalHours(rules: GameRules | null, tier: number): number | st
   return seconds === undefined ? UNKNOWN : seconds / 3600
 }
 
+/** What a full tank of one crystal level means; null until the server answered. */
+export function fullTank(rules: GameRules | null, tier: number): { crystals: number; days: number } | null {
+  const seconds = rules?.fuel.crystal_seconds[tier - 1]
+  if (!rules || !seconds) return null
+  return { crystals: Math.ceil(rules.fuel.max_seconds / seconds), days: rules.fuel.max_seconds / 86_400 }
+}
+
 /** Every number a text may name, ready for `t(key, vars)`. */
 export function ruleVars(rules: GameRules | null, locale: Locale): Record<string, string | number> {
   const n = (value: number | undefined) => (value === undefined ? UNKNOWN : formatNumber(locale, value))

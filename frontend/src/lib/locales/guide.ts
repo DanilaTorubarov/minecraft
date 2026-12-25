@@ -105,6 +105,15 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.tips':
       'A killed player drops their head with all the coins from their pocket. Whoever picks up the head gets the coins.\nCoins in the web bank are safe: put them there with `/bank`.\nIf you leave the game during combat, your character dies.\nTeleports, the market, the bank, mail and private commands are blocked during combat.\nYou cannot run into spawn during combat: the border pushes you back.',
 
+    'guide.fuel': 'How long fuel lasts',
+    'guide.fuelHint': 'Each level has its own storage. The best crystal burns first, then the next one, so the times add up. Cores that stand together share one storage: they make the zone larger, not the time longer.',
+    'guide.fuelCrystal': 'Crystal',
+    'guide.fuelOne': 'One gives',
+    'guide.fuelFull': 'Most you can store',
+    'guide.fuelLasts': 'Full lasts',
+    'guide.fuelAll': 'All levels full',
+    'guide.fuelHours': '{hours} h',
+    'guide.fuelDays': '{days} d',
     'guide.sizes': 'Private sizes',
     'guide.sizesHint': 'Width × length in blocks, with the core in the middle. The size depends on how many of your cores stand together and which crystal is burning.',
     'guide.sizesOnMap': 'On the website map',
@@ -344,6 +353,15 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.tips':
       'Из убитого игрока выпадает голова, а вместе с ней все монеты из кармана. Их получает тот, кто подберёт голову.\nМонеты в веб-банке в безопасности: положить их туда можно через `/bank`.\nЕсли выйти из игры во время боя, персонаж погибнет.\nВо время боя не работают телепорты, рынок, банк, почта и команды привата.\nУбежать на спавн во время боя нельзя: граница оттолкнёт вас.',
 
+    'guide.fuel': 'На сколько хватает топлива',
+    'guide.fuelHint': 'У каждого уровня свой запас. Сначала горит лучший кристалл, затем следующий, поэтому время складывается. У ядер, стоящих рядом, запас общий: они увеличивают приват, но не время его работы.',
+    'guide.fuelCrystal': 'Кристалл',
+    'guide.fuelOne': 'Один даёт',
+    'guide.fuelFull': 'Максимум штук',
+    'guide.fuelLasts': 'Хватит на',
+    'guide.fuelAll': 'Все уровни полные',
+    'guide.fuelHours': '{hours} ч',
+    'guide.fuelDays': '{days} дн.',
     'guide.sizes': 'Размеры приватов',
     'guide.sizesHint': 'Ширина × длина в блоках, ядро — в центре. Размер зависит от того, сколько ваших ядер стоит рядом и какой кристалл сейчас горит.',
     'guide.sizesOnMap': 'В пределах карты на сайте',

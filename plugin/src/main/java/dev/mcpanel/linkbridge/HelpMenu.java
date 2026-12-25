@@ -141,6 +141,8 @@ final class HelpMenu {
         String core = ServerRules.number(rules.privatePrices()[0], en);
         String cores = ServerRules.numbers(rules.privatePrices(), en);
         String travel = ServerRules.number(rules.travelPrice(), en);
+        String fuel = FuelRules.fuelHours(1) + "/" + FuelRules.fuelHours(2) + "/" + FuelRules.fuelHours(3) + "/" + FuelRules.fuelHours(4);
+        long fuelMax = rules.maxStoredFuel() / 3600L;
         String pick = ServerRules.number(rules.pickaxePrices()[0], en);
         long minutes = ExpeditionRules.minutes();
         long hours = ExpeditionRules.cooldownHours();
@@ -199,6 +201,7 @@ final class HelpMenu {
                 "/ps border — show the edges of your zone",
                 "/ps add <player> — let a friend use your private",
                 "/ps claim — get a lost core back for free",
+                "One crystal of level 1/2/3/4 lasts " + fuel + " h. A private stores up to " + fuelMax + " h of each level.",
                 "!Without fuel, only the 3×3 blocks around the core are protected."
             ) : List.of(
                 "Ядро привата не даёт другим ломать ваш дом и открывать сундуки.",
@@ -208,6 +211,7 @@ final class HelpMenu {
                 "/ps border — показать границы привата",
                 "/ps add <игрок> — разрешить другу пользоваться приватом",
                 "/ps claim — бесплатно вернуть потерянное ядро",
+                "Один кристалл 1/2/3/4 уровня — это " + fuel + " ч. Запас — до " + fuelMax + " ч каждого уровня.",
                 "!Без топлива под защитой только 3×3 блока вокруг ядра.");
             case "mine" -> en ? List.of(
                 "The mine is a separate world with fuel crystals for your core.",

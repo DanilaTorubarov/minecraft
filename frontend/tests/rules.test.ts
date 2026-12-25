@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { TRANSLATIONS, translate } from '../src/lib/i18n.ts'
-import { UNKNOWN, crystalHours, ruleVars, zoneBlocks, zoneChunks } from '../src/lib/rules.ts'
+import { UNKNOWN, crystalHours, fullTank, ruleVars, zoneBlocks, zoneChunks } from '../src/lib/rules.ts'
 import { rules } from './rulesFixture.ts'
 
 test('zones and crystals follow the server rules', () => {
@@ -10,6 +10,12 @@ test('zones and crystals follow the server rules', () => {
   assert.equal(zoneChunks(rules, 3, 4), '30×30')
   assert.equal(zoneBlocks(rules, 1, 4), '96×96')
   assert.equal(crystalHours(rules, 4), 6)
+})
+
+test('a full tank is counted in crystals and days', () => {
+  assert.deepEqual([1, 2, 3, 4].map((tier) => fullTank(rules, tier)?.crystals), [36, 24, 18, 12])
+  assert.equal(fullTank(rules, 1)?.days, 3)
+  assert.equal(fullTank(null, 1), null)
 })
 
 test('nothing is guessed before the rules arrive', () => {
