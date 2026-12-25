@@ -8606,7 +8606,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 mineWorld = creator.createWorld();
             }
             if (mineWorld != null) {
-                mineWorld.setGameRule(org.bukkit.GameRule.DO_MOB_SPAWNING, true);
+                mineWorld.setGameRule(org.bukkit.GameRules.SPAWN_MOBS, true);
                 getSafeCaveSpawn(mineWorld);
                 for (Chunk c : mineWorld.getLoadedChunks()) {
                     sanitizeMineChunk(c);
