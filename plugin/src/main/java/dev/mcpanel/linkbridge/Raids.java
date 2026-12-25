@@ -385,7 +385,7 @@ final class Raids implements Listener {
                         }
                     }
                 }
-                if (plugin.canAccessZone(p.getUniqueId(), pb) || nearZone) {
+                if (plugin.clans.canAccessZone(p.getUniqueId(), pb) || nearZone) {
                     UUID pid = p.getUniqueId();
                     eligible.add(pid);
                     boolean wantsEn = plugin.languages.isEnglish(p);
@@ -630,7 +630,7 @@ final class Raids implements Listener {
                     if (!plugin.coreMenu.isInsideAnyClusterCore(ploc.getBlockX(), ploc.getBlockZ(), pb)) {
                         continue;
                     }
-                    if (!plugin.canAccessZone(p.getUniqueId(), pb)) {
+                    if (!plugin.clans.canAccessZone(p.getUniqueId(), pb)) {
                         int[] outXZ = PrivateRules.nearestOutsidePoint(ploc.getBlockX(), ploc.getBlockZ(), pb.x, pb.z, pb.effectiveRadius(), 2);
                         Location safeOut = findSafeStandingLocation(targetWorld, outXZ[0], ploc.getBlockY(), outXZ[1], ploc.getYaw(), ploc.getPitch());
                         p.teleport(safeOut);

@@ -806,7 +806,7 @@ final class Mining implements Listener {
         if (pb == null) {
             pb = plugin.privateBlocks.getProtectingBlock(event.getBlockClicked().getLocation());
         }
-        if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
+        if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             if (breach == null) {
                 event.setCancelled(true);

@@ -490,7 +490,7 @@ final class Hud {
         PlacedPrivateBlock zone = plugin.privateBlocks.getProtectingBlock(player.getLocation());
         if (zone != null) {
             String ownerShort = ScoreboardRules.truncateOwner(zone.ownerName, 12);
-            if (plugin.canAccessZone(uuid, zone)) {
+            if (plugin.clans.canAccessZone(uuid, zone)) {
                 lines.add("<color:#4ade80>🛡</color> <color:#bbf7d0>" + ownerShort + "</color>");
             } else {
                 lines.add("<color:#38bdf8>🛡</color> <color:#bae6fd>" + ownerShort + "</color>");

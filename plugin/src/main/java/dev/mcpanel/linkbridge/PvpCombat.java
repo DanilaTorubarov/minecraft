@@ -132,7 +132,7 @@ final class PvpCombat implements Listener {
         plugin.pvpCombatTags.put(uuid, new PvpCombatTag(expiresAt, opponent.getUniqueId(), opponent.getName()));
 
         if (plugin.activeTeleportWarmups.containsKey(uuid)) {
-            plugin.cancelTeleportWarmup(player, plugin.languages.tr(player,
+            plugin.teleports.cancelTeleportWarmup(player, plugin.languages.tr(player,
                 "Телепортация отменена — вы вступили в PvP!",
                 "Fast travel cancelled — you entered PvP combat!"));
         }
@@ -293,7 +293,7 @@ final class PvpCombat implements Listener {
             }
         }
         plugin.getLogger().info("[AntiCheat] TriggerBot/AutoClicker flag: " + attacker.getName() + " (" + detail + ", VL " + flags + ")");
-        plugin.reportAntiCheatAlertAsync(attacker.getName(), "TriggerBot/AutoClicker", detail, flags >= 3 ? "kick" : "flag", flags);
+        plugin.adminConsole.reportAntiCheatAlertAsync(attacker.getName(), "TriggerBot/AutoClicker", detail, flags >= 3 ? "kick" : "flag", flags);
         if (flags >= 3) {
             plugin.triggerBotFlags.remove(attacker.getUniqueId());
             plugin.getServer().getScheduler().runTask(plugin, () -> {
@@ -490,7 +490,7 @@ final class PvpCombat implements Listener {
                 int count = prev.checks() + 1;
                 if (count >= 4) {
                     plugin.airHoverState.remove(uuid);
-                    plugin.reportAntiCheatAlertAsync(player.getName(), gliding ? "ElytraFly" : "AirStuck", "hovered 2s in air", "kick", count);
+                    plugin.adminConsole.reportAntiCheatAlertAsync(player.getName(), gliding ? "ElytraFly" : "AirStuck", "hovered 2s in air", "kick", count);
                     player.kick(Component.text(gliding
                         ? plugin.languages.tr(player,
                             "Подозрительная активность (зависание на элитрах / ElytraFly).",
@@ -570,7 +570,7 @@ final class PvpCombat implements Listener {
             int vl = plugin.xpBottleViolations.merge(uuid, 1, Integer::sum);
             if (vl >= 8) {
                 plugin.xpBottleViolations.remove(uuid);
-                plugin.reportAntiCheatAlertAsync(player.getName(), "FastThrow", "rapid XP bottles", "kick", vl);
+                plugin.adminConsole.reportAntiCheatAlertAsync(player.getName(), "FastThrow", "rapid XP bottles", "kick", vl);
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     if (player.isOnline()) {
                         player.kick(Component.text(plugin.languages.tr(player,

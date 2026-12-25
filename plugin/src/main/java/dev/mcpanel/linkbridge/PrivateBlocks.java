@@ -246,7 +246,7 @@ final class PrivateBlocks {
             loc.getWorld().getName(),
             loc.getBlockX(),
             loc.getBlockZ(),
-            plugin::isSameClan
+            plugin.clans::isSameClan
         );
     }
 
@@ -274,7 +274,7 @@ final class PrivateBlocks {
         int z = loc.getBlockZ();
         for (PlacedPrivateBlock other : plugin.placedPrivateBlocks.values()) {
             if (!other.placed || !other.world.equals(world)) continue;
-            if (other.ownerUuid.equals(placerUuid) || plugin.isSameClan(placerUuid, other.ownerUuid)) continue;
+            if (other.ownerUuid.equals(placerUuid) || plugin.clans.isSameClan(placerUuid, other.ownerUuid)) continue;
             int otherRange = other.effectiveFuelSeconds() > 0 ? Math.max(8, other.effectiveRadius()) : 8;
             if (PrivateRules.zonesOverlap(x, z, Math.max(8, plannedRadius), other.x, other.z, otherRange)) {
                 return other.effectivePrimary();
@@ -394,7 +394,7 @@ final class PrivateBlocks {
                     }
                 });
             }
-            plugin.updateBlueMapMarkers();
+            plugin.webMap.updateBlueMapMarkers();
         });
     }
 
@@ -409,7 +409,7 @@ final class PrivateBlocks {
         String payload = body.toString();
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             plugin.post(plugin.internalBase + "/private/sync", payload, plugin.requestTimeout);
-            plugin.updateBlueMapMarkers();
+            plugin.webMap.updateBlueMapMarkers();
         });
     }
 
@@ -429,7 +429,7 @@ final class PrivateBlocks {
         String payload = body.toString();
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             plugin.post(plugin.internalBase + "/private/sync", payload, plugin.requestTimeout);
-            plugin.updateBlueMapMarkers();
+            plugin.webMap.updateBlueMapMarkers();
         });
     }
 
@@ -439,7 +439,7 @@ final class PrivateBlocks {
         var body = basePrivateSyncPayload(pb, "full");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             plugin.post(plugin.internalBase + "/private/sync", body.toString(), plugin.requestTimeout);
-            plugin.updateBlueMapMarkers();
+            plugin.webMap.updateBlueMapMarkers();
         });
     }
 
@@ -588,7 +588,7 @@ final class PrivateBlocks {
                             lastLoggedPrivateBlockCount = loaded;
                             plugin.getLogger().info("[Private] Loaded " + loaded + " active placed private block(s) from database.");
                         }
-                        plugin.updateBlueMapMarkers();
+                        plugin.webMap.updateBlueMapMarkers();
                     });
                 } catch (Exception e) {
                     plugin.getLogger().warning("[Private] Could not parse placed private blocks: " + e.getMessage());

@@ -167,7 +167,7 @@ final class Statistics implements Listener {
             return;
         }
         if (plugin.activeTeleportWarmups.containsKey(event.getPlayer().getUniqueId())) {
-            plugin.cancelTeleportWarmup(event.getPlayer(), "Fast travel cancelled because you moved!");
+            plugin.teleports.cancelTeleportWarmup(event.getPlayer(), "Fast travel cancelled because you moved!");
         }
         double blocks = from.distance(to);
         if (blocks <= 0.0 || blocks > MAX_WALK_BLOCKS) {
@@ -277,7 +277,7 @@ final class Statistics implements Listener {
         }
         plugin.lastCombatMillis.put(player.getUniqueId(), System.currentTimeMillis());
         if (plugin.activeTeleportWarmups.containsKey(player.getUniqueId())) {
-            plugin.cancelTeleportWarmup(player, plugin.languages.tr(player,
+            plugin.teleports.cancelTeleportWarmup(player, plugin.languages.tr(player,
                 "Телепортация отменена — вы получили урон!",
                 "Fast travel cancelled because you took damage!"));
         }

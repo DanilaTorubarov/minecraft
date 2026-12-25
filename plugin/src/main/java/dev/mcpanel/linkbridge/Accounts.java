@@ -145,7 +145,7 @@ final class Accounts implements Listener {
             }
         }
         setupAnticheatPermissions(player);
-        plugin.updateBlueMapPlayerVisibility(player, plugin.isAuthenticated(player));
+        plugin.webMap.updateBlueMapPlayerVisibility(player, plugin.isAuthenticated(player));
         if (plugin.playerLangKey != null) {
             String savedLang = player.getPersistentDataContainer().get(plugin.playerLangKey, org.bukkit.persistence.PersistentDataType.STRING);
             if ("en".equalsIgnoreCase(savedLang)) {
@@ -154,7 +154,7 @@ final class Accounts implements Listener {
                 plugin.playerLanguage.put(player.getUniqueId(), "ru");
             }
         }
-        plugin.refreshLocalizedHologramsForPlayer(player);
+        plugin.holograms.refreshLocalizedHologramsForPlayer(player);
         if (plugin.scoreboardOffKey != null && player.getPersistentDataContainer().has(plugin.scoreboardOffKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
             plugin.scoreboardDisabled.add(player.getUniqueId());
         } else {
@@ -179,7 +179,7 @@ final class Accounts implements Listener {
             return;
         }
         setupAnticheatPermissions(event.getPlayer());
-        plugin.updateBlueMapPlayerVisibility(event.getPlayer(), true);
+        plugin.webMap.updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         plugin.languages.syncPlayerLocaleFromPanel(event.getPlayer());
         plugin.raids.refreshRaidBossBarsForPlayerNextTick(event.getPlayer());
@@ -198,7 +198,7 @@ final class Accounts implements Listener {
             return;
         }
         setupAnticheatPermissions(event.getPlayer());
-        plugin.updateBlueMapPlayerVisibility(event.getPlayer(), true);
+        plugin.webMap.updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         plugin.languages.syncPlayerLocaleFromPanel(event.getPlayer());
         announce(event.getPlayer());

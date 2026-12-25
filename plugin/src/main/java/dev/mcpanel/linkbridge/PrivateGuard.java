@@ -154,7 +154,7 @@ final class PrivateGuard implements Listener {
         }
 
         PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
-        if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
+        if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             String key = plugin.privateBlocks.blockKey(block.getLocation());
             if (breach != null && breach.raiderPlacedBlocks.containsKey(key)) {
@@ -264,7 +264,7 @@ final class PrivateGuard implements Listener {
                 if (overlapping == null) {
                     PlacedPrivateBlock pointOverlap = plugin.privateBlocks.getProtectingBlock(loc);
                     if (pointOverlap != null && !pointOverlap.ownerUuid.equals(player.getUniqueId())
-                            && !plugin.isSameClan(player.getUniqueId(), pointOverlap.ownerUuid)) {
+                            && !plugin.clans.isSameClan(player.getUniqueId(), pointOverlap.ownerUuid)) {
                         overlapping = pointOverlap;
                     }
                 }
@@ -347,7 +347,7 @@ final class PrivateGuard implements Listener {
         PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
         if (plugin.customItems.isRaidTnt(item)) {
             boolean inZone = pb != null;
-            boolean isMember = pb != null && plugin.canAccessZone(player.getUniqueId(), pb);
+            boolean isMember = pb != null && plugin.clans.canAccessZone(player.getUniqueId(), pb);
             boolean underRaid = pb != null && plugin.activeBreaches.containsKey(pb.id);
             if (!PrivateRules.canPlaceRaidTnt(inZone, isMember, underRaid)) {
                 event.setCancelled(true);
@@ -383,7 +383,7 @@ final class PrivateGuard implements Listener {
             return;
         }
 
-        if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
+        if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             if (breach != null) {
                 if (block.getType() == Material.TNT) {
@@ -481,13 +481,13 @@ final class PrivateGuard implements Listener {
         }
         Entity entity = event.getEntity();
         if (entity instanceof Player player) {
-            if (!plugin.isAuthenticated(player) || !plugin.canAccessZone(player.getUniqueId(), pb)) {
+            if (!plugin.isAuthenticated(player) || !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
                 event.setCancelled(true);
             }
             return;
         }
         if (entity instanceof Projectile proj) {
-            if (!(proj.getShooter() instanceof Player shooter) || !plugin.canAccessZone(shooter.getUniqueId(), pb)) {
+            if (!(proj.getShooter() instanceof Player shooter) || !plugin.clans.canAccessZone(shooter.getUniqueId(), pb)) {
                 event.setCancelled(true);
             }
             return;
@@ -566,7 +566,7 @@ final class PrivateGuard implements Listener {
             if (matName.endsWith("MINECART") || matName.endsWith("_BOAT") || matName.endsWith("_RAFT")) {
                 PlacedPrivateBlock vehiclePb = plugin.privateBlocks.getProtectingBlock(block.getRelative(event.getBlockFace()).getLocation());
                 if (vehiclePb == null) vehiclePb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
-                if (vehiclePb != null && !plugin.canAccessZone(player.getUniqueId(), vehiclePb)) {
+                if (vehiclePb != null && !plugin.clans.canAccessZone(player.getUniqueId(), vehiclePb)) {
                     event.setCancelled(true);
                     player.sendActionBar(Component.text(plugin.languages.tr(player,
                         "§c[Приват] Нельзя ставить транспорт в чужом привате!",
@@ -588,7 +588,7 @@ final class PrivateGuard implements Listener {
                         "§c[Raid] Breach Charges can only be armed inside an active enemy territory!"));
                     return;
                 }
-                if (plugin.canAccessZone(player.getUniqueId(), targetZone)) {
+                if (plugin.clans.canAccessZone(player.getUniqueId(), targetZone)) {
                     player.sendMessage(plugin.languages.tr(player,
                         "§c[Рейд] Нельзя начать рейд на свой или союзный приват!",
                         "§c[Raid] You cannot raid your own or allied territory!"));
@@ -664,7 +664,7 @@ final class PrivateGuard implements Listener {
         String typeName = type.name();
         if (PrivateRules.isProtectedInteractable(typeName)) {
             PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
-            if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
+            if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
                 boolean underRaid = plugin.activeBreaches.containsKey(pb.id);
                 if (!PrivateRules.canStrangerInteract(typeName, underRaid)) {
                     event.setCancelled(true);
@@ -830,7 +830,7 @@ final class PrivateGuard implements Listener {
         }
         Block targetBlock = event.getBlock();
         PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(targetBlock.getLocation());
-        if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
+        if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             if (breach == null) {
                 event.setCancelled(true);
@@ -857,7 +857,7 @@ final class PrivateGuard implements Listener {
 
     private boolean sameOwnerOrClan(PlacedPrivateBlock a, PlacedPrivateBlock b) {
         if (a == null || b == null) return false;
-        return a.ownerUuid.equals(b.ownerUuid) || plugin.isSameClan(a.ownerUuid, b.ownerUuid);
+        return a.ownerUuid.equals(b.ownerUuid) || plugin.clans.isSameClan(a.ownerUuid, b.ownerUuid);
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -931,19 +931,19 @@ final class PrivateGuard implements Listener {
         PlacedPrivateBlock dstPb = plugin.privateBlocks.getProtectingBlock(loc);
         if (dstPb == null) return;
         if (event.getPlayer() != null) {
-            if (!plugin.isAuthenticated(event.getPlayer()) || !plugin.canAccessZone(event.getPlayer().getUniqueId(), dstPb)) {
+            if (!plugin.isAuthenticated(event.getPlayer()) || !plugin.clans.canAccessZone(event.getPlayer().getUniqueId(), dstPb)) {
                 event.setCancelled(true);
             }
             return;
         }
         if (event.getIgnitingEntity() instanceof Player p) {
-            if (!plugin.isAuthenticated(p) || !plugin.canAccessZone(p.getUniqueId(), dstPb)) {
+            if (!plugin.isAuthenticated(p) || !plugin.clans.canAccessZone(p.getUniqueId(), dstPb)) {
                 event.setCancelled(true);
             }
             return;
         }
         if (event.getIgnitingEntity() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
-            if (!plugin.isAuthenticated(p) || !plugin.canAccessZone(p.getUniqueId(), dstPb)) {
+            if (!plugin.isAuthenticated(p) || !plugin.clans.canAccessZone(p.getUniqueId(), dstPb)) {
                 event.setCancelled(true);
             }
             return;
@@ -1078,7 +1078,7 @@ final class PrivateGuard implements Listener {
                 PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(b.getLocation());
                 if (pb == null) return false;
 
-                boolean canDamage = triggerUuid != null && plugin.canAccessZone(triggerUuid, pb);
+                boolean canDamage = triggerUuid != null && plugin.clans.canAccessZone(triggerUuid, pb);
                 return !canDamage;
             });
             return;
@@ -1195,19 +1195,19 @@ final class PrivateGuard implements Listener {
             actor = p;
         }
         if (actor != null) {
-            if (!plugin.isAuthenticated(actor) || !plugin.canAccessZone(actor.getUniqueId(), pb)) {
+            if (!plugin.isAuthenticated(actor) || !plugin.clans.canAccessZone(actor.getUniqueId(), pb)) {
                 event.setCancelled(true);
             }
             return;
         }
         if (event.getRemover() instanceof Creeper creeper) {
             UUID trigger = resolveCreeperTrigger(creeper);
-            if (trigger == null || !plugin.canAccessZone(trigger, pb)) {
+            if (trigger == null || !plugin.clans.canAccessZone(trigger, pb)) {
                 event.setCancelled(true);
             }
         } else if (event.getRemover() instanceof TNTPrimed tnt) {
             UUID source = (tnt.getSource() instanceof Player p) ? p.getUniqueId() : null;
-            if (source == null || !plugin.canAccessZone(source, pb)) {
+            if (source == null || !plugin.clans.canAccessZone(source, pb)) {
                 event.setCancelled(true);
             }
         }
@@ -1226,19 +1226,19 @@ final class PrivateGuard implements Listener {
                 actor = p;
             }
             if (actor != null) {
-                if (!plugin.isAuthenticated(actor) || !plugin.canAccessZone(actor.getUniqueId(), pb)) {
+                if (!plugin.isAuthenticated(actor) || !plugin.clans.canAccessZone(actor.getUniqueId(), pb)) {
                     event.setCancelled(true);
                 }
                 return;
             }
             if (event.getDamager() instanceof Creeper creeper) {
                 UUID trigger = resolveCreeperTrigger(creeper);
-                if (trigger == null || !plugin.canAccessZone(trigger, pb)) {
+                if (trigger == null || !plugin.clans.canAccessZone(trigger, pb)) {
                     event.setCancelled(true);
                 }
             } else if (event.getDamager() instanceof TNTPrimed tnt) {
                 UUID source = (tnt.getSource() instanceof Player p) ? p.getUniqueId() : null;
-                if (source == null || !plugin.canAccessZone(source, pb)) {
+                if (source == null || !plugin.clans.canAccessZone(source, pb)) {
                     event.setCancelled(true);
                 }
             }

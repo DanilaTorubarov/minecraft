@@ -158,7 +158,7 @@ final class StaffMode implements Listener {
                 staff.showPlayer(plugin, other);
             }
         }
-        plugin.updateBlueMapPlayerVisibility(staff, !hidden);
+        plugin.webMap.updateBlueMapPlayerVisibility(staff, !hidden);
     }
 
     private void revokeOnlineStaff(Player player) {
@@ -176,7 +176,7 @@ final class StaffMode implements Listener {
                 other.showPlayer(plugin, player);
             }
         }
-        plugin.updateBlueMapPlayerVisibility(player, true);
+        plugin.webMap.updateBlueMapPlayerVisibility(player, true);
         player.recalculatePermissions();
         player.kick(Component.text(plugin.languages.tr(player,
             "§cВаши служебные права отозваны на сайте.",

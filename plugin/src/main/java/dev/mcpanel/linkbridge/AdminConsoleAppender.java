@@ -17,7 +17,7 @@ final class AdminConsoleAppender
         if (event == null || event.getMessage() == null) return;
         String message = event.getMessage().getFormattedMessage();
         if (message == null || message.isBlank()) return;
-        plugin.queueAdminLog("[" + event.getLevel().name() + "] " + message);
-        plugin.captureCommandOutput(message);
+        plugin.adminConsole.queueAdminLog("[" + event.getLevel().name() + "] " + message);
+        plugin.adminConsole.captureCommandOutput(message);
     }
 }
