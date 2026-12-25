@@ -695,7 +695,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (command.getName().equalsIgnoreCase("spawn")) {
-            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, "Спавн/Кровать")) {
+            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, tr(player, "Спавн/Кровать", "Spawn/Bed"))) {
                 return true;
             }
             org.bukkit.World overworld = null;
@@ -712,7 +712,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             org.bukkit.Location spawn = overworld.getSpawnLocation().clone();
             spawn.setX(spawn.getBlockX() + 0.5);
             spawn.setZ(spawn.getBlockZ() + 0.5);
-            startTeleportWarmup(player, "спавн", () -> {
+            startTeleportWarmup(player, tr(player, "спавн", "spawn"), () -> {
                 org.bukkit.Location origin = player.getLocation().clone();
                 boolean canReturn = origin.getWorld() != null
                     && !isInSpawnZone(origin.getWorld(), origin.getBlockX(), origin.getBlockZ())
@@ -755,7 +755,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             final org.bukkit.Location backTarget = saved.clone();
-            startTeleportWarmup(player, "прежнюю точку", () -> {
+            startTeleportWarmup(player, tr(player, "прежнюю точку", "previous location"), () -> {
                 if (!player.isOnline() || isInPvpCombat(player)) {
                     return;
                 }
@@ -776,7 +776,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (command.getName().equalsIgnoreCase("bed")) {
-            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, "Спавн/Кровать")) {
+            if (!checkCombatAndCooldown(player, spawnBedCooldownUntil, 60_000L, tr(player, "Спавн/Кровать", "Spawn/Bed"))) {
                 return true;
             }
             org.bukkit.Location respawn = player.getRespawnLocation();
@@ -787,7 +787,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             org.bukkit.Location target = respawn.clone();
-            startTeleportWarmup(player, "кровать", () -> {
+            startTeleportWarmup(player, tr(player, "кровать", "bed"), () -> {
                 spawnBedCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 60_000L);
                 player.teleport(target);
                 player.playSound(target, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
