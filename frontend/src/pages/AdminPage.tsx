@@ -61,6 +61,7 @@ import { getCustomItemIcon } from '../lib/customIconSources'
 import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
 import { formatEconomyReason } from '../lib/marketplace'
 import { formatCoinsLabel } from '../lib/minigames'
+import { bridgedSenderName } from '../lib/chatText'
 import { displayPlayerName } from '../lib/playerName'
 import { reportKindLabel, reportSourceLabel, reportStatusLabel } from '../lib/reports'
 import { invalidateServerData } from '../lib/serverData'
@@ -1722,9 +1723,12 @@ export default function AdminPage({ visible }: Props) {
                       flexShrink: 0,
                     }}
                   >
-                    {msg.source === 'game' ? t('admin.chat.sourceGame') : t('admin.chat.sourceWeb')}
+                    {msg.source === 'game' ? t('admin.chat.sourceGame')
+                      : msg.source === 'discord' ? t('chat.badgeDiscord')
+                        : msg.source === 'telegram' ? t('chat.badgeTelegram')
+                          : t('admin.chat.sourceWeb')}
                   </span>
-                  <strong style={{ color: 'var(--text)', flexShrink: 0 }}>{displayPlayerName(msg.sender_name)}:</strong>
+                  <strong style={{ color: 'var(--text)', flexShrink: 0 }}>{bridgedSenderName(displayPlayerName(msg.sender_name))}:</strong>
                   <span className="admin-chat-text" style={{ color: 'var(--text)', overflowWrap: 'anywhere' }}>{msg.text}</span>
                 </div>
               ))

@@ -3635,6 +3635,20 @@ struct InternalDiscordChatPollResponse {
     max_id: i64,
 }
 
+/// Senders without a linked account are stored as "[Discord] name" or "[TG] name". Both
+/// bots put their own source label in front, so the stored one must not be sent along.
+fn relayed_sender_name(source: &str, name: String) -> String {
+    let label = match source {
+        "discord" => "[Discord] ",
+        "telegram" => "[TG] ",
+        _ => return name,
+    };
+    match name.strip_prefix(label).map(str::trim) {
+        Some(bare) if !bare.is_empty() => bare.to_owned(),
+        _ => name,
+    }
+}
+
 async fn internal_discord_chat_poll(
     headers: HeaderMap,
     Query(query): Query<InternalDiscordChatPollQuery>,
@@ -3699,6 +3713,7 @@ async fn internal_discord_chat_poll(
         let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
         let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
         let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let sender_name = relayed_sender_name(&source, sender_name);
         messages.push(InternalDiscordChatMessage { id, sender_name, text, source });
     }
 
@@ -5688,6 +5703,7 @@ async fn internal_telegram_chat_poll(
         let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
         let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
         let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let sender_name = relayed_sender_name(&source, sender_name);
         messages.push(InternalTelegramChatMessage { id, sender_name, text, source });
     }
 
@@ -38806,6 +38822,34 @@ mod test {
             "discord_id": "1", "discord_username": "x", "discord_message_id": "2", "text": "hi", "thread_id": "3"
         }), &random_ip()).await?;
         assert_eq!(reply.status(), StatusCode::GONE);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn relayed_chat_names_carry_no_second_source_label() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        for bot in ["discord", "telegram"] {
+            send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+        }
+        for (path, body) in [
+            ("/internal/discord/chat/send", serde_json::json!({
+                "discord_id": "881", "discord_username": "from_ds", "discord_message_id": "1", "text": "hi"})),
+            ("/internal/telegram/chat/send", serde_json::json!({
+                "telegram_id": 882, "telegram_username": "from_tg", "telegram_message_id": "1", "text": "hi"})),
+        ] {
+            assert_eq!(post_internal(&pool, path, Some(&token), body, &random_ip()).await?.status(), StatusCode::CREATED);
+        }
+        sqlx::query("UPDATE chat_messages SET created_at = now() - interval '1 minute'").execute(&pool).await?;
+        for (bot, source, name) in [("discord", "telegram", "from_tg"), ("telegram", "discord", "from_ds")] {
+            let polled = send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+            assert_eq!(polled["messages"].as_array().unwrap().len(), 1, "{bot}");
+            assert_eq!(polled["messages"][0]["source"], source);
+            assert_eq!(polled["messages"][0]["sender_name"], name);
+        }
+        // A player's own name is never touched, whatever it looks like.
+        assert_eq!(relayed_sender_name("game", "[TG] name".to_owned()), "[TG] name");
+        assert_eq!(relayed_sender_name("discord", "[Discord] ".to_owned()), "[Discord] ");
         drop_budget_pool(admin, pool, schema).await
     }
 
