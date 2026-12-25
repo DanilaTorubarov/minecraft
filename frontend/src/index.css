@@ -80,6 +80,12 @@
   --pearl-edge: #8ea4b2;
   --gel: linear-gradient(#5aa8d0, #2375a4 26%, #1b729f 49%, #075d8f 51%, #0f6b9d 76%, #3a9ccb);
   --gel-edge: #0a4a71;
+  --shelf-shine: rgb(255 255 255 / 58%);
+  --shelf-solid: linear-gradient(#f6fafc, #dbe8f0 47%, #c4d7e3 48%, #bfe0ef);
+  --slot: linear-gradient(#cfdde6, #e4edf3);
+  --slot-edge: #93abba;
+  --slot-shade: rgb(18 52 74 / 26%);
+  --slot-glow: rgb(96 208 250 / 75%);
   --select: linear-gradient(#2375a4, #0d5a88);
   --lcd: linear-gradient(#e6edd6, #d8e2c3 49%, #ccd8b2 51%, #dfe8cc);
   --lcd-ink: #26351f;
@@ -155,6 +161,12 @@
   --pearl-edge: #0a1924;
   --gel: linear-gradient(#4c9fca, #20739b 26%, #166a97 49%, #075382 51%, #0d618f 76%, #2f91c2);
   --gel-edge: #031a2b;
+  --shelf-shine: rgb(190 225 250 / 24%);
+  --shelf-solid: linear-gradient(#54707f, #2c4456 47%, #1b3040 48%, #1c4358);
+  --slot: linear-gradient(#081521, #13283a);
+  --slot-edge: #3d596b;
+  --slot-shade: rgb(0 0 0 / 60%);
+  --slot-glow: rgb(56 175 235 / 50%);
   --select: linear-gradient(#25759f, #0c5078);
   --lcd: linear-gradient(#0a2434, #0b2b3e 49%, #071f2e 51%, #0c2f43);
   --lcd-ink: #8fe6ff;
