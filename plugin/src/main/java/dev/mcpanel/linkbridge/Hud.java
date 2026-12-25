@@ -487,7 +487,7 @@ final class Hud {
                 "<color:#38bdf8>⛏ Mine:</color> <color:#7dd3fc><bold>" + ExpeditionRules.formatDuration(mineLeft) + "</bold></color>"));
         }
 
-        PlacedPrivateBlock zone = plugin.getProtectingBlock(player.getLocation());
+        PlacedPrivateBlock zone = plugin.privateBlocks.getProtectingBlock(player.getLocation());
         if (zone != null) {
             String ownerShort = ScoreboardRules.truncateOwner(zone.ownerName, 12);
             if (plugin.canAccessZone(uuid, zone)) {

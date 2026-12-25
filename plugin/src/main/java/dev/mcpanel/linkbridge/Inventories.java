@@ -526,7 +526,7 @@ final class Inventories {
         try {
             syncInventoryDeletions();
             plugin.deliveries.syncMarketplace();
-            plugin.loadAllPlacedPrivateBlocks();
+            plugin.privateBlocks.loadAllPlacedPrivateBlocks();
             sendInventories();
         } finally { inventoryFlushRunning.set(false); }
     }

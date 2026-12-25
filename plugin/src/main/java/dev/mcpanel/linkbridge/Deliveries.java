@@ -115,7 +115,7 @@ final class Deliveries {
                     "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()));
                 plugin.privateOwnershipLoaded = true;
                 // "/ps claim" may already have handed over this core.
-                yield (owned != null && owned.placed()) || plugin.hasCoreItemInInventory(player, index) ? null
+                yield (owned != null && owned.placed()) || plugin.privateBlocks.hasCoreItemInInventory(player, index) ? null
                     : plugin.customItems.createProtectionCoreItem(index, uuid, player.getName(), lang);
             }
             default -> throw new IOException("Unknown delivery kind");

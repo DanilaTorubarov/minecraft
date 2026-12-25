@@ -164,7 +164,7 @@ final class Accounts implements Listener {
             }
         }
         plugin.languages.syncPlayerLocaleFromPanel(player);
-        plugin.refreshRaidBossBarsForPlayerNextTick(player);
+        plugin.raids.refreshRaidBossBarsForPlayerNextTick(player);
     }
 
     /**
@@ -182,7 +182,7 @@ final class Accounts implements Listener {
         plugin.updateBlueMapPlayerVisibility(event.getPlayer(), true);
         countLogin(event.getPlayer());
         plugin.languages.syncPlayerLocaleFromPanel(event.getPlayer());
-        plugin.refreshRaidBossBarsForPlayerNextTick(event.getPlayer());
+        plugin.raids.refreshRaidBossBarsForPlayerNextTick(event.getPlayer());
         announce(event.getPlayer());
         plugin.mailbox.checkPendingMail(event.getPlayer());
         plugin.helpMenu.sendHelpWelcomeTip(event.getPlayer());

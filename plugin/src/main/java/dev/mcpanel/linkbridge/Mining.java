@@ -802,9 +802,9 @@ final class Mining implements Listener {
             return;
         }
         Block targetBlock = event.getBlock();
-        PlacedPrivateBlock pb = plugin.getProtectingBlock(targetBlock.getLocation());
+        PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(targetBlock.getLocation());
         if (pb == null) {
-            pb = plugin.getProtectingBlock(event.getBlockClicked().getLocation());
+            pb = plugin.privateBlocks.getProtectingBlock(event.getBlockClicked().getLocation());
         }
         if (pb != null && !plugin.canAccessZone(player.getUniqueId(), pb)) {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
@@ -815,12 +815,12 @@ final class Mining implements Listener {
                     "§c[Protected] Zone owned by " + pb.ownerName + "!")));
                 return;
             }
-            if (plugin.getPlacedCoreAt(targetBlock.getLocation()) != null
+            if (plugin.privateBlocks.getPlacedCoreAt(targetBlock.getLocation()) != null
                     || PrivateRules.isIndestructibleCoreMaterial(targetBlock.getType().name())) {
                 event.setCancelled(true);
                 return;
             }
-            String targetKey = plugin.blockKey(targetBlock.getLocation());
+            String targetKey = plugin.privateBlocks.blockKey(targetBlock.getLocation());
             if (PrivateRules.isRaidLootContainer(targetBlock.getType().name())
                     && !breach.raiderPlacedBlocks.containsKey(targetKey)) {
                 event.setCancelled(true);

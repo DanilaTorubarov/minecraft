@@ -47,7 +47,7 @@ final class Menus implements Listener {
         if (holder instanceof PsMenuHolder psHolder) {
             event.setCancelled(true);
             if (event.getClickedInventory() != event.getInventory()) return;
-            plugin.handlePsMenuClick(player, psHolder, event.getSlot());
+            plugin.privateCommands.handlePsMenuClick(player, psHolder, event.getSlot());
             return;
         }
         if (holder instanceof MinerShopHolder shopHolder) {
