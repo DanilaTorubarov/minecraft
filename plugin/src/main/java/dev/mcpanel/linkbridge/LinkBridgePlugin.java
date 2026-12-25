@@ -4,15 +4,7 @@ import fr.xephi.authme.api.v3.AuthMeApi;
 import fr.xephi.authme.events.LoginEvent;
 import fr.xephi.authme.events.RegisterEvent;
 import java.io.InputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.security.MessageDigest;
 import java.util.TreeMap;
-import java.util.HexFormat;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,13 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -72,7 +62,6 @@ import org.bukkit.entity.Creeper;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemFrame;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.TNTPrimed;
@@ -594,6 +583,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         } catch (Exception ignored) {
             // Nothing useful to do on the way down.
         }
+    }
+
+    /** Bukkit keeps getFile() to the plugin class itself. */
+    java.io.File jarFile() {
+        return getFile();
     }
 
     private void loadSettings() {
@@ -1539,37 +1533,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return true;
     }
 
-    static final class SellRules {
-        static long parseUnitPrice(String arg) {
-            long p = Long.parseLong(arg);
-            if (p < 1 || p > 1_000_000_000L) throw new IllegalArgumentException("unit price out of range: " + p);
-            return p;
-        }
-        static long parseLotPrice(String arg, long unitPrice, int quantity) {
-            if (arg != null) {
-                long p = Long.parseLong(arg);
-                if (p < 1 || p > 1_000_000_000L) throw new IllegalArgumentException("lot price out of range: " + p);
-                return p;
-            }
-            long p = Math.multiplyExact(unitPrice, (long) quantity);
-            if (p < 1 || p > 1_000_000_000L) throw new ArithmeticException("lot price overflow: " + p);
-            return p;
-        }
-        static String formatItemName(String customName, String typeName) {
-            if (customName != null && !customName.trim().isEmpty()) return customName.trim();
-            if (typeName == null || typeName.isEmpty()) return "Unknown";
-            String[] words = typeName.toLowerCase(Locale.ROOT).split("_");
-            StringBuilder sb = new StringBuilder();
-            for (String word : words) {
-                if (!word.isEmpty()) {
-                    if (sb.length() > 0) sb.append(' ');
-                    sb.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
-                }
-            }
-            return sb.toString();
-        }
-    }
-
     private void sellCommand(Player player, String[] args) {
         if (serviceToken.isBlank() || serviceToken.contains("${")) {
             player.sendMessage(tr(player,
@@ -1734,1320 +1697,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             });
         } catch (Exception ignored) {}
-    }
-
-    public static final class RepairRules {
-        public static boolean isIronEquipment(String materialName) {
-            if (materialName == null) return false;
-            return materialName.startsWith("IRON_");
-        }
-
-        public static boolean isGoldenArmor(String materialName) {
-            if (materialName == null) return false;
-            return materialName.equals("GOLDEN_HELMET") || materialName.equals("GOLDEN_CHESTPLATE")
-                || materialName.equals("GOLDEN_LEGGINGS") || materialName.equals("GOLDEN_BOOTS");
-        }
-
-        public static boolean isDiamondArmor(String materialName) {
-            if (materialName == null) return false;
-            return materialName.equals("DIAMOND_HELMET") || materialName.equals("DIAMOND_CHESTPLATE")
-                || materialName.equals("DIAMOND_LEGGINGS") || materialName.equals("DIAMOND_BOOTS");
-        }
-
-        public static boolean isNetheriteArmor(String materialName) {
-            if (materialName == null) return false;
-            return materialName.equals("NETHERITE_HELMET") || materialName.equals("NETHERITE_CHESTPLATE")
-                || materialName.equals("NETHERITE_LEGGINGS") || materialName.equals("NETHERITE_BOOTS");
-        }
-
-        public static boolean isRepairableMaterial(String materialName) {
-            return isIronEquipment(materialName) || isGoldenArmor(materialName)
-                || isDiamondArmor(materialName) || isNetheriteArmor(materialName);
-        }
-
-        public static Long unitPrice(String materialName) {
-            if (isIronEquipment(materialName)) return ServerRules.current().repairIron();
-            if (isGoldenArmor(materialName)) return ServerRules.current().repairGold();
-            if (isDiamondArmor(materialName)) return ServerRules.current().repairDiamond();
-            if (isNetheriteArmor(materialName)) return ServerRules.current().repairNetherite();
-            return null;
-        }
-    }
-
-    /**
-     * Prices and rules decided by the panel's backend. The plugin holds no numbers of its
-     * own: it starts with the copy built into the jar (generated by the backend's test
-     * suite) and replaces it with the live answer of /internal/rules.
-     */
-    public record ServerRules(
-            long serviceReserve, long[] privatePrices, long[] privateReserves, long travelPrice,
-            long maxStoredFuel, long[] crystalSeconds, long[][] radiusOnMap, long[][] radiusOffMap,
-            long[] pickaxePrices, long[] pickaxeReserves, long breachPrice, long tntPrice,
-            long mineDuration, long mineCooldown,
-            long repairIron, long repairGold, long repairDiamond, long repairNetherite, long repairUnitsPerDay,
-            long minBet, long maxBet, long[] mines, Map<String, long[]> starterQuests) {
-        private static volatile ServerRules current = bundled();
-
-        public static ServerRules current() { return current; }
-
-        private static ServerRules bundled() {
-            try (var in = LinkBridgePlugin.class.getResourceAsStream("/game-rules.json")) {
-                if (in == null) throw new IllegalStateException("game-rules.json is missing from the jar");
-                return parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            } catch (IOException error) {
-                throw new IllegalStateException("Cannot read game-rules.json", error);
-            }
-        }
-
-        /** Throws on an answer that is incomplete or absurd, so the old rules stay in force. */
-        public static ServerRules parse(String json) {
-            var root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
-            var priv = root.getAsJsonObject("private");
-            var fuel = root.getAsJsonObject("fuel");
-            var pickaxe = root.getAsJsonObject("pickaxe");
-            var raid = root.getAsJsonObject("raid");
-            var mine = root.getAsJsonObject("mine");
-            var repair = root.getAsJsonObject("repair");
-            var games = root.getAsJsonObject("minigames");
-            Map<String, long[]> quests = new LinkedHashMap<>();
-            for (var entry : root.getAsJsonArray("starter_quests")) {
-                var quest = entry.getAsJsonObject();
-                quests.put(quest.get("kind").getAsString(), new long[] {positive(quest, "target"), positive(quest, "reward")});
-            }
-            // The stages are numbered by this order on both sides.
-            if (!List.copyOf(quests.keySet()).equals(QuestRules.STARTER_QUESTS.stream().map(QuestRules.StarterQuest::kind).toList())) {
-                throw new IllegalArgumentException("the starter quests are not the ones this plugin knows");
-            }
-            return new ServerRules(
-                positive(root, "service_reserve"), longs(priv.get("prices"), 3), longs(priv.get("reserves"), 3), positive(priv, "travel_price"),
-                positive(fuel, "max_seconds"), longs(fuel.get("crystal_seconds"), 4), grid(fuel.get("radius_on_map")), grid(fuel.get("radius_off_map")),
-                longs(pickaxe.get("prices"), 4), longs(pickaxe.get("reserves"), 4), positive(raid, "breach_price"), positive(raid, "tnt_price"),
-                positive(mine, "duration_seconds"), positive(mine, "cooldown_seconds"),
-                positive(repair, "iron"), positive(repair, "gold"), positive(repair, "diamond"), positive(repair, "netherite"), positive(repair, "units_per_day"),
-                positive(games, "min_bet"), positive(games, "max_bet"), longs(games.get("mines"), 4), Map.copyOf(quests));
-        }
-
-        private static long positive(com.google.gson.JsonObject from, String key) {
-            long value = from.get(key).getAsLong();
-            if (value <= 0) throw new IllegalArgumentException(key + " must be positive");
-            return value;
-        }
-
-        private static long[] longs(com.google.gson.JsonElement from, int size) {
-            var array = from.getAsJsonArray();
-            if (array.size() != size) throw new IllegalArgumentException("expected " + size + " values, got " + array.size());
-            long[] values = new long[size];
-            for (int i = 0; i < size; i++) {
-                values[i] = array.get(i).getAsLong();
-                if (values[i] < 0) throw new IllegalArgumentException("negative rule");
-            }
-            return values;
-        }
-
-        private static long[][] grid(com.google.gson.JsonElement from) {
-            var rows = from.getAsJsonArray();
-            if (rows.size() != 3) throw new IllegalArgumentException("expected 3 rows, got " + rows.size());
-            long[][] values = new long[3][];
-            for (int i = 0; i < 3; i++) values[i] = longs(rows.get(i), 4);
-            return values;
-        }
-
-        /** 12000 as "12,000" or "12 000". */
-        public static String number(long value, boolean en) {
-            String text = String.format(Locale.ROOT, "%,d", value);
-            return en ? text : text.replace(',', ' ');
-        }
-
-        public static String reserve(boolean en) { return number(current.serviceReserve, en); }
-
-        public static String numbers(long[] values, boolean en) {
-            return java.util.Arrays.stream(values).mapToObj(value -> number(value, en))
-                .collect(java.util.stream.Collectors.joining(" / "));
-        }
-    }
-
-    public static final class PrivateRules {
-        public static long requiredReserve(int blockIndex) {
-            long[] reserves = ServerRules.current().privateReserves();
-            return reserves[Math.max(1, Math.min(reserves.length, blockIndex)) - 1];
-        }
-
-        public static long nextBlockPrice(int currentCount) {
-            long[] prices = ServerRules.current().privatePrices();
-            if (currentCount < 0 || currentCount >= prices.length) return -1L;
-            return prices[currentCount];
-        }
-
-        public static int radiusToSize(int radius) {
-            return Math.max(16, radius * 2);
-        }
-
-        public static int radiusToChunks(int radius) {
-            return Math.max(1, (radius * 2) / 16);
-        }
-
-        public static int sizeToRadius(int size) {
-            return Math.max(8, size / 2);
-        }
-
-        public static int minCoord(int center, int radius) {
-            int r = Math.max(1, radius);
-            return center - r + 1;
-        }
-
-        public static int maxCoord(int center, int radius) {
-            int r = Math.max(1, radius);
-            return center + r;
-        }
-
-        public static boolean isInside(int x, int z, int coreX, int coreZ, int radius) {
-            if (radius <= 0) return x == coreX && z == coreZ;
-            return x >= minCoord(coreX, radius) && x <= maxCoord(coreX, radius)
-                && z >= minCoord(coreZ, radius) && z <= maxCoord(coreZ, radius);
-        }
-
-        public static boolean isInsideDormantCoreBuffer(int x, int z, int coreX, int coreZ) {
-            return Math.abs(x - coreX) <= 1 && Math.abs(z - coreZ) <= 1;
-        }
-
-        public static boolean zonesOverlap(int ax, int az, int radiusA, int bx, int bz, int radiusB) {
-            int aMinX = minCoord(ax, radiusA);
-            int aMaxX = maxCoord(ax, radiusA);
-            int aMinZ = minCoord(az, radiusA);
-            int aMaxZ = maxCoord(az, radiusA);
-            int bMinX = minCoord(bx, radiusB);
-            int bMaxX = maxCoord(bx, radiusB);
-            int bMinZ = minCoord(bz, radiusB);
-            int bMaxZ = maxCoord(bz, radiusB);
-            return aMinX <= bMaxX && aMaxX >= bMinX && aMinZ <= bMaxZ && aMaxZ >= bMinZ;
-        }
-
-        public static boolean canAccess(UUID player, UUID owner, List<UUID> members) {
-            if (player == null || owner == null) return false;
-            if (player.equals(owner)) return true;
-            return members != null && members.contains(player);
-        }
-
-        public static boolean canExplosionDamageZone(UUID triggerPlayer, UUID owner, List<UUID> members) {
-            return canAccess(triggerPlayer, owner, members);
-        }
-
-        public static boolean canOpenInRaid(String materialName) {
-            if (materialName == null) return false;
-            return materialName.contains("CHEST")
-                || materialName.contains("BARREL")
-                || materialName.contains("SHULKER_BOX");
-        }
-
-        public static boolean isDoorOrSwitch(String materialName) {
-            if (materialName == null) return false;
-            return materialName.contains("DOOR")
-                || materialName.contains("TRAPDOOR")
-                || materialName.contains("GATE")
-                || materialName.contains("BUTTON")
-                || materialName.contains("LEVER");
-        }
-
-        public static boolean isIndestructibleCoreMaterial(String materialName) {
-            if (materialName == null) return false;
-            return materialName.equals("BEDROCK")
-                || materialName.equals("LODESTONE")
-                || materialName.equals("BARRIER")
-                || materialName.equals("COMMAND_BLOCK")
-                || materialName.equals("CHAIN_COMMAND_BLOCK")
-                || materialName.equals("REPEATING_COMMAND_BLOCK")
-                || materialName.equals("END_PORTAL_FRAME")
-                || materialName.equals("STRUCTURE_BLOCK")
-                || materialName.equals("STRUCTURE_VOID")
-                || materialName.equals("JIGSAW")
-                || materialName.equals("LIGHT")
-                || materialName.equals("REINFORCED_DEEPSLATE");
-        }
-
-        public static boolean isRaidLootContainer(String materialName) {
-            if (materialName == null) return false;
-            if (materialName.equals("ENDER_CHEST")) return false;
-            return materialName.contains("CHEST")
-                || materialName.contains("BARREL")
-                || materialName.contains("SHULKER_BOX")
-                || materialName.contains("HOPPER")
-                || materialName.contains("FURNACE")
-                || materialName.contains("SMOKER")
-                || materialName.contains("DROPPER")
-                || materialName.contains("DISPENSER")
-                || materialName.equals("BREWING_STAND")
-                || materialName.equals("CRAFTER")
-                || materialName.equals("CHISELED_BOOKSHELF")
-                || materialName.equals("JUKEBOX")
-                || materialName.equals("LECTERN")
-                || materialName.equals("DECORATED_POT");
-        }
-
-        public static boolean isHighBlastRaidBreakable(String materialName) {
-            if (materialName == null) return false;
-            return materialName.equals("OBSIDIAN")
-                || materialName.equals("CRYING_OBSIDIAN")
-                || materialName.equals("ANCIENT_DEBRIS")
-                || materialName.equals("RESPAWN_ANCHOR")
-                || materialName.equals("ENCHANTING_TABLE")
-                || materialName.equals("ENDER_CHEST")
-                || materialName.equals("NETHERITE_BLOCK")
-                || materialName.endsWith("ANVIL");
-        }
-
-        public static boolean isProtectedContainerOrCore(String materialName) {
-            if (materialName == null) return false;
-            return isIndestructibleCoreMaterial(materialName) || isRaidLootContainer(materialName);
-        }
-
-        public static boolean isProtectedInteractable(String materialName) {
-            if (materialName == null) return false;
-            return canOpenInRaid(materialName)
-                || isDoorOrSwitch(materialName)
-                || materialName.contains("FURNACE")
-                || materialName.contains("SMOKER")
-                || materialName.contains("HOPPER");
-        }
-
-        public static boolean canTntDamageBlock(String materialName, boolean isMember, boolean isRaidTnt, boolean isZoneUnderRaid) {
-            if (!isRaidTnt || !isZoneUnderRaid) {
-                return false;
-            }
-            return !isIndestructibleCoreMaterial(materialName);
-        }
-
-        public static boolean canStrangerInteract(String materialName, boolean isZoneUnderRaid) {
-            if (isDoorOrSwitch(materialName)) return true;
-            if (isZoneUnderRaid && canOpenInRaid(materialName)) return true;
-            return !isProtectedInteractable(materialName);
-        }
-
-        public static boolean canPlaceRaidTnt(boolean inPrivateZone, boolean isZoneMember, boolean isZoneUnderRaid) {
-            return inPrivateZone && !isZoneMember && isZoneUnderRaid;
-        }
-
-        public static boolean canStrangerPlaceRaidBlock(String materialName) {
-            if (materialName == null || materialName.isBlank()) return false;
-            return !materialName.equals("TNT") && !isIndestructibleCoreMaterial(materialName);
-        }
-
-        public static int[] nearestOutsidePoint(int px, int pz, int coreX, int coreZ, int radius, int margin) {
-            int safeMargin = Math.max(1, margin);
-            int minX = minCoord(coreX, radius);
-            int maxX = maxCoord(coreX, radius);
-            int minZ = minCoord(coreZ, radius);
-            int maxZ = maxCoord(coreZ, radius);
-
-            int clampedX = Math.max(minX, Math.min(maxX, px));
-            int clampedZ = Math.max(minZ, Math.min(maxZ, pz));
-
-            int dWest = Math.abs(px - minX);
-            int dEast = Math.abs(maxX - px);
-            int dNorth = Math.abs(pz - minZ);
-            int dSouth = Math.abs(maxZ - pz);
-
-            int minDist = Math.min(Math.min(dWest, dEast), Math.min(dNorth, dSouth));
-            if (minDist == dWest) {
-                return new int[]{minX - safeMargin, clampedZ};
-            } else if (minDist == dEast) {
-                return new int[]{maxX + safeMargin, clampedZ};
-            } else if (minDist == dNorth) {
-                return new int[]{clampedX, minZ - safeMargin};
-            } else {
-                return new int[]{clampedX, maxZ + safeMargin};
-            }
-        }
-    }
-
-    public static final class ConsoleGuardRules {
-        private static final String CONSOLE_UNLOCK_SALT = "lb-console-v1:";
-        private static final String CONSOLE_UNLOCK_SHA256 = "c2a556a4db2d171a12d45607b7c462b42fee46e634f28b139f48b8f507934376";
-
-        public static boolean isAllowedOpName(String username) {
-            return false;
-        }
-
-        public static boolean isOpGrantCommand(String rawCommand) {
-            if (rawCommand == null) return false;
-            String trimmed = rawCommand.trim();
-            while (trimmed.startsWith("/")) {
-                trimmed = trimmed.substring(1).trim();
-            }
-            if (trimmed.isEmpty()) return false;
-            String cmd = trimmed.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
-            return cmd.equals("op") || cmd.equals("minecraft:op")
-                || cmd.equals("deop") || cmd.equals("minecraft:deop");
-        }
-
-        public static boolean isConsoleUnlockCommand(String rawCommand) {
-            if (rawCommand == null) return false;
-            String trimmed = rawCommand.trim();
-            while (trimmed.startsWith("/")) {
-                trimmed = trimmed.substring(1).trim();
-            }
-            if (trimmed.length() < 8) return false;
-            if (!trimmed.regionMatches(true, 0, "unlock ", 0, 7)) return false;
-            String secret = trimmed.substring(7).trim();
-            if (secret.isEmpty()) return false;
-            try {
-                byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((CONSOLE_UNLOCK_SALT + secret).getBytes(StandardCharsets.UTF_8));
-                byte[] expected = HexFormat.of().parseHex(CONSOLE_UNLOCK_SHA256);
-                return MessageDigest.isEqual(digest, expected);
-            } catch (Exception e) {
-                return false;
-            }
-        }
-    }
-
-    public static final class FuelRules {
-        public static long maxStoredFuel() { return ServerRules.current().maxStoredFuel(); }
-
-        public static long fuelDuration(int tier) {
-            long[] seconds = ServerRules.current().crystalSeconds();
-            return tier >= 1 && tier <= seconds.length ? seconds[tier - 1] : 0L;
-        }
-
-        public static long fuelHours(int tier) { return fuelDuration(tier) / 3600L; }
-
-        public static boolean isInsideRenderedMap(String world, int x, int z) {
-            return "world".equals(world) && Math.abs(x) <= 1000 && Math.abs(z) <= 1000;
-        }
-
-        public static int fuelRadius(int coreCount, int tier) {
-            return fuelRadius(coreCount, tier, true);
-        }
-
-        public static int fuelRadius(int coreCount, int tier, boolean insideRenderedMap) {
-            ServerRules rules = ServerRules.current();
-            long[][] radii = insideRenderedMap ? rules.radiusOnMap() : rules.radiusOffMap();
-            long[] row = radii[Math.max(1, Math.min(radii.length, coreCount)) - 1];
-            return (int) row[tier >= 1 && tier <= row.length ? tier - 1 : 0];
-        }
-
-        public static int fuelRadius(int tier) {
-            return fuelRadius(1, tier);
-        }
-
-        public static int calculateNewTier(int currentTier, int crystalTier) {
-            return Math.max(1, Math.max(currentTier, crystalTier));
-        }
-
-        public static long calculateNewFuel(long currentFuelSeconds, int crystalTier) {
-            return Math.min(maxStoredFuel(), Math.max(0L, currentFuelSeconds) + fuelDuration(crystalTier));
-        }
-
-        public static int oreTier(String materialName) {
-            if (materialName == null) return 0;
-            if (materialName.contains("COPPER")) return 1;
-            if (materialName.contains("LAPIS")) return 2;
-            if (materialName.contains("REDSTONE")) return 3;
-            if (materialName.contains("AMETHYST") || materialName.contains("EMERALD") || materialName.contains("ECHO")) return 4;
-            return 0;
-        }
-
-        public static boolean isNonFuelOre(String materialName) {
-            if (materialName == null) return false;
-            String name = materialName.toUpperCase(Locale.ROOT);
-            if (name.contains("COPPER") || name.contains("LAPIS") || name.contains("REDSTONE")
-                || name.contains("EMERALD") || name.contains("AMETHYST") || name.contains("ECHO")) {
-                return false;
-            }
-            return name.contains("COAL")
-                || name.contains("IRON")
-                || name.contains("GOLD")
-                || name.contains("DIAMOND")
-                || name.contains("NETHERITE")
-                || name.contains("QUARTZ")
-                || name.contains("DEBRIS");
-        }
-    }
-
-    public static final class PickaxeRules {
-        public static long requiredReserve(int tier) {
-            long[] reserves = ServerRules.current().pickaxeReserves();
-            return reserves[Math.max(1, Math.min(reserves.length, tier)) - 1];
-        }
-
-        public static long pickaxePrice(int tier) {
-            long[] prices = ServerRules.current().pickaxePrices();
-            return tier >= 1 && tier <= prices.length ? prices[tier - 1] : -1L;
-        }
-
-        public static String pickaxeName(int tier) {
-            return pickaxeName(tier, true);
-        }
-
-        public static String pickaxeName(int tier, boolean en) {
-            if (!en) {
-                return switch (tier) {
-                    case 1 -> "Кирка старателя 1 ур.";
-                    case 2 -> "Кирка старателя 2 ур.";
-                    case 3 -> "Кирка старателя 3 ур.";
-                    case 4 -> "Кирка старателя 4 ур.";
-                    default -> "Кирка старателя";
-                };
-            }
-            return switch (tier) {
-                case 1 -> "Apprentice Prospector Pickaxe";
-                case 2 -> "Surveyor Prospector Pickaxe";
-                case 3 -> "Excavator Prospector Pickaxe";
-                case 4 -> "Master Core Drill";
-                default -> "Prospector Pickaxe";
-            };
-        }
-
-        public static boolean canMineTier(int pickaxeTier, int oreTier) {
-            if (oreTier <= 0) return true;
-            return pickaxeTier >= oreTier;
-        }
-
-        public static boolean canUseInWorld(int pickaxeTier, String worldName) {
-            if (pickaxeTier <= 0) return true;
-            return "mine_world".equals(worldName);
-        }
-    }
-
-    public static final class PvpCombatRules {
-        public static final long DURATION_MS = 30_000L;
-        public static final int ENDER_PEARL_COOLDOWN_TICKS = 12 * 20;
-
-        private static final Set<String> BLOCKED_ROOT_COMMANDS = Set.of(
-            "home", "sethome", "ps", "private", "protection",
-            "mine", "minershop", "spawn", "tp", "tpa", "tpaccept",
-            "tpahere", "warp", "warps", "back", "rtp", "logout",
-            "market", "ah", "sell", "bank", "ebank", "webbank",
-            "mail", "enderchest", "ec", "suicide", "kill"
-        );
-
-        public static boolean isBlockedCommand(String rawCommand) {
-            if (rawCommand == null) return false;
-            String normalized = rawCommand.trim().toLowerCase(Locale.ROOT);
-            if (normalized.startsWith("/")) {
-                normalized = normalized.substring(1).trim();
-            }
-            if (normalized.isEmpty()) return false;
-            String[] parts = normalized.split("\\s+");
-            String root = parts[0];
-            int colon = root.indexOf(':');
-            if (colon >= 0) {
-                root = root.substring(colon + 1);
-            }
-            if (BLOCKED_ROOT_COMMANDS.contains(root)) {
-                return true;
-            }
-            String sub = parts.length > 1 ? parts[1] : "";
-            if ((root.equals("clan") || root.equals("f") || root.equals("faction") || root.equals("clans"))
-                && (sub.equals("home") || sub.equals("sethome") || sub.equals("bank") || sub.equals("leave"))) {
-                return true;
-            }
-            return root.equals("services") && sub.equals("travel");
-        }
-
-        public static long remainingMillis(long expiresAtMs, long nowMs) {
-            return Math.max(0L, expiresAtMs - nowMs);
-        }
-
-        public static long remainingSecondsCeil(long expiresAtMs, long nowMs) {
-            long rem = remainingMillis(expiresAtMs, nowMs);
-            if (rem <= 0L) return 0L;
-            return (rem + 999L) / 1000L;
-        }
-
-        public static float progressFraction(long expiresAtMs, long nowMs, long durationMs) {
-            if (durationMs <= 0L) return 0.0f;
-            long rem = remainingMillis(expiresAtMs, nowMs);
-            return Math.max(0.0f, Math.min(1.0f, (float) rem / (float) durationMs));
-        }
-    }
-
-    public static final class ExpeditionRules {
-        public static long cooldownSeconds() { return ServerRules.current().mineCooldown(); }
-        public static long minutes() { return ServerRules.current().mineDuration() / 60L; }
-        public static long cooldownHours() { return cooldownSeconds() / 3600L; }
-
-        public static boolean canEnter(long lastEnteredEpoch, long nowEpoch) {
-            if (lastEnteredEpoch <= 0) return true;
-            return nowEpoch - lastEnteredEpoch >= cooldownSeconds();
-        }
-
-        public static long remainingCooldown(long lastEnteredEpoch, long nowEpoch) {
-            if (lastEnteredEpoch <= 0) return 0L;
-            return Math.max(0L, cooldownSeconds() - (nowEpoch - lastEnteredEpoch));
-        }
-
-        public static String formatDuration(long seconds) {
-            long s = Math.max(0L, seconds);
-            return String.format("%02d:%02d", s / 60, s % 60);
-        }
-    }
-
-    public static final class ScoreboardRules {
-        public static String formatCoins(long coins) {
-            return String.format(Locale.US, "%,d", coins).replace(',', ' ');
-        }
-
-        public static String formatCooldown(long seconds) {
-            if (seconds <= 0L) return "Готово";
-            if (seconds < 60L) return seconds + "s";
-            long mins = seconds / 60L;
-            long secs = seconds % 60L;
-            return String.format(Locale.ROOT, "%dm %02ds", mins, secs);
-        }
-
-        public static String truncateOwner(String ownerName, int maxLen) {
-            if (ownerName == null) return "";
-            if (maxLen <= 0 || ownerName.length() <= maxLen) return ownerName;
-            return ownerName.substring(0, maxLen);
-        }
-    }
-
-    public static final class PrivateClusterRules {
-        public static List<PlacedPrivateBlock> recomputeClusters(java.util.Collection<PlacedPrivateBlock> allBlocks) {
-            Map<String, List<PlacedPrivateBlock>> byOwnerWorld = new HashMap<>();
-            for (PlacedPrivateBlock pb : allBlocks) {
-                if (pb == null || !pb.placed) continue;
-                byOwnerWorld.computeIfAbsent(pb.ownerUuid + ":" + pb.world, k -> new ArrayList<>()).add(pb);
-            }
-
-            List<PlacedPrivateBlock> changed = new ArrayList<>();
-            for (List<PlacedPrivateBlock> group : byOwnerWorld.values()) {
-                group.sort(Comparator.comparingInt(c -> c.blockIndex));
-                int n = group.size();
-                boolean[] visited = new boolean[n];
-                for (int i = 0; i < n; i++) {
-                    if (visited[i]) continue;
-                    List<PlacedPrivateBlock> comp = new ArrayList<>();
-                    java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
-                    queue.add(i);
-                    visited[i] = true;
-                    while (!queue.isEmpty()) {
-                        int cur = queue.poll();
-                        PlacedPrivateBlock a = group.get(cur);
-                        comp.add(a);
-                        int rangeA = Math.max(8, Math.max(a.radius, a.dbLoadedRadius));
-                        for (int j = 0; j < n; j++) {
-                            if (visited[j]) continue;
-                            PlacedPrivateBlock b = group.get(j);
-                            int rangeB = Math.max(8, Math.max(b.radius, b.dbLoadedRadius));
-                            int chebyshev = Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
-                            if (chebyshev <= rangeA + rangeB) {
-                                visited[j] = true;
-                                queue.add(j);
-                            }
-                        }
-                    }
-
-                    comp.sort(Comparator.comparingInt(c -> c.blockIndex));
-                    PlacedPrivateBlock primary = comp.get(0);
-                    int coreCount = Math.min(3, comp.size());
-
-                    boolean primaryChanged = primary.clusterCoreCount != coreCount || !primary.isClusterPrimary;
-                    int prevRadius = primary.radius;
-
-                    for (int k = 1; k < comp.size(); k++) {
-                        PlacedPrivateBlock sec = comp.get(k);
-                        if (sec.totalFuelSeconds() > 0) {
-                            if (sec.tier1Seconds > 0) primary.tier1Seconds = Math.min(FuelRules.maxStoredFuel(), primary.tier1Seconds + sec.tier1Seconds);
-                            if (sec.tier2Seconds > 0) primary.tier2Seconds = Math.min(FuelRules.maxStoredFuel(), primary.tier2Seconds + sec.tier2Seconds);
-                            if (sec.tier3Seconds > 0) primary.tier3Seconds = Math.min(FuelRules.maxStoredFuel(), primary.tier3Seconds + sec.tier3Seconds);
-                            if (sec.tier4Seconds > 0) primary.tier4Seconds = Math.min(FuelRules.maxStoredFuel(), primary.tier4Seconds + sec.tier4Seconds);
-                            sec.tier1Seconds = 0L;
-                            sec.tier2Seconds = 0L;
-                            sec.tier3Seconds = 0L;
-                            sec.tier4Seconds = 0L;
-                            primaryChanged = true;
-                            changed.add(sec);
-                        }
-                        int secPrevRadius = sec.radius;
-                        sec.isClusterPrimary = false;
-                        sec.clusterCoreCount = coreCount;
-                        sec.clusterPrimary = primary;
-                        sec.updateComputedRadius();
-                        sec.dbLoadedRadius = sec.radius;
-                        if (sec.radius != secPrevRadius && !changed.contains(sec)) {
-                            changed.add(sec);
-                        }
-                    }
-
-                    primary.isClusterPrimary = true;
-                    primary.clusterCoreCount = coreCount;
-                    primary.clusterPrimary = primary;
-                    primary.updateComputedRadius();
-                    primary.dbLoadedRadius = primary.radius;
-                    if (primaryChanged || primary.radius != prevRadius) {
-                        if (!changed.contains(primary)) changed.add(primary);
-                    }
-                }
-            }
-            return changed;
-        }
-
-        public static PlacedPrivateBlock preparePrimaryDismantle(PlacedPrivateBlock core, java.util.Collection<PlacedPrivateBlock> allBlocks) {
-            if (core == null || !core.isClusterPrimary) return null;
-            PlacedPrivateBlock nextPrimary = allBlocks.stream()
-                .filter(pb -> pb != null && pb != core && pb.placed && pb.clusterPrimary == core)
-                .min(Comparator.comparingInt(pb -> pb.blockIndex))
-                .orElse(null);
-            if (nextPrimary != null) {
-                nextPrimary.isClusterPrimary = true;
-                nextPrimary.dbLoadedRadius = Math.max(nextPrimary.dbLoadedRadius, core.radius);
-                if (core.totalFuelSeconds() > 0) {
-                    nextPrimary.tier1Seconds = core.tier1Seconds;
-                    nextPrimary.tier2Seconds = core.tier2Seconds;
-                    nextPrimary.tier3Seconds = core.tier3Seconds;
-                    nextPrimary.tier4Seconds = core.tier4Seconds;
-                    core.tier1Seconds = 0L;
-                    core.tier2Seconds = 0L;
-                    core.tier3Seconds = 0L;
-                    core.tier4Seconds = 0L;
-                }
-                nextPrimary.updateComputedRadius();
-            }
-            return nextPrimary;
-        }
-
-        public static PlacedPrivateBlock resolveProtectingBlock(
-                java.util.Collection<PlacedPrivateBlock> allBlocks,
-                String world,
-                int x,
-                int z,
-                java.util.function.BiPredicate<UUID, UUID> clanChecker) {
-            if (allBlocks == null || world == null) return null;
-
-            PlacedPrivateBlock dormantBufferMatch = null;
-            int dormantBufferDist = Integer.MAX_VALUE;
-            for (PlacedPrivateBlock pb : allBlocks) {
-                if (pb == null || !pb.placed || !world.equals(pb.world)) continue;
-                if (PrivateRules.isInsideDormantCoreBuffer(x, z, pb.x, pb.z)) {
-                    int dist = Math.max(Math.abs(x - pb.x), Math.abs(z - pb.z));
-                    if (dormantBufferMatch == null
-                            || dist < dormantBufferDist
-                            || (dist == dormantBufferDist && pb.blockIndex < dormantBufferMatch.blockIndex)) {
-                        dormantBufferMatch = pb;
-                        dormantBufferDist = dist;
-                    }
-                }
-            }
-            if (dormantBufferMatch != null) {
-                return dormantBufferMatch.effectivePrimary();
-            }
-
-            PlacedPrivateBlock bestCandidate = null;
-            int bestDist = Integer.MAX_VALUE;
-            for (PlacedPrivateBlock pb : allBlocks) {
-                if (pb == null || !pb.placed || !world.equals(pb.world)) continue;
-                PlacedPrivateBlock primary = pb.effectivePrimary();
-                if (primary.fuelSeconds <= 0) continue;
-                int effRadius = Math.max(8, primary.radius);
-                if (!PrivateRules.isInside(x, z, pb.x, pb.z, effRadius)) continue;
-                int dist = Math.max(Math.abs(x - pb.x), Math.abs(z - pb.z));
-
-                boolean blockedByDormantHome = false;
-                for (PlacedPrivateBlock dormant : allBlocks) {
-                    if (dormant == null || !dormant.placed || !world.equals(dormant.world)) continue;
-                    PlacedPrivateBlock dormantPrimary = dormant.effectivePrimary();
-                    if (dormantPrimary.fuelSeconds > 0) continue;
-                    if (dormant.ownerUuid.equals(pb.ownerUuid)
-                            || (clanChecker != null && clanChecker.test(dormant.ownerUuid, pb.ownerUuid))) {
-                        continue;
-                    }
-                    if (PrivateRules.isInside(x, z, dormant.x, dormant.z, 8)) {
-                        int dDist = Math.max(Math.abs(x - dormant.x), Math.abs(z - dormant.z));
-                        if (dDist < dist) {
-                            blockedByDormantHome = true;
-                            break;
-                        }
-                    }
-                }
-                if (blockedByDormantHome) continue;
-
-                if (bestCandidate == null
-                        || dist < bestDist
-                        || (dist == bestDist && pb.blockIndex < bestCandidate.blockIndex)
-                        || (dist == bestDist && pb.blockIndex == bestCandidate.blockIndex
-                            && String.valueOf(pb.id).compareTo(String.valueOf(bestCandidate.id)) < 0)) {
-                    bestCandidate = pb;
-                    bestDist = dist;
-                }
-            }
-            return bestCandidate != null ? bestCandidate.effectivePrimary() : null;
-        }
-    }
-
-    public static final class DmRules {
-        public static String sanitizeMessage(String raw) {
-            if (raw == null) return "";
-            return raw.replace("§", "").trim();
-        }
-
-        public static boolean isValidMessage(String sanitized) {
-            return sanitized != null && !sanitized.isEmpty() && sanitized.length() <= 256;
-        }
-
-        public static boolean isValidTarget(String senderName, String targetName) {
-            if (targetName == null) return false;
-            String trimmed = targetName.trim();
-            if (trimmed.isEmpty() || trimmed.length() > 64) return false;
-            return senderName == null || !trimmed.equalsIgnoreCase(senderName.trim());
-        }
-    }
-
-    public static final class CasinoRules {
-        public static final int MIN_X = -7;
-        public static final int MAX_X = 7;
-        public static final int MIN_Y = 156;
-        public static final int MAX_Y = 162;
-        public static final int MIN_Z = -57;
-        public static final int MAX_Z = -35;
-        private static final long[] ROUND_BETS = {10L, 25L, 50L, 100L, 250L, 500L, 1000L, 2500L, 5000L, 10000L, 25000L, 50000L, 100000L};
-
-        /** The buttons: round amounts between the server's lowest and highest bet, and those two. */
-        public static long[] betSteps() {
-            long min = ServerRules.current().minBet();
-            long max = Math.max(min, ServerRules.current().maxBet());
-            return java.util.stream.LongStream.concat(java.util.Arrays.stream(ROUND_BETS).filter(bet -> bet > min && bet < max),
-                java.util.stream.LongStream.of(min, max)).distinct().sorted().toArray();
-        }
-
-        /** The rules may change while a menu is open, so the index is clamped. */
-        public static long betStep(int index) {
-            long[] steps = betSteps();
-            return steps[Math.max(0, Math.min(steps.length - 1, index))];
-        }
-
-        public static int minesPreset(int index) {
-            long[] mines = ServerRules.current().mines();
-            return (int) mines[Math.max(0, Math.min(mines.length - 1, index))];
-        }
-
-        public static boolean isInsideCasinoZone(String world, int x, int y, int z) {
-            return "world".equals(world)
-                && x >= MIN_X && x <= MAX_X
-                && y >= MIN_Y && y <= MAX_Y
-                && z >= MIN_Z && z <= MAX_Z;
-        }
-    }
-
-    public static final class RaidRules {
-        public static final long BREACH_DURATION_SECONDS = 300L; // 5 minutes
-        public static final int BREACH_RADIUS = 3; // 3 blocks
-        public static final int FUSE_SECONDS = 10; // 10 seconds
-        public static long chargePrice() { return ServerRules.current().breachPrice(); }
-        public static long tntPrice() { return ServerRules.current().tntPrice(); }
-    }
-
-    public static final class SignSnapshot {
-        public final List<Component> frontLines;
-        public final List<Component> backLines;
-        public final org.bukkit.DyeColor frontColor;
-        public final org.bukkit.DyeColor backColor;
-        public final boolean frontGlowing;
-        public final boolean backGlowing;
-        public final boolean waxed;
-
-        public SignSnapshot(
-                List<Component> frontLines,
-                List<Component> backLines,
-                org.bukkit.DyeColor frontColor,
-                org.bukkit.DyeColor backColor,
-                boolean frontGlowing,
-                boolean backGlowing,
-                boolean waxed) {
-            this.frontLines = frontLines;
-            this.backLines = backLines;
-            this.frontColor = frontColor;
-            this.backColor = backColor;
-            this.frontGlowing = frontGlowing;
-            this.backGlowing = backGlowing;
-            this.waxed = waxed;
-        }
-
-        public static SignSnapshot from(org.bukkit.block.Sign sign) {
-            var front = sign.getSide(org.bukkit.block.sign.Side.FRONT);
-            var back = sign.getSide(org.bukkit.block.sign.Side.BACK);
-            return new SignSnapshot(
-                new ArrayList<>(front.lines()),
-                new ArrayList<>(back.lines()),
-                front.getColor(),
-                back.getColor(),
-                front.isGlowingText(),
-                back.isGlowingText(),
-                sign.isWaxed()
-            );
-        }
-
-        public void applyTo(org.bukkit.block.Sign sign) {
-            var front = sign.getSide(org.bukkit.block.sign.Side.FRONT);
-            for (int i = 0; i < Math.min(4, frontLines.size()); i++) {
-                front.line(i, frontLines.get(i));
-            }
-            if (frontColor != null) front.setColor(frontColor);
-            front.setGlowingText(frontGlowing);
-
-            var back = sign.getSide(org.bukkit.block.sign.Side.BACK);
-            for (int i = 0; i < Math.min(4, backLines.size()); i++) {
-                back.line(i, backLines.get(i));
-            }
-            if (backColor != null) back.setColor(backColor);
-            back.setGlowingText(backGlowing);
-
-            sign.setWaxed(waxed);
-        }
-    }
-
-    public static final class BreachedBlock {
-        public final Location location;
-        public final org.bukkit.block.data.BlockData blockData;
-        public final SignSnapshot signSnapshot;
-        public BreachedBlock(Location location, org.bukkit.block.data.BlockData blockData) {
-            this(location, blockData, null);
-        }
-        public BreachedBlock(Location location, org.bukkit.block.data.BlockData blockData, SignSnapshot signSnapshot) {
-            this.location = location;
-            this.blockData = blockData;
-            this.signSnapshot = signSnapshot;
-        }
-    }
-
-    public static final class TrackedRaidDrop {
-        public final String containerKey;
-        public final UUID entityUuid;
-        public final Location dropLocation;
-        public TrackedRaidDrop(String containerKey, UUID entityUuid, Location dropLocation) {
-            this.containerKey = containerKey;
-            this.entityUuid = entityUuid;
-            this.dropLocation = dropLocation;
-        }
-    }
-
-    public static final class ActiveBreach {
-        public final String coreKey;
-        public volatile long expiresAtMs;
-        public final Map<String, BreachedBlock> restoredBlocksByKey = new ConcurrentHashMap<>();
-        public final Map<String, Location> raiderPlacedBlocks = new ConcurrentHashMap<>();
-        public final Map<String, UUID> raiderPlacedBy = new ConcurrentHashMap<>();
-        public final List<TrackedRaidDrop> trackedDrops = new java.util.concurrent.CopyOnWriteArrayList<>();
-        public final Map<String, Location> explodedContainerLocations = new ConcurrentHashMap<>();
-        public final net.kyori.adventure.bossbar.BossBar raidBossBar;
-        public final net.kyori.adventure.bossbar.BossBar raidBossBarEn;
-        public final Set<UUID> bossBarViewers = ConcurrentHashMap.newKeySet();
-        public final Map<UUID, Boolean> bossBarViewerEn = new ConcurrentHashMap<>();
-        public ActiveBreach(String coreKey, long expiresAtMs) {
-            this.coreKey = coreKey;
-            this.expiresAtMs = expiresAtMs;
-            this.raidBossBar = net.kyori.adventure.bossbar.BossBar.bossBar(
-                Component.text("§c§l⚔ РЕЙД ПРИВАТА"),
-                1.0f,
-                net.kyori.adventure.bossbar.BossBar.Color.RED,
-                net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS
-            );
-            this.raidBossBarEn = net.kyori.adventure.bossbar.BossBar.bossBar(
-                Component.text("§c§l⚔ BASE RAID"),
-                1.0f,
-                net.kyori.adventure.bossbar.BossBar.Color.RED,
-                net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS
-            );
-        }
-        public boolean recordIfAbsent(String key, BreachedBlock block) {
-            if (key == null || block == null) return false;
-            return restoredBlocksByKey.putIfAbsent(key, block) == null;
-        }
-    }
-
-    public static final class BreachRestoreRules {
-        public static boolean isTwoBlockTall(String materialName) {
-            if (materialName == null) return false;
-            return materialName.endsWith("_DOOR")
-                || materialName.equals("TALL_GRASS")
-                || materialName.equals("LARGE_FERN")
-                || materialName.equals("TALL_SEAGRASS")
-                || materialName.equals("SUNFLOWER")
-                || materialName.equals("LILAC")
-                || materialName.equals("ROSE_BUSH")
-                || materialName.equals("PEONY")
-                || materialName.equals("PITCHER_PLANT");
-        }
-
-        public static boolean isWallAttachable(String materialName) {
-            if (materialName == null) return false;
-            return materialName.contains("WALL_TORCH")
-                || materialName.contains("WALL_SIGN")
-                || materialName.contains("WALL_BANNER")
-                || materialName.equals("LADDER")
-                || materialName.equals("LEVER")
-                || materialName.endsWith("_BUTTON")
-                || materialName.equals("TRIPWIRE_HOOK")
-                || materialName.equals("VINE")
-                || materialName.equals("COCOA");
-        }
-
-        public static boolean isGravityBlock(String materialName) {
-            if (materialName == null) return false;
-            return materialName.contains("ANVIL")
-                || materialName.equals("SAND")
-                || materialName.equals("RED_SAND")
-                || materialName.equals("GRAVEL")
-                || materialName.equals("SUSPICIOUS_SAND")
-                || materialName.equals("SUSPICIOUS_GRAVEL")
-                || materialName.endsWith("_CONCRETE_POWDER")
-                || materialName.equals("DRAGON_EGG")
-                || materialName.equals("SCAFFOLDING")
-                || materialName.equals("POINTED_DRIPSTONE");
-        }
-
-        public static boolean isSupportedAboveCandidate(String materialName, boolean isSolid) {
-            if (materialName == null) return false;
-            if (!isSolid) return true;
-            return isGravityBlock(materialName)
-                || materialName.endsWith("_DOOR")
-                || materialName.endsWith("_BED")
-                || materialName.endsWith("_CARPET")
-                || materialName.contains("TORCH")
-                || materialName.contains("LANTERN")
-                || materialName.contains("RAIL")
-                || materialName.contains("SIGN")
-                || materialName.endsWith("_PLATE")
-                || materialName.endsWith("_BUTTON")
-                || materialName.contains("REDSTONE")
-                || materialName.contains("FLOWER")
-                || materialName.contains("SAPLING")
-                || materialName.contains("POT")
-                || materialName.equals("BELL")
-                || materialName.equals("GRINDSTONE")
-                || materialName.contains("CAMPFIRE")
-                || materialName.equals("CAKE")
-                || materialName.contains("CANDLE")
-                || materialName.equals("CACTUS")
-                || materialName.equals("SUGAR_CANE")
-                || materialName.equals("BAMBOO")
-                || materialName.contains("BANNER")
-                || isTwoBlockTall(materialName);
-        }
-
-        public static int restorePassPriority(String materialName, boolean isSolid) {
-            if (materialName == null) return 0;
-            if (isGravityBlock(materialName)
-                || materialName.endsWith("_DOOR")
-                || materialName.endsWith("_BED")
-                || isTwoBlockTall(materialName)
-                || isWallAttachable(materialName)
-                || !isSolid) {
-                return 1;
-            }
-            return 0;
-        }
-
-        public static int[] partnerOffset(String partName, String facingName) {
-            if (partName == null) return new int[] { 0, 0, 0 };
-            if (partName.equals("TOP")) return new int[] { 0, -1, 0 };
-            if (partName.equals("BOTTOM")) return new int[] { 0, 1, 0 };
-            int dx = 0;
-            int dz = 0;
-            if ("NORTH".equals(facingName)) dz = -1;
-            else if ("SOUTH".equals(facingName)) dz = 1;
-            else if ("WEST".equals(facingName)) dx = -1;
-            else if ("EAST".equals(facingName)) dx = 1;
-            if (partName.equals("FOOT")) return new int[] { dx, 0, dz };
-            if (partName.equals("HEAD")) return new int[] { -dx, 0, -dz };
-            return new int[] { 0, 0, 0 };
-        }
-    }
-
-    public static final class PrimedCharge {
-        public final String zoneId;
-        public final Location location;
-        public final UUID planterUuid;
-        public final String planterName;
-        public int ticksRemaining;
-        public PrimedCharge(String zoneId, Location location, UUID planterUuid, String planterName, int ticksRemaining) {
-            this.zoneId = zoneId;
-            this.location = location;
-            this.planterUuid = planterUuid;
-            this.planterName = planterName;
-            this.ticksRemaining = ticksRemaining;
-        }
-    }
-
-    public static final class PlacedPrivateBlock {
-        public String id;
-        public UUID ownerUuid;
-        public String ownerName;
-        public int blockIndex;
-        public String world;
-        public int x;
-        public int y;
-        public int z;
-        public boolean placed;
-        public int radius;
-        public long fuelSeconds;
-        public int fuelTier;
-        public long tier1Seconds;
-        public long tier2Seconds;
-        public long tier3Seconds;
-        public long tier4Seconds;
-        public volatile int dbLoadedRadius;
-        public volatile int clusterCoreCount = 1;
-        public volatile boolean isClusterPrimary = true;
-        public volatile PlacedPrivateBlock clusterPrimary = this;
-        public volatile long lastSyncedDbFuel;
-        public final AtomicLong mutationGen = new AtomicLong(0L);
-        public volatile long pendingBurnT1 = 0L;
-        public volatile long pendingBurnT2 = 0L;
-        public volatile long pendingBurnT3 = 0L;
-        public volatile long pendingBurnT4 = 0L;
-        public List<UUID> members = new CopyOnWriteArrayList<>();
-
-        public PlacedPrivateBlock(String id, UUID ownerUuid, String ownerName, int blockIndex,
-                                  String world, int x, int y, int z, boolean placed,
-                                  int radius, long fuelSeconds, int fuelTier,
-                                  long tier1Seconds, long tier2Seconds, long tier3Seconds, long tier4Seconds,
-                                  List<UUID> members) {
-            this.id = id;
-            this.ownerUuid = ownerUuid;
-            this.ownerName = ownerName;
-            this.blockIndex = blockIndex;
-            this.world = world;
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.placed = placed;
-            this.dbLoadedRadius = Math.max(8, radius);
-            this.tier1Seconds = Math.max(0L, tier1Seconds);
-            this.tier2Seconds = Math.max(0L, tier2Seconds);
-            this.tier3Seconds = Math.max(0L, tier3Seconds);
-            this.tier4Seconds = Math.max(0L, tier4Seconds);
-            if (this.tier1Seconds == 0 && this.tier2Seconds == 0 && this.tier3Seconds == 0 && this.tier4Seconds == 0 && fuelSeconds > 0) {
-                switch (fuelTier) {
-                    case 1 -> this.tier1Seconds = fuelSeconds;
-                    case 2 -> this.tier2Seconds = fuelSeconds;
-                    case 3 -> this.tier3Seconds = fuelSeconds;
-                    case 4 -> this.tier4Seconds = fuelSeconds;
-                    default -> this.tier1Seconds = fuelSeconds;
-                }
-            }
-            updateComputedRadius();
-            this.lastSyncedDbFuel = this.fuelSeconds;
-            if (members != null) this.members.addAll(members);
-        }
-
-        public PlacedPrivateBlock(String id, UUID ownerUuid, String ownerName, int blockIndex,
-                                  String world, int x, int y, int z, boolean placed,
-                                  int radius, long fuelSeconds, int fuelTier, List<UUID> members) {
-            this(id, ownerUuid, ownerName, blockIndex, world, x, y, z, placed, radius,
-                 fuelSeconds, fuelTier,
-                 fuelTier == 1 ? fuelSeconds : 0L,
-                 fuelTier == 2 ? fuelSeconds : 0L,
-                 fuelTier == 3 ? fuelSeconds : 0L,
-                 fuelTier == 4 ? fuelSeconds : 0L,
-                 members);
-        }
-
-        public long totalFuelSeconds() {
-            return tier1Seconds + tier2Seconds + tier3Seconds + tier4Seconds;
-        }
-
-        public int activeTier() {
-            if (tier4Seconds > 0) return 4;
-            if (tier3Seconds > 0) return 3;
-            if (tier2Seconds > 0) return 2;
-            if (tier1Seconds > 0) return 1;
-            return 1;
-        }
-
-        public long getTierSeconds(int tier) {
-            return switch (tier) {
-                case 1 -> tier1Seconds;
-                case 2 -> tier2Seconds;
-                case 3 -> tier3Seconds;
-                case 4 -> tier4Seconds;
-                default -> 0L;
-            };
-        }
-
-        public PlacedPrivateBlock effectivePrimary() {
-            return clusterPrimary != null ? clusterPrimary : this;
-        }
-
-        public long effectiveFuelSeconds() {
-            return effectivePrimary().fuelSeconds;
-        }
-
-        public int effectiveRadius() {
-            return effectivePrimary().radius;
-        }
-
-        public boolean canDepositCrystal(int tier) {
-            return FuelRules.fuelDuration(tier) > 0 && getTierSeconds(tier) < FuelRules.maxStoredFuel();
-        }
-
-        public void updateComputedRadius() {
-            this.fuelTier = activeTier();
-            this.fuelSeconds = totalFuelSeconds();
-            boolean inMap = FuelRules.isInsideRenderedMap(this.world, this.x, this.z);
-            this.radius = this.isClusterPrimary
-                ? FuelRules.fuelRadius(this.clusterCoreCount, this.fuelTier, inMap)
-                : FuelRules.fuelRadius(1, this.fuelTier, inMap);
-        }
-
-        public void tickSecond() {
-            if (tier4Seconds > 0) {
-                tier4Seconds--;
-                pendingBurnT4++;
-            } else if (tier3Seconds > 0) {
-                tier3Seconds--;
-                pendingBurnT3++;
-            } else if (tier2Seconds > 0) {
-                tier2Seconds--;
-                pendingBurnT2++;
-            } else if (tier1Seconds > 0) {
-                tier1Seconds--;
-                pendingBurnT1++;
-            }
-            updateComputedRadius();
-        }
-
-        public void addFuel(int tier, long seconds) {
-            switch (tier) {
-                case 1 -> tier1Seconds = Math.min(FuelRules.maxStoredFuel(), Math.max(0L, tier1Seconds + seconds));
-                case 2 -> tier2Seconds = Math.min(FuelRules.maxStoredFuel(), Math.max(0L, tier2Seconds + seconds));
-                case 3 -> tier3Seconds = Math.min(FuelRules.maxStoredFuel(), Math.max(0L, tier3Seconds + seconds));
-                case 4 -> tier4Seconds = Math.min(FuelRules.maxStoredFuel(), Math.max(0L, tier4Seconds + seconds));
-            }
-            updateComputedRadius();
-        }
-
-        public boolean withdrawFuel(int tier, int crystalCount) {
-            long duration = FuelRules.fuelDuration(tier);
-            long needed = duration * crystalCount;
-            long current = getTierSeconds(tier);
-            if (current < needed || needed <= 0) return false;
-            switch (tier) {
-                case 1 -> tier1Seconds -= needed;
-                case 2 -> tier2Seconds -= needed;
-                case 3 -> tier3Seconds -= needed;
-                case 4 -> tier4Seconds -= needed;
-            }
-            updateComputedRadius();
-            return true;
-        }
-    }
-
-    public static final class MarketRules {
-        public static int parsePage(String input) {
-            if (input == null || input.isBlank()) return 1;
-            try {
-                int page = Integer.parseInt(input.trim());
-                return Math.max(1, page);
-            } catch (NumberFormatException e) {
-                return 1;
-            }
-        }
-
-        public static long computePurchaseTotal(boolean buyLot, Long unitPrice, Long lotPrice, int quantity, int remaining) {
-            if (buyLot) {
-                if (lotPrice == null) throw new IllegalArgumentException("Lot purchase not available");
-                return lotPrice;
-            } else {
-                if (unitPrice == null) throw new IllegalArgumentException("Unit purchase not available");
-                return Math.multiplyExact(unitPrice, (long) quantity);
-            }
-        }
-
-        public static int computePurchaseQuantity(boolean buyLot, Long unitPrice, Long lotPrice, int remaining) {
-            if (buyLot || unitPrice == null) {
-                return remaining;
-            }
-            return 1;
-        }
-
-        public static String formatInventoryTitle(int page, int totalPages, String query) {
-            return formatInventoryTitle(page, totalPages, query, true);
-        }
-
-        public static String formatInventoryTitle(int page, int totalPages, String query, boolean en) {
-            if (query != null && !query.isBlank()) {
-                String q = query.length() > 16 ? query.substring(0, 16) + "…" : query;
-                return en
-                    ? "Market (" + q + ") P." + page + "/" + totalPages
-                    : "Маркет («" + q + "») Стр." + page + "/" + totalPages;
-            }
-            return en
-                ? "Marketplace (Page " + page + "/" + totalPages + ")"
-                : "Маркетплейс (Стр. " + page + "/" + totalPages + ")";
-        }
-    }
-
-    public static final class MarketListingEntry {
-        private final String id;
-        private final String seller;
-        private final String sellerUuid;
-        private final boolean isMine;
-        private final int remaining;
-        private final Long unitPrice;
-        private final Long lotPrice;
-        private final String displayName;
-        private final ItemStack rawItem;
-
-        public MarketListingEntry(String id, String seller, String sellerUuid, boolean isMine, int remaining, Long unitPrice, Long lotPrice, String displayName, ItemStack rawItem) {
-            this.id = id;
-            this.seller = seller;
-            this.sellerUuid = sellerUuid;
-            this.isMine = isMine;
-            this.remaining = remaining;
-            this.unitPrice = unitPrice;
-            this.lotPrice = lotPrice;
-            this.displayName = displayName;
-            this.rawItem = rawItem;
-        }
-
-        public String id() { return id; }
-        public String seller() { return seller; }
-        public String sellerUuid() { return sellerUuid; }
-        public boolean isMine() { return isMine; }
-        public int remaining() { return remaining; }
-        public Long unitPrice() { return unitPrice; }
-        public Long lotPrice() { return lotPrice; }
-        public String displayName() { return displayName; }
-        public ItemStack rawItem() { return rawItem; }
-    }
-
-    public static final class MarketHolder implements InventoryHolder {
-        private final int page;
-        private final int totalPages;
-        private final String query;
-        private final long buyerCoins;
-        private final Map<Integer, MarketListingEntry> listings = new HashMap<>();
-        private Inventory inventory;
-
-        public MarketHolder(int page, int totalPages, String query, long buyerCoins) {
-            this.page = page;
-            this.totalPages = totalPages;
-            this.query = query;
-            this.buyerCoins = buyerCoins;
-        }
-
-        public int getPage() { return page; }
-        public int getTotalPages() { return totalPages; }
-        public String getQuery() { return query; }
-        public long getBuyerCoins() { return buyerCoins; }
-
-        public void putListing(int slot, MarketListingEntry entry) {
-            listings.put(slot, entry);
-        }
-
-        public MarketListingEntry getListing(int slot) {
-            return listings.get(slot);
-        }
-
-        public void setInventory(Inventory inventory) {
-            this.inventory = inventory;
-        }
-
-        @Override
-        public Inventory getInventory() {
-            return inventory;
-        }
     }
 
     private void marketCommand(Player player, String[] args) {
@@ -3593,134 +2242,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    // --- Dynamic Chest GUI Holders -------------------------------------------
-
-    public static final class PsMenuHolder implements InventoryHolder {
-        private final com.google.gson.JsonArray blocks;
-        private final long coinBalance;
-        private Inventory inventory;
-
-        public PsMenuHolder(com.google.gson.JsonArray blocks, long coinBalance) {
-            this.blocks = blocks;
-            this.coinBalance = coinBalance;
-        }
-
-        public com.google.gson.JsonArray getBlocks() { return blocks; }
-        public long getCoinBalance() { return coinBalance; }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class MinerShopHolder implements InventoryHolder {
-        private final long coinBalance;
-        private Inventory inventory;
-
-        public MinerShopHolder(long coinBalance) {
-            this.coinBalance = coinBalance;
-        }
-
-        public long getCoinBalance() { return coinBalance; }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class MineConfirmHolder implements InventoryHolder {
-        private Inventory inventory;
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class RaidShopHolder implements InventoryHolder {
-        private final long coinBalance;
-        private Inventory inventory;
-
-        public RaidShopHolder(long coinBalance) {
-            this.coinBalance = coinBalance;
-        }
-
-        public long getCoinBalance() { return coinBalance; }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class MailboxHolder implements InventoryHolder {
-        private final com.google.gson.JsonArray pendingList;
-        private Inventory inventory;
-
-        public MailboxHolder(com.google.gson.JsonArray pendingList) {
-            this.pendingList = pendingList;
-        }
-
-        public com.google.gson.JsonArray getPendingList() { return pendingList; }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class CasinoHubHolder implements InventoryHolder {
-        private final long balance;
-        private Inventory inventory;
-
-        public CasinoHubHolder(long balance) {
-            this.balance = balance;
-        }
-        public long getBalance() { return balance; }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class LuckyChestHolder implements InventoryHolder {
-        private long balance;
-        private int betIndex;
-        private boolean spinning;
-        private String[] lastReels = new String[]{"diamond", "heart_of_the_sea", "trident"};
-        private long lastPayout = -1L;
-        private long lastMultX100 = 0L;
-        private Inventory inventory;
-
-        public LuckyChestHolder(long balance, int betIndex) {
-            this.balance = balance;
-            this.betIndex = betIndex;
-        }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    public static final class MinesweeperHolder implements InventoryHolder {
-        private long balance;
-        private int betIndex;
-        private int minesPresetIndex;
-        private boolean busy;
-        private com.google.gson.JsonObject round;
-        private Inventory inventory;
-
-        public MinesweeperHolder(long balance, int betIndex, int minesPresetIndex, com.google.gson.JsonObject round) {
-            this.balance = balance;
-            this.betIndex = betIndex;
-            this.minesPresetIndex = minesPresetIndex;
-            this.round = round;
-        }
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
-    static final class InspectGuiHolder implements InventoryHolder {
-        private final UUID targetUuid;
-        private final String targetName;
-        private final String mode; // "inv" or "ec"
-        private boolean offline;
-        private Inventory inventory;
-
-        InspectGuiHolder(UUID targetUuid, String targetName, String mode, boolean offline) {
-            this.targetUuid = targetUuid;
-            this.targetName = targetName;
-            this.mode = mode;
-            this.offline = offline;
-        }
-
-        public void setInventory(Inventory inventory) { this.inventory = inventory; }
-        @Override public Inventory getInventory() { return inventory; }
-    }
-
     @EventHandler
     public void onDynamicGuiClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
@@ -3849,7 +2370,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 "§c[Private] Protection Cores are soulbound and cannot be dropped.")));
         }
     }
-
 
     // --- Telling unlinked players where to go ---------------------------------
 
@@ -4055,121 +2575,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             PREFIX + "Get a code at " + panelUrl + ", then type /website link <code> here."
         ));
     }
-
-    // --- Economy: independent durable outbox; never reuses statistics as money. ---
-    private record EconomyKey(UUID uuid, String day, String contract) {}
-    static final class EconomyCount {
-        long seconds,kills,fish,crops,mined,smelted,wood,beds,privates,smeltedAny,ranching,starterProgress;
-        long[] snapshot(){return new long[]{Math.min(86400,seconds),Math.min(10000,kills),Math.min(10000,fish),Math.min(10000,crops),Math.min(10000,mined),Math.min(10000,smelted),Math.min(10000,wood),Math.min(10000,beds),Math.min(10000,privates),Math.min(10000,smeltedAny),Math.min(10000,ranching),Math.min(10000,starterProgress)};}
-        void subtract(long[] accepted){seconds-=accepted[0];kills-=accepted[1];fish-=accepted[2];crops-=accepted[3];mined-=accepted[4];smelted-=accepted[5];wood-=accepted[6];beds-=accepted[7];privates-=accepted[8];smeltedAny-=accepted[9];ranching-=accepted[10];starterProgress-=accepted[11];}
-        boolean empty(){return seconds==0&&kills==0&&fish==0&&crops==0&&mined==0&&smelted==0&&wood==0&&beds==0&&privates==0&&smeltedAny==0&&ranching==0&&starterProgress==0;}
-    }
-    static final class QuestRules {
-        record StarterQuest(int stage, String kind, String title, String desc, String titleRu, String descRu, String iconName) {
-            String title(boolean en) { return en ? title : titleRu; }
-            String desc(boolean en) { return (en ? desc : descRu).replace("{n}", Integer.toString(target())); }
-            int target() { return (int) ServerRules.current().starterQuests().get(kind)[0]; }
-            long reward() { return ServerRules.current().starterQuests().get(kind)[1]; }
-        }
-        static final List<String> CHAPTER_TITLES = List.of(
-            "I · First Shelter",
-            "II · Camp & Iron",
-            "III · Deep Mines & Ores",
-            "IV · Homestead & Craft",
-            "V · Ranch & Fishing",
-            "VI · Diamonds, Nether & Mastery"
-        );
-        static final List<String> CHAPTER_TITLES_RU = List.of(
-            "I · Первый приют",
-            "II · Лагерь и железо",
-            "III · Глубины и руды",
-            "IV · Усадьба и ремесло",
-            "V · Ферма и рыбалка",
-            "VI · Алмазы, Незер и мастерство"
-        );
-        static String chapterTitle(int chapterIdx, boolean en) {
-            List<String> list = en ? CHAPTER_TITLES : CHAPTER_TITLES_RU;
-            return list.get(Math.max(0, Math.min(list.size() - 1, chapterIdx)));
-        }
-        static final List<StarterQuest> STARTER_QUESTS = List.of(
-            new StarterQuest(1,  "starter_wood",    "Wood Gathering",    "Chop {n} natural wood logs",                "Заготовка древесины",  "Срубите {n} природных брёвен", "OAK_LOG"),
-            new StarterQuest(2,  "starter_05",      "Stone Mason",       "Mine {n} stone or deepslate blocks",        "Каменотёс",            "Добудьте {n} камня или глубинного сланца", "COBBLESTONE"),
-            new StarterQuest(3,  "starter_07",      "Storage Master",    "Craft {n} wooden chests",                    "Мастер хранения",      "Скрафтите {n} деревянных сундука", "CHEST"),
-            new StarterQuest(4,  "starter_08",      "Warm Hearth",       "Craft {n} furnaces or blast furnaces",       "Тёплый очаг",          "Скрафтите {n} печи или плавильни", "FURNACE"),
-            new StarterQuest(5,  "starter_09",      "Coal Seeker",       "Mine {n} natural coal ore",                 "Угольная жила",        "Добудьте {n} природной угольной руды", "COAL_ORE"),
-            new StarterQuest(6,  "starter_06",      "Light the Dark",    "Craft {n} torches",                         "Прочь, темнота!",      "Скрафтите {n} факелов", "TORCH"),
-            new StarterQuest(7,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней", "RED_BED"),
-            new StarterQuest(8,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)", "LODESTONE"),
-            new StarterQuest(9,  "starter_13",      "Copper Prospector", "Mine {n} natural copper ore",               "Разведчик меди",       "Добудьте {n} природной медной руды", "COPPER_ORE"),
-            new StarterQuest(10, "starter_iron",    "The Iron Forge",    "Mine {n} iron ore & smelt {n} ingots",       "Железная кузница",     "Добудьте {n} железной руды и выплавьте {n} слитков", "BLAST_FURACE"),
-            new StarterQuest(11, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит", "SHIELD"),
-            new StarterQuest(12, "starter_15",      "Iron Armorer",      "Craft {n} iron armor pieces",                "Железный бронник",     "Скрафтите {n} части железной брони", "IRON_CHESTPLATE"),
-            new StarterQuest(13, "starter_25",      "Redstone Spark",    "Mine {n} natural redstone ore",             "Искра редстоуна",      "Добудьте {n} природной редстоуновой руды", "REDSTONE_ORE"),
-            new StarterQuest(14, "starter_26",      "Lapis Scholar",     "Mine {n} natural lapis lazuli ore",          "Знаток лазурита",      "Добудьте {n} природной лазуритовой руды", "LAPIS_ORE"),
-            new StarterQuest(15, "starter_27",      "Gold Rush",         "Mine {n} natural gold ore",                 "Золотая лихорадка",    "Добудьте {n} природной золотой руды", "GOLD_ORE"),
-            new StarterQuest(16, "starter_28",      "Goldsmith",         "Smelt {n} gold ingots",                     "Золотых дел мастер",   "Выплавьте {n} золотых слитков", "GOLD_INGOT"),
-            new StarterQuest(17, "starter_29",      "Diamond Hunter",    "Mine {n} natural diamond ore",               "Охотник за алмазами",  "Добудьте {n} природной алмазной руды", "DIAMOND_ORE"),
-            new StarterQuest(18, "starter_36",      "Grand Miner",       "Mine {n} natural ores of any kind",         "Великий шахтёр",       "Добудьте {n} природные руды любого типа", "EMERALD_ORE"),
-            new StarterQuest(19, "starter_23",      "Fletcher",          "Craft {n} arrows",                          "Лучник",               "Скрафтите {n} стрел", "ARROW"),
-            new StarterQuest(20, "starter_18",      "Night Watch",       "Slay {n} natural hostile mobs",              "Ночной дозор",         "Убейте {n} природных враждебных мобов", "IRON_SWORD"),
-            new StarterQuest(21, "starter_17",      "Chef's Grill",      "Cook {n} meats or fish in a furnace",       "Шеф-повар",            "Приготовьте {n} порций мяса или рыбы в печи", "COOKED_BEEF"),
-            new StarterQuest(22, "starter_11",      "Glassmaker",        "Smelt {n} sand into glass",                 "Стеклодув",            "Переплавьте {n} песка в стекло", "GLASS"),
-            new StarterQuest(23, "starter_19",      "Timber Baron",      "Chop {n} natural wood logs",                "Лесной магнат",        "Срубите {n} природных бревна", "SPRUCE_LOG"),
-            new StarterQuest(24, "starter_12",      "First Harvest",     "Harvest {n} mature crops",                  "Первый урожай",        "Соберите {n} спелых культур с грядок", "WHEAT"),
-            new StarterQuest(25, "starter_10",      "Baker's Dozen",     "Bake {n} loaves of bread",                   "Пекарь",               "Испеките {n} буханок хлеба", "BREAD"),
-            new StarterQuest(26, "starter_20",      "Wool Gatherer",     "Shear {n} sheep for wool",                   "Стригаль",             "Постригите {n} овец ножницами", "WHITE_WOOL"),
-            new StarterQuest(27, "starter_21",      "Animal Breeder",    "Breed {n} farm animals",                     "Животновод",           "Разведите {n} фермерских животных", "WHEAT_SEEDS"),
-            new StarterQuest(28, "starter_22",      "Bountiful Fields",  "Harvest {n} mature crops",                  "Богатые поля",         "Соберите {n} спелые культуры", "HAY_BLOCK"),
-            new StarterQuest(29, "starter_24",      "Loyal Companion",   "Tame {n} wolf, cat, parrot, or horse",       "Верный спутник",       "Приручите волка, кота, попугая или лошадь", "BONE"),
-            new StarterQuest(30, "starter_16",      "Angler's Debut",    "Catch {n} fish with a rod",                  "Дебют рыбака",         "Поймайте {n} рыб на удочку", "FISHING_ROD"),
-            new StarterQuest(31, "starter_30",      "Diamond Toolsmith", "Craft {n} diamond tool or weapon",           "Алмазный кузнец",      "Скрафтите {n} алмазный инструмент или оружие", "DIAMOND_PICKAXE"),
-            new StarterQuest(32, "starter_32",      "Obsidian Breaker",  "Mine {n} natural obsidian blocks",           "Разрушитель обсидиана", "Добудьте {n} блоков природного обсидиана", "OBSIDIAN"),
-            new StarterQuest(33, "starter_31",      "Arcane Table",      "Enchant {n} items at an enchanting table",   "Чародей",              "Зачаруйте {n} предмета на столе зачарования", "ENCHANTING_TABLE"),
-            new StarterQuest(34, "starter_33",      "Quartz Miner",      "Mine {n} nether quartz ore",                "Кварцевый старатель",  "Добудьте {n} незер-кварцевой руды", "NETHER_QUARTZ_ORE"),
-            new StarterQuest(35, "starter_34",      "Deep Stalker",      "Slay {n} natural hostile mobs",             "Охотник глубин",       "Убейте {n} природных враждебных мобов", "NETHERITE_SWORD"),
-            new StarterQuest(36, "starter_35",      "Master Angler",     "Catch {n} fish with a rod",                 "Мастер рыбалки",       "Поймайте {n} рыб на удочку", "HEART_OF_THE_SEA")
-        );
-        static StarterQuest starterByStage(int stage){return (stage>=1&&stage<=STARTER_QUESTS.size())?STARTER_QUESTS.get(stage-1):null;}
-        static StarterQuest starterByKind(String kind){for(var q:STARTER_QUESTS)if(q.kind().equals(kind))return q;return null;}
-        static boolean isDailyKind(String kind){return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").contains(kind);}
-        static boolean fish(String type){return List.of("COD","SALMON","TROPICAL_FISH","PUFFERFISH").contains(type);}
-        static boolean harvest(String type,int age,int max){return max>0&&age==max&&List.of("WHEAT","CARROTS","POTATOES","BEETROOTS").contains(type);}
-        static boolean stoneBlock(String type){return List.of("STONE","COBBLESTONE","DEEPSLATE","COBBLED_DEEPSLATE","ANDESITE","DIORITE","GRANITE","TUFF").contains(type);}
-        static boolean cookedFood(String type){return List.of("COOKED_BEEF","COOKED_PORKCHOP","COOKED_CHICKEN","COOKED_MUTTON","COOKED_RABBIT","COOKED_COD","COOKED_SALMON","BAKED_POTATO").contains(type);}
-        static boolean smeltable(String type){return cookedFood(type)||List.of("IRON_INGOT","GOLD_INGOT","COPPER_INGOT","NETHERITE_SCRAP","GLASS","SMOOTH_STONE","STONE","BRICK","NETHER_BRICK","CHARCOAL","TERRACOTTA").contains(type);}
-        static boolean ironArmor(String type){return List.of("IRON_HELMET","IRON_CHESTPLATE","IRON_LEGGINGS","IRON_BOOTS").contains(type);}
-        static boolean diamondTool(String type){return List.of("DIAMOND_PICKAXE","DIAMOND_AXE","DIAMOND_SHOVEL","DIAMOND_HOE","DIAMOND_SWORD").contains(type);}
-        static boolean isArtificialSpawnReason(String reason) {
-            if (reason == null) return false;
-            return switch (reason) {
-                case "SPAWNER", "SPAWNER_EGG", "TRIAL_SPAWNER", "DISPENSE_EGG",
-                     "COMMAND", "CUSTOM", "BUILD_IRONGOLEM", "BUILD_SNOWMAN",
-                     "BUILD_WITHER", "CURED", "BREEDING" -> true;
-                default -> false;
-            };
-        }
-        static int computeCraftedAmount(boolean isShiftClick, String clickType, String actionName,
-                                        int perCraft, int maxStackSize,
-                                        boolean cursorEmpty, boolean cursorMatchesResult, int cursorAmount,
-                                        boolean hotbarTargetEmpty, int maxCrafts, int storageFreeSpace) {
-            if (perCraft <= 0 || maxStackSize <= 0) return 0;
-            if ("NOTHING".equals(actionName) || "MIDDLE".equals(clickType) || "CREATIVE".equals(clickType)) return 0;
-            if (isShiftClick) {
-                if (maxCrafts <= 0 || storageFreeSpace < perCraft) return 0;
-                int craftsThatFit = storageFreeSpace / perCraft;
-                return Math.min(maxCrafts, craftsThatFit) * perCraft;
-            }
-            if ("NUMBER_KEY".equals(clickType)) {
-                return hotbarTargetEmpty ? perCraft : 0;
-            }
-            if ("DROP".equals(clickType) || "CONTROL_DROP".equals(clickType)) {
-                return cursorEmpty ? perCraft : 0;
-            }
-            if (cursorEmpty) return perCraft;
-            if (cursorMatchesResult && cursorAmount + perCraft <= maxStackSize) return perCraft;
-            return 0;
-        }
-    }
     private final Object economyLock = new Object();
     private final Object economyFlushLock = new Object();
     private final Map<EconomyKey, EconomyCount> economyCounts = new LinkedHashMap<>();
@@ -4184,24 +2589,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String economyBase;
     private String internalBase;
     private final Map<String, PlacedPrivateBlock> placedPrivateBlocks = new ConcurrentHashMap<>();
-    private record OwnedPrivateMeta(
-        String id,
-        UUID ownerUuid,
-        String ownerName,
-        int blockIndex,
-        boolean placed,
-        String world,
-        int x,
-        int y,
-        int z,
-        int radius,
-        int fuelTier,
-        long t1,
-        long t2,
-        long t3,
-        long t4,
-        List<UUID> members
-    ) {}
     private final Map<String, OwnedPrivateMeta> ownedPrivateBlocks = new ConcurrentHashMap<>();
     private volatile boolean privateOwnershipLoaded = false;
     private final Map<UUID, Long> activeMineExpeditions = new ConcurrentHashMap<>();
@@ -4224,18 +2611,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private volatile boolean pluginShuttingDown = false;
     private volatile int lastLoggedPrivateBlockCount = -1;
-    private record PvpCombatTag(long expiresAtMs, UUID opponentUuid, String opponentName) {}
     private final Map<UUID, PvpCombatTag> pvpCombatTags = new ConcurrentHashMap<>();
     private final Map<UUID, net.kyori.adventure.bossbar.BossBar> pvpBossBars = new ConcurrentHashMap<>();
-
-    private static final class RegeneratingOreNode {
-        final Material originalMaterial;
-        final long regenAtMs;
-        RegeneratingOreNode(Material originalMaterial, long regenAtMs) {
-            this.originalMaterial = originalMaterial;
-            this.regenAtMs = regenAtMs;
-        }
-    }
 
     private void initializeEconomy() {
         internalBase = statsUrl.substring(0, statsUrl.length()-"/internal/stats/report".length()) + "/internal";
@@ -4994,20 +3371,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             case "ranching" -> "Breed, shear, or tame animals: " + progress + "/" + target;
             default -> "Natural hostile mobs: " + progress + "/" + target;
         };
-    }
-
-    static final class QuestHolder implements org.bukkit.inventory.InventoryHolder {
-        private final org.bukkit.inventory.Inventory inventory;
-        private final com.google.gson.JsonObject overview;
-        private final int chapter;
-        QuestHolder(int size, String title, com.google.gson.JsonObject overview, int chapter) {
-            this.inventory = org.bukkit.Bukkit.createInventory(this, size, net.kyori.adventure.text.Component.text(title));
-            this.overview = overview;
-            this.chapter = chapter;
-        }
-        @Override public org.bukkit.inventory.Inventory getInventory() { return inventory; }
-        com.google.gson.JsonObject getOverview() { return overview; }
-        int getChapter() { return chapter; }
     }
 
     static String formatQuestProgressBar(int current, int max, int barLength) {
@@ -6383,7 +4746,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<UUID, Long> lastXpBottleThrowAt = new ConcurrentHashMap<>();
     private final Map<UUID, java.util.Deque<Long>> xpBottleThrowWindow = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> xpBottleViolations = new ConcurrentHashMap<>();
-    private record AirHoverInfo(double x, double y, double z, int checks) {}
     private final Map<UUID, AirHoverInfo> airHoverState = new ConcurrentHashMap<>();
 
     private void checkAirStuckPlayers() {
@@ -7035,118 +5397,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         body.append("]}");
         return body.toString();
-    }
-
-    /**
-     * Per-player activity measured since plugin start. The tick task (an async
-     * scheduler thread), the block handlers (the main thread), and the flush
-     * (another async thread or the main thread on shutdown) all touch it, so
-     * every counter is atomic.
-     *
-     * <p>Distance is centi-blocks and damage is centi-hearts so fractional
-     * activity never rounds to zero between flushes; the panel stores exactly
-     * what is reported and the website converts for display.
-     */
-    private static final class Counters {
-        private final AtomicLong playSeconds = new AtomicLong();
-        private final AtomicLong blocksPlaced = new AtomicLong();
-        private final AtomicLong blocksBroken = new AtomicLong();
-        private final AtomicLong mobsKilled = new AtomicLong();
-        private final AtomicLong deaths = new AtomicLong();
-        private final AtomicLong distanceCm = new AtomicLong();
-        private final AtomicLong itemsCrafted = new AtomicLong();
-        private final AtomicLong fishCaught = new AtomicLong();
-        private final AtomicLong damageDealt = new AtomicLong();
-        private final AtomicLong damageTaken = new AtomicLong();
-        private final AtomicLong logins = new AtomicLong();
-        private final AtomicLong itemsPickedUp = new AtomicLong();
-        private final AtomicLong itemsEnchanted = new AtomicLong();
-        private final AtomicLong toolsBroken = new AtomicLong();
-        private final AtomicLong animalsBred = new AtomicLong();
-        private final AtomicLong timesSlept = new AtomicLong();
-        private final AtomicLong advancements = new AtomicLong();
-        private final AtomicLong oresMined = new AtomicLong();
-        private final AtomicLong logsChopped = new AtomicLong();
-        private final AtomicLong foragedItems = new AtomicLong();
-        private final AtomicLong cropsHarvested = new AtomicLong();
-        private final AtomicLong cropsPlanted = new AtomicLong();
-        private final AtomicLong sheepSheared = new AtomicLong();
-        private final AtomicLong honeyCollected = new AtomicLong();
-        private final AtomicLong composterUsed = new AtomicLong();
-        private final AtomicLong fishingTreasures = new AtomicLong();
-        private final AtomicLong fishingJunk = new AtomicLong();
-        private final AtomicLong jumps = new AtomicLong();
-        private final AtomicLong foodEaten = new AtomicLong();
-        private final AtomicLong itemsSmelted = new AtomicLong();
-        private final AtomicLong villagerTrades = new AtomicLong();
-        private final AtomicLong raidsWon = new AtomicLong();
-    }
-
-    /**
-     * The growth for one player since the last accepted report. The username is
-     * filled in before the batch is sent, because a player measured before they
-     * are named must wait for the name rather than ship a report the panel would
-     * reject; the accessors the flush uses do not require the name yet.
-     */
-    private record Delta(
-        UUID uuid,
-        String username,
-        long playSeconds,
-        long blocksPlaced,
-        long blocksBroken,
-        long mobsKilled,
-        long deaths,
-        long distanceCm,
-        long itemsCrafted,
-        long fishCaught,
-        long damageDealt,
-        long damageTaken,
-        long logins,
-        long itemsPickedUp,
-        long itemsEnchanted,
-        long toolsBroken,
-        long animalsBred,
-        long timesSlept,
-        long advancements,
-        long oresMined,
-        long logsChopped,
-        long foragedItems,
-        long cropsHarvested,
-        long cropsPlanted,
-        long sheepSheared,
-        long honeyCollected,
-        long composterUsed,
-        long fishingTreasures,
-        long fishingJunk,
-        long jumps,
-        long foodEaten,
-        long itemsSmelted,
-        long villagerTrades,
-        long raidsWon
-    ) {
-        boolean isEmpty() {
-            return playSeconds <= 0 && blocksPlaced <= 0 && blocksBroken <= 0
-                && mobsKilled <= 0 && deaths <= 0 && distanceCm <= 0
-                && itemsCrafted <= 0 && fishCaught <= 0 && damageDealt <= 0
-                && damageTaken <= 0 && logins <= 0 && itemsPickedUp <= 0
-                && itemsEnchanted <= 0 && toolsBroken <= 0 && animalsBred <= 0
-                && timesSlept <= 0 && advancements <= 0
-                && oresMined <= 0 && logsChopped <= 0 && foragedItems <= 0
-                && cropsHarvested <= 0 && cropsPlanted <= 0 && sheepSheared <= 0
-                && honeyCollected <= 0 && composterUsed <= 0 && fishingTreasures <= 0
-                && fishingJunk <= 0 && jumps <= 0 && foodEaten <= 0
-                && itemsSmelted <= 0 && villagerTrades <= 0 && raidsWon <= 0;
-        }
-
-        Delta withUsername(String name) {
-            return new Delta(uuid, name, playSeconds, blocksPlaced, blocksBroken,
-                mobsKilled, deaths, distanceCm, itemsCrafted, fishCaught,
-                damageDealt, damageTaken, logins, itemsPickedUp, itemsEnchanted,
-                toolsBroken, animalsBred, timesSlept, advancements,
-                oresMined, logsChopped, foragedItems, cropsHarvested, cropsPlanted,
-                sheepSheared, honeyCollected, composterUsed, fishingTreasures,
-                fishingJunk, jumps, foodEaten, itemsSmelted, villagerTrades, raidsWon);
-        }
     }
 
     /** Read and save skin choices off-thread; touch live Player objects only on the server thread. */
@@ -7929,8 +6179,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private final Object marketSyncLock = new Object();
 
-    private enum Pass { EMPTY, APPLIED, WAITING }
-
     /** One pass over the queue, for everyone or for one player. Passes must not
      * overlap: the player keeps only the latest receipt, so a second pass holding
      * an already finished task would not recognise it and deliver it again. */
@@ -7978,27 +6226,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return Pass.WAITING;
         }
         return pass;
-    }
-
-    /** Where a delivery goes. */
-    static final class DeliveryRules {
-        /** How many items each of the 36 storage slots receives: stacks of the same item
-         * are filled up first, then empty slots. {@code stored} gives 0 for an empty slot,
-         * the amount for the same item and -1 for anything else. Null when not everything
-         * fits, because a delivery is never split. */
-        static int[] place(int quantity, int max, java.util.function.IntUnaryOperator stored) {
-            int[] added = new int[36];
-            int left = quantity;
-            for (int round = 0; round < 2; round++) {
-                for (int i = 0; i < 36 && left > 0; i++) {
-                    int has = stored.applyAsInt(i);
-                    if (round == 0 ? has <= 0 || has >= max : has != 0) continue;
-                    added[i] = Math.min(left, max - has);
-                    left -= added[i];
-                }
-            }
-            return left == 0 ? added : null;
-        }
     }
 
     /** Before the shared queue, fuel and purchases kept receipts of their own. A delivery
@@ -8213,7 +6440,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (iconsUrl.isBlank() || pluginShuttingDown) {
             return;
         }
-        java.io.File pluginFile = getFile();
+        java.io.File pluginFile = jarFile();
         if (pluginFile == null || !pluginFile.isFile()) {
             return;
         }
@@ -9764,11 +7991,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private record LocalizedHoloSpec(
-            double x, double y, double z, float yaw, float pitch,
-            float scale, boolean shadow, org.bukkit.entity.Display.Billboard billboard,
-            String ruMini, String enMini) {}
-
     private final java.util.List<org.bukkit.entity.TextDisplay> ruHolograms = new java.util.ArrayList<>();
     private final java.util.List<org.bukkit.entity.TextDisplay> enHolograms = new java.util.ArrayList<>();
 
@@ -10750,7 +8972,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private long tabTick = 0;
-    private record PlayerPrefixInfo(String prefix, String color, int priority) {}
     private final Map<String, PlayerPrefixInfo> playerPrefixes = new ConcurrentHashMap<>();
 
     private long scoreboardTick = 0;
@@ -10765,8 +8986,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private static final int AB_PRIO_ZONE = 2;
     private static final int AB_PRIO_DENY = 3;
     private static final int AB_PRIO_CRITICAL = 4;
-
-    private record ActionBarEntry(int priority, long expiresAtMs, String message) {}
 
     private boolean isActionBarDisabled(Player player) {
         if (player == null) return false;
@@ -11555,7 +9774,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         long nowMs = System.currentTimeMillis();
         PvpCombatTag tag = pvpCombatTags.get(uuid);
-        long pvpLeft = tag != null ? PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs, nowMs) : 0L;
+        long pvpLeft = tag != null ? PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), nowMs) : 0L;
         if (pvpLeft > 0) {
             lines.add("<color:#f87171>⚔ PvP:</color> <color:#fca5a5><bold>" + ScoreboardRules.formatCooldown(pvpLeft) + "</bold></color>");
         }
@@ -12570,30 +10789,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             task.cancel();
             player.sendMessage(tr(player, "§c[Приват] ", "§c[Private] ") + reason);
             player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 0.8f);
-        }
-    }
-
-    // --- Shop purchases: charged at most once, delivered by the shared queue. ------
-
-    /** One purchase from the first request until the panel's final word. The panel puts
-     *  the item into the delivery queue in the transaction that takes the coins, so
-     *  nothing here has to survive a restart. {@code receipt} is only kept for travel. */
-    private static final class Purchase {
-        final String id;
-        final UUID uuid;
-        final String kind;
-        final int param;
-        final Location destination;
-        volatile String receipt;
-        volatile boolean busy;
-        volatile boolean delayed;
-
-        Purchase(String id, UUID uuid, String kind, int param, Location destination) {
-            this.id = id;
-            this.uuid = uuid;
-            this.kind = kind;
-            this.param = param;
-            this.destination = destination;
         }
     }
 
@@ -16559,8 +14754,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     /** Chat waiting while the panel is down. Enough for a long outage, still bounded. */
     private static final int CHAT_QUEUE_LIMIT = 5000;
-    record ChatSyncItem(String id, String senderName, String uuid, String text) {}
-    record DmSyncItem(String id, String senderName, String senderUuid, String recipientName, String text) {}
 
     private void tellCommand(Player player, String[] args) {
         if (args.length < 2) {
@@ -16831,23 +15024,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    // --- Extended Web Admin Panel: Metrics, Console, Moderation ----------------
-
-    record AdminOnlinePlayerDto(
-        String uuid,
-        String username,
-        int ping,
-        String world,
-        int x,
-        int y,
-        int z,
-        double health,
-        boolean is_muted
-    ) {}
-
-    record CommandResult(String requestId, List<String> output, boolean success) {}
-    record MuteInfo(String username, String reason, long expiresAt) {}
-
     private final ConcurrentLinkedQueue<String> adminConsoleLogQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<CommandResult> completedCommandsQueue = new ConcurrentLinkedQueue<>();
     private final Map<String, MuteInfo> activeMutes = new ConcurrentHashMap<>();
@@ -16888,7 +15064,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private void queueAdminLog(String line) {
+    void queueAdminLog(String line) {
         if (line == null) return;
         String cleaned = stripAnsi(line).strip();
         if (cleaned.isEmpty()) return;
@@ -17018,28 +15194,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    /** The server's log stream, formatted as the console terminal shows it. */
-    private static final class AdminConsoleAppender
-        extends org.apache.logging.log4j.core.appender.AbstractAppender {
-        private final LinkBridgePlugin plugin;
-
-        AdminConsoleAppender(LinkBridgePlugin plugin) {
-            super("LinkBridgeAdminConsole", null, null, false);
-            this.plugin = plugin;
-        }
-
-        @Override
-        public void append(org.apache.logging.log4j.core.LogEvent event) {
-            if (event == null || event.getMessage() == null) return;
-            String message = event.getMessage().getFormattedMessage();
-            if (message == null || message.isBlank()) return;
-            plugin.queueAdminLog("[" + event.getLevel().name() + "] " + message);
-            plugin.captureCommandOutput(message);
-        }
-    }
-
     /** Lines a running dashboard command prints, collected on its own thread. */
-    private void captureCommandOutput(String message) {
+    void captureCommandOutput(String message) {
         if (commandOutputThread != Thread.currentThread()) return;
         synchronized (commandOutputStream) {
             commandOutputStream.add(stripAnsi(message));
@@ -17517,22 +15673,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    // --- Clan & Factions System ---------------------------------------------
-
-    public record ClanHome(String world, double x, double y, double z, float yaw, float pitch) {}
-    public record ClanCacheEntry(
-        UUID id,
-        String tag,
-        String name,
-        UUID leaderUuid,
-        long coins,
-        ClanHome home,
-        Set<UUID> members,
-        Set<String> allies,
-        Set<String> truces,
-        Set<String> wars
-    ) {}
-
     private final Map<UUID, UUID> playerToClanId = new ConcurrentHashMap<>();
     private final Map<UUID, ClanCacheEntry> clansById = new ConcurrentHashMap<>();
     private final Map<String, UUID> clanTagToId = new ConcurrentHashMap<>();
@@ -17722,7 +15862,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         if (targetPlayer != null && targetPlayer.isOnline()) {
                             UUID clanId = playerToClanId.get(playerUuid);
                             ClanCacheEntry c = clanId != null ? clansById.get(clanId) : null;
-                            String tag = c != null ? c.tag : "clan";
+                            String tag = c != null ? c.tag() : "clan";
                             targetPlayer.sendMessage(Component.text(
                                 String.format(Locale.ROOT,
                                     tr(targetPlayer,
@@ -17822,21 +15962,21 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     return;
                 }
                 ClanCacheEntry clan = clansById.get(clanId);
-                if (clan == null || clan.home == null) {
+                if (clan == null || clan.home() == null) {
                     player.sendMessage(en ? "§c[Clan] Your clan has not set a home point yet! Leaders can use /clan sethome." : "§c[Клан] Точка дома клана ещё не задана! Лидер может поставить её через /clan sethome.");
                     return;
                 }
-                ClanHome h = clan.home;
-                if ("mine_world".equals(h.world)) {
+                ClanHome h = clan.home();
+                if ("mine_world".equals(h.world())) {
                     player.sendMessage(en ? "§c[Clan] Invalid clan home world." : "§c[Клан] Некорректный мир точки дома клана.");
                     return;
                 }
-                World w = getServer().getWorld(h.world);
+                World w = getServer().getWorld(h.world());
                 if (w == null) {
                     player.sendMessage(en ? "§c[Clan] Home world is currently unavailable." : "§c[Клан] Мир базы клана сейчас недоступен.");
                     return;
                 }
-                Location targetLoc = new Location(w, h.x, h.y, h.z, h.yaw, h.pitch);
+                Location targetLoc = new Location(w, h.x(), h.y(), h.z(), h.yaw(), h.pitch());
                 player.sendMessage(en ? "§a[Clan] Teleporting to clan home..." : "§a[Клан] Телепортация на базу клана...");
                 player.teleport(targetLoc);
                 player.playSound(targetLoc, Sound.ITEM_CHORUS_FRUIT_TELEPORT, 1.0f, 1.0f);
@@ -17876,7 +16016,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     player.sendMessage(String.format(Locale.ROOT,
                         en ? "§6[Clan Bank] §eClan §b[%s] §eTreasury: §6%s coins§e. Use §a/clan bank deposit <amt> §eor §a/clan bank withdraw <amt>§e."
                            : "§6[Казна клана] §eКлан §b[%s]§e: §6%s монет§e. Используйте §a/clan bank deposit <сумма> §eили §a/clan bank withdraw <сумма>§e.",
-                        clan.tag, String.format(Locale.ROOT, "%,d", clan.coins)));
+                        clan.tag(), String.format(Locale.ROOT, "%,d", clan.coins())));
                 } else {
                     player.sendMessage(en ? "§c[Clan] Clan information is refreshing, try again in a moment." : "§c[Клан] Данные клана обновляются, попробуйте через секунду.");
                 }
@@ -17898,16 +16038,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     player.sendMessage(en ? "§c[Clan] Clan not found." : "§c[Клан] Клан не найден.");
                     return;
                 }
-                player.sendMessage(String.format(Locale.ROOT, en ? "§6§l==== [Clan: [%s] %s] ====" : "§6§l==== [Клан: [%s] %s] ====", clan.tag, clan.name));
+                player.sendMessage(String.format(Locale.ROOT, en ? "§6§l==== [Clan: [%s] %s] ====" : "§6§l==== [Клан: [%s] %s] ====", clan.tag(), clan.name()));
                 player.sendMessage(String.format(Locale.ROOT,
                     en ? "§7Members: §f%d §7| Treasury: §6%s coins" : "§7Участников: §f%d §7| Казна: §6%s монет",
-                    clan.members.size(), String.format(Locale.ROOT, "%,d", clan.coins)));
+                    clan.members().size(), String.format(Locale.ROOT, "%,d", clan.coins())));
                 player.sendMessage(String.format(Locale.ROOT,
                     en ? "§7Home: %s" : "§7Дом клана: %s",
-                    clan.home != null ? (en ? "§aSet" : "§aУстановлен") : (en ? "§cNone" : "§cНе задан")));
-                if (!clan.allies.isEmpty()) player.sendMessage((en ? "§aAllies: §f" : "§aСоюзники: §f") + String.join(", ", clan.allies));
-                if (!clan.wars.isEmpty()) player.sendMessage((en ? "§cWars: §f" : "§cВойны: §f") + String.join(", ", clan.wars));
-                if (!clan.truces.isEmpty()) player.sendMessage((en ? "§bTruces: §f" : "§bПеремирия: §f") + String.join(", ", clan.truces));
+                    clan.home() != null ? (en ? "§aSet" : "§aУстановлен") : (en ? "§cNone" : "§cНе задан")));
+                if (!clan.allies().isEmpty()) player.sendMessage((en ? "§aAllies: §f" : "§aСоюзники: §f") + String.join(", ", clan.allies()));
+                if (!clan.wars().isEmpty()) player.sendMessage((en ? "§cWars: §f" : "§cВойны: §f") + String.join(", ", clan.wars()));
+                if (!clan.truces().isEmpty()) player.sendMessage((en ? "§bTruces: §f" : "§bПеремирия: §f") + String.join(", ", clan.truces()));
             }
 
             case "ally", "enemy", "war", "neutral", "truce" -> {
@@ -18331,28 +16471,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return false;
     }
 
-    static final class BankGuiHolder implements org.bukkit.inventory.InventoryHolder {
-        private org.bukkit.inventory.Inventory inventory;
-        private final long pocketCoins;
-        private final long bankCoins;
-        private final boolean linked;
-        private final String webAccount;
-
-        BankGuiHolder(long pocketCoins, long bankCoins, boolean linked, String webAccount) {
-            this.pocketCoins = pocketCoins;
-            this.bankCoins = bankCoins;
-            this.linked = linked;
-            this.webAccount = webAccount;
-        }
-
-        public void setInventory(org.bukkit.inventory.Inventory inventory) { this.inventory = inventory; }
-        @Override public org.bukkit.inventory.Inventory getInventory() { return inventory; }
-        public long getPocketCoins() { return pocketCoins; }
-        public long getBankCoins() { return bankCoins; }
-        public boolean isLinked() { return linked; }
-        public String getWebAccount() { return webAccount; }
-    }
-
     @EventHandler
     public void onBankGuiClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
@@ -18725,260 +16843,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 getLogger().warning("Failed to report territory alert: " + e.getMessage());
             }
         });
-    }
-
-    /** Bounded NBT codec. Keeps every player tag, and atomically replaces only the
-     * selected inventory entry plus a replay receipt in Bukkit's persistent data. */
-    static final class InventoryNbt {
-        static final String RECEIPT = "linkbridge:inventory_delete";
-        record Tag(int type, Object value) {}
-        record Tags(int type, List<Tag> values) {}
-        final Map<String, Tag> root;
-        private InventoryNbt(Map<String, Tag> root) { this.root = root; }
-        static Map<String, Tag> compound(Tag tag) throws IOException {
-            if (tag == null || tag.type != 10) throw new IOException("Expected compound");
-            @SuppressWarnings("unchecked") var map = (Map<String, Tag>) tag.value;
-            return map;
-        }
-        static InventoryNbt read(byte[] compressed) throws IOException {
-            try (var gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
-                byte[] bytes = gzip.readNBytes(16 * 1024 * 1024 + 1);
-                if (bytes.length > 16 * 1024 * 1024) throw new IOException("Player data too large");
-                var in = new DataInputStream(new ByteArrayInputStream(bytes));
-                if (in.readUnsignedByte() != 10) throw new IOException("Invalid NBT root");
-                in.readUTF();
-                var result = new InventoryNbt(compound(readTag(in, 10, 0)));
-                if (in.available() != 0) throw new IOException("Trailing NBT");
-                return result;
-            }
-        }
-        static int length(DataInputStream in) throws IOException {
-            int n = in.readInt();
-            if (n < 0 || n > 1048576) throw new IOException("Invalid NBT length");
-            return n;
-        }
-        private static Tag readTag(DataInputStream in, int type, int depth) throws IOException {
-            if (depth > 64) throw new IOException("NBT nesting limit");
-            Object value = switch (type) {
-                case 1 -> in.readByte(); case 2 -> in.readShort(); case 3 -> in.readInt();
-                case 4 -> in.readLong(); case 5 -> in.readFloat(); case 6 -> in.readDouble();
-                case 7 -> { byte[] a = new byte[length(in)]; in.readFully(a); yield a; }
-                case 8 -> in.readUTF();
-                case 9 -> {
-                    int child = in.readUnsignedByte(), count = length(in);
-                    if (child == 0 && count != 0) throw new IOException("Invalid list");
-                    var list = new ArrayList<Tag>();
-                    for (int i=0; i<count; i++) list.add(readTag(in, child, depth+1));
-                    yield new Tags(child, list);
-                }
-                case 10 -> {
-                    var map = new TreeMap<String, Tag>();
-                    int child;
-                    while ((child = in.readUnsignedByte()) != 0) {
-                        String name = in.readUTF();
-                        if (map.put(name, readTag(in, child, depth+1)) != null) throw new IOException("Duplicate tag");
-                    }
-                    yield map;
-                }
-                case 11 -> { int[] a = new int[length(in)]; for(int i=0;i<a.length;i++) a[i]=in.readInt(); yield a; }
-                case 12 -> { long[] a = new long[length(in)]; for(int i=0;i<a.length;i++) a[i]=in.readLong(); yield a; }
-                default -> throw new IOException("Unknown NBT type");
-            };
-            return new Tag(type, value);
-        }
-        private static void writeTag(DataOutputStream out, Tag tag) throws IOException {
-            switch(tag.type) {
-                case 1 -> out.writeByte((Byte)tag.value); case 2 -> out.writeShort((Short)tag.value);
-                case 3 -> out.writeInt((Integer)tag.value); case 4 -> out.writeLong((Long)tag.value);
-                case 5 -> out.writeFloat((Float)tag.value); case 6 -> out.writeDouble((Double)tag.value);
-                case 7 -> { var a=(byte[])tag.value; out.writeInt(a.length); out.write(a); }
-                case 8 -> out.writeUTF((String)tag.value);
-                case 9 -> {
-                    var a=(Tags)tag.value;
-                    int elemType = (a.type == 0 && !a.values.isEmpty()) ? a.values.get(0).type : a.type;
-                    out.writeByte(elemType);
-                    out.writeInt(a.values.size());
-                    for(var t:a.values) writeTag(out,t);
-                }
-                case 10 -> {
-                    for(var entry:new TreeMap<>(compound(tag)).entrySet()) {
-                        out.writeByte(entry.getValue().type); out.writeUTF(entry.getKey()); writeTag(out,entry.getValue());
-                    }
-                    out.writeByte(0);
-                }
-                case 11 -> { var a=(int[])tag.value; out.writeInt(a.length); for(int n:a) out.writeInt(n); }
-                case 12 -> { var a=(long[])tag.value; out.writeInt(a.length); for(long n:a) out.writeLong(n); }
-                default -> throw new IOException("Unknown NBT type");
-            }
-        }
-        byte[] bytes() throws IOException {
-            var buffer = new ByteArrayOutputStream();
-            try(var out=new DataOutputStream(new GZIPOutputStream(buffer))) {
-                out.writeByte(10); out.writeUTF(""); writeTag(out,new Tag(10,root));
-            }
-            return buffer.toByteArray();
-        }
-        static String fingerprint(byte[] item) throws Exception { return fingerprint(read(item).root); }
-        static String fingerprint(Map<String, Tag> item) throws Exception {
-            var normalized = new TreeMap<>(item);
-            normalized.remove("DataVersion"); normalized.remove("Slot"); normalized.remove("slot");
-            var buffer = new ByteArrayOutputStream();
-            writeTag(new DataOutputStream(buffer), new Tag(10,normalized));
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(buffer.toByteArray()));
-        }
-        Tags inventory() throws IOException {
-            Tag tag = root.get("Inventory");
-            if(tag == null) tag = root.get("inventory");
-            if(tag == null) return new Tags(10,new ArrayList<>());
-            if(tag.type != 9) throw new IOException("Unsupported inventory format");
-            Tags tags = (Tags)tag.value;
-            if(tags.type != 10 && !(tags.type == 0 && tags.values.isEmpty())) throw new IOException("Unsupported inventory entries");
-            return tags;
-        }
-        static int slot(Map<String, Tag> entry) throws IOException {
-            Tag tag = entry.getOrDefault("Slot",entry.get("slot"));
-            if(tag == null || !(tag.value instanceof Number n)) throw new IOException("Unsupported slot format");
-            int raw = n.intValue() & 255;
-            if(raw <= 35) return raw;
-            if(raw >= 100 && raw <= 103) return raw - 64;
-            if(raw == 150) return 40;
-            throw new IOException("Unsupported inventory slot");
-        }
-        static Map<String, Tag> item(Map<String, Tag> entry) throws IOException {
-            return entry.containsKey("item") ? compound(entry.get("item")) : entry;
-        }
-        // Since 1.21.5, armor and off hand are in the equipment compound,
-        // while storage remains in Inventory. Never treat those as empty storage.
-        static final String[] EQUIPMENT = {"feet", "legs", "chest", "head", "offhand"};
-        Map<Integer, Map<String,Tag>> slots() throws IOException {
-            var result = new TreeMap<Integer,Map<String,Tag>>();
-            for(var tag:inventory().values) {
-                var entry = compound(tag);
-                if(result.put(slot(entry),item(entry)) != null) throw new IOException("Duplicate slot");
-            }
-            if(root.containsKey("equipment")) {
-                var equipment = compound(root.get("equipment"));
-                for(int i=0;i<EQUIPMENT.length;i++) {
-                    var entry = equipment.get(EQUIPMENT[i]);
-                    if(entry != null && result.put(i+36,compound(entry)) != null) throw new IOException("Duplicate equipment");
-                }
-            }
-            return result;
-        }
-        Map<Integer, Map<String, Tag>> enderSlots() throws IOException {
-            var result = new TreeMap<Integer, Map<String, Tag>>();
-            Tag tag = root.get("EnderItems");
-            if (tag == null) return result;
-            if (tag.type != 9) throw new IOException("Unsupported EnderItems format");
-            Tags tags = (Tags) tag.value;
-            if (tags.type != 10 && !(tags.type == 0 && tags.values.isEmpty())) throw new IOException("Unsupported EnderItems entries");
-            for (var child : tags.values) {
-                var entry = compound(child);
-                Tag slotTag = entry.getOrDefault("Slot", entry.get("slot"));
-                if (slotTag == null || !(slotTag.value instanceof Number n)) continue;
-                int s = n.intValue() & 255;
-                if (s >= 0 && s < 27) result.put(s, item(entry));
-            }
-            return result;
-        }
-        boolean delete(int index, String expected, String id) throws Exception {
-            if((id + ":deleted").equals(receipt())) return true;
-            if((id + ":conflict").equals(receipt())) return false;
-            var current = slots().get(index);
-            if(current == null || !expected.equals(fingerprint(current))) {
-                receipt(id + ":conflict");
-                return false;
-            }
-            if(index >= 36 && root.containsKey("equipment")
-                && compound(root.get("equipment")).containsKey(EQUIPMENT[index-36])) {
-                compound(root.get("equipment")).remove(EQUIPMENT[index-36]);
-            } else {
-                inventory().values.removeIf(tag -> {
-                    try { return slot(compound(tag)) == index; }
-                    catch(IOException error) { throw new java.io.UncheckedIOException(error); }
-                });
-            }
-            receipt(id + ":deleted");
-            return true;
-        }
-        // Lossless partial escrow / insertion in the modern saved-player layout.
-        void replaceMarketItem(int index, Map<String,Tag> replacement) throws IOException {
-            if(index<0 || index>40) throw new IOException("Invalid slot");
-            if(index>=36 && root.containsKey("equipment")) {
-                var equipment=compound(root.get("equipment"));
-                if(replacement==null) equipment.remove(EQUIPMENT[index-36]);
-                else {
-                    var copy=new TreeMap<>(replacement); copy.remove("DataVersion"); copy.remove("Slot"); copy.remove("slot");
-                    equipment.put(EQUIPMENT[index-36],new Tag(10,copy));
-                }
-            } else {
-                String invKey = (root.containsKey("inventory") && !root.containsKey("Inventory")) ? "inventory" : "Inventory";
-                Tags entries=inventory();
-                if(!root.containsKey(invKey)) root.put(invKey,new Tag(9,entries));
-                entries.values.removeIf(tag -> {
-                    try { return slot(compound(tag))==index; }
-                    catch(IOException error) { throw new java.io.UncheckedIOException(error); }
-                });
-                if(replacement!=null) {
-                    var copy=new TreeMap<>(replacement); copy.remove("DataVersion"); copy.remove("slot");
-                    copy.put("Slot",new Tag(1,(byte)(index<36?index:index==40?150:index+64)));
-                    entries.values.add(new Tag(10,copy));
-                    if(entries.type == 0) {
-                        root.put(invKey, new Tag(9, new Tags(10, entries.values)));
-                    }
-                }
-            }
-        }
-        String economyReceipt() throws IOException {
-            Tag values=root.get("BukkitValues");if(values==null)return "";
-            Tag value=compound(values).get("linkbridge:economy_task");
-            return value!=null&&value.type==8?(String)value.value:"";
-        }
-        /** Saved on the death screen: what is put in now is gone after respawning. */
-        boolean dead() {
-            Tag health = root.get("Health");
-            return health != null && health.value instanceof Number amount && amount.floatValue() <= 0f;
-        }
-        String marketReceipt() throws IOException {
-            Tag values=root.get("BukkitValues");
-            if(values==null) return "";
-            Tag value=compound(values).get("linkbridge:marketplace");
-            return value!=null && value.type==8 ? (String)value.value : "";
-        }
-        void marketReceipt(String receipt) throws IOException {
-            if(!root.containsKey("BukkitValues")) root.put("BukkitValues",new Tag(10,new TreeMap<String,Tag>()));
-            compound(root.get("BukkitValues")).put("linkbridge:marketplace",new Tag(8,receipt));
-        }
-        String receipt() throws IOException {
-            Tag values = root.get("BukkitValues");
-            if(values == null) return "";
-            Tag receipt = compound(values).get(RECEIPT);
-            return receipt != null && receipt.type == 8 ? (String)receipt.value : "";
-        }
-        void receipt(String id) throws IOException {
-            if(!root.containsKey("BukkitValues")) root.put("BukkitValues",new Tag(10,new TreeMap<String,Tag>()));
-            compound(root.get("BukkitValues")).put(RECEIPT,new Tag(8,id));
-        }
-        byte[] itemBytes(Map<String,Tag> item) throws IOException {
-            var copy = new TreeMap<>(item);
-            copy.remove("Slot"); copy.remove("slot");
-            Tag version = root.get("DataVersion");
-            if(version == null) throw new IOException("Missing data version");
-            copy.put("DataVersion",version);
-            return new InventoryNbt(copy).bytes();
-        }
-        void save(Path file) throws IOException {
-            Path staged = Files.createTempFile(file.getParent(), ".linkbridge-", ".dat");
-            try {
-                try(var channel=java.nio.channels.FileChannel.open(staged,StandardOpenOption.WRITE)) {
-                    var buffer=java.nio.ByteBuffer.wrap(bytes());
-                    while(buffer.hasRemaining()) channel.write(buffer);
-                    channel.force(true);
-                }
-                Files.copy(file,file.resolveSibling(file.getFileName()+".linkbridge-backup"),StandardCopyOption.REPLACE_EXISTING);
-                Files.move(staged,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-            } finally { Files.deleteIfExists(staged); }
-        }
     }
 
     // --- Dedicated In-Game Staff Characters (Admin / Moderator) ----------------

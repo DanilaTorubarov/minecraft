@@ -1,7 +1,5 @@
 package dev.mcpanel.linkbridge;
 
-import dev.mcpanel.linkbridge.LinkBridgePlugin.BreachRestoreRules;
-import dev.mcpanel.linkbridge.LinkBridgePlugin.PrivateRules;
 import java.util.List;
 
 /** Pure-Java checks for raid TNT container protection and anvil/gravity restore rules. */
