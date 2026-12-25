@@ -19,6 +19,7 @@ import {
 } from '../lib/onboarding'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
+import JoinGuide from '../components/JoinGuide'
 import WindowToolbar from '../components/WindowToolbar'
 import { UNKNOWN, ruleVars, type GameRules } from '../lib/rules'
 import { useGameRules } from '../lib/useGameRules'
@@ -250,6 +251,7 @@ export default function GuidePage({
 
         {tab === 'start' && (
           <>
+            <JoinGuide />
             <p className="guide-intro">{t('guide.startIntro')}</p>
             <div className="guide-progress">
               <div

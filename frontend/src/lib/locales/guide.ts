@@ -6,6 +6,21 @@ import type { LocaleDict } from './types.ts'
  */
 export const guide: LocaleDict = {
   en: {
+    'join.title': 'How to join the server',
+    'join.toForm': 'I have an account: go to sign-in',
+    'join.address': 'Server address',
+    'join.copy': 'Copy address',
+    'join.open.title': 'Open Minecraft',
+    'join.open.body': 'On a computer: Java Edition, the newest version is best.\nOn a phone or tablet: the regular Minecraft app (Bedrock).',
+    'join.add.title': 'Add the server',
+    'join.add.body': 'On a computer: Multiplayer, then Add Server. Paste `{address}`.\nOn a phone: Play, Servers, Add Server. The address is the same, the port is `{port}`.',
+    'join.password.title': 'Join and choose a password',
+    'join.password.body': 'Open the chat in the game and type `/reg password password`, with your own password both times.\nNext time, type `/login password`. You do not need an account on this website to play.',
+    'join.social': 'News, chat and help',
+    'join.discord': 'Discord',
+    'join.channel': 'Telegram channel',
+    'join.chat': 'Telegram chat',
+
     'guide.title': 'Server Guide',
     'guide.subtitle': 'In the game, type /menu for a window with every feature, or /help for this guide in chat.',
     'guide.tabs': 'Parts of the guide',
@@ -230,6 +245,21 @@ export const guide: LocaleDict = {
     'guide.cmd.actionbar': 'Hide or show the hints above the hotbar',
   },
   ru: {
+    'join.title': 'Как зайти на сервер',
+    'join.toForm': 'Уже есть аккаунт? Ко входу на сайт',
+    'join.address': 'Адрес сервера',
+    'join.copy': 'Скопировать адрес',
+    'join.open.title': 'Откройте Minecraft',
+    'join.open.body': 'На компьютере: Java Edition, лучше самой новой версии.\nНа телефоне или планшете: обычное приложение Minecraft (Bedrock).',
+    'join.add.title': 'Добавьте сервер',
+    'join.add.body': 'На компьютере: «Сетевая игра», затем «Добавить». Вставьте `{address}`.\nНа телефоне: «Играть», «Серверы», «Добавить сервер». Адрес тот же, порт `{port}`.',
+    'join.password.title': 'Зайдите и придумайте пароль',
+    'join.password.body': 'Откройте чат в игре и введите `/reg пароль пароль`, оба раза свой пароль.\nВ следующий раз введите `/login пароль`. Аккаунт на сайте для игры не нужен.',
+    'join.social': 'Новости, общение и помощь',
+    'join.discord': 'Discord',
+    'join.channel': 'Telegram-канал',
+    'join.chat': 'Telegram-чат',
+
     'guide.title': 'Гайд по серверу',
     'guide.subtitle': 'В игре введите /menu, чтобы открыть окно со всеми функциями, или /help, чтобы прочитать гайд в чате.',
     'guide.tabs': 'Разделы гайда',

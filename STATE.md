@@ -3,6 +3,7 @@
 ## Guide, /menu, mine trips, joined privates — 2026-12-25
 
 - Website guide rewritten (first steps, topics with a live table of private sizes, all commands); `/help` rewritten; new `/menu`.
+- Sign-in, registration and the Guide's first tab start with `JoinGuide`: server address, three steps, Discord and Telegram links. Address and links live in `frontend/src/lib/community.ts`.
 - Pocket coins drop with a killed player's head; in-game casino names the reason of a refusal; short notices moved above the hotbar; Grim alerts and kicks reach the website and Discord, inventory-move check only reports.
 - Mine: leaving by teleport ends the trip, ores grow back after restarts, a failed entry returns the attempt, landing places are prepared in the background.
 - Starter quests count one-off work done before the quest came up (`QuestLog.countEarlierWork`).
