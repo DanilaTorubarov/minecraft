@@ -187,9 +187,9 @@ export const economy: LocaleDict = {
     'privates.errMemberGeneric': 'Could not update trusted members. Try again.',
     'privates.errLoad': 'Could not load private blocks. Try again shortly.',
     'privates.okDepositPending':
-      'Fuel deposit queued for {crystal} (+{hours}h) into Protection Core #{index}. Waiting for the game server to confirm crystal removal…',
+      'Sending {count}× {crystal} (+{hours} h) to Protection Core #{index}. The game server takes them within about 10 seconds.',
     'privates.okDepositDone':
-      'Successfully deposited {crystal} into Protection Core #{index}! Added {hours} hours of fuel (+{added}h). Active size: {size}×{size}.',
+      'Deposited {count}× {crystal} into Protection Core #{index} (+{added} h). Active size: {size}×{size}.',
     'privates.errDeposit409':
       'Another inventory or fuel sync is already in progress, or this tier tank is full. Wait a few seconds and try again.',
     'privates.errDeposit400': 'The selected slot no longer contains a valid fuel crystal or the core is not placed.',
@@ -250,10 +250,11 @@ export const economy: LocaleDict = {
     'privates.withdrawBtn': 'Withdraw 1 ({crystal})',
     'privates.criticalFuelNote':
       'Critical Fuel: Under 2 hours remaining. Deposit crystals to prevent deactivation.',
-    'privates.depositTitle': 'Deposit Fuel Crystal:',
-    'privates.depositPlus': '+ {hours}h',
+    'privates.depositTitle': 'Fill with crystals from your inventory:',
+    'privates.fillAmount': 'How many to put in: {crystal}',
+    'privates.fillBtn': 'Fill {count} (+{hours} h)',
+    'privates.tankFull': 'This level is full',
     'privates.depositingBtn': 'Depositing…',
-    'privates.depositBtn': 'Deposit',
     'privates.noCrystalsShort': 'No crystals in inventory',
     'privates.buyMarketShort': 'Buy on Marketplace',
     'privates.unplacedHint':
@@ -478,9 +479,9 @@ export const economy: LocaleDict = {
     'privates.errMemberGeneric': 'Не удалось обновить список участников. Попробуйте ещё раз.',
     'privates.errLoad': 'Не удалось загрузить приваты. Попробуйте чуть позже.',
     'privates.okDepositPending':
-      'Запрос на заправку ядра №{index} кристаллом {crystal} (+{hours} ч) отправлен. Ожидаем подтверждения от сервера…',
+      'Отправляем в ядро №{index}: {count}× {crystal} (+{hours} ч). Сервер заберёт их примерно за 10 секунд.',
     'privates.okDepositDone':
-      'Кристалл {crystal} загружен в ядро №{index}! Добавлено {hours} ч топлива (+{added} ч). Активная зона: {size}×{size}.',
+      'В ядро №{index} загружено: {count}× {crystal} (+{added} ч). Активная зона: {size}×{size}.',
     'privates.errDeposit409':
       'Сейчас уже идёт синхронизация или бак этого уровня полон. Подождите пару секунд.',
     'privates.errDeposit400': 'В выбранном слоте больше нет кристалла топлива либо ядро не установлено в мире.',
@@ -541,10 +542,11 @@ export const economy: LocaleDict = {
     'privates.withdrawBtn': 'Забрать 1 ({crystal})',
     'privates.criticalFuelNote':
       'Критически мало топлива: осталось меньше 2 часов! Заправьте ядро, чтобы щит не отключился.',
-    'privates.depositTitle': 'Заправить кристаллом из инвентаря:',
-    'privates.depositPlus': '+ {hours} ч',
+    'privates.depositTitle': 'Заправить кристаллами из инвентаря:',
+    'privates.fillAmount': 'Сколько положить: {crystal}',
+    'privates.fillBtn': 'Заправить {count} (+{hours} ч)',
+    'privates.tankFull': 'Этот уровень заполнен',
     'privates.depositingBtn': 'Загрузка…',
-    'privates.depositBtn': 'Заправить',
     'privates.noCrystalsShort': 'Нет кристаллов в рюкзаке',
     'privates.buyMarketShort': 'Купить на Маркете',
     'privates.unplacedHint':

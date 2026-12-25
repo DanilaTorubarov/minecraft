@@ -5013,6 +5013,11 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .guide-body > h3 { margin: 6px 0 0; font-size: 13px; }
 .guide-body > :is(ol, .guide-tips) { display: grid; gap: 5px; max-width: 72ch; margin: 0; padding-left: 22px; }
 .guide-body > .guide-tips { list-style: disc; }
+.fuel-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.fuel-fill-name { display: flex; align-items: center; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.fuel-fill-name img { width: 16px; height: 16px; object-fit: contain; }
+.fuel-fill input { width: 72px; }
+.fuel-fill .btn { flex: 1; }
 .guide-sizes { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .guide-sizes caption { padding: 4px 0; font-weight: 700; text-align: left; }
 .guide-sizes :is(th, td) { padding: 5px 6px; border: 1px solid var(--line); text-align: center; }

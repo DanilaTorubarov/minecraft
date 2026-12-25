@@ -649,6 +649,8 @@ export interface DepositFuelResult {
   tier_4_seconds?: number
   radius: number
   size: number
+  /** Crystals really taken: never more than fit. */
+  amount?: number
   added_seconds: number
 }
 
@@ -670,8 +672,8 @@ export async function getPlayerPrivates(uuid: string): Promise<PrivateBlockView[
   return await response.json() as PrivateBlockView[]
 }
 
-export async function depositPrivateFuel(uuid: string, blockIndex: number, slot: number): Promise<DepositFuelResult> {
-  const response = await send('POST', `/api/players/${encodeURIComponent(uuid)}/privates/${blockIndex}/fuel`, { slot })
+export async function depositPrivateFuel(uuid: string, blockIndex: number, slot: number, amount: number): Promise<DepositFuelResult> {
+  const response = await send('POST', `/api/players/${encodeURIComponent(uuid)}/privates/${blockIndex}/fuel`, { slot, amount })
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as DepositFuelResult
 }

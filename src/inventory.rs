@@ -554,7 +554,7 @@ pub(crate) async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>
     }
     let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
     let row = sqlx::query(
-        "UPDATE inventory_deletions SET status=$3 WHERE uuid=$1 AND request_id=$2 AND status='pending' RETURNING uuid, parcel_id::text AS parcel_id, fuel_block_index, fuel_tier",
+        "UPDATE inventory_deletions SET status=$3 WHERE uuid=$1 AND request_id=$2 AND status='pending' RETURNING uuid, parcel_id::text AS parcel_id, fuel_block_index, fuel_tier, quantity",
     )
         .bind(&body.uuid).bind(&body.request_id).bind(&body.status).fetch_optional(&mut *tx).await.map_err(|e| internal_error(e))?;
     let Some(row) = row else { return Err(StatusCode::CONFLICT); };
@@ -578,7 +578,22 @@ pub(crate) async fn complete_inventory_deletion(State(pool): State<sqlx::PgPool>
             if let Some(br) = rows.iter().find(|r| r.block_index == target_index) {
                 let (mut t1, mut t2, mut t3, mut t4) =
                     effective_tier_buckets(br.fuel_seconds, br.fuel_tier, br.t1, br.t2, br.t3, br.t4);
-                let added = fuel_duration(crystal_tier);
+                let quantity = i64::from(row.get::<Option<i32>, _>("quantity").unwrap_or(1).max(1));
+                let stored = match crystal_tier {
+                    1 => t1,
+                    2 => t2,
+                    3 => t3,
+                    _ => t4,
+                };
+                // The player may have filled the core in game meanwhile: what no longer fits goes back.
+                let used = quantity.min(crystals_that_fit(stored, crystal_tier));
+                if used < quantity {
+                    let username: String = sqlx::query_scalar("SELECT username FROM minecraft_accounts WHERE uuid=$1")
+                        .bind(&body.uuid).fetch_one(&mut *tx).await.map_err(|e| internal_error(e))?;
+                    let crystals = serde_json::json!({ "kind": "fuel", "tier": crystal_tier });
+                    queue_delivery(&mut tx, &new_session_token()?, None, &body.uuid, &username, (quantity - used) as i32, Parcel::Spec(crystals)).await?;
+                }
+                let added = fuel_duration(crystal_tier) * used;
                 match crystal_tier {
                     1 => t1 = (t1 + added).min(MAX_STORED_FUEL),
                     2 => t2 = (t2 + added).min(MAX_STORED_FUEL),

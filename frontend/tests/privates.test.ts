@@ -6,6 +6,8 @@ import {
   radiusToSize,
   radiusToChunks,
   crystalsAvailable,
+  crystalsThatFit,
+  fillAmount,
   FUEL_CRYSTAL_TYPES,
 } from '../src/lib/fuel.ts'
 import { rules } from './rulesFixture.ts'
@@ -83,6 +85,16 @@ test('radiusToChunks accurately maps protection radius to chunk dimensions', () 
   assert.equal(radiusToChunks(160), 20)
   assert.equal(radiusToChunks(200), 25)
   assert.equal(radiusToChunks(240), 30)
+})
+
+test('one press fills as many crystals as fit, or as many as asked', () => {
+  assert.equal(crystalsThatFit(rules, 0, 1), 36)
+  assert.equal(crystalsThatFit(rules, 71.5 * 3600, 1), 1)
+  assert.equal(crystalsThatFit(rules, 72 * 3600, 1), 0)
+  assert.equal(fillAmount(undefined, 36), 36)
+  assert.equal(fillAmount('13', 36), 13)
+  assert.equal(fillAmount('99', 36), 36)
+  for (const nonsense of ['', '0', '-2', '1.5']) assert.equal(fillAmount(nonsense, 36), 0)
 })
 
 test('crystalsAvailable counts whole crystals by the server rules', () => {

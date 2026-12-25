@@ -249,6 +249,35 @@ async fn private_blocks_and_mine_expedition_workflow() -> TestResult {
     let inv2: serde_json::Value = sqlx::query_scalar("SELECT slots FROM player_inventory WHERE uuid=$1").bind(&uuid).fetch_one(&pool).await?;
     assert!(inv2[0].is_null());
 
+    // Many crystals at once: only what fits is taken, and what stopped fitting meanwhile goes back
+    let mut slots_many = test_slots.clone();
+    slots_many[0]["amount"] = serde_json::json!(40);
+    sqlx::query("UPDATE player_inventory SET slots=$2 WHERE uuid=$1")
+        .bind(&uuid).bind(serde_json::to_value(&slots_many).unwrap()).execute(&pool).await?;
+    let fuel_url = format!("/api/players/{uuid}/privates/1/fuel");
+    for amount in [0, 41, 65] {
+        let refused = send(&pool, "POST", &fuel_url, Some(&cookie), Some(serde_json::json!({"slot": 0, "amount": amount}))).await?;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "amount {amount}");
+    }
+    let many = body_json(send(&pool, "POST", &fuel_url, Some(&cookie), Some(serde_json::json!({"slot": 0, "amount": 40}))).await?).await?;
+    assert_eq!(many["amount"], 22, "24 crystals of level 2 fill the tank and 2 are in it");
+    assert_eq!(many["added_seconds"], 22 * 10800);
+    let many_id = many["request_id"].as_str().unwrap().to_owned();
+    let asked: i32 = sqlx::query_scalar("SELECT quantity FROM inventory_deletions WHERE request_id=$1").bind(&many_id).fetch_one(&pool).await?;
+    assert_eq!(asked, 22);
+    sqlx::query("UPDATE private_blocks SET tier_2_seconds=5*10800, fuel_seconds=fuel_seconds+3*10800 WHERE uuid=$1 AND block_index=1")
+        .bind(&uuid).execute(&pool).await?;
+    let many_report = post_internal(&pool, "/internal/inventory/deletions/report", Some(&token), serde_json::json!({
+        "uuid": uuid, "request_id": many_id, "status": "deleted", "slots": slots_empty
+    }), &ip).await?;
+    assert_eq!(many_report.status(), StatusCode::OK);
+    let stored: i64 = sqlx::query_scalar("SELECT tier_2_seconds FROM private_blocks WHERE uuid=$1 AND block_index=1").bind(&uuid).fetch_one(&pool).await?;
+    assert_eq!(stored, 24 * 10800);
+    let returned: i32 = sqlx::query_scalar("SELECT quantity FROM market_tasks WHERE uuid=$1 AND spec->>'kind'='fuel' AND status='pending'").bind(&uuid).fetch_one(&pool).await?;
+    assert_eq!(returned, 3);
+    sqlx::query("DELETE FROM market_tasks WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
+    sqlx::query("UPDATE private_blocks SET tier_2_seconds=21600, fuel_seconds=43200 WHERE uuid=$1 AND block_index=1").bind(&uuid).execute(&pool).await?;
+
     let fuel_dep_empty = send(&pool, "POST", &format!("/api/players/{uuid}/privates/1/fuel"), Some(&cookie), Some(serde_json::json!({"slot": 0}))).await?;
     assert_eq!(fuel_dep_empty.status(), StatusCode::BAD_REQUEST);
 
