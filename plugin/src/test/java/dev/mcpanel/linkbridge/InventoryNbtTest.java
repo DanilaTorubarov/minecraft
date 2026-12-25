@@ -19,6 +19,14 @@ public final class InventoryNbtTest {
         check(!PrivateRules.zoneTouchesSpawn(300,300,32),"Far away nothing changes");
     }
 
+    static void mapTimeLeft() {
+        check(PrivateRules.timeLeft(57300,true).equals("15 h 55 min"),"Hours and minutes");
+        check(PrivateRules.timeLeft(97200,false).equals("1 д 3 ч"),"Days and hours");
+        check(PrivateRules.timeLeft(172800,true).equals("2 d"),"Whole days");
+        check(PrivateRules.timeLeft(7200,true).equals("2 h"),"Whole hours");
+        check(PrivateRules.timeLeft(20,false).equals("1 мин"),"The last minute");
+    }
+
     static void deliveries() {
         int[] bag=new int[36]; java.util.Arrays.fill(bag,-1);
         check(DeliveryRules.place(1,64,i->bag[i])==null,"A full inventory makes a delivery wait");
@@ -174,6 +182,7 @@ public final class InventoryNbtTest {
         serverRules();
         deliveries();
         spawnStaysFree();
+        mapTimeLeft();
         check(QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
         check(QuestRules.starterByStage(18).kind().equals("starter_36"),"Starter stage 18 is starter_36");
         check(QuestRules.starterByStage(36).kind().equals("starter_35"),"Starter stage 36 is starter_35");
