@@ -1,6 +1,6 @@
 import { translate, type Locale } from './i18n.ts'
 
-// The server filters and sorts, over every page: see `marketplace` in src/main.rs.
+// The server filters and sorts, over every page: see `marketplace` in src/market.rs.
 export type MarketCategory = 'all' | 'fuel' | 'tools' | 'armor' | 'blocks' | 'other'
 export type MarketSort = 'newest' | 'price_asc' | 'price_desc'
 

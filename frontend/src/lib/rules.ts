@@ -1,7 +1,7 @@
 import { formatNumber, type Locale } from './i18n.ts'
 
 /**
- * Prices and rules, as the server applies them (`game_rules` in src/main.rs). The website
+ * Prices and rules, as the server applies them (`game_rules` in src/economy.rs). The website
  * keeps no copy: until the answer arrives a text shows UNKNOWN instead of a guess.
  */
 export type GameRules = {

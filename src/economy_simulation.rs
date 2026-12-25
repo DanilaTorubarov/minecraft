@@ -1,4 +1,5 @@
-//! Test-only simulation of the coin economy over a year. Reuses the production rules.
+//! Test-only virtual world: there is no route, production RNG seed or real wallet.
+//! Simulates the coin economy over a year with the production rules.
 
 use crate::*;
 use std::collections::BTreeMap;

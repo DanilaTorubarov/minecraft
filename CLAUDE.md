@@ -13,9 +13,9 @@ Guidance for Claude Code in this repository. `AGENTS.md` is the full source of t
 
 ## Project layout
 
-- Backend: Rust (edition 2024) Axum API in `src/main.rs`, migrations in `migrations/`. Runtime sqlx queries, no compile-time DB dependency.
+- Backend: Rust (edition 2024) Axum API in `src/` (`main.rs` is startup and routes, one file per area next to it, tests in `src/tests/`), migrations in `migrations/`. Runtime sqlx queries, no compile-time DB dependency.
 - Frontend: React 19 + Vite 8 desktop panel in `frontend/`.
-- Minecraft: Velocity proxy and Purpur server, with the `LinkBridge` Java plugin in `plugin/`.
+- Minecraft: Velocity proxy and Purpur server, with the `LinkBridge` Java plugin in `plugin/` (one class per area).
 - Bots: Discord in `bot/`, Telegram in `tg-bot/`.
 - Everything runs in Docker Compose. Postgres is reachable only on the Compose network.
 
