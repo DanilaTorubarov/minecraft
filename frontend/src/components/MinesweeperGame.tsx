@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import tnt from '../assets/items/tnt.png'
 import iron from '../assets/items/iron_ingot.png'
 import gold from '../assets/items/gold_ingot.png'
@@ -19,6 +19,7 @@ import { clampBet, formatBoost, formatCoins, formatCoinsLabel, formatMultiplier,
 import WindowToolbar from './WindowToolbar'
 
 const ITEMS: Record<OreContent, string> = { tnt, iron, gold, diamond }
+const shade = (index: number) => ({ '--shade': Math.floor(index / 5) + index % 5 }) as CSSProperties
 
 export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer, rules, bankCoins, demo = false, onDemoBalanceChange, notices }: {
   onBack: () => void; notices?: ReactNode; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
@@ -32,6 +33,7 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   const [restoreError, setRestoreError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [lastCell, setLastCell] = useState(-1)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<MinesRound[]>([])
   const sending = useRef(false)
@@ -106,7 +108,6 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   const activeMines = round?.mines ?? mines
   const remainingSafe = Math.max(0, rules.mines.cells - activeMines - opened)
   const nextTntPct = playing && remainingCells > 0 ? Math.round((activeMines / remainingCells) * 100) : Math.round((activeMines / rules.mines.cells) * 100)
-  const riskTier = (count: number) => (count <= 8 ? 'low' : count <= 10 ? 'mid' : count <= 13 ? 'high' : 'extreme')
 
   return <div className="minigame-workspace mines-workspace">
     <WindowToolbar titled leading={<button className="btn btn-back" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>}
@@ -125,9 +126,9 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
     {notices}
     {error && <p className="note" data-tone="error" role="alert">{t('games.mines.errorSuffix', { error })}</p>}
     <div className="game-layout mines-layout">
-      <section className="mine-machine mine-machine-aero" aria-label={t('games.mines.gameAria')}>
+      <section className="mine-machine" aria-label={t('games.mines.gameAria')}>
         <div className="mine-scoreboard">
-          <div className="mine-score-pill is-tnt"><span>{t('games.mines.tntHeader')}</span><strong>{String(activeMines).padStart(2, '0')}</strong></div>
+          <div className="mine-score-pill"><span>{t('games.mines.tntHeader')}</span><div className="mine-counter"><img src={tnt} alt="" /><strong>{activeMines}</strong></div></div>
           <div className="mine-center-status">
             <strong>{playing ? formatMultiplier(round.multiplier_x100) : round ? round.outcome === 'paid' ? t('games.mines.cleared') : round.outcome === 'expired' ? t('games.mines.expired') : t('games.mines.tntHit') : t('games.mines.ready')}</strong>
             <span>{playing
@@ -135,30 +136,32 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
               : (locale === 'en' ? `5×5 · ${nextTntPct}% TNT chance` : `5×5 · шанс TNT ${nextTntPct}%`)}
             </span>
           </div>
-          <div className={`mine-score-pill is-payout${(playing ? round.cashout : round?.payout ?? 0) > 0 ? ' has-value' : ''}`}><span>{playing ? t('games.mines.cashoutHeader') : t('games.mines.payoutHeader')}</span><strong>{formatCoins(playing ? round.cashout : round?.payout ?? 0, locale)}</strong></div>
+          <div className="mine-score-pill"><span>{playing ? t('games.mines.cashoutHeader') : t('games.mines.payoutHeader')}</span><div className="mine-counter"><img src={coinIcon} alt="" /><strong>{formatCoins(playing ? round.cashout : round?.payout ?? 0, locale)}</strong></div></div>
         </div>
-        {round ? <div className="mine-board" role="group" aria-label={t('games.mines.boardAria')} aria-busy={busy}>
+        {round ? <div className="mine-board-frame"><div className="mine-board" role="group" aria-label={t('games.mines.boardAria')} aria-busy={busy}>
           {Array.from({ length: rules.mines.cells }, (_, index) => {
             const content = cells.get(index)
             const available = playing && !busy && !content
             const name = content === 'tnt' ? t('games.mines.tntHeader') : content ? t(`games.mines.ore.${content}`) : t('games.mines.cellCovered')
-            return <button key={index} type="button" data-cell={index} className={`mine-cell ${content ? `revealed ${content}` : 'covered'}`}
+            return <button key={index} type="button" style={shade(index)} data-cell={index} className={`mine-cell ${content ? `revealed ${content}` : 'covered'}${content === 'tnt' && index === lastCell ? ' is-hit' : ''}`}
               aria-disabled={!available} aria-label={t('games.mines.cellAria', { row: Math.floor(index / 5) + 1, col: index % 5 + 1, name })}
               onKeyDown={(event) => { if (focusCell(index, event.key, event.currentTarget.parentElement!)) event.preventDefault() }}
-              onClick={() => { if (available) void act(async () => { if (demo && demoStateRef.current) { const next = demoRevealMines(demoStateRef.current, index, rules); demoStateRef.current = next; return next.round } return revealMines(round.round_id, index) }) }}>
+              onClick={() => { if (!available) return; setLastCell(index); void act(async () => { if (demo && demoStateRef.current) { const next = demoRevealMines(demoStateRef.current, index, rules); demoStateRef.current = next; return next.round } return revealMines(round.round_id, index) }) }}>
               {content && <><img src={ITEMS[content]} alt="" draggable={false} />{content !== 'tnt' && <span>{formatBoost(boost(content))}</span>}</>}
             </button>
           })}
-        </div> : <div className="mine-board-preview-wrap" aria-hidden="true">
-          <div className="mine-board mine-board-preview">
+        </div></div> : <div className="mine-board-frame" aria-hidden="true">
+          <div className="mine-board">
             {Array.from({ length: rules.mines.cells }, (_, index) => (
-              <div key={index} className="mine-cell covered is-preview" />
+              <div key={index} className="mine-cell covered" style={shade(index)} />
             ))}
           </div>
           <div className="mine-preview-overlay">
-            <img src={icon} alt="" />
-            <strong>{t('games.mines.readyTitle')}</strong>
-            <span>{t('games.mines.readySub', { min: rules.mines.min_safe })}</span>
+            <div className="mine-preview-card">
+              <img src={icon} alt="" />
+              <strong>{t('games.mines.readyTitle')}</strong>
+              <span>{t('games.mines.readySub', { min: rules.mines.min_safe })}</span>
+            </div>
           </div>
         </div>}
         <div className="game-result" role="status">
@@ -172,7 +175,7 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
           : <button className="btn btn-primary game-primary" disabled={busy || !validBet} onClick={() => { void act(async () => { if (demo) { const next = demoStartMines(rules, bet, mines, balance); demoStateRef.current = next; return next.round } return startMines({ uuid: payer.uuid, bet, mines, economy_level: rules.economy.level }) }) }}>{busy ? t('games.mines.dealingBtn') : round ? t('games.mines.playAgainBtn', { bet: formatCoinsLabel(bet, locale) }) : t('games.mines.startRoundBtn', { bet: formatCoinsLabel(bet, locale) })}</button>}
       </section>
       <div className="game-options">
-        <fieldset className="game-difficulty mine-difficulty" disabled={playing || busy}><legend>{t('games.mines.difficultyLegend')}</legend><div>{rules.mines.presets.map((value) => <button key={value.mines} className="btn btn-quiet mine-diff-btn" data-risk={riskTier(value.mines)} aria-pressed={mines === value.mines} onClick={() => setMines(value.mines)}><strong>{t(`games.mines.preset.${value.mines}`)}</strong><small>{t('games.mines.presetTnt', { count: value.mines })}</small></button>)}</div></fieldset>
+        <fieldset className="game-difficulty mine-difficulty" disabled={playing || busy}><legend>{t('games.mines.difficultyLegend')}</legend><div>{rules.mines.presets.map((value) => <button key={value.mines} className="btn btn-quiet mine-diff-btn" aria-pressed={mines === value.mines} onClick={() => setMines(value.mines)}><strong>{t(`games.mines.preset.${value.mines}`)}</strong><small>{t('games.mines.presetTnt', { count: value.mines })}</small></button>)}</div></fieldset>
         <GameBetControls id="mines-stake" bet={bet} balance={balance} rules={rules} disabled={playing || busy} onChange={setBet} />
         <p className="game-rules">{t('games.mines.rtpRules', { rtp: formatReturn(playing && round ? round.rtp_x10000 : preset.rtp_x10000) })}</p>
         <div className="mine-side-card">

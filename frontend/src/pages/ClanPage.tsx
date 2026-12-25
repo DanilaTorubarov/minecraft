@@ -987,9 +987,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
           {/* TAB: CREATE CLAN */}
           {noClanTab === 'create' && (
-            <section
-              className="aero-card" style={{ maxWidth: 520 }}
-            >
+            <div className="clan-start">
+            <section className="aero-card">
               <h2 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.createTitle')}
               </h2>
@@ -1052,6 +1051,54 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 </button>
               </form>
             </section>
+
+            <div className="clan-start-side">
+              <section className="aero-card">
+                <h2 className="clan-start-title">{t('clan.perksTitle')}</h2>
+                <ul className="clan-perks">
+                  {(
+                    [
+                      ['bases', firewallIcon],
+                      ['treasury', coinIcon],
+                      ['home', netcenterIcon],
+                      ['diplomacy', collabIcon],
+                    ] as const
+                  ).map(([id, icon]) => (
+                    <li key={id}>
+                      <img src={icon} alt="" />
+                      <div>
+                        <strong>{t(`clan.perk.${id}`)}</strong>
+                        <p>{t(`clan.perk.${id}Desc`)}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              <section className="aero-card">
+                <div className="split-row" style={{ alignItems: 'center' }}>
+                  <h2 className="clan-start-title">{t('clan.browseTitle')}</h2>
+                  {publicClans.length > 0 && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNoClanTab('browse')}>
+                      {t('clan.showAllBtn')}
+                    </button>
+                  )}
+                </div>
+                {publicClans.length === 0 ? (
+                  <p className="clan-start-empty">{t('clan.noneYet')}</p>
+                ) : (
+                  <ul className="clan-start-list">
+                    {publicClans.slice(0, 5).map((c) => (
+                      <li key={c.id}>
+                        <span className="clan-start-name"><b>[{c.tag}]</b> {c.name}</span>
+                        <span className="muted">{t('clan.colMembers')}: {formatNumber(locale, c.member_count)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+            </div>
           )}
 
           {/* TAB: PENDING INVITES */}
