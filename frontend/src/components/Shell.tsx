@@ -14,23 +14,23 @@ import PlayerHead from './PlayerHead'
 import { useStatistics } from '../lib/useStatistics'
 import MarketplacePage from '../pages/MarketplacePage'
 import StatisticsPage from '../pages/StatisticsPage'
-import globeIcon from '../assets/icons/vista-search-globe.png'
-import getStartedIcon from '../assets/icons/vista-get-started.png'
-import bookIcon from '../assets/icons/vista-book-3.png'
-import collabIcon from '../assets/icons/vista-collab.png'
-import marketplaceIcon from '../assets/icons/vista-marketplace.png'
-import messengerIcon from '../assets/icons/vista-messenger.png'
-import warningIcon from '../assets/icons/vista-warning.png'
-import netcenterIcon from '../assets/icons/vista-netcenter.png'
-import pcIcon from '../assets/icons/vista-pc-1.png'
-import adminIcon from '../assets/icons/vista-firewall-1.png'
-import guideIcon from '../assets/icons/vista-accessibility.png'
-import personalizationIcon from '../assets/icons/vista-personalization.png'
-import perfCenterIcon from '../assets/icons/vista-perf-center.png'
-import movieIcon from '../assets/icons/vista-movie.png'
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
-import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
-import minigamesIcon from '../assets/icons/minigames-gamepad.png'
+import globeIcon from '../assets/icons/vista-search-globe.webp'
+import getStartedIcon from '../assets/icons/vista-get-started.webp'
+import bookIcon from '../assets/icons/vista-book-3.webp'
+import collabIcon from '../assets/icons/vista-collab.webp'
+import marketplaceIcon from '../assets/icons/vista-marketplace.webp'
+import messengerIcon from '../assets/icons/vista-messenger.webp'
+import warningIcon from '../assets/icons/vista-warning.webp'
+import netcenterIcon from '../assets/icons/vista-netcenter.webp'
+import pcIcon from '../assets/icons/vista-pc-1.webp'
+import adminIcon from '../assets/icons/vista-firewall-1.webp'
+import guideIcon from '../assets/icons/vista-accessibility.webp'
+import personalizationIcon from '../assets/icons/vista-personalization.webp'
+import perfCenterIcon from '../assets/icons/vista-perf-center.webp'
+import movieIcon from '../assets/icons/vista-movie.webp'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
+import firewallWarningIcon from '../assets/icons/vista-firewall-warning.webp'
+import minigamesIcon from '../assets/icons/minigames-gamepad.webp'
 import oxygenSettingsIcon from '../assets/icons/oxygen-settings.png'
 import oxygenProfileIcon from '../assets/icons/oxygen-profile.png'
 import oxygenProfilesManageIcon from '../assets/icons/oxygen-profiles-manage.png'
@@ -44,7 +44,7 @@ import ClanPage from '../pages/ClanPage'
 import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
 import NewsPage from '../pages/NewsPage'
-import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
 import PlayerProfilePage from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
 import TroutWindow from './TroutWindow'
@@ -96,6 +96,7 @@ import {
   type DesktopWindowId,
 } from '../lib/windowStack'
 import { readOpenWindows, writeOpenWindows } from '../lib/desktopState'
+import { pollLive, startLive } from '../lib/live'
 
 const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   account: 0,
@@ -202,6 +203,8 @@ function Shell() {
   }, [alertDismissed])
   const [lowPerf] = useLowPerformanceSetting()
   const { presence } = usePresence(Boolean(user))
+  const signedInAs = user?.id
+  useEffect(() => (signedInAs === undefined ? undefined : startLive()), [signedInAs])
 
   useEffect(() => {
     if (!user) {
@@ -244,13 +247,13 @@ function Shell() {
     }
     void pollBadges()
     const intervalMs = lowPerf ? 30000 : 10000
-    const timer = window.setInterval(() => { void pollBadges() }, intervalMs)
+    const stop = pollLive(['conversations', 'mail'], pollBadges, intervalMs)
     const onFocus = () => { void pollBadges() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
@@ -267,12 +270,10 @@ function Shell() {
       }
     }
     void pollMaintenance()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void pollMaintenance()
-    }, 45000)
+    const stop = pollLive(['maintenance'], pollMaintenance, 45000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [location.pathname])
 
@@ -301,13 +302,13 @@ function Shell() {
     }
     void pollNotifications()
     const intervalMs = lowPerf ? 18000 : 5000
-    const timer = window.setInterval(() => { void pollNotifications() }, intervalMs)
+    const stop = pollLive(['notifications', 'privates'], pollNotifications, intervalMs)
     const onFocus = () => { void pollNotifications() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }

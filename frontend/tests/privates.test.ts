@@ -5,11 +5,10 @@ import {
   formatFuelTime,
   radiusToSize,
   radiusToChunks,
-  canWithdrawFuel,
   crystalsAvailable,
-  PRIVATE_BLOCK_PRICES,
   FUEL_CRYSTAL_TYPES,
 } from '../src/lib/fuel.ts'
+import { rules } from './rulesFixture.ts'
 
 test('detectFuelCrystal recognizes all 4 crystal tiers by display_name', () => {
   assert.deepEqual(
@@ -86,27 +85,11 @@ test('radiusToChunks accurately maps protection radius to chunk dimensions', () 
   assert.equal(radiusToChunks(240), 30)
 })
 
-test('PRIVATE_BLOCK_PRICES matches the server prices for cores 1, 2, and 3', () => {
-  assert.equal(PRIVATE_BLOCK_PRICES[1], 400)
-  assert.equal(PRIVATE_BLOCK_PRICES[2], 12000)
-  assert.equal(PRIVATE_BLOCK_PRICES[3], 30000)
-})
-
-test('canWithdrawFuel checks if tier has enough seconds for crystal withdrawal', () => {
-  assert.equal(canWithdrawFuel(7200, 1), true)
-  assert.equal(canWithdrawFuel(7199, 1), false)
-  assert.equal(canWithdrawFuel(14400, 1, 2), true)
-  assert.equal(canWithdrawFuel(14399, 1, 2), false)
-  assert.equal(canWithdrawFuel(21600, 4), true)
-  assert.equal(canWithdrawFuel(21599, 4), false)
-  assert.equal(canWithdrawFuel(0, 2), false)
-})
-
-test('crystalsAvailable calculates whole crystals available for withdrawal', () => {
-  assert.equal(crystalsAvailable(7200, 1), 1)
-  assert.equal(crystalsAvailable(15000, 1), 2) // 7200 * 2 = 14400, remainder 600
-  assert.equal(crystalsAvailable(5000, 1), 0)
-  assert.equal(crystalsAvailable(21600, 4), 1)
-  assert.equal(crystalsAvailable(43200, 4), 2)
-  assert.equal(crystalsAvailable(0, 3), 0)
+test('crystalsAvailable counts whole crystals by the server rules', () => {
+  assert.equal(crystalsAvailable(rules, 7200, 1), 1)
+  assert.equal(crystalsAvailable(rules, 15000, 1), 2)
+  assert.equal(crystalsAvailable(rules, 5000, 1), 0)
+  assert.equal(crystalsAvailable(rules, 43200, 4), 2)
+  assert.equal(crystalsAvailable(rules, 0, 3), 0)
+  assert.equal(crystalsAvailable(null, 43200, 4), 0)
 })

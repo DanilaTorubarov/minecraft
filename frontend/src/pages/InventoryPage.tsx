@@ -23,9 +23,10 @@ import { formatNumber, intlLocale } from '../lib/i18n'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
-import marketIcon from '../assets/icons/vista-marketplace.png'
-import mailIcon from '../assets/icons/vista-messenger.png'
+import sidebarIcon from '../assets/icons/vista-sidebar-1.webp'
+import marketIcon from '../assets/icons/vista-marketplace.webp'
+import mailIcon from '../assets/icons/vista-messenger.webp'
+import { pollLive } from '../lib/live'
 
 export default function InventoryPage({
   uuid,
@@ -216,12 +217,10 @@ export default function InventoryPage({
       }
     }
     void refresh()
-    const timer = window.setInterval(() => {
-      void refresh()
-    }, 5000)
+    const stop = pollLive(['inventory', 'market'], refresh, 5000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [uuid, visible, version, t])
 

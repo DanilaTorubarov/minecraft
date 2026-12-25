@@ -1,4 +1,4 @@
-import movieIcon from '../assets/icons/vista-movie.png'
+import movieIcon from '../assets/icons/vista-movie.webp'
 import { useSoundSetting } from '../lib/soundSetting'
 import { useI18n } from '../lib/useI18n'
 

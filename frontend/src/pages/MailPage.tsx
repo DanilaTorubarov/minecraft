@@ -16,8 +16,9 @@ import { invalidateServerData } from '../lib/serverData'
 import { useI18n } from '../lib/useI18n'
 import ItemBubble from '../components/ItemBubble'
 import { playSound } from '../lib/sounds'
-import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
-import coinIcon from '../assets/icons/coin.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
+import coinIcon from '../assets/icons/coin.webp'
+import { pollLive } from '../lib/live'
 
 interface Props {
   uuid: string
@@ -63,12 +64,10 @@ export default function MailPage({ uuid, username, visible, onOpenInventory }: P
       }
     }
     void run()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void run()
-    }, 5000)
+    const stop = pollLive(['mail'], run, 5000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [visible, t])
 

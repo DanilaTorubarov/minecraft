@@ -1,4 +1,4 @@
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
 import { useI18n } from '../lib/useI18n'
 
 function AuthProvenanceNote() {

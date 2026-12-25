@@ -10,8 +10,8 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 
 | Path | What it is |
 | --- | --- |
-| `src/main.rs` | The entire Rust API (`244` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, news, reports (with two-way replies), minigames, admin, Discord/Telegram internal APIs |
-| `migrations/` | SQL schema (`0001_users.sql` – `0066_audit_levels_and_staff_guards.sql`), applied automatically by sqlx on startup |
+| `src/` | The Rust API, one file per area (`245` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, news, reports (with two-way replies), minigames, admin, Discord/Telegram internal APIs |
+| `migrations/` | SQL schema (`0001_users.sql` – `0067_shared_deliveries.sql`), applied automatically by sqlx on startup |
 | `frontend/` | React 19 + Vite 8 desktop UI (`22` pages) — Aero Light/Dark themes, RU/EN localization, Account, Stats, Inventory, Skin, Marketplace, Privates, Clans, Chat, Mail, News, Reports, Minigames (`Lucky Chest`, `Minesweeper`, `Minefall`), Map, Guide, Admin |
 | `bot/` | Companion Discord bot (account linking, realm chat bridge, news syndication, notifications, audit polling, unified reports & replies) |
 | `tg-bot/` | Companion Telegram bot (account linking, `/stats`, balance, privates, clan, mail, market search, news channel syndication, chat bridge, unified reports & replies) |
@@ -418,7 +418,7 @@ Open **Settings → Appearance** for **Light, Dark, and System**. Fresh browsers
 
 | Asset | Source | Notes |
 | --- | --- | --- |
-| `frontend/src/assets/fonts/open-sans.ttf` | Open Sans, SIL Open Font License | Self-hosted variable font; license in `fonts/open-sans-LICENSE.txt`. |
+| `frontend/src/assets/fonts/open-sans.woff2`, `open-sans-ext.woff2` | Open Sans, SIL Open Font License | Self-hosted variable font (weight axis, WOFF2; Greek, Hebrew and Vietnamese in the second file); license in `fonts/open-sans-LICENSE.txt`. |
 | `frontend/src/assets/asadal-stock-18.webp` | User-supplied Asadal image, from [Frutiger Aero Archive](https://frutigeraeroarchive.org/wallpapers) | Shared Light/Dark wallpaper; the adjacent `.webp.json` records its source, conversion, and archive rights notice. |
 
 See `frontend/src/assets/ARTWORK.md` for artwork provenance and the archive’s rights notice. The previous generated day/night scenery has been removed from project assets. The former Minecraft font, dirt, and wood files remain as unused historical assets.
@@ -584,7 +584,7 @@ Multi-layered protection secures both the web panel and the Minecraft network ag
 2. **Backend Server Protection (AuthMe)**:
    - AuthMe anti-bot is enabled (`enableProtection: true`, `enableAntiBot: true`) to throttle the authentication gate during join spikes, and kicks bots issuing instant commands on join (`denyCommandsBeforeMilliseconds: 1000`).
 3. **Web Proxy & API Rate Limiting (Caddy & Axum)**:
-   - **Caddy**: HTTP timeouts (`read_body 10s`, `read_header 5s`, `write 15s`, `idle 120s`) mitigate Slowloris / slow HTTP attacks. Request bodies are capped at 10MB to block buffer exhaustion attacks. Automated scanner user-agents (sqlmap, nikto, masscan, zgrab, etc.) are immediately rejected with 403 Forbidden.
+   - **Caddy**: HTTP timeouts (`read_body 10s`, `read_header 5s`, `write 1h` so live updates and slow downloads are not cut off, `idle 120s`) mitigate Slowloris / slow HTTP attacks. Request bodies are capped at 10MB to block buffer exhaustion attacks. Automated scanner user-agents (sqlmap, nikto, masscan, zgrab, etc.) are immediately rejected with 403 Forbidden.
    - **Axum**: An in-memory sliding-window burst limiter on `/api/*` (`rate_limit_global_api`) enforces a 25 req/sec ceiling per IP, returning 429 Too Many Requests immediately without taxing PostgreSQL.
 
 ### Anti-Xray (Orebfuscator 5.6.2 patched for Purpur 26.4.1)

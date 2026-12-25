@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import warningIcon from '../assets/icons/vista-warning.png'
+import warningIcon from '../assets/icons/vista-warning.webp'
 import { useAuth } from '../lib/auth-context'
 import { getMyReports, replyToMyReport, submitReport, type Report } from '../lib/api'
 import { formatDateTime, type Locale } from '../lib/i18n'
@@ -17,6 +17,7 @@ import {
   type ReportKind,
 } from '../lib/reports'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 type Props = {
   /** Opens the Account window (used by the sign-in call to action). */
@@ -67,10 +68,10 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
       }
     }
     void load()
-    const timer = window.setInterval(load, 30000)
+    const stop = pollLive(['reports'], load, 15000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [user, listAttempt, locale, t])
 

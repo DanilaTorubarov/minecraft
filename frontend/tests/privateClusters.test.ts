@@ -2,11 +2,11 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clusterExpansionHint,
-  clusterTierChunks,
   findClusterForBlock,
   groupPrivateClusters,
 } from '../src/lib/privateClusters.ts'
 import type { PrivateBlockView } from '../src/lib/api.ts'
+import { rules } from './rulesFixture.ts'
 
 function makeBlock(
   index: number,
@@ -55,9 +55,9 @@ describe('private cluster grouping helpers', () => {
   })
 
   it('returns helpful expansion hints per cluster core count', () => {
-    assert.match(clusterExpansionHint(1), /Core #2/)
-    assert.match(clusterExpansionHint(2), /Core #3/)
-    assert.match(clusterExpansionHint(3), /30×30 chunks/)
+    assert.match(clusterExpansionHint(rules, 1), /Core #2.*16×16/)
+    assert.match(clusterExpansionHint(rules, 2), /Core #3.*30×30/)
+    assert.match(clusterExpansionHint(rules, 3), /30×30 chunks/)
   })
 
   it('merges touching adjacent 16x16 cores and finds cluster metadata by block index', () => {
@@ -70,12 +70,5 @@ describe('private cluster grouping helpers', () => {
     assert.ok(found)
     assert.equal(found.primaryIndex, 1)
     assert.equal(found.totalFuelSeconds, 7200)
-  })
-
-  it('maps tier chunk labels per cluster core count', () => {
-    assert.equal(clusterTierChunks(1, 1), '1×1')
-    assert.equal(clusterTierChunks(1, 4), '6×6')
-    assert.equal(clusterTierChunks(2, 2), '8×8')
-    assert.equal(clusterTierChunks(3, 4), '30×30')
   })
 })

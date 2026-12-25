@@ -1,3 +1,5 @@
+import type { MarketCategory, MarketSort } from './marketplace.ts'
+import type { GameRules } from './rules.ts'
 import type { ChestSpin, MinesRound, MinigameRules, MinefallMode, MinefallRound, PickaxeTier } from './minigames'
 import { getAppLocale, intlLocale, type Locale } from './i18n.ts'
 
@@ -520,8 +522,8 @@ export async function getMarketQuote(input: { quantity: number; unit_price: numb
 export async function sendInventoryToMarket(uuid: string, body: MarketListingInput): Promise<void> {
   await marketWrite(`/api/players/${encodeURIComponent(uuid)}/inventory/marketplace`, body)
 }
-export async function getMarketplace(options: { mine?: boolean; q?: string; cursor?: string } = {}): Promise<MarketView> {
-  const query = new URLSearchParams({ mine: String(options.mine ?? false), q: options.q ?? '' })
+export async function getMarketplace(options: { mine?: boolean; q?: string; cursor?: string; category?: MarketCategory; sort?: MarketSort } = {}): Promise<MarketView> {
+  const query = new URLSearchParams({ mine: String(options.mine ?? false), q: options.q ?? '', category: options.category ?? 'all', sort: options.sort ?? 'newest' })
   if (options.cursor) query.set('cursor', options.cursor)
   const response = await send('GET', `/api/marketplace?${query}`)
   if (!response.ok) throw new ApiError(response.status)
@@ -721,6 +723,12 @@ export async function uploadPlayerSkin(uuid: string, file: File, model: 'classic
 // wants open, or that it wants to cash out.
 
 /** The server's paytable and stake limits. Public, and the same numbers it pays. */
+export async function getGameRules(): Promise<GameRules> {
+  const response = await send('GET', '/api/rules')
+  if (!response.ok) throw new ApiError(response.status)
+  return await response.json() as GameRules
+}
+
 export async function getMinigameRules(): Promise<MinigameRules> {
   const response = await send('GET', '/api/minigames/config')
   if (!response.ok) throw new ApiError(response.status)

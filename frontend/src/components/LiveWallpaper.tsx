@@ -448,9 +448,12 @@ export default function LiveWallpaper() {
     }
 
     ensureImage(currentPreset().id)
-    if (getWallpaperPreference() === 'auto') {
-      ensureImage(isNight() ? 'asadal-stock-18' : 'night-park')
-    }
+    // The other theme's picture makes switching instant, but it must not compete with the
+    // page itself, and a phone or a metered connection only gets it when it is needed.
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true
+    const otherThemeTimer = saveData || window.matchMedia('(max-width: 760px)').matches ? 0 : window.setTimeout(() => {
+      if (getWallpaperPreference() === 'auto') ensureImage(isNight() ? 'asadal-stock-18' : 'night-park')
+    }, 12_000)
 
     const themeObserver = new MutationObserver(syncPlayback)
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
@@ -467,6 +470,7 @@ export default function LiveWallpaper() {
 
     return () => {
       stop()
+      window.clearTimeout(otherThemeTimer)
       themeObserver.disconnect()
       unsubPerf()
       unsubWallpaper()

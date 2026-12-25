@@ -23,15 +23,16 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import coinIcon from '../assets/icons/coin.png'
-import collabIcon from '../assets/icons/vista-collab.png'
-import firewallIcon from '../assets/icons/vista-firewall-1.png'
-import messengerIcon from '../assets/icons/vista-messenger.png'
-import netcenterIcon from '../assets/icons/vista-netcenter.png'
-import personalizationIcon from '../assets/icons/vista-personalization.png'
-import globeIcon from '../assets/icons/vista-search-globe.png'
+import coinIcon from '../assets/icons/coin.webp'
+import collabIcon from '../assets/icons/vista-collab.webp'
+import firewallIcon from '../assets/icons/vista-firewall-1.webp'
+import messengerIcon from '../assets/icons/vista-messenger.webp'
+import netcenterIcon from '../assets/icons/vista-netcenter.webp'
+import personalizationIcon from '../assets/icons/vista-personalization.webp'
+import globeIcon from '../assets/icons/vista-search-globe.webp'
 import StatusBadge from '../components/StatusBadge'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 interface Props {
   visible: boolean
@@ -110,8 +111,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       }
     }
     void load()
+    const stop = pollLive(['clans'], load, 10000)
     return () => {
       active = false
+      stop()
     }
   }, [visible, t])
 

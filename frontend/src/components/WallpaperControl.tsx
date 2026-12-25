@@ -17,8 +17,8 @@ export default function WallpaperControl() {
         onClick={() => setPreference('auto')}
       >
         <span className="wallpaper-auto-preview" aria-hidden="true">
-          <img src={WALLPAPER_SOURCES['asadal-stock-18']} alt="" />
-          <img src={WALLPAPER_SOURCES['night-park']} alt="" />
+          <img src={WALLPAPER_SOURCES['asadal-stock-18']} alt="" loading="lazy" />
+          <img src={WALLPAPER_SOURCES['night-park']} alt="" loading="lazy" />
         </span>
         <span className="wallpaper-option-label">{t('settings.wallpaper.auto')}</span>
       </button>

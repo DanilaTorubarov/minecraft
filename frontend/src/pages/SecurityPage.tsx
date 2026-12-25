@@ -4,7 +4,7 @@ import { ApiError, changePassword, getSecurity, requestEmailConfirmation, shared
 import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
+import firewallWarningIcon from '../assets/icons/vista-firewall-warning.webp'
 import WindowToolbar from '../components/WindowToolbar'
 
 function LockGlyph() {

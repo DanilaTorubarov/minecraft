@@ -29,7 +29,7 @@ import { STAT_GROUPS, countersOf } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
 import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
-import coinIcon from '../assets/icons/coin.png'
+import coinIcon from '../assets/icons/coin.webp'
 import SortHeader from '../components/SortHeader'
 import WindowToolbar from '../components/WindowToolbar'
 

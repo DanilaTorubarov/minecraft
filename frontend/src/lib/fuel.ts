@@ -1,19 +1,17 @@
 import type { InventorySlot } from './api.ts'
 import type { Locale } from './i18n.ts'
+import type { GameRules } from './rules.ts'
 
 export interface FuelCrystalInfo {
   tier: number
   name: string
-  hours: number
-  addedSeconds: number
-  footprint: string
 }
 
 export const FUEL_CRYSTAL_TYPES: Record<number, FuelCrystalInfo> = {
-  1: { tier: 1, name: 'Ember Shard', hours: 2, addedSeconds: 7200, footprint: '1×1 chunks (16×16)' },
-  2: { tier: 2, name: 'Cobalt Crystal', hours: 3, addedSeconds: 10800, footprint: '2×2 chunks (32×32)' },
-  3: { tier: 3, name: 'Crimson Core', hours: 4, addedSeconds: 14400, footprint: '4×4 chunks (64×64)' },
-  4: { tier: 4, name: 'Astral Void Crystal', hours: 6, addedSeconds: 21600, footprint: '6×6 chunks (96×96)' },
+  1: { tier: 1, name: 'Ember Shard' },
+  2: { tier: 2, name: 'Cobalt Crystal' },
+  3: { tier: 3, name: 'Crimson Core' },
+  4: { tier: 4, name: 'Astral Void Crystal' },
 }
 
 export function detectFuelCrystal(slot: InventorySlot | null | undefined): FuelCrystalInfo | null {
@@ -53,20 +51,9 @@ export function radiusToChunks(radius: number): number {
   return Math.max(1, Math.floor((radius * 2) / 16))
 }
 
-export const PRIVATE_BLOCK_PRICES: Record<number, number> = {
-  1: 400,
-  2: 12000,
-  3: 30000,
-}
-
-export function canWithdrawFuel(tierSeconds: number, tier: number, count = 1): boolean {
-  const crystal = FUEL_CRYSTAL_TYPES[tier]
-  if (!crystal || count <= 0) return false
-  return tierSeconds >= crystal.addedSeconds * count
-}
-
-export function crystalsAvailable(tierSeconds: number, tier: number): number {
-  const crystal = FUEL_CRYSTAL_TYPES[tier]
-  if (!crystal || tierSeconds <= 0) return 0
-  return Math.floor(tierSeconds / crystal.addedSeconds)
+/** Whole crystals in a tank. Without the server's rules nothing can be taken out yet. */
+export function crystalsAvailable(rules: GameRules | null, tierSeconds: number, tier: number): number {
+  const perCrystal = rules?.fuel.crystal_seconds[tier - 1]
+  if (!perCrystal || tierSeconds <= 0) return 0
+  return Math.floor(tierSeconds / perCrystal)
 }

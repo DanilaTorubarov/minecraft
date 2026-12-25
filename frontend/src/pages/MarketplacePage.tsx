@@ -17,14 +17,13 @@ import {
 } from '../lib/api'
 import {
   buildPriceChartGeometry,
-  filterAndSortListings,
   formatEconomyReason,
   type MarketCategory,
   type MarketSort,
 } from '../lib/marketplace'
 import ItemBubble from '../components/ItemBubble'
-import marketIcon from '../assets/icons/vista-marketplace.png'
-import coinIcon from '../assets/icons/coin.png'
+import marketIcon from '../assets/icons/vista-marketplace.webp'
+import coinIcon from '../assets/icons/coin.webp'
 import { formatDateTime, formatNumber, plural } from '../lib/i18n'
 import { durabilityText, itemName, slotDescription } from '../lib/inventory'
 import { formatCoinsLabel } from '../lib/minigames'
@@ -33,6 +32,7 @@ import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
   { id: 'all', key: 'market.cat.all' },
@@ -109,17 +109,17 @@ export default function MarketplacePage({
     const refresh = async () => {
       if (pending || document.visibilityState !== 'visible') return
       pending = true
-      try { const found = await getMarketplace({ mine, q: search, cursor }); if (active) { setMarket(found); setLoadError('') } }
+      try { const found = await getMarketplace({ mine, q: search, cursor, category, sort }); if (active) { setMarket(found); setLoadError('') } }
       catch { if (active) setLoadError(t('market.errLoad')) }
       finally { pending = false }
     }
     void refresh()
-    const timer = window.setInterval(() => { void refresh() }, 5000)
+    const stop = pollLive(['market'], refresh, 5000)
     const focus = () => { void refresh() }
     window.addEventListener('focus', focus)
     document.addEventListener('visibilitychange', focus)
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus) }
-  }, [visible, version, mine, search, cursor, t])
+    return () => { active = false; stop(); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus) }
+  }, [visible, version, mine, search, cursor, category, sort, t])
 
   useEffect(() => {
     if (!visible || viewMode !== 'history') return
@@ -226,8 +226,7 @@ export default function MarketplacePage({
       )
     } finally { setBusy(false); setVersion((value) => value + 1) }
   }
-  const rawListings = market?.listings ?? []
-  const listings = filterAndSortListings(rawListings, category, sort)
+  const listings = market?.listings ?? []
   const totalAccountCoins = accounts.reduce((sum, acc) => sum + (acc.coins ?? 0), 0)
   const primaryAccountUuid = buyerAccount?.uuid ?? accounts[0]?.uuid ?? null
   return <>
@@ -281,6 +280,7 @@ export default function MarketplacePage({
               onClick={() => {
                 playSound('click')
                 setCategory(opt.id)
+                setCursors([])
               }}
             >
               {t(opt.key)}
@@ -294,6 +294,7 @@ export default function MarketplacePage({
           onChange={(event) => {
             playSound('click')
             setSort(event.target.value as MarketSort)
+            setCursors([])
           }}
         >
           <option value="newest">{t('market.sort.newest')}</option>
@@ -721,7 +722,7 @@ export default function MarketplacePage({
         {market && listings.length === 0 && (
           <div className="market-empty-card">
             <img src={marketIcon} alt="" draggable={false} />
-            <strong>{rawListings.length > 0 && category !== 'all' ? t('market.emptyCategory') : search ? t('market.emptySearch') : mine ? t('market.emptyMine') : t('market.emptyAll')}</strong>
+            <strong>{search ? t('market.emptySearch') : category !== 'all' ? t('market.emptyCategory') : mine ? t('market.emptyMine') : t('market.emptyAll')}</strong>
             {primaryAccountUuid && (
               <button
                 type="button"

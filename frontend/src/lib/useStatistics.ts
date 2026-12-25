@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, getStats, sharedMessage, type StatsView } from './api'
 import { onServerDataInvalidated } from './serverData'
 import { lowPerformanceEnabled } from './performanceSetting'
+import { pollLive } from './live'
 
 /** One server snapshot for every statistics app and its launcher. */
 export function useStatistics(userId: number | undefined) {
@@ -26,13 +27,13 @@ export function useStatistics(userId: number | undefined) {
     void refresh()
     const refreshVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     const intervalMs = lowPerformanceEnabled() ? 15000 : 5000
-    const timer = window.setInterval(refreshVisible, intervalMs)
+    const stop = pollLive(['stats', 'links'], refresh, intervalMs)
     window.addEventListener('focus', refreshVisible)
     document.addEventListener('visibilitychange', refreshVisible)
     const unsubscribe = onServerDataInvalidated('stats', () => { void refresh() })
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('focus', refreshVisible)
       document.removeEventListener('visibilitychange', refreshVisible)
       unsubscribe()

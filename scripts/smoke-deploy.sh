@@ -58,7 +58,7 @@ while true; do
   if printf '%s\n' "$last_ps" | grep -Eq '^db .*\(healthy\)' \
     && printf '%s\n' "$last_ps" | grep -Eq '^purpur .*\(healthy\)' \
     && printf '%s\n' "$last_ps" | grep -Eq '^velocity .*\(healthy\)' \
-    && printf '%s\n' "$last_ps" | grep -Eq '^app Up' \
+    && printf '%s\n' "$last_ps" | grep -Eq '^app .*\(healthy\)' \
     && printf '%s\n' "$last_ps" | grep -Eq '^proxy Up'; then
     services_ready=1
     break

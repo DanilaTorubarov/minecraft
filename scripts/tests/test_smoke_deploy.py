@@ -56,7 +56,7 @@ class SmokeDeployTests(unittest.TestCase):
             "import os, sys\n"
             "if 'ps' in sys.argv:\n"
             "    print('db Up 5 minutes (healthy)')\n"
-            "    print('app Up 1 minute')\n"
+            "    print(os.environ.get('FAKE_APP_LINE', 'app Up 1 minute (healthy)'))\n"
             "    print('proxy Up 1 minute')\n"
             "    print(os.environ.get('FAKE_PURPUR_LINE', 'purpur Up 1 minute (healthy)'))\n"
             "    print('velocity Up 5 minutes (healthy)')\n"

@@ -1,0 +1,129 @@
+package dev.mcpanel.linkbridge;
+
+import org.bukkit.Color;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+
+/** Players and zones on the web map. */
+final class WebMap {
+
+    private final LinkBridgePlugin plugin;
+
+    private boolean blueMapVisibilityTaskStarted = false;
+
+    WebMap(LinkBridgePlugin plugin) {
+        this.plugin = plugin;
+    }
+
+
+    void updateBlueMapPlayerVisibility(Player player, boolean visible) {
+        if (player == null) return;
+        try {
+            de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(api ->
+                api.getWebApp().setPlayerVisibility(player.getUniqueId(), visible)
+            );
+        } catch (Throwable ignored) {}
+    }
+
+    void initBlueMapIntegration() {
+        try {
+            if (plugin.getServer().getPluginManager().getPlugin("BlueMap") != null) {
+                de.bluecolored.bluemap.api.BlueMapAPI.onEnable(api -> {
+                    plugin.getLogger().info("[BlueMap] BlueMap detected, initializing territory markers.");
+                    updateBlueMapMarkers();
+                    if (!blueMapVisibilityTaskStarted) {
+                        blueMapVisibilityTaskStarted = true;
+                        plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+                            try {
+                                de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(bmApi -> {
+                                    for (org.bukkit.entity.Player p : plugin.getServer().getOnlinePlayers()) {
+                                        boolean inOverworld = p.getWorld().getEnvironment() == org.bukkit.World.Environment.NORMAL
+                                                && !p.getWorld().getName().contains("mine");
+                                        boolean inRenderBounds = Math.abs(p.getLocation().getX()) <= 1000.0
+                                                && Math.abs(p.getLocation().getZ()) <= 1000.0;
+                                        boolean onSurface = p.getLocation().getBlock().getLightFromSky() >= 4;
+                                        bmApi.getWebApp().setPlayerVisibility(p.getUniqueId(), inOverworld && inRenderBounds && onSurface);
+                                    }
+                                });
+                            } catch (Throwable ignored) {}
+                        }, 20L, 20L);
+                    }
+                });
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().info("[BlueMap] BlueMap integration deferred: " + t.getMessage());
+        }
+    }
+
+    public void updateBlueMapMarkers() {
+        try {
+            de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(api -> {
+                de.bluecolored.bluemap.api.markers.MarkerSet markerSet = de.bluecolored.bluemap.api.markers.MarkerSet.builder()
+                        .label("Private Territories")
+                        .toggleable(true)
+                        .defaultHidden(false)
+                        .build();
+
+                for (PlacedPrivateBlock pb : plugin.placedPrivateBlocks.values()) {
+                    if (!pb.placed) continue;
+                    if (Math.abs(pb.x) > 1000 || Math.abs(pb.z) > 1000) continue;
+                    PlacedPrivateBlock primary = pb.effectivePrimary();
+                    int effRadius = Math.max(8, primary.radius);
+                    long effFuel = primary.fuelSeconds;
+                    String markerId = "core_" + pb.id;
+                    String shapeId = "zone_" + pb.id;
+
+                    int size = PrivateRules.radiusToSize(effRadius);
+                    int chunks = PrivateRules.radiusToChunks(effRadius);
+                    String fuelText = effFuel > 0 ? "<span style='color:#16a34a'>ACTIVE</span>" : "<span style='color:#ef4444'>DEPLETED</span>";
+
+                    String detail = "<div style='font-family:sans-serif;padding:6px;min-width:180px;'>"
+                            + "<b style='color:#0284c7;font-size:1.1em;'>Protection Core #" + pb.blockIndex + " (" + primary.clusterCoreCount + "/3 cores)</b><br>"
+                            + "<b>Owner:</b> " + pb.ownerName + "<br>"
+                            + "<b>Shield Area:</b> " + size + "×" + size + " (" + chunks + "×" + chunks + " chunks, Full Height)<br>"
+                            + "<b>Shield Status:</b> " + fuelText + "<br>"
+                            + "<b>Coordinates:</b> " + pb.x + ", " + pb.y + ", " + pb.z
+                            + "</div>";
+
+                    de.bluecolored.bluemap.api.markers.POIMarker poi = de.bluecolored.bluemap.api.markers.POIMarker.builder()
+                            .label("Core #" + pb.blockIndex + " (" + pb.ownerName + ")")
+                            .position(new com.flowpowered.math.vector.Vector3d(pb.x + 0.5, pb.y + 1.2, pb.z + 0.5))
+                            .detail(detail)
+                            .build();
+                    markerSet.getMarkers().put(markerId, poi);
+
+                    if (effRadius > 0) {
+                        de.bluecolored.bluemap.api.math.Shape shape = de.bluecolored.bluemap.api.math.Shape.createRect(
+                                PrivateRules.minCoord(pb.x, effRadius), PrivateRules.minCoord(pb.z, effRadius),
+                                PrivateRules.maxCoord(pb.x, effRadius) + 1, PrivateRules.maxCoord(pb.z, effRadius) + 1
+                        );
+                        de.bluecolored.bluemap.api.math.Color lineColor = effFuel > 0
+                                ? new de.bluecolored.bluemap.api.math.Color(2, 132, 199, 0.9f)
+                                : new de.bluecolored.bluemap.api.math.Color(239, 68, 68, 0.9f);
+                        de.bluecolored.bluemap.api.math.Color fillColor = effFuel > 0
+                                ? new de.bluecolored.bluemap.api.math.Color(56, 189, 248, 0.25f)
+                                : new de.bluecolored.bluemap.api.math.Color(239, 68, 68, 0.2f);
+
+                        de.bluecolored.bluemap.api.markers.ShapeMarker zone = de.bluecolored.bluemap.api.markers.ShapeMarker.builder()
+                                .label("Territory: " + pb.ownerName + " (" + chunks + "×" + chunks + " chunks)")
+                                .shape(shape, pb.y)
+                                .lineColor(lineColor)
+                                .fillColor(fillColor)
+                                .lineWidth(2)
+                                .depthTestEnabled(false)
+                                .detail(detail)
+                                .build();
+                        markerSet.getMarkers().put(shapeId, zone);
+                    }
+                }
+
+                for (de.bluecolored.bluemap.api.BlueMapMap map : api.getMaps()) {
+                    if (map.getWorld().getId().endsWith("overworld") || map.getId().contains("world")) {
+                        map.getMarkerSets().put("private-territories", markerSet);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+}

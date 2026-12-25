@@ -4,6 +4,7 @@ import { formatDateTime } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
 import RichNewsBody from '../components/RichNewsBody'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 const CATEGORY_FILTERS: readonly ('all' | NewsCategory)[] = [
   'all',
@@ -60,8 +61,10 @@ export default function NewsPage() {
       }
     }
     void run()
+    const stop = pollLive(['news'], run, 60000)
     return () => {
       active = false
+      stop()
     }
   }, [category, t])
 

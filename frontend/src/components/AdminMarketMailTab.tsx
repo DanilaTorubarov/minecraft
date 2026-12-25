@@ -20,9 +20,9 @@ import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import marketplaceIcon from '../assets/icons/vista-marketplace.png'
-import messengerIcon from '../assets/icons/vista-messenger.png'
-import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
+import marketplaceIcon from '../assets/icons/vista-marketplace.webp'
+import messengerIcon from '../assets/icons/vista-messenger.webp'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
 
 type Props = {
   visible: boolean

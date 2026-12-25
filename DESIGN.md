@@ -212,7 +212,7 @@ Don't:
 - Don't generate replacement raster icons or audio assets instead of using the sourced Vista, Green Aero, and archive assets.
 Map: frontend/src/index.css
 Map: frontend/src/assets/App.css
-Map: frontend/src/assets/fonts/open-sans.ttf
+Map: frontend/src/assets/fonts/open-sans.woff2
 Map: frontend/src/lib/windowGeometry.ts
 Map: frontend/src/lib/theme.ts
 Map: frontend/src/assets/icons/SOURCES.md

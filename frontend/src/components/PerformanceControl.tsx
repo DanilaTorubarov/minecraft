@@ -1,4 +1,4 @@
-import pc2Icon from '../assets/icons/vista-pc-2.png'
+import pc2Icon from '../assets/icons/vista-pc-2.webp'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
 import { useI18n } from '../lib/useI18n'
 
