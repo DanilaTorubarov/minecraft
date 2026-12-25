@@ -104,3 +104,5 @@ The Minesweeper mini-game uses the official Minecraft textures from client asset
 
 
 The Minefall mini-game uses the official Minecraft tool and block textures from client assets (`wooden_pickaxe.png`, `stone_pickaxe.png`, `iron_pickaxe.png`, `golden_pickaxe.png`, `diamond_pickaxe.png`, `netherite_pickaxe.png`, `stone.png`, `deepslate.png`, `obsidian.png`, `bedrock.png`, `crafting_table_front.png`, `tnt_side.png`, `coal_ore.png`, `copper_ore.png`, `iron_ore.png`, `gold_ore.png`, `redstone_ore.png`, `lapis_ore.png`, `diamond_ore.png`, `emerald_ore.png`, `ancient_debris_side.png`). Mojang's texture artwork rights remain with their owners.
+
+`frontend/public/mail-logo.png` is `vista-search-globe.png` scaled to 72px. Account emails load it from the site.

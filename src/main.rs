@@ -1749,6 +1749,22 @@ fn parse_sender_mailbox(raw: &str) -> Result<lettre::message::Mailbox, StatusCod
     Ok(mailbox)
 }
 
+/// Dark Aero for mail apps that support it. The inline styles below are the light theme,
+/// so an app that drops this block still shows a complete letter.
+const MAIL_DARK_CSS: &str = "@media (prefers-color-scheme: dark) {\
+    .m-page { background: #14435c !important; }\
+    .m-sky { background: #14435c linear-gradient(#050d17, #0d2c44 70%, #14435c) !important; }\
+    .m-window { background: #172b3a !important; border-color: #050d14 !important; }\
+    .m-bar { background: #2b4353 linear-gradient(#4f6877, #385061 48%, #273d4d 51%, #334a5a) !important; border-color: #0a1924 !important; }\
+    .m-foot { background: #1f3645 !important; border-color: #0a1924 !important; }\
+    .m-well { background: #0c1b27 !important; border-color: #3f5a6c !important; }\
+    .m-text { color: #e4f4fb !important; }\
+    .m-muted { color: #a6c3d2 !important; }\
+    .m-link { color: #86d7fb !important; }\
+    }";
+
+/// One Oasis Aero window on the desktop sky. Tables and inline styles because mail apps
+/// ignore most modern CSS; every gradient follows a plain colour for those without them.
 fn wrap_account_html_for(
     locale: &str,
     heading: &str,
@@ -1759,40 +1775,73 @@ fn wrap_account_html_for(
     let lang_attr = if locale == "en" { "en" } else { "ru" };
     let origin = escape_html(&site_origin());
     let heading_esc = escape_html(heading);
+    let preview = escape_html(paragraphs.first().map(String::as_str).unwrap_or_default());
+    let paragraph = |text: &String, class: &str, style: &str| {
+        format!("<p class=\"{class}\" style=\"margin:0 0 12px;line-height:1.55;{style}\">{}</p>", escape_html(text))
+    };
+    let has_focus = highlight.is_some() || action.is_some();
     let mut body_parts = String::new();
-    for p in paragraphs {
-        body_parts.push_str(&format!(
-            "<p style=\"margin:0 0 12px;font-size:14px;line-height:1.55;color:#173c50;\">{}</p>",
-            escape_html(p)
-        ));
+    for (index, text) in paragraphs.iter().enumerate() {
+        // With a code or a button, the first paragraph says what to do and the rest is small print.
+        if has_focus && index > 0 {
+            body_parts.push_str(&paragraph(text, "m-muted", "font-size:13px;color:#355467;"));
+            continue;
+        }
+        body_parts.push_str(&paragraph(text, "m-text", "font-size:15px;color:#173c50;"));
+        if let Some(code) = highlight {
+            body_parts.push_str(&format!(
+                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:18px 0 20px;\"><tr>\
+                 <td class=\"m-well\" align=\"center\" style=\"padding:16px 12px;border:1px solid #9db2c0;border-radius:6px;background:#ffffff;box-shadow:inset 0 2px 5px rgba(18,52,74,.22);\">\
+                 <span class=\"m-link\" style=\"font-family:Consolas,Menlo,monospace;font-size:34px;line-height:1.2;font-weight:700;letter-spacing:6px;color:#09658f;\">{}</span>\
+                 </td></tr></table>",
+                escape_html(code)
+            ));
+        }
+        if let Some((label, url)) = action {
+            let url_esc = escape_html(url);
+            let label_esc = escape_html(label);
+            body_parts.push_str(&format!(
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:18px 0 10px;\"><tr>\
+                 <td align=\"center\" bgcolor=\"#1b729f\" style=\"border:1px solid #0a4a71;border-radius:6px;background:#1b729f linear-gradient(#5aa8d0,#2375a4 26%,#1b729f 49%,#075d8f 51%,#0f6b9d 76%,#3a9ccb);\">\
+                 <a href=\"{url_esc}\" style=\"display:inline-block;padding:12px 24px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-shadow:0 1px 1px rgba(0,30,55,.5);\">{label_esc}</a>\
+                 </td></tr></table>\
+                 <p style=\"margin:0 0 20px;font-size:12px;line-height:1.5;word-break:break-all;\"><a class=\"m-link\" href=\"{url_esc}\" style=\"color:#09658f;\">{url_esc}</a></p>"
+            ));
+        }
     }
-    if let Some(code) = highlight {
-        body_parts.push_str(&format!(
-            "<div style=\"margin:16px 0;padding:14px 18px;border:1px solid #b5d3df;border-radius:6px;background:#eaf3f8;text-align:center;\">\
-             <span style=\"font-family:Consolas,Menlo,monospace;font-size:28px;font-weight:700;letter-spacing:4px;color:#086699;\">{}</span>\
-             </div>",
-            escape_html(code)
-        ));
-    }
-    if let Some((label, url)) = action {
-        let url_esc = escape_html(url);
-        let label_esc = escape_html(label);
-        body_parts.push_str(&format!(
-            "<div style=\"margin:16px 0;\">\
-             <a href=\"{url_esc}\" style=\"display:inline-block;padding:10px 18px;border-radius:5px;background:#086699;color:#ffffff;font-weight:600;font-size:13px;text-decoration:none;\">{label_esc}</a>\
-             <p style=\"margin:10px 0 0;font-size:12px;word-break:break-all;color:#355467;\">{url_esc}</p>\
-             </div>"
-        ));
-    }
+    let lights: String = [("#ff6b5e", "#c23a2e"), ("#ffc23d", "#b97d10"), ("#5fc94f", "#2f8a26")]
+        .iter()
+        .map(|(fill, edge)| {
+            format!(
+                "<span style=\"display:inline-block;width:12px;height:12px;margin-right:6px;border:1px solid {edge};border-radius:50%;\
+                 background:{fill} radial-gradient(circle at 50% 20%,rgba(255,255,255,.85),rgba(255,255,255,0) 55%);\"></span>"
+            )
+        })
+        .collect();
     format!(
-        "<!DOCTYPE html><html lang=\"{lang_attr}\"><head><meta charset=\"utf-8\"><title>{heading_esc}</title></head>\
-         <body style=\"margin:0;padding:24px 16px;background:#eaf3f8;font-family:'Open Sans','Segoe UI',Arial,sans-serif;color:#173c50;\">\
-         <div style=\"max-width:520px;margin:0 auto;padding:24px 26px;background:#ffffff;border:1px solid #b5d3df;border-radius:8px;\">\
-         <div style=\"margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #bfd2df;font-size:16px;font-weight:700;color:#086699;\">Oasis Aero</div>\
-         <h1 style=\"margin:0 0 14px;font-size:19px;font-weight:600;color:#173c50;\">{heading_esc}</h1>\
-         {body_parts}\
-         <div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #bfd2df;font-size:12px;color:#355467;\">Oasis Aero · {origin}</div>\
-         </div></body></html>"
+        "<!DOCTYPE html><html lang=\"{lang_attr}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <meta name=\"color-scheme\" content=\"light dark\"><meta name=\"supported-color-schemes\" content=\"light dark\">\
+         <title>{heading_esc}</title><style>{MAIL_DARK_CSS}</style></head>\
+         <body class=\"m-page\" style=\"margin:0;padding:0;background:#a9dcf2;\">\
+         <div style=\"display:none;max-height:0;overflow:hidden;\">{preview}</div>\
+         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+         <td class=\"m-sky\" align=\"center\" bgcolor=\"#a9dcf2\" style=\"padding:32px 12px 40px;background:#a9dcf2 linear-gradient(#1563ad,#4fa6dc 65%,#a9dcf2);font-family:'Open Sans','Segoe UI',Arial,sans-serif;\">\
+         <table role=\"presentation\" class=\"m-window\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" bgcolor=\"#e6eef3\" \
+         style=\"max-width:540px;border:1px solid #6f8b9d;border-radius:10px;border-collapse:separate;overflow:hidden;background:#eef4f8;box-shadow:0 14px 34px rgba(5,30,55,.38);text-align:left;\">\
+         <tr><td class=\"m-bar\" bgcolor=\"#dce7ee\" style=\"padding:9px 14px;border-bottom:1px solid #7f9aab;border-radius:9px 9px 0 0;background:#dce7ee linear-gradient(#f8fcfe,#dce7ee 50%,#cbdae4);\">\
+         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+         <td width=\"64\" style=\"font-size:0;line-height:0;white-space:nowrap;\">{lights}</td>\
+         <td class=\"m-text\" align=\"center\" style=\"font-size:14px;font-weight:700;color:#173c50;\">\
+         <img src=\"{origin}/mail-logo.png\" width=\"22\" height=\"22\" alt=\"\" style=\"vertical-align:middle;border:0;margin-right:7px;\">\
+         <span style=\"vertical-align:middle;\">Oasis <span class=\"m-link\" style=\"color:#09658f;\">Aero</span></span></td>\
+         <td width=\"64\"></td></tr></table></td></tr>\
+         <tr><td style=\"padding:26px 26px 16px;\">\
+         <h1 class=\"m-text\" style=\"margin:0 0 14px;font-size:21px;line-height:1.3;font-weight:700;color:#173c50;\">{heading_esc}</h1>\
+         {body_parts}</td></tr>\
+         <tr><td class=\"m-foot\" align=\"center\" bgcolor=\"#dce7ee\" style=\"padding:10px 16px;border-top:1px solid #b3c5d1;border-radius:0 0 9px 9px;background:#dce7ee;font-size:12px;\">\
+         <a class=\"m-link\" href=\"{origin}\" style=\"color:#09658f;text-decoration:none;\">{origin}</a></td></tr>\
+         </table></td></tr></table></body></html>"
     )
 }
 
@@ -1945,17 +1994,22 @@ fn mail_mc_password_reset(locale: &str, username: &str, code: &str) -> (String, 
     }
 }
 
+/// A notice reads better as short paragraphs than as one block.
+fn mail_sentences(text: &str) -> Vec<String> {
+    text.split_inclusive(". ").map(|part| part.trim().to_owned()).collect()
+}
+
 fn mail_password_changed(locale: &str) -> (String, String, String) {
     let loc = normalize_locale(Some(locale));
     if loc == "en" {
         let subject = "Oasis Aero - Your website password was changed".to_owned();
         let text = "Your Oasis Aero website password was changed. All website sessions were signed out. If this was not you, contact the server operator. Your Minecraft password was not changed.".to_owned();
-        let html = wrap_account_html_for("en", "Website password changed", &[text.clone()], None, None);
+        let html = wrap_account_html_for("en", "Website password changed", &mail_sentences(&text), None, None);
         (subject, text, html)
     } else {
         let subject = "Oasis Aero — Пароль от сайта изменён".to_owned();
         let text = "Пароль от вашего аккаунта на сайте Oasis Aero был изменён. Все активные сеансы на сайте завершены. Если это были не вы, срочно свяжитесь с администрацией сервера. Ваш игровой пароль в Minecraft не изменялся.".to_owned();
-        let html = wrap_account_html_for("ru", "Пароль от сайта изменён", &[text.clone()], None, None);
+        let html = wrap_account_html_for("ru", "Пароль от сайта изменён", &mail_sentences(&text), None, None);
         (subject, text, html)
     }
 }
@@ -2004,12 +2058,12 @@ fn mail_email_change_notice(locale: &str) -> (String, String, String) {
     if loc == "en" {
         let subject = "Oasis Aero - Email change requested".to_owned();
         let text = "Someone who entered your current Oasis Aero website password requested an email change. The address changes only after the new mailbox is confirmed. If this was not you, change your password now; that cancels the pending change. Your Minecraft account is unchanged.".to_owned();
-        let html = wrap_account_html_for("en", "Email change requested", &[text.clone()], None, None);
+        let html = wrap_account_html_for("en", "Email change requested", &mail_sentences(&text), None, None);
         (subject, text, html)
     } else {
         let subject = "Oasis Aero — Запрос на смену почты".to_owned();
         let text = "Кто-то ввёл ваш текущий пароль на сайте Oasis Aero и запросил смену электронной почты. Адрес изменится только после подтверждения нового ящика. Если это были не вы, немедленно смените пароль на сайте — это отменит запрос. Ваш аккаунт Minecraft не затронут.".to_owned();
-        let html = wrap_account_html_for("ru", "Запрос на смену почты", &[text.clone()], None, None);
+        let html = wrap_account_html_for("ru", "Запрос на смену почты", &mail_sentences(&text), None, None);
         (subject, text, html)
     }
 }
@@ -3635,6 +3689,20 @@ struct InternalDiscordChatPollResponse {
     max_id: i64,
 }
 
+/// Senders without a linked account are stored as "[Discord] name" or "[TG] name". Both
+/// bots put their own source label in front, so the stored one must not be sent along.
+fn relayed_sender_name(source: &str, name: String) -> String {
+    let label = match source {
+        "discord" => "[Discord] ",
+        "telegram" => "[TG] ",
+        _ => return name,
+    };
+    match name.strip_prefix(label).map(str::trim) {
+        Some(bare) if !bare.is_empty() => bare.to_owned(),
+        _ => name,
+    }
+}
+
 async fn internal_discord_chat_poll(
     headers: HeaderMap,
     Query(query): Query<InternalDiscordChatPollQuery>,
@@ -3699,6 +3767,7 @@ async fn internal_discord_chat_poll(
         let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
         let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
         let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let sender_name = relayed_sender_name(&source, sender_name);
         messages.push(InternalDiscordChatMessage { id, sender_name, text, source });
     }
 
@@ -5688,6 +5757,7 @@ async fn internal_telegram_chat_poll(
         let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
         let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
         let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let sender_name = relayed_sender_name(&source, sender_name);
         messages.push(InternalTelegramChatMessage { id, sender_name, text, source });
     }
 
@@ -33652,6 +33722,8 @@ mod test {
         assert!(html.contains("&amp; verify &lt;now&gt;"));
         assert!(html.contains("123456"));
         assert!(html.contains("https://oasisaero.ru/account?a=1&amp;b=2"));
+        assert!(html.contains("prefers-color-scheme: dark") && html.contains("/mail-logo.png"));
+        assert_eq!(mail_sentences("One. Two, 2.5. Three."), ["One.", "Two, 2.5.", "Three."]);
 
         let msg = build_account_mail(
             "accounts@oasisaero.ru",
@@ -38806,6 +38878,34 @@ mod test {
             "discord_id": "1", "discord_username": "x", "discord_message_id": "2", "text": "hi", "thread_id": "3"
         }), &random_ip()).await?;
         assert_eq!(reply.status(), StatusCode::GONE);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn relayed_chat_names_carry_no_second_source_label() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let token = test_service_token();
+        for bot in ["discord", "telegram"] {
+            send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+        }
+        for (path, body) in [
+            ("/internal/discord/chat/send", serde_json::json!({
+                "discord_id": "881", "discord_username": "from_ds", "discord_message_id": "1", "text": "hi"})),
+            ("/internal/telegram/chat/send", serde_json::json!({
+                "telegram_id": 882, "telegram_username": "from_tg", "telegram_message_id": "1", "text": "hi"})),
+        ] {
+            assert_eq!(post_internal(&pool, path, Some(&token), body, &random_ip()).await?.status(), StatusCode::CREATED);
+        }
+        sqlx::query("UPDATE chat_messages SET created_at = now() - interval '1 minute'").execute(&pool).await?;
+        for (bot, source, name) in [("discord", "telegram", "from_tg"), ("telegram", "discord", "from_ds")] {
+            let polled = send_service_get(&pool, &format!("/internal/{bot}/chat/poll"), &token).await?;
+            assert_eq!(polled["messages"].as_array().unwrap().len(), 1, "{bot}");
+            assert_eq!(polled["messages"][0]["source"], source);
+            assert_eq!(polled["messages"][0]["sender_name"], name);
+        }
+        // A player's own name is never touched, whatever it looks like.
+        assert_eq!(relayed_sender_name("game", "[TG] name".to_owned()), "[TG] name");
+        assert_eq!(relayed_sender_name("discord", "[Discord] ".to_owned()), "[Discord] ");
         drop_budget_pool(admin, pool, schema).await
     }
 
