@@ -235,8 +235,6 @@ final class SpawnArea implements Listener {
         lastPrivateZoneByPlayer.remove(id);
         insideSpawnZonePlayers.remove(id);
         plugin.actionBarDisabled.remove(id);
-        plugin.lastChatMessageAt.remove(id);
-        plugin.chatRecentMessages.remove(id);
         plugin.lastXpBottleThrowAt.remove(id);
         plugin.xpBottleThrowWindow.remove(id);
         plugin.xpBottleViolations.remove(id);

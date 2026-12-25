@@ -39,6 +39,15 @@ public final class PvpCombatRules {
         return root.equals("services") && sub.equals("travel");
     }
 
+    /** Kick causes a player cannot bring about to get out of a fight. By name: they differ between versions. */
+    private static final Set<String> SERVER_KICKS = Set.of(
+        "PLUGIN", "KICKED", "KICK_COMMAND", "RESTART_COMMAND", "WHITELIST", "BANNED", "IP_BANNED", "FLYING_PLAYER", "FLYING_VEHICLE"
+    );
+
+    static boolean removedByServer(String kickCause) {
+        return SERVER_KICKS.contains(kickCause);
+    }
+
     public static long remainingMillis(long expiresAtMs, long nowMs) {
         return Math.max(0L, expiresAtMs - nowMs);
     }

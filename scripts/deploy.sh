@@ -109,8 +109,10 @@ compose up -d db app purpur velocity
 compose up -d --no-deps --force-recreate proxy
 # Plugin jars are bind-mounted; Compose does not detect changes to their contents.
 if (( restart_game )); then
-  # Everyone is disconnected anyway, so the proxy loads its plugin and settings too.
-  compose restart purpur velocity
+  compose restart purpur
+  # Everyone is disconnected now, so the proxy loads its plugin and settings too. Never
+  # before the game stopped: losing the proxy looks like fleeing, and kills in a fight.
+  compose restart velocity
 else
   echo 'The plugin and game settings did not change: the game server was not restarted'
 fi

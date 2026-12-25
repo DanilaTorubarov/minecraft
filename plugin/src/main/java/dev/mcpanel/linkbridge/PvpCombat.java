@@ -38,6 +38,8 @@ final class PvpCombat implements Listener {
     private final LinkBridgePlugin plugin;
 
     private final Map<UUID, net.kyori.adventure.bossbar.BossBar> pvpBossBars = new ConcurrentHashMap<>();
+    /** Kicked a moment ago; read by the quit that follows. */
+    private final java.util.Set<UUID> removedByServer = ConcurrentHashMap.newKeySet();
     private volatile long consoleUnlockedUntilMs = 0L;
 
     PvpCombat(LinkBridgePlugin plugin) {
@@ -304,10 +306,21 @@ final class PvpCombat implements Listener {
         }
     }
 
+    /**
+     * Only a player's own exit is an escape. A kick by the server, staff or the anti-cheat is
+     * not. A kick the client can provoke at will (packet or command floods, a second login)
+     * still counts, or it would be the way out of every lost fight.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onKickDuringFight(org.bukkit.event.player.PlayerKickEvent event) {
+        if (PvpCombatRules.removedByServer(event.getCause().name())) removedByServer.add(event.getPlayer().getUniqueId());
+    }
+
     @EventHandler(priority = EventPriority.LOW)
     public void onPvpPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
+        boolean removed = removedByServer.remove(uuid);
         PvpCombatTag tag = plugin.pvpCombatTags.remove(uuid);
         hidePvpBossBar(player);
         if (tag == null || plugin.pluginShuttingDown) {
@@ -315,6 +328,13 @@ final class PvpCombat implements Listener {
         }
         long rem = PvpCombatRules.remainingMillis(tag.expiresAtMs(), System.currentTimeMillis());
         if (rem <= 0L || player.isDead()) {
+            return;
+        }
+        if (removed) {
+            clearOpponentPvpIfSoleTarget(tag.opponentUuid(), uuid,
+                "§a⚔ Сервер отключил противника — PvP режим снят.",
+                "§a⚔ The server disconnected your opponent — PvP combat ended.");
+            plugin.getLogger().info("[PvP] " + player.getName() + " was kicked during a fight: no penalty.");
             return;
         }
         clearOpponentPvpIfSoleTarget(tag.opponentUuid(), uuid,

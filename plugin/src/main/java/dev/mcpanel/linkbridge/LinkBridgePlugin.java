@@ -1150,6 +1150,4 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     Handler adminLogHandler;
     org.apache.logging.log4j.core.Appender adminLog4jAppender;
 
-    final Map<UUID, Long> lastChatMessageAt = new ConcurrentHashMap<>();
-    final Map<UUID, java.util.Deque<Long>> chatRecentMessages = new ConcurrentHashMap<>();
 }
