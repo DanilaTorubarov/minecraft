@@ -93,29 +93,29 @@ rounded:
   avatar: "6px"
   note: "6px"
   claim: "7px"
-  table: "7px"
+  table: "3px"
   entry: "8px"
-  card: "8px"
-  tabs: "8px"
+  card: "6px"
+  tabs: "5px"
   modal: "10px"
-  badge: "12px"
+  badge: "3px"
   window: "12px"
   dock: "15px"
 spacing:
-  button: "8px 17px"
-  tab: "5px 14px"
-  field: "9px 11px"
-  table-cell: "9px 12px"
+  button: "5px 15px"
+  tab: "3px 13px"
+  field: "5px 10px"
+  table-cell: "5px 10px"
   note: "13px 16px"
   card: "16px 18px"
   modal: "18px 20px"
   claim: "21px"
   entry: "23px"
-  main: "28px 32px 32px"
+  main: "14px 18px 22px"
   settings: "28px"
 components:
   button-primary:
-    backgroundColor: "linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99)"
+    backgroundColor: "var(--gel)"
     textColor: "{colors.primary-text}"
     rounded: "{rounded.control}"
     padding: "{spacing.button}"
@@ -145,28 +145,27 @@ components:
     rounded: "{rounded.note}"
     padding: "{spacing.note}"
   aero-card:
-    backgroundColor: "linear-gradient(120deg, var(--reflection), transparent 55%), var(--panel-glass)"
+    backgroundColor: "var(--group)"
     textColor: "{colors.text}"
     rounded: "{rounded.card}"
     padding: "{spacing.card}"
   aero-tabs:
-    backgroundColor: "linear-gradient(var(--chrome-top), var(--chrome-bottom)), var(--panel-glass)"
+    backgroundColor: "var(--pearl)"
     rounded: "{rounded.tabs}"
-    padding: "4px"
+    padding: "0"
   aero-tab:
     textColor: "{colors.text}"
     rounded: "{rounded.control}"
     padding: "{spacing.tab}"
   aero-tab-active:
-    backgroundColor: "linear-gradient(var(--primary-top), #176c98 49%, var(--primary-bottom) 50%, #126b99)"
+    backgroundColor: "var(--gel)"
     textColor: "{colors.primary-text}"
     rounded: "{rounded.control}"
     padding: "{spacing.tab}"
   aero-badge:
-    backgroundColor: "{colors.surface-soft}"
-    textColor: "{colors.text}"
+    textColor: "{colors.muted}"
     rounded: "{rounded.badge}"
-    padding: "2px 8px"
+    padding: "0 6px"
   aero-modal:
     backgroundColor: "linear-gradient(130deg, var(--reflection), transparent 45%), var(--content-glass)"
     textColor: "{colors.text}"
@@ -178,12 +177,24 @@ components:
 
 The short working rules for building screens are in `frontend/DESIGN_RULES.md`.
 
+## Window materials
+
+Every window is built from the same five materials, defined as tokens for Light and Dark in `frontend/src/index.css`:
+
+1. **Metal** (`--bar-*`): the title bar runs into one toolbar without a seam; the status bar closes the window.
+2. **Pane** (`--pane`): the tinted ground, never white, so wells read as sunk into it.
+3. **Well** (`--well-*`): white or smoked, 3px corners, inner shadow, striped rows. Holds lists, tables, news and chat.
+4. **Group box** (`--group`): one light bevelled panel for forms and settings. Never nested.
+5. **Gel and pearl** (`--gel`, `--pearl`): the main action and pressed segments are blue gel; everything else is pearl.
+
+Windows that do one job borrow a familiar form: Settings is a preferences window with an icon row, Music a player with a display over a playlist, Chat has bubbles beside a source list, Statistics, Leaderboards and Players are sortable lists, Minigames is a game library, and Administration has a source list down its side.
+
 <!-- impeccable:design-map -->
 Name: Oasis Aero
 Colors: primary: link #09658f; neutral: text #173c50; primary: primary-top #1875a4; primary: primary-bottom #086699; primary: primary-edge #075c8b; primary: primary-text #fff (+46 more in the sidecar)
 Fonts: Open Sans (display, headline, title, body, label); Consolas (code)
-Spacing: button 8px 17px, tab 5px 14px, field 9px 11px, table-cell 9px 12px, note 13px 16px, card 16px 18px, modal 18px 20px, claim 21px, entry 23px, main 28px 32px 32px, settings 28px
-Radius: field 5px, control 5px, avatar 6px, note 6px, claim 7px, table 7px, entry 8px, card 8px, tabs 8px, modal 10px, badge 12px, window 12px, dock 15px
+Spacing: button 5px 15px, tab 3px 13px, field 5px 10px, table-cell 5px 10px, note 13px 16px, card 16px 18px, modal 18px 20px, claim 21px, entry 23px, main 14px 18px 22px, settings 28px
+Radius: field 5px, control 5px, avatar 6px, note 6px, claim 7px, table 3px, entry 8px, card 6px, tabs 5px, modal 10px, badge 3px, window 12px, dock 15px
 North Star: "Old Mac desktop / Frutiger Aero"
 Rules:
 - The Semantic Theme Parity Rule. Every component references semantic CSS custom properties from `frontend/src/index.css` or shared helpers in `frontend/src/assets/App.css`, never un-themed light-only hex colors that break contrast or legibility in Dark Aero.
@@ -191,8 +202,9 @@ Rules:
 Elevation:
 - Light Window Shadow: 0 16px 48px rgb(13 49 67 / 24%), 0 2px 6px rgb(13 49 67 / 15%)
 - Dark Window Shadow: 0 18px 60px rgb(0 8 18 / 55%), 0 2px 8px rgb(0 8 18 / 35%)
-- Aero Card Lift: inset 0 1px 0 var(--glass-edge), 0 2px 6px rgba(13, 49, 67, 0.08)
-- Button Bevel & Press: inset 0 1px 0 rgb(255 255 255 / 65%), 0 1px 2px rgb(0 40 60 / 10%)
+- Group Box: inset 0 1px 0 var(--gloss), 0 1px 0 var(--gloss-soft). No drop shadow inside a window.
+- Recessed Well: var(--well-shade), 0 1px 0 var(--gloss-soft)
+- Button Bevel: inset 0 1px 0 var(--gloss), 0 1px 1px var(--drop); pressed: inset 0 2px 4px rgb(0 30 50 / 32%)
 Don't:
 - Don't present wallpaper scenery as a live server preview or invent fake counts, balances, odds, payouts, or unimplemented controls in the browser.
 - Don't reintroduce pixel-font, dirt, wood, or Minecraft sprite chrome, raw un-themed Tailwind hex colors, emojis as UI chrome icons, or external username-based avatar URLs.
