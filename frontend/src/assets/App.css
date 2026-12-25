@@ -5376,6 +5376,8 @@ ul.aero-list,
   .prefs-tab { flex: 1 1 0; min-width: min-content; padding-inline: 4px; font-size: 11px; }
   :is(.aero-tab, .stats-filter-pill, .inv-filter-pill, .nav > .btn) { padding-inline: 10px; }
   .prefs-pane { padding: 14px 12px 4px; }
+  #prefs-pane-performance .theme-control { grid-template-columns: 24px minmax(0, 1fr); }
+  #prefs-pane-performance select { grid-column: 1 / -1; width: 100%; }
   .th-sort { min-height: 34px; }
   .players-open { min-height: 38px; }
   .players-clan { display: none; }

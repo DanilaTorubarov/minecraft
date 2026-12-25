@@ -266,7 +266,7 @@ export default function PlayerProfilePage({
     .slice()
     .sort((a, b) => {
       if (directorySort === 'playtime') return b.play_seconds - a.play_seconds
-      if (directorySort === 'name') return a.username.localeCompare(b.username)
+      if (directorySort === 'name') return displayPlayerName(a.username).localeCompare(displayPlayerName(b.username))
       const aRank = a.status === 'in_game' ? 2 : a.status !== 'offline' ? 1 : 0
       const bRank = b.status === 'in_game' ? 2 : b.status !== 'offline' ? 1 : 0
       if (bRank !== aRank) return bRank - aRank
