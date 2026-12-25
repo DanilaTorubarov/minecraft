@@ -8,8 +8,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { STAT_GROUPS, countersOf, type StatCounters } from '../lib/statsFormat'
 import { TROUT_ACHIEVEMENTS } from '../lib/trout'
 import { useI18n } from '../lib/useI18n'
-import statsIcon from '../assets/icons/vista-perf-center.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 type Props = {
   onGoToAccount: () => void
@@ -32,7 +31,6 @@ function MetricCards({ values, activeGroup }: { values: StatCounters; activeGrou
         <section className="stats-group-card" key={group.id}>
           <div className="stats-group-head">
             <h2>{t(`stats.group.${group.id}`)}</h2>
-            <span className="acct-pill">{group.metrics.length}</span>
           </div>
           <div className="stats-tile-grid">
             {group.metrics.map((metric) => (
@@ -118,7 +116,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   if (stats === null) {
     return (
       <>
-        <PageHero icon={statsIcon} title={t('stats.title')} subtitle={t('stats.subLoading')} />
+        <WindowToolbar title={t('stats.title')} status={t('stats.subLoading')} />
         {loadError !== '' ? retry : <p className="loading">{t('stats.loading')}</p>}
       </>
     )
@@ -129,7 +127,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
   if (accounts.length === 0) {
     return (
       <>
-        <PageHero icon={statsIcon} title={t('stats.title')} subtitle={t('stats.subEmpty')} />
+        <WindowToolbar title={t('stats.title')} status={t('stats.subEmpty')} />
         {loadError !== '' && retry}
         <div className="note">
           <p>{t('stats.noAccounts')}</p>
@@ -149,20 +147,22 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
       const detail = account.stats
       return (
         <>
-          <PageHero
-            icon={<PlayerHead username={account.username} textureHash={account.skin_hash} />}
-            title={displayPlayerName(account.username)}
-            subtitle={<>
+          <div className="player-summary">
+            <PlayerHead username={account.username} textureHash={account.skin_hash} />
+            <div>
+              <h1>{displayPlayerName(account.username)}</h1>
               <span className="row-id" title={account.uuid}>{account.uuid}</span>
-              {t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
-              {detail !== null && (
-                <>
-                  {' · '}{t('stats.firstSeen', { date: formatDate(detail.first_seen_at, locale) })}
-                  {' · '}{t('stats.lastActive', { date: formatDate(detail.last_seen_at, locale) })}
-                </>
-              )}
-            </>}
-          />
+              <p className="muted">
+                {t('stats.linkedAt', { date: formatDate(account.linked_at, locale) })}
+                {detail !== null && (
+                  <>
+                    {' · '}{t('stats.firstSeen', { date: formatDate(detail.first_seen_at, locale) })}
+                    {' · '}{t('stats.lastActive', { date: formatDate(detail.last_seen_at, locale) })}
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
           {loadError !== '' && retry}
           <section className="section">
             <div className="section-head">
@@ -192,10 +192,9 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
 
   return (
     <div className="stats-shell">
-      <PageHero
-        icon={statsIcon}
+      <WindowToolbar
         title={t('stats.title')}
-        subtitle={t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
+        status={t('stats.subSummary', { accounts: summary.accounts, active: summary.accounts_with_stats })}
       >
         <div className="stats-hero-balance">
           <span className="stats-hero-kicker">{t('stats.coinBalance')}</span>
@@ -216,7 +215,7 @@ function StatisticsPage({ onGoToAccount, scope, onSelectAccount, stats, loadErro
             </button>
           ))}
         </div>
-      </PageHero>
+      </WindowToolbar>
 
       {loadError !== '' && retry}
 

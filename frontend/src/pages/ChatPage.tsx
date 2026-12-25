@@ -30,6 +30,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { bridgedSenderName, nameInitials, readableChatText } from '../lib/chatText'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
+import WindowToolbar from '../components/WindowToolbar'
 import messengerIcon from '../assets/icons/vista-messenger.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
@@ -634,33 +635,25 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
 
   return (
     <div className="chat-workspace-shell">
-      <div className="chat-head-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <img src={messengerIcon} alt="" style={{ width: 32, height: 32, flexShrink: 0 }} />
-          <div style={{ minWidth: 0 }}>
-            <h1>
-              {activeConversation
+      <WindowToolbar
+        titled
+        icon={messengerIcon}
+        title={activeConversation
                 ? conversationDisplayTitle(activeConversation, user?.id, locale)
                 : t('chat.windowTitle')}
-            </h1>
-            <p className="chat-thread-sub">
-              {isRealm
+        status={isRealm
                 ? t('chat.realmSub')
                 : activeConversation?.kind === 'group'
                   ? t('chat.groupSub', { count: activeConversation.participants.length })
                   : isSelfDm(activeConversation, user?.id)
                     ? t('chat.savedMessagesSub')
                     : t('chat.dmSub')}
-            </p>
-          </div>
-        </div>
-
-        <div className="btn-row" style={{ gap: 8 }}>
+      >
           {activeConversation?.kind === 'group' && (
             <>
               <button
                 type="button"
-                className="btn btn-quiet btn-sm"
+                className="btn"
                 onClick={() => openComposer('group', activeConversation.id)}
               >
                 {t('chat.addMembers')}
@@ -673,8 +666,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
           <span className="aero-badge" data-tone={isRealm ? 'ok' : 'info'}>
             {isRealm ? t('chat.badgeLiveBridge') : t('chat.badgePrivate')}
           </span>
-        </div>
-      </div>
+      </WindowToolbar>
 
       {sidebarError && (
         <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
@@ -733,7 +725,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
             </button>
 
             {user && directMessages.length > 0 && (
-              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
+              <p className="source-list-title">
                 {t('chat.sectionDms')}
               </p>
             )}
@@ -762,7 +754,7 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               })}
 
             {user && groupChats.length > 0 && (
-              <p className="muted" style={{ margin: '6px 4px 0', fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
+              <p className="source-list-title">
                 {t('chat.sectionGroups')}
               </p>
             )}

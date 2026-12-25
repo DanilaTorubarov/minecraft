@@ -13,8 +13,7 @@ import {
 } from '../lib/onboarding'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import guideIcon from '../assets/icons/vista-accessibility.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 interface Props {
   linkedCount: number
@@ -293,7 +292,7 @@ export default function GuidePage({
   return (
     <div className="workspace stats-workspace">
       <main className="main" style={{ display: 'grid', gap: 18 }}>
-        <PageHero icon={guideIcon} title={t('guide.title')} subtitle={t('guide.subtitle')}>
+        <WindowToolbar title={t('guide.title')} status={t('guide.subtitle')}>
             <span className="aero-badge" data-tone={progress.done === progress.total ? 'ok' : undefined}>
               {t('guide.progress', { done: progress.done, total: progress.total, percent: progress.percent })}
             </span>
@@ -302,26 +301,13 @@ export default function GuidePage({
                 {t('guide.reset')}
               </button>
             )}
-        </PageHero>
+        </WindowToolbar>
 
         <div
           aria-label={t('guide.progressAria')}
-          style={{
-            height: 8,
-            borderRadius: 999,
-            background: 'var(--surface-soft)',
-            border: '1px solid var(--line)',
-            overflow: 'hidden',
-          }}
+          className="aqua-meter"
         >
-          <div
-            style={{
-              width: `${progress.percent}%`,
-              height: '100%',
-              background: 'linear-gradient(90deg, var(--primary-top), var(--link))',
-              transition: 'width 200ms ease',
-            }}
-          />
+          <span style={{ width: `${progress.percent}%` }} />
         </div>
 
         {/* Complete Server Features Overview */}
@@ -466,7 +452,7 @@ export default function GuidePage({
             />
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div className="segmented">
             {CATEGORY_LABEL_KEYS.map((item) => (
               <button
                 key={item.id}

@@ -77,7 +77,7 @@ import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import pcIcon from '../assets/icons/vista-pc-1.png'
 import pc2Icon from '../assets/icons/vista-pc-2.png'
 import warningIcon from '../assets/icons/vista-warning.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 const LOG_LEVEL_PREFIX = /^\[[A-Z]+\]\s*/
 
@@ -966,10 +966,9 @@ export default function AdminPage({ visible }: Props) {
     <div
       className="workspace admin-workspace"
     >
-      <PageHero
-        icon={adminIcon}
+      <WindowToolbar
         title={isModeratorOnly ? t('admin.modPanel.title') : t('admin.title')}
-        subtitle={isModeratorOnly
+        status={isModeratorOnly
           ? t('admin.modPanel.subtitle')
           : isFullAdmin
             ? t('admin.subtitleFull')
@@ -989,7 +988,7 @@ export default function AdminPage({ visible }: Props) {
             {metrics?.is_live ? t('admin.serverLive') : t('admin.serverOffline')}
           </span>
           {metrics?.server_version && <span className="aero-badge">{metrics.server_version}</span>}
-      </PageHero>
+      </WindowToolbar>
 
       {/* Shell: Sidebar nav + Content */}
       <div className="admin-shell">

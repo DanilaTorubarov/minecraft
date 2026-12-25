@@ -34,8 +34,7 @@ import { useStatistics } from '../lib/useStatistics'
 import { useI18n } from '../lib/useI18n'
 import StatusBadge from '../components/StatusBadge'
 import BankTransferCard from '../components/BankTransferCard'
-import accountIcon from '../assets/icons/vista-get-started.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 const ACCOUNT_LIMIT = 3
 
@@ -414,10 +413,9 @@ function CabinetPage() {
 
   return (
     <div className="acct-shell">
-      <PageHero
-        icon={accountIcon}
+      <WindowToolbar
         title={t('cabinet.title')}
-        subtitle={<>{t('cabinet.signedInAs', { login: '' })}<strong>{user.login_displayed}</strong></>}
+        status={<>{t('cabinet.signedInAs', { login: '' })}<strong>{user.login_displayed}</strong></>}
       />
 
       {error !== '' && (

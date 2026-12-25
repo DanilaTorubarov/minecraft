@@ -4,8 +4,6 @@ import steveSkin from '../assets/skins/steve.png'
 import { playerSkinSrc } from '../lib/playerSkin'
 import { useI18n } from '../lib/useI18n'
 import SkinFigure from '../components/SkinFigure'
-import skinIcon from '../assets/icons/vista-personalization.png'
-import PageHero from '../components/PageHero'
 
 export default function SkinPage({ uuid, username, visible }: { uuid: string; username: string; visible: boolean }) {
   const { t } = useI18n()
@@ -64,7 +62,8 @@ export default function SkinPage({ uuid, username, visible }: { uuid: string; us
   }
   const status = skin?.upload?.status
   return <>
-    <PageHero icon={skinIcon} title={t('skin.title')} subtitle={t('skin.subtitle', { username })} />
+    <h1 className="visually-hidden">{t('skin.title')}</h1>
+    <p className="page-sub">{t('skin.subtitle', { username })}</p>
     {loadError && <div className="note" data-tone="error" role="alert"><p>{loadError}</p><button className="btn" onClick={() => setVersion((value) => value + 1)}>{t('skin.retry')}</button></div>}
     <div className="skin-layout">
       <section className="skin-current" aria-labelledby={`${id}-current`}><h2 id={`${id}-current`}>{t('skin.currentTitle')}</h2>

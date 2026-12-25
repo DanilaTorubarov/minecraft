@@ -6,8 +6,8 @@ import { formatCoinsLabel } from '../lib/minigames'
 import { displayPlayerName } from '../lib/playerName'
 import { formatDistance } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
-import bookIcon from '../assets/icons/vista-book-3.png'
-import PageHero from '../components/PageHero'
+import SortHeader from '../components/SortHeader'
+import WindowToolbar from '../components/WindowToolbar'
 
 const CATEGORY_IDS = ['balance', 'playtime', 'kills', 'mining', 'placed', 'distance', 'advancements'] as const
 
@@ -69,6 +69,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<{ key: 'rank' | 'name' | 'score'; descending: boolean }>({ key: 'rank', descending: false })
 
   const categories = useMemo(
     () =>
@@ -131,6 +132,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
     if (catId === activeCategory) return
     setActiveCategory(catId)
     setSearch('')
+    setSort({ key: 'rank', descending: false })
     setLoading(true)
   }
 
@@ -147,9 +149,18 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   const filteredEntries = useMemo(() => {
     if (!singleData?.entries) return []
     const q = search.trim().toLowerCase()
-    if (!q) return singleData.entries
-    return singleData.entries.filter((e) => e.username.toLowerCase().includes(q))
-  }, [singleData, search])
+    const direction = sort.descending ? -1 : 1
+    return singleData.entries
+      .filter((e) => !q || e.username.toLowerCase().includes(q))
+      .sort((a, b) => direction * (
+        sort.key === 'name'
+          ? displayPlayerName(a.username).localeCompare(displayPlayerName(b.username))
+          : sort.key === 'score' ? a.value - b.value || b.rank - a.rank : a.rank - b.rank
+      ))
+  }, [singleData, search, sort])
+
+  const sortBy = (key: 'rank' | 'name' | 'score') =>
+    setSort((current) => ({ key, descending: current.key === key ? !current.descending : key === 'score' }))
 
   const renderRankBadge = (rank: number) => {
     if (rank === 1) return <span className="rank-badge rank-gold" title={t('lb.rankTitle', { rank: 1 })}>#1</span>
@@ -175,43 +186,42 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <PageHero
-          icon={bookIcon}
+        <WindowToolbar
           title={t('lb.title')}
-          subtitle={activeCategory === 'all' ? t('lb.subtitleAll') : activeCategoryMeta?.description}
-        />
-
-        {/* Category Navigation Tabs */}
-        <nav role="tablist" className="aero-tabs" aria-label={t('lb.categoriesAria')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeCategory === 'all'}
-            className="aero-tab"
-            onClick={() => selectCategory('all')}
-            data-ui-sound="click"
-            aria-current={activeCategory === 'all' ? 'page' : undefined}
-          >
-            <span>{t('lb.allTables')}</span>
-          </button>
-          {categories.map((cat) => {
-            const isActive = cat.id === activeCategory
-            return (
+          status={activeCategory === 'all' ? t('lb.subtitleAll') : activeCategoryMeta?.description}
+          tabs={
+            <nav role="tablist" className="aero-tabs" aria-label={t('lb.categoriesAria')}>
               <button
-                key={cat.id}
                 type="button"
                 role="tab"
-                aria-selected={isActive}
+                aria-selected={activeCategory === 'all'}
                 className="aero-tab"
-                onClick={() => selectCategory(cat.id)}
+                onClick={() => selectCategory('all')}
                 data-ui-sound="click"
-                aria-current={isActive ? 'page' : undefined}
+                aria-current={activeCategory === 'all' ? 'page' : undefined}
               >
-                <span>{cat.label}</span>
+                <span>{t('lb.allTables')}</span>
               </button>
-            )
-          })}
-        </nav>
+              {categories.map((cat) => {
+                const isActive = cat.id === activeCategory
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className="aero-tab"
+                    onClick={() => selectCategory(cat.id)}
+                    data-ui-sound="click"
+                    aria-current={isActive ? 'page' : undefined}
+                  >
+                    <span>{cat.label}</span>
+                  </button>
+                )
+              })}
+            </nav>
+          }
+        />
 
         {loading && (activeCategory === 'all' ? Object.keys(allData).length === 0 : singleData === null) ? (
           <p className="loading">{t('lb.loading')}</p>
@@ -233,16 +243,13 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
               const catData = allData[cat.id]
               const entries = catData?.entries ?? []
               return (
-                <section key={cat.id} className="aero-card" aria-label={t('lb.tableAria', { label: cat.label })}>
-                  <div className="aero-card-head">
+                <section key={cat.id} className="list-well" aria-label={t('lb.tableAria', { label: cat.label })}>
+                  <div className="list-well-head" title={cat.description}>
                     <h2>{cat.label}</h2>
-                    <span className="aero-badge" data-tone="info">{cat.badge}</span>
+                    <span>{cat.badge}</span>
                   </div>
-                  <p className="muted" style={{ margin: '0 0 12px', fontSize: 12 }}>
-                    {cat.description}
-                  </p>
 
-                  <div className="aero-table-wrap">
+                  <div className="list-well-body">
                     <table className="aero-table">
                       <tbody>
                         {entries.length === 0 ? (
@@ -302,10 +309,10 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                     </table>
                   </div>
 
-                  <div style={{ marginTop: 'auto', paddingTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+                  <div className="list-well-foot">
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="btn-link"
                       onClick={() => selectCategory(cat.id)}
                       data-ui-sound="click"
                     >
@@ -319,7 +326,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
         ) : (
           /* Single Category Full Table (Top 50) */
           <section aria-label={t('lb.tableAria', { label: activeCategoryMeta?.label ?? '' })} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="aero-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <div className="split-row">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <button
                   type="button"
@@ -329,7 +336,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                 >
                   {t('lb.backAll')}
                 </button>
-                <span className="aero-badge" data-tone="info">
+                <span className="count">
                   {playerCountLabel}
                 </span>
               </div>
@@ -380,9 +387,9 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                 <table className="aero-table">
                   <thead>
                     <tr>
-                      <th className="th-rank">{t('lb.colRank')}</th>
-                      <th>{t('lb.colPlayer')}</th>
-                      <th className="th-score">{activeCategoryMeta?.label}</th>
+                      <SortHeader className="th-rank" label={t('lb.colRank')} active={sort.key === 'rank'} descending={sort.descending} onSort={() => sortBy('rank')} />
+                      <SortHeader label={t('lb.colPlayer')} active={sort.key === 'name'} descending={sort.descending} onSort={() => sortBy('name')} />
+                      <SortHeader className="th-score" label={activeCategoryMeta?.label ?? ''} active={sort.key === 'score'} descending={sort.descending} onSort={() => sortBy('score')} />
                     </tr>
                   </thead>
                   <tbody>

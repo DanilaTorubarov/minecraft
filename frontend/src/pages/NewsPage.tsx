@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import newsIcon from '../assets/icons/vista-sticky-notes.png'
 import { getNewsPosts, type NewsCategory, type NewsPost } from '../lib/api'
 import { formatDateTime } from '../lib/i18n'
 import { useI18n } from '../lib/useI18n'
 import RichNewsBody from '../components/RichNewsBody'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 const CATEGORY_FILTERS: readonly ('all' | NewsCategory)[] = [
   'all',
@@ -69,10 +68,11 @@ export default function NewsPage() {
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <PageHero icon={newsIcon} title={t('news.title')} subtitle={t('news.subtitle')} />
-
-        <div className="news-filters">
-          <div className="news-filter-pills" role="tablist" aria-label={t('news.filterAria')}>
+        <WindowToolbar
+          title={t('news.title')}
+          status={t('news.subtitle')}
+          tabs={
+          <div className="segmented" role="tablist" aria-label={t('news.filterAria')}>
             {CATEGORY_FILTERS.map((item) => {
               const active = category === item
               return (
@@ -89,15 +89,17 @@ export default function NewsPage() {
               )
             })}
           </div>
+          }
+        >
           <button
             type="button"
-            className="btn btn-quiet btn-sm"
+            className="btn"
             disabled={loading}
             onClick={() => void load(category)}
           >
             {t('news.refresh')}
           </button>
-        </div>
+        </WindowToolbar>
 
         {error && <p className="note" data-tone="error" role="alert">{error}</p>}
         {posts === null && !error && <p className="loading">{t('news.loading')}</p>}

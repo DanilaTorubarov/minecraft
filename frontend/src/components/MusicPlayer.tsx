@@ -137,6 +137,21 @@ export default function MusicPlayer({
     })
   }
 
+  const progressRow = (
+      <div className="music-progress-row">
+      <input className="music-progress" type="range" min={0} max={Math.max(1, Math.floor(duration))} step={1}
+        value={Math.min(time, Math.floor(duration))} disabled={duration === 0} aria-label={t('music.seek')}
+        onChange={(event) => {
+          if (audioRef.current !== null && duration > 0) {
+            const next = Number(event.target.value)
+            audioRef.current.currentTime = next
+            setTime(next)
+          }
+        }} />
+      <span className="music-time">{formatTime(time)} / {formatTime(duration)}</span>
+    </div>
+  )
+
   return (
     <>
     {!embedded && showDefaultToggle && (
@@ -164,7 +179,7 @@ export default function MusicPlayer({
         onError={() => { wantsPlayback.current = false; setPlaying(false) }}
       />
       {embedded ? (
-        <div className="music-now-playing">
+        <div className="music-lcd">
           <span className="music-visualizer" aria-hidden="true"><i /><i /><i /><i /><i /></span>
           <div className="music-now-meta">
             <strong>{track.title}</strong>
@@ -173,6 +188,7 @@ export default function MusicPlayer({
           <button ref={creditsRef} type="button" className="music-credits-toggle"
             aria-expanded={creditsOpen} aria-controls="music-credits"
             onClick={() => setCreditsOpen((value) => !value)}>{t('music.credits')}</button>
+          {progressRow}
         </div>
       ) : (
         <div className="music-header">
@@ -206,7 +222,7 @@ export default function MusicPlayer({
         </button>
         <button type="button" className="music-btn music-mute" onClick={() => setSettings((current) => ({ ...current, muted: !current.muted }))}
           aria-pressed={settings.muted} aria-label={settings.muted ? t('music.unmute') : t('music.mute')} title={settings.muted ? t('music.unmute') : t('music.mute')}>
-          <span className="music-glyph glyph-note" aria-hidden="true">♪</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 6h2.6L8.4 3v10L4.6 10H2z" fill="currentColor" />{settings.muted ? <path d="m11 6 3.6 4m0-4L11 10" /> : <path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.8a6 6 0 0 1 0 8.4" />}</svg>
         </button>
         <label className="music-volume-control">
           <span className="visually-hidden">{t('music.volume')}</span>
@@ -215,25 +231,14 @@ export default function MusicPlayer({
         </label>
         <button type="button" className="music-btn music-loop" onClick={() => setLoop((value) => !value)}
           aria-pressed={loop} aria-label={loop ? t('music.loopOn') : t('music.loopOff')} title={t('music.loopTitle')}>
-          <span className="music-glyph glyph-loop" aria-hidden="true">↻</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 9V7a2.5 2.5 0 0 1 2.5-2.5H13M10.8 2.2 13 4.5l-2.2 2.3M13 7v2a2.5 2.5 0 0 1-2.5 2.5H3m2.2 2.3L3 11.5l2.2-2.3" /></svg>
         </button>
         <button type="button" className="music-btn music-loop" onClick={() => setShuffle((value) => !value)}
           aria-pressed={shuffle} aria-label={t('music.shuffle')} title={t('music.shuffle')}>
-          <span className="music-glyph" aria-hidden="true">⇄</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 4.5h2.6l5.6 7H14M2 11.5h2.6L6 9.8M8.8 6.2l1.4-1.7H14M12 2.5l2 2-2 2m0 3 2 2-2 2" /></svg>
         </button>
       </div>
-      <div className="music-progress-row">
-        <input className="music-progress" type="range" min={0} max={Math.max(1, Math.floor(duration))} step={1}
-          value={Math.min(time, Math.floor(duration))} disabled={duration === 0} aria-label={t('music.seek')}
-          onChange={(event) => {
-            if (audioRef.current !== null && duration > 0) {
-              const next = Number(event.target.value)
-              audioRef.current.currentTime = next
-              setTime(next)
-            }
-          }} />
-        <span className="music-time">{formatTime(time)} / {formatTime(duration)}</span>
-      </div>
+      {!embedded && progressRow}
       {creditsOpen && (
         <div id="music-credits" className="music-credits-panel">
           <p><strong>{track.title}</strong></p>

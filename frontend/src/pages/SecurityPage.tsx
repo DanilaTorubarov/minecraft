@@ -5,8 +5,7 @@ import { useAuth } from '../lib/auth-context'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
-import securityIcon from '../assets/icons/vista-firewall-on.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 function LockGlyph() {
   return (
@@ -101,7 +100,7 @@ export default function SecurityPage() {
 
   return (
     <div className="sec-shell">
-      <PageHero icon={securityIcon} title={t('security.title')} subtitle={t('security.subtitle')} />
+      <WindowToolbar title={t('security.title')} status={t('security.subtitle')} />
 
       {/* Show top warning banner ONLY when email is NOT verified (no redundant banner when verified) */}
       {security !== null && !verified && (
@@ -176,13 +175,13 @@ export default function SecurityPage() {
             </div>
             <div className="sec-rules" aria-live="polite">
               <span className="sec-rule" data-ok={ruleLength || undefined}>
-                {ruleLength ? '✓' : '○'} {ru ? '≥ 6 символов' : '≥ 6 chars'}
+                <span className="orb" aria-hidden="true" />{ru ? '≥ 6 символов' : '≥ 6 chars'}
               </span>
               <span className="sec-rule" data-ok={ruleMatch || undefined}>
-                {ruleMatch ? '✓' : '○'} {ru ? 'Совпадают' : 'Matches'}
+                <span className="orb" aria-hidden="true" />{ru ? 'Совпадают' : 'Matches'}
               </span>
               <span className="sec-rule" data-ok={ruleDifferent || undefined}>
-                {ruleDifferent ? '✓' : '○'} {ru ? 'Новый' : 'Different'}
+                <span className="orb" aria-hidden="true" />{ru ? 'Новый' : 'Different'}
               </span>
             </div>
             <div className="btn-row sec-card-actions">

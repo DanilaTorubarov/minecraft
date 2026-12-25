@@ -30,8 +30,8 @@ import { useI18n } from '../lib/useI18n'
 import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.png'
-import collabIcon from '../assets/icons/vista-collab.png'
-import PageHero from '../components/PageHero'
+import SortHeader from '../components/SortHeader'
+import WindowToolbar from '../components/WindowToolbar'
 
 interface Props {
   visible: boolean
@@ -275,12 +275,38 @@ export default function PlayerProfilePage({
 
   const content = (
     <div className="aero-list" style={{ gap: 14 }}>
-      {!target && <PageHero icon={collabIcon} title={t('profile.title')} subtitle={t('profile.subtitle')} />}
       {!embedded && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <WindowToolbar
+          title={t('profile.title')}
+          status={target ? undefined : t('profile.subtitle')}
+          tabs={target ? (
+            <button type="button" className="btn btn-back" onClick={() => onClearTarget()}>
+              {t('profile.allPlayers')}
+            </button>
+          ) : (
+            <div className="segmented" role="tablist" aria-label={locale === 'en' ? 'Filter players' : 'Фильтр игроков'}>
+              {(['all', 'online', 'game'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  role="tab"
+                  aria-selected={directoryFilter === f}
+                  className={`stats-filter-pill${directoryFilter === f ? ' is-active' : ''}`}
+                  onClick={() => setDirectoryFilter(f)}
+                >
+                  {f === 'all'
+                    ? (locale === 'en' ? 'All' : 'Все')
+                    : f === 'online'
+                      ? (locale === 'en' ? 'Online' : 'Онлайн')
+                      : (locale === 'en' ? 'In game' : 'В игре')}
+                </button>
+              ))}
+            </div>
+          )}
+        >
           <input
             type="search"
-            className="players-search-input"
+            className="toolbar-search"
             placeholder={t('profile.searchPlaceholder')}
             value={query}
             onChange={(e) => {
@@ -288,64 +314,15 @@ export default function PlayerProfilePage({
               if (target) onClearTarget()
             }}
             aria-label={t('profile.searchAria')}
-            style={{ flex: '1 1 240px', maxWidth: 360, minWidth: 180 }}
           />
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {target && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onClearTarget()}
-              >
-                {t('profile.allPlayers')}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
-              {t('profile.refresh')}
-            </button>
-          </div>
-        </div>
+          <button type="button" className="btn" onClick={() => setReloadKey((k) => k + 1)}>
+            {t('profile.refresh')}
+          </button>
+        </WindowToolbar>
       )}
 
           {!target ? (
             <>
-              <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <div className="stats-filter-bar" role="tablist" aria-label={locale === 'en' ? 'Filter players' : 'Фильтр игроков'}>
-                    {(['all', 'online', 'game'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        role="tab"
-                        aria-selected={directoryFilter === f}
-                        className={`stats-filter-pill${directoryFilter === f ? ' is-active' : ''}`}
-                        onClick={() => setDirectoryFilter(f)}
-                      >
-                        {f === 'all'
-                          ? (locale === 'en' ? 'All' : 'Все')
-                          : f === 'online'
-                            ? (locale === 'en' ? 'Online' : 'Онлайн')
-                            : (locale === 'en' ? 'In game' : 'В игре')}
-                      </button>
-                    ))}
-                  </div>
-                  <select
-                    className="players-sort-select"
-                    value={directorySort}
-                    onChange={(e) => setDirectorySort(e.target.value as 'online' | 'playtime' | 'name')}
-                    aria-label={locale === 'en' ? 'Sort players' : 'Сортировка игроков'}
-                  >
-                    <option value="online">{locale === 'en' ? 'Sort: Online' : 'Сортировка: онлайн'}</option>
-                    <option value="playtime">{locale === 'en' ? 'Sort: Playtime' : 'Сортировка: время'}</option>
-                    <option value="name">{locale === 'en' ? 'Sort: Name' : 'Сортировка: ник'}</option>
-                  </select>
-                </div>
-              </div>
-
               {directoryState.error && (
                 <div className="note" data-tone="error" role="alert">
                   <p>{directoryState.error}</p>
@@ -359,48 +336,32 @@ export default function PlayerProfilePage({
                   <p>{query.trim() ? t('profile.noMatches', { query }) : t('profile.noneYet')}</p>
                 </div>
               ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(265px, 1fr))',
-                    gap: 10,
-                  }}
-                >
-                  {visiblePlayers.map((entry) => (
-                    <button
-                      key={entry.uuid}
-                      type="button"
-                      className="aero-card player-dir-card"
-                      data-ui-sound="open"
-                      onClick={() => onSelectTarget(entry.uuid)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '10px 12px',
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        width: '100%',
-                        minHeight: 64,
-                      }}
-                    >
-                      <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
-                          <strong style={{ fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {displayPlayerName(entry.username)}
-                          </strong>
-                          {entry.clan_tag && (
-                            <span className="badge" style={{ fontSize: 11, flex: 'none' }}>[{entry.clan_tag}]</span>
-                          )}
-                        </div>
-                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between', flexWrap: 'nowrap', fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>
-                          <StatusBadge status={entry.status} label={entry.status_label} compact />
-                          <span style={{ whiteSpace: 'nowrap', flex: 'none' }}>{formatDuration(entry.play_seconds, locale)}</span>
-                        </div>
-                      </div>
-                    </button>
-                  ))}
+                <div className="aero-table-wrap">
+                  <table className="aero-table players-table">
+                    <thead>
+                      <tr>
+                        <SortHeader label={locale === 'en' ? 'Player' : 'Игрок'} active={directorySort === 'name'} descending={false} onSort={() => setDirectorySort('name')} />
+                        <th className="players-clan">{locale === 'en' ? 'Clan' : 'Клан'}</th>
+                        <SortHeader label={locale === 'en' ? 'Status' : 'Статус'} active={directorySort === 'online'} descending onSort={() => setDirectorySort('online')} />
+                        <SortHeader className="th-score" label={locale === 'en' ? 'Play time' : 'Время в игре'} active={directorySort === 'playtime'} descending onSort={() => setDirectorySort('playtime')} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visiblePlayers.map((entry) => (
+                        <tr key={entry.uuid} className="lb-row lb-row-clickable" onClick={() => onSelectTarget(entry.uuid)}>
+                          <td>
+                            <button type="button" className="players-open" data-ui-sound="open">
+                              <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
+                              <span className="player-name">{displayPlayerName(entry.username)}</span>
+                            </button>
+                          </td>
+                          <td className="players-clan">{entry.clan_tag}</td>
+                          <td><StatusBadge status={entry.status} label={entry.status_label} compact /></td>
+                          <td className="td-score">{formatDuration(entry.play_seconds, locale)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </>
@@ -808,7 +769,6 @@ export default function PlayerProfilePage({
                     <section className="stats-group-card" key={group.id}>
                       <div className="stats-group-head">
                         <h2>{t(`stats.group.${group.id}`)}</h2>
-                        <span className="count">{group.metrics.length}</span>
                       </div>
                       <div className="stats-tile-grid">
                         {group.metrics.map((metric) => (

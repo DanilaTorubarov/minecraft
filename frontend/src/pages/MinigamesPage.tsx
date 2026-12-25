@@ -15,8 +15,7 @@ import { useI18n } from '../lib/useI18n'
 import { useStatistics } from '../lib/useStatistics'
 import { useMinigameRules, usePayer } from '../lib/useMinigames'
 import { formatCoins, type Payer } from '../lib/minigames'
-import gamesIcon from '../assets/icons/minigames-gamepad.png'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 type GameId = 'chest' | 'mines' | 'minefall'
 type Volatility = 'low' | 'medium' | 'high'
@@ -99,9 +98,10 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
     </div>
   ) : null
 
-  if (game === 'chest') return <>{rulesNotice}{demoBanner}<LuckyChestGame key={isDemo ? 'demo' : user.id} {...props} userId={user?.id ?? 0} /></>
-  if (game === 'mines') return <>{rulesNotice}{demoBanner}<MinesweeperGame key={isDemo ? 'demo' : user.id} {...props} /></>
-  if (game === 'minefall') return <>{rulesNotice}{demoBanner}<MinefallGame key={isDemo ? 'demo' : user.id} {...props} /></>
+  const notices = rulesNotice || demoBanner ? <>{rulesNotice}{demoBanner}</> : null
+  if (game === 'chest') return <LuckyChestGame key={isDemo ? 'demo' : user.id} {...props} notices={notices} userId={user?.id ?? 0} />
+  if (game === 'mines') return <MinesweeperGame key={isDemo ? 'demo' : user.id} {...props} notices={notices} />
+  if (game === 'minefall') return <MinefallGame key={isDemo ? 'demo' : user.id} {...props} notices={notices} />
 
   const bankCoinWord = plural(locale, bankCoins, {
     one: locale === 'en' ? 'coin' : 'монета',
@@ -158,7 +158,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
   ]
 
   return <div className="minigame-workspace games-hub">
-    <PageHero icon={gamesIcon} title={t('games.title')} subtitle={t('games.hubSub')}>
+    <WindowToolbar title={t('games.title')} status={t('games.hubSub')}>
         <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={isDemo ? t('games.demo.balanceLabel') : t('games.bankPillTitle')}>
           <img src={coinIcon} alt="" className="chest-coin-icon" />
           <span className="bank-pill-label">{isDemo ? t('games.demo.balanceLabel') : (locale === 'en' ? 'Web Bank:' : 'Web Bank:')}</span>
@@ -175,7 +175,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
           {!isDemo && stats && (
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn"
               aria-expanded={showBank}
               onClick={() => setShowBank((open) => !open)}
             >
@@ -185,12 +185,12 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
             </button>
           )}
           {canPlayReal && !isDemo && (
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDemoPreferred(true)}>
+            <button type="button" className="btn" onClick={() => setDemoPreferred(true)}>
               {t('games.demo.switchToDemo')}
             </button>
           )}
         </>
-    </PageHero>
+    </WindowToolbar>
     {rulesNotice}
     {demoBanner}
     {user && !stats && loadError && (
@@ -209,8 +209,9 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
         />
       </section>
     )}
-    <div className="games-filter-bar" role="group" aria-label={locale === 'en' ? 'Filter games by volatility' : 'Фильтр игр по волатильности'}>
-      <span className="muted games-filter-label">{locale === 'en' ? 'Volatility:' : 'Волатильность:'}</span>
+    <div className="scope-bar" role="group" aria-label={locale === 'en' ? 'Filter games by volatility' : 'Фильтр игр по волатильности'}>
+      <span className="scope-label">{locale === 'en' ? 'Volatility:' : 'Волатильность:'}</span>
+      <div className="segmented">
       {filterOptions.map((opt) => (
         <button
           key={opt.id}
@@ -222,6 +223,7 @@ export default function MinigamesPage({ onGoToAccount }: { onGoToAccount?: () =>
           {opt.label}
         </button>
       ))}
+      </div>
     </div>
     <div className="games-catalog-grid">
       {visibleGames.map((item) => (

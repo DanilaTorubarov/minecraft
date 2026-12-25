@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import tnt from '../assets/items/tnt.png'
 import iron from '../assets/items/iron_ingot.png'
 import gold from '../assets/items/gold_ingot.png'
@@ -16,12 +16,12 @@ import { useStakedBalance } from '../lib/useMinigames'
 import { playSound } from '../lib/sounds'
 import { clampBet, formatBoost, formatCoins, formatCoinsLabel, formatMultiplier, formatReturn, minigameFailure,
   revealedCells, safeCellsOpened, type MinigameRules, type MinesRound, type OreContent, type Payer } from '../lib/minigames'
-import PageHero from './PageHero'
+import WindowToolbar from './WindowToolbar'
 
 const ITEMS: Record<OreContent, string> = { tnt, iron, gold, diamond }
 
-export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer, rules, bankCoins, demo = false, onDemoBalanceChange }: {
-  onBack: () => void; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
+export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer, rules, bankCoins, demo = false, onDemoBalanceChange, notices }: {
+  onBack: () => void; notices?: ReactNode; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
 }) {
   const { locale, t } = useI18n()
   const [round, setRound] = useState<MinesRound | null>(null)
@@ -109,8 +109,8 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
   const riskTier = (count: number) => (count <= 8 ? 'low' : count <= 10 ? 'mid' : count <= 13 ? 'high' : 'extreme')
 
   return <div className="minigame-workspace mines-workspace">
-    <div className="game-toolbar">
-      <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
+    <WindowToolbar titled leading={<button className="btn btn-back" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>}
+      icon={icon} title={t('games.mines.title')} status={t('games.mines.subtitle')}>
       <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={t('games.bankPillTitle')}>
         <img src={coinIcon} alt="" className="chest-coin-icon" />
         <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
@@ -121,8 +121,8 @@ export default function MinesweeperGame({ onBack, payer, accounts, onChoosePayer
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         <PayerSelect payer={wallet} accounts={roundAccount || !playing ? accounts : [wallet, ...accounts]} onChoose={onChoosePayer} disabled={playing || busy} />
       </div>
-    </div>
-    <PageHero icon={icon} title={t('games.mines.title')} subtitle={t('games.mines.subtitle')} />
+    </WindowToolbar>
+    {notices}
     {error && <p className="note" data-tone="error" role="alert">{t('games.mines.errorSuffix', { error })}</p>}
     <div className="game-layout mines-layout">
       <section className="mine-machine mine-machine-aero" aria-label={t('games.mines.gameAria')}>

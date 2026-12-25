@@ -709,7 +709,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <span style={{ fontWeight: 600, color: tier === 4 ? '#c084fc' : tier === 3 ? 'var(--danger)' : tier === 2 ? '#38bdf8' : '#fb923c' }}>
+                              <span style={{ fontWeight: 600 }}>
                                 {t('privates.tierLabel', { tier, chunks: clusterTierChunks(cluster?.coreIndices.length ?? 1, tier) })}
                               </span>{' '}
                               <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec, locale)}</span>

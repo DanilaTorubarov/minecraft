@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, getMinigameFullState, playMinefall } from '../lib/api'
 import { invalidateServerData } from '../lib/serverData'
 import { demoPlayMinefall } from '../lib/demoMinigames'
@@ -279,12 +279,13 @@ function colorForBlock(block: BlockType): string {
   }
 }
 
-export default function MinefallGame({ payer, accounts, onChoosePayer, rules, onBack, bankCoins, demo = false, onDemoBalanceChange }: {
+export default function MinefallGame({ payer, accounts, onChoosePayer, rules, onBack, bankCoins, demo = false, onDemoBalanceChange, notices }: {
   payer: Payer
   accounts: Payer[]
   onChoosePayer: (uuid: string) => void
   rules: MinigameRules
   onBack: () => void
+  notices?: ReactNode
   bankCoins: number
   demo?: boolean
   onDemoBalanceChange?: (next: number) => void
@@ -1282,8 +1283,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
   return (
     <div className="minigame-workspace minefall-workspace">
-      <div className="game-toolbar minefall-toolbar">
-        <button className="btn btn-quiet" onClick={onBack}>{t('games.allMinigamesBtn')}</button>
+      <div className="window-toolbar minefall-toolbar">
+        <button className="btn btn-back" onClick={onBack}>{t('games.allMinigamesBtn')}</button>
         <div className="minefall-toolbar-title">
           <strong>{t('games.minefall.title')}</strong>
           <span className="game-risk-badge is-low">{locale === 'en' ? 'Low risk' : 'Низкий риск'}</span>
@@ -1300,6 +1301,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
         </div>
       </div>
 
+      {notices}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
 
       <div className="minefall-cabinet">
