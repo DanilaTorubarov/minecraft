@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "open sans",
+        "createdAt": "2026-12-18T15:39:45.706Z",
+        "reason": "AGENTS.md and DESIGN.md specify self-hosted Open Sans as the intentional project typeface"
+      }
+    ]
+  }
+}

@@ -439,6 +439,36 @@
         ],
         "canonical": "#fff0e9"
       },
+      "warning": {
+        "role": "neutral",
+        "displayName": "Warning",
+        "tonalRamp": [
+          "oklch(15% 0.1124 59.93)",
+          "oklch(26% 0.1124 59.93)",
+          "oklch(38% 0.1124 59.93)",
+          "oklch(49% 0.1124 59.93)",
+          "oklch(61% 0.1124 59.93)",
+          "oklch(72% 0.1124 59.93)",
+          "oklch(84% 0.1124 59.93)",
+          "oklch(95% 0.1124 59.93)"
+        ],
+        "canonical": "#8a4b00"
+      },
+      "warning-bg": {
+        "role": "neutral",
+        "displayName": "Warning Bg",
+        "tonalRamp": [
+          "oklch(15% 0.0580 95.62)",
+          "oklch(26% 0.0580 95.62)",
+          "oklch(38% 0.0580 95.62)",
+          "oklch(49% 0.0580 95.62)",
+          "oklch(61% 0.0580 95.62)",
+          "oklch(72% 0.0580 95.62)",
+          "oklch(84% 0.0580 95.62)",
+          "oklch(95% 0.0580 95.62)"
+        ],
+        "canonical": "#fef3c7"
+      },
       "focus": {
         "role": "neutral",
         "displayName": "Focus",
@@ -829,6 +859,36 @@
         ],
         "canonical": "#492e30"
       },
+      "dark-warning": {
+        "role": "neutral",
+        "displayName": "Dark Warning",
+        "tonalRamp": [
+          "oklch(15% 0.1325 89.97)",
+          "oklch(26% 0.1325 89.97)",
+          "oklch(38% 0.1325 89.97)",
+          "oklch(49% 0.1325 89.97)",
+          "oklch(61% 0.1325 89.97)",
+          "oklch(72% 0.1325 89.97)",
+          "oklch(84% 0.1325 89.97)",
+          "oklch(95% 0.1325 89.97)"
+        ],
+        "canonical": "#fcd66b"
+      },
+      "dark-warning-bg": {
+        "role": "neutral",
+        "displayName": "Dark Warning Bg",
+        "tonalRamp": [
+          "oklch(15% 0.0482 83.97)",
+          "oklch(26% 0.0482 83.97)",
+          "oklch(38% 0.0482 83.97)",
+          "oklch(49% 0.0482 83.97)",
+          "oklch(61% 0.0482 83.97)",
+          "oklch(72% 0.0482 83.97)",
+          "oklch(84% 0.0482 83.97)",
+          "oklch(95% 0.0482 83.97)"
+        ],
+        "canonical": "#443619"
+      },
       "dark-focus": {
         "role": "neutral",
         "displayName": "Dark Focus",
@@ -885,7 +945,37 @@
         "displayName": "Code",
         "purpose": "Selectable link codes, countdowns, and .console-terminal monospace logs."
       }
-    }
+    },
+    "sizes": [
+      {
+        "name": "control-h",
+        "value": "38px",
+        "phoneValue": "42px",
+        "purpose": "Height of standard buttons and fields."
+      },
+      {
+        "name": "control-h-sm",
+        "value": "32px",
+        "phoneValue": "36px",
+        "purpose": "Height of .btn-sm in rows and card headers."
+      },
+      {
+        "name": "control-h-xs",
+        "value": "26px",
+        "phoneValue": "32px",
+        "purpose": "Height of .btn-xs in notes and alerts."
+      },
+      {
+        "name": "radius-control",
+        "value": "5px",
+        "purpose": "Corner radius of buttons and fields."
+      },
+      {
+        "name": "radius-card",
+        "value": "8px",
+        "purpose": "Corner radius of .aero-card surfaces."
+      }
+    ]
   },
   "components": [
     {
@@ -1048,5 +1138,10 @@
       "Don't invalidate UI guarantees by mutating coin balances client-side without invalidateServerData('stats') and server confirmation.",
       "Don't generate replacement raster icons or audio assets instead of using the sourced Vista, Green Aero, and archive assets."
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "fb56f16c70b303782778311ef54fbfbeb4c9b77b697efe2234351a396bd2756a"
   }
 }
