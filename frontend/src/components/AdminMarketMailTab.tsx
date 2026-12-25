@@ -944,7 +944,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
             </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                     <th style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>{t('admin.mkt.log.colTime')}</th>
@@ -964,19 +964,19 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                         : []
                     return (
                       <tr key={p.id} style={{ borderBottom: '1px solid var(--line)', verticalAlign: 'top' }}>
-                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap', color: 'var(--muted)' }}>
+                        <td data-label={t('admin.mkt.log.colTime')} style={{ padding: '7px 8px', whiteSpace: 'nowrap', color: 'var(--muted)' }}>
                           <div>{formatDateTime(locale, p.created_at)}</div>
                           {p.claimed_at && (
                             <div style={{ fontSize: 11 }}>{formatDateTime(locale, p.claimed_at)}</div>
                           )}
                         </td>
-                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                        <td data-label={t('admin.mkt.log.colRoute')} style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
                           {t('admin.mkt.log.route', {
                             sender: displayPlayerName(p.sender_username),
                             recipient: displayPlayerName(p.recipient_username),
                           })}
                         </td>
-                        <td style={{ padding: '7px 8px' }}>
+                        <td data-label={t('admin.mkt.log.colContents')} style={{ padding: '7px 8px' }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                             {p.coins > 0 && (
                               <span>{t('admin.mkt.log.coins', { amount: formatNumber(locale, p.coins) })}</span>
@@ -994,10 +994,10 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             {p.coins === 0 && itemList.length === 0 && <span style={{ color: 'var(--muted)' }}>—</span>}
                           </div>
                         </td>
-                        <td style={{ padding: '7px 8px', color: 'var(--muted)', maxWidth: 240, overflowWrap: 'anywhere' }}>
+                        <td data-label={t('admin.mkt.log.colMessage')} style={{ padding: '7px 8px', color: 'var(--muted)', maxWidth: 240, overflowWrap: 'anywhere' }}>
                           {p.message || '—'}
                         </td>
-                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                        <td data-label={t('admin.mkt.log.colStatus')} style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
                           <span
                             className="aero-badge"
                             data-tone={p.status === 'pending' ? 'warn' : p.status === 'claimed' ? 'ok' : undefined}
@@ -1006,7 +1006,7 @@ export default function AdminMarketMailTab({ visible, onError, onSuccess }: Prop
                             {p.status}
                           </span>
                         </td>
-                        <td style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <td data-label={t('admin.mkt.log.colAction')} style={{ padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {p.status === 'pending' ? (
                             <button
                               type="button"
