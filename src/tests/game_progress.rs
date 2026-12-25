@@ -4,7 +4,7 @@ use super::*;
 async fn game_progress_is_stored_replaced_and_public() -> TestResult {
     let pool = connect().await?;
     let token = test_service_token();
-    let uuid = test_uuid("game-progress");
+    let uuid = test_uuid(&random_id());
     sqlx::query("INSERT INTO player_stats (uuid, username) VALUES ($1, 'ProgressHero')").bind(&uuid).execute(&pool).await?;
     let path = format!("/api/players/{uuid}/progress");
     let empty = body_json(send(&pool, "GET", &path, None, None).await?).await?;

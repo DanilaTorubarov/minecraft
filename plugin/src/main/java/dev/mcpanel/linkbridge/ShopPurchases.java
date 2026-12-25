@@ -65,7 +65,7 @@ final class ShopPurchases {
     void startPurchase(Player player, String kind, int param, Location destination) {
         UUID uuid = player.getUniqueId();
         if (purchases.containsKey(uuid)) {
-            player.sendMessage(purchaseTag(player, kind) + plugin.languages.tr(player,
+            plugin.hud.notice(player, purchaseTag(player, kind) + plugin.languages.tr(player,
                 "Ещё проверяем вашу прошлую покупку. Подождите немного.",
                 "Still checking your previous purchase. Please wait a moment."));
             return;
@@ -98,7 +98,7 @@ final class ShopPurchases {
                     deliverPurchase(purchase);
                 } else if (status >= 400 && status < 500) {
                     forgetPurchase(purchase);
-                    if (player.isOnline()) player.sendMessage(purchaseRefusal(player, purchase, status));
+                    if (player.isOnline()) plugin.hud.notice(player, purchaseRefusal(player, purchase, status));
                 } else {
                     // No clear answer: the coins may or may not be gone. Never guess.
                     purchase.delayed = true;
@@ -223,14 +223,14 @@ final class ShopPurchases {
         target.getWorld().spawnParticle(Particle.REVERSE_PORTAL, target.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
         player.playSound(target, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
         plugin.teleportCooldowns.put(purchase.uuid, System.currentTimeMillis() + 30_000L);
-        player.sendMessage(String.format(Locale.ROOT, plugin.languages.isEnglish(player)
-            ? "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)"
-            : "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)",
+        plugin.hud.notice(player, String.format(Locale.ROOT, plugin.languages.isEnglish(player)
+            ? "§a[Private] You are at core #%d! (-%,d coins, %,d left)"
+            : "§a[Приват] Вы у ядра №%d! (-%,d монет, осталось %,d)",
             purchase.param, receipt.get("price").getAsLong(), receipt.get("remaining_coins").getAsLong()));
     }
 
     void executeTeleportAsync(Player player, int targetIndex, Location targetLoc) {
-        player.sendMessage(plugin.languages.tr(player,
+        plugin.hud.notice(player, plugin.languages.tr(player,
             "§b[Приват] §7Подтверждаем телепорт на сервере...",
             "[Private] Confirming fast travel with economy ledger..."));
 

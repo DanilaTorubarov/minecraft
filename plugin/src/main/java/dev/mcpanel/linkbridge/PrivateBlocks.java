@@ -107,9 +107,8 @@ final class PrivateBlocks {
             }
             if (mineWorld != null) {
                 mineWorld.setGameRule(org.bukkit.GameRules.SPAWN_MOBS, true);
-                plugin.mining.getSafeCaveSpawn(mineWorld);
                 for (Chunk c : mineWorld.getLoadedChunks()) {
-                    plugin.mining.sanitizeMineChunk(c);
+                    plugin.mineOres.prepare(c);
                 }
             }
         } catch (Exception error) {
@@ -141,19 +140,8 @@ final class PrivateBlocks {
             plugin.mining.resumeLostTrips();
 
             // 2. Ore regeneration
-            var it = plugin.regeneratingNodes.entrySet().iterator();
-            while (it.hasNext()) {
-                var entry = it.next();
-                if (now >= entry.getValue().regenAtMs) {
-                    Location loc = entry.getKey();
-                    if (loc.getWorld() != null && loc.getBlock().getType() == Material.BEDROCK) {
-                        loc.getBlock().setType(entry.getValue().originalMaterial);
-                        loc.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, loc.clone().add(0.5, 0.5, 0.5), 10);
-                        loc.getWorld().playSound(loc, org.bukkit.Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, 1.2f);
-                    }
-                    it.remove();
-                }
-            }
+            plugin.mineOres.tick(now);
+            plugin.mineLandings.refill();
 
             // 3. Fuel burn
             boolean periodicSync = ((now / 1000L) % 30L) == 0L;
@@ -309,7 +297,7 @@ final class PrivateBlocks {
                 loc.getWorld().dropItemNaturally(loc.clone().add(0.5, 0.5, 0.5), leftover);
             }
         }
-        player.sendMessage(plugin.languages.tr(player,
+        plugin.hud.notice(player, plugin.languages.tr(player,
             "§a[Приват] Ядро привата снято и возвращено в инвентарь.",
             "§a[Private] Protection core dismantled and returned to inventory."));
     }

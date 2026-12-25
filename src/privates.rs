@@ -1926,6 +1926,28 @@ pub(crate) async fn enter_mine(
     })))
 }
 
+/// Gives back an attempt whose teleport did not happen. Only a trip counted moments ago can be
+/// taken back, so a late or repeated call changes nothing.
+pub(crate) async fn cancel_mine_entry(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(body): Json<MineEnterRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if !is_uuid(&body.uuid) || !is_minecraft_username(&body.username) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query(
+        "UPDATE mine_expeditions SET last_entered_at = now() - make_interval(secs => $2), expedition_count = GREATEST(1, expedition_count - 1) WHERE uuid=$1 AND last_entered_at > now() - interval '1 minute'",
+    )
+    .bind(&body.uuid)
+    .bind(MINE_EXPEDITION_COOLDOWN_SECONDS as f64)
+    .execute(&pool)
+    .await
+    .map_err(|e| market_db(e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(serde::Deserialize)]
 pub(crate) struct MineStatusQuery {
     pub(crate) uuid: String,

@@ -56,20 +56,20 @@ final class MarketMenu implements Listener {
         }
         ItemStack item = player.getInventory().getItemInMainHand();
         if (item.isEmpty() || item.getType() == Material.AIR) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Маркет] Возьмите предмет или стак на продажу в основную руку.",
                 "[Market] Hold the item or stack you want to sell in your main hand."));
             return;
         }
         if (plugin.customItems.isProtectionCoreItem(item)) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Маркет] Ядро привата привязано к владельцу и не продаётся на маркете.",
-                "§c[Market] Protection Cores are soulbound and cannot be listed on the marketplace."));
+                "§c[Market] Protection Cores belong to their owner and cannot be sold."));
             return;
         }
         int quantity = item.getAmount();
         if (quantity < 1 || quantity > 230) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Маркет] Недопустимое количество предметов.",
                 "[Market] Invalid item quantity."));
             return;
@@ -78,9 +78,9 @@ final class MarketMenu implements Listener {
         try {
             lotPrice = SellRules.parseLotPrice(args.length == 2 ? args[1] : null, unitPrice, quantity);
         } catch (ArithmeticException e) {
-            player.sendMessage(plugin.languages.tr(player,
-                "§c[Маркет] Итоговая цена лота превышает 1 000 000 000 монет. Укажите цену за стак вручную.",
-                "[Market] Total lot price exceeds 1,000,000,000 coins. Specify a custom stack price."));
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§c[Маркет] Лот дороже 1 000 000 000 монет. Укажите цену за стак.",
+                "[Market] The lot is over 1,000,000,000 coins. Set a stack price."));
             return;
         } catch (Exception e) {
             player.sendMessage(plugin.languages.tr(player,
@@ -93,7 +93,7 @@ final class MarketMenu implements Listener {
         try {
             fingerprint = InventoryNbt.fingerprint(item.serializeAsBytes());
         } catch (Exception error) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Маркет] Не удалось прочитать этот предмет. Лот не создан.",
                 "[Market] Cannot read this item. No listing was created."));
             return;
@@ -163,7 +163,7 @@ final class MarketMenu implements Listener {
                     } catch (Exception ignored) {}
                 }
                 if (conflict) {
-                    p.sendMessage(plugin.languages.tr(p,
+                    plugin.hud.notice(p, plugin.languages.tr(p,
                         "§c[Маркет] Выставление отменено: предмет в слоте изменился.",
                         "[Market] Listing cancelled: item in slot changed."));
                 } else {
@@ -243,7 +243,7 @@ final class MarketMenu implements Listener {
 
     private void openMarket(Player player, int page, String query) {
         UUID uuid = player.getUniqueId();
-        player.sendMessage(plugin.languages.tr(player,
+        plugin.hud.notice(player, plugin.languages.tr(player,
             "§b[Маркет] §7Загрузка Маркетплейса...",
             "[Market] Loading marketplace..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -257,7 +257,7 @@ final class MarketMenu implements Listener {
             if (response == null || response.statusCode() != 200) {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     if (player.isOnline() && plugin.isAuthenticated(player)) {
-                        player.sendMessage(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§c[Маркет] Не удалось загрузить лоты. Попробуйте чуть позже.",
                             "[Market] Could not load marketplace listings. Try again shortly."));
                     }
@@ -462,7 +462,7 @@ final class MarketMenu implements Listener {
     }
 
     private void cancelCommand(Player player, String listingId) {
-        player.sendMessage(plugin.languages.tr(player,
+        plugin.hud.notice(player, plugin.languages.tr(player,
             "§b[Маркет] §7Снимаем лот с продажи...",
             "[Market] Cancelling listing..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -481,15 +481,15 @@ final class MarketMenu implements Listener {
                         "[Market] Listing cancelled! Your items will be returned to your inventory."));
                     plugin.deliveries.syncMarketplace();
                 } else if (code == 404) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Маркет] Лот не найден или принадлежит не вам.",
                         "[Market] Listing not found or not owned by you."));
                 } else if (code == 429) {
-                    player.sendMessage(plugin.languages.tr(player,
-                        "§e[Маркет] Достигнут лимит в 5 ожидающих доставок. Освободите место в инвентаре.",
-                        "[Market] You have reached the limit of 5 pending item deliveries. Please empty inventory space first."));
+                    plugin.hud.notice(player, plugin.languages.tr(player,
+                        "§e[Маркет] Уже ждут 5 доставок. Освободите место в инвентаре.",
+                        "[Market] 5 deliveries are already waiting. Free some inventory space."));
                 } else {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Маркет] Не удалось снять лот (" + code + ").",
                         "[Market] Failed to cancel listing (" + code + ")."));
                 }
@@ -500,7 +500,7 @@ final class MarketMenu implements Listener {
     private void buyListingInGame(Player player, MarketListingEntry entry, String pricing, int quantity, long total) {
         UUID uuid = player.getUniqueId();
         player.closeInventory();
-        player.sendMessage(plugin.languages.isEnglish(player)
+        plugin.hud.notice(player, plugin.languages.isEnglish(player)
             ? String.format(Locale.ROOT, "[Market] Purchasing %dx %s for %,d coins...", quantity, entry.displayName(), total)
             : String.format(Locale.ROOT, "§b[Маркет] §7Покупаем %d× %s за %,d монет...", quantity, entry.displayName(), total));
 
@@ -527,23 +527,23 @@ final class MarketMenu implements Listener {
                     } catch (Exception ignored) {}
                     plugin.deliveries.syncMarketplace();
                 } else if (code == 404) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Маркет] Этот лот уже недоступен.",
                         "[Market] That listing is no longer available."));
                 } else if (code == 422) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Маркет] Недостаточно монет для покупки.",
                         "[Market] You do not have enough coins to purchase this item."));
                 } else if (code == 429) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Маркет] У вас уже 5 ожидающих доставок. Освободите место в инвентаре.",
-                        "[Market] You have 5 pending item deliveries. Please empty space in your inventory first."));
+                        "[Market] 5 deliveries are already waiting. Free some inventory space."));
                 } else if (code == 409) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Маркет] Лот уже раскупили или обновили.",
                         "[Market] Marketplace conflict: the item was already sold or updated."));
                 } else {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Маркет] Покупка не удалась (" + code + ").",
                         "[Market] Purchase failed (" + code + ")."));
                 }
@@ -587,7 +587,7 @@ final class MarketMenu implements Listener {
                 player.closeInventory();
                 cancelCommand(player, entry.id());
             } else {
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§e[Маркет] Это ваш лот. Нажмите Shift+ЛКМ, чтобы снять его и вернуть предметы.",
                     "[Market] This is your listing. Shift-click to cancel it and retrieve the items."));
             }
@@ -600,7 +600,7 @@ final class MarketMenu implements Listener {
         try {
             total = MarketRules.computePurchaseTotal(buyLot, entry.unitPrice(), entry.lotPrice(), quantity, entry.remaining());
         } catch (Exception e) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Маркет] Неверная стоимость покупки.",
                 "[Market] Invalid purchase pricing."));
             return;
@@ -608,7 +608,7 @@ final class MarketMenu implements Listener {
 
         String pricing = buyLot ? "lot" : (entry.unitPrice() != null ? "unit" : "lot");
         if (holder.getBuyerCoins() < total) {
-            player.sendMessage(plugin.languages.isEnglish(player)
+            plugin.hud.notice(player, plugin.languages.isEnglish(player)
                 ? String.format(Locale.ROOT, "[Market] You need %,d coins but only have %,d.", total, holder.getBuyerCoins())
                 : String.format(Locale.ROOT, "§c[Маркет] Нужно %,d монет, а у вас %,d.", total, holder.getBuyerCoins()));
             return;

@@ -96,7 +96,7 @@ final class BankMenu implements Listener {
             if (bankHolder.getPocketCoins() > 0) {
                 performBankAction(player, "deposit", bankHolder.getPocketCoins());
             } else {
-                player.sendMessage(en ? "§c[Bank] You have no pocket coins to deposit." : "§c[Банк] В кармане нет монет для внесения.");
+                plugin.hud.notice(player, en ? "§c[Bank] You have no pocket coins to deposit." : "§c[Банк] В кармане нет монет для внесения.");
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
             }
         } else if (slot == 14) {
@@ -107,7 +107,7 @@ final class BankMenu implements Listener {
             if (bankHolder.getBankCoins() > 0) {
                 performBankAction(player, "withdraw", bankHolder.getBankCoins());
             } else {
-                player.sendMessage(en ? "§c[Bank] You have no web bank coins to withdraw." : "§c[Банк] На счёте в веб-банке нет монет для снятия.");
+                plugin.hud.notice(player, en ? "§c[Bank] You have no web bank coins to withdraw." : "§c[Банк] На счёте в веб-банке нет монет для снятия.");
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
             }
         }
@@ -137,7 +137,7 @@ final class BankMenu implements Listener {
                 if (amount <= 0) throw new NumberFormatException();
                 performBankAction(player, "deposit", amount);
             } catch (NumberFormatException e) {
-                player.sendMessage(en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
+                plugin.hud.notice(player, en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
             }
             return;
         }
@@ -155,7 +155,7 @@ final class BankMenu implements Listener {
                 if (amount <= 0) throw new NumberFormatException();
                 performBankAction(player, "withdraw", amount);
             } catch (NumberFormatException e) {
-                player.sendMessage(en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
+                plugin.hud.notice(player, en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
             }
             return;
         }
@@ -203,7 +203,7 @@ final class BankMenu implements Listener {
                     });
                 } else {
                     plugin.getServer().getScheduler().runTask(plugin, () -> {
-                        if (player.isOnline()) player.sendMessage(plugin.languages.tr(player, "§c[Банк] Статус банка сейчас недоступен.", "§c[Bank] Bank status is currently unavailable."));
+                        if (player.isOnline()) plugin.hud.notice(player, plugin.languages.tr(player, "§c[Банк] Статус банка сейчас недоступен.", "§c[Bank] Bank status is currently unavailable."));
                     });
                 }
             } catch (Exception e) {
@@ -400,14 +400,14 @@ final class BankMenu implements Listener {
                                 openBankGui(player);
                             }
                         } else {
-                            player.sendMessage((enNow ? "§c[Bank] " : "§c[Банк] ") + msg);
+                            plugin.hud.notice(player, (enNow ? "§c[Bank] " : "§c[Банк] ") + msg);
                             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                         }
                     });
                 } else {
                     plugin.getServer().getScheduler().runTask(plugin, () -> {
                         if (player.isOnline()) {
-                            player.sendMessage(plugin.languages.tr(player, "§c[Банк] Сервис банка сейчас недоступен. Попробуйте позже.", "§c[Bank] Bank service unavailable. Try again shortly."));
+                            plugin.hud.notice(player, plugin.languages.tr(player, "§c[Банк] Сервис банка сейчас недоступен. Попробуйте позже.", "§c[Bank] Bank service unavailable. Try again shortly."));
                             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                         }
                     });

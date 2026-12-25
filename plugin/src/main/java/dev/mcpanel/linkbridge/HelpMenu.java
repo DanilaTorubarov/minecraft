@@ -162,15 +162,15 @@ final class HelpMenu {
             case "money" -> en ? List.of(
                 "Coins pay for protection, pickaxes and other players' goods.",
                 "/quests — tasks with rewards. Start with them",
-                "/bal — coins in your pocket: for shops and the market",
-                "/bank — coins in the bank: for minigames",
+                "/bal — coins in your pocket: for shops and the market. If a player kills you, they drop with your head",
+                "/bank — coins in the bank: for minigames. Nobody can take them",
                 "/services repair — repair the item in your hand. You see the price first",
                 "/casino — minigames, in the casino at spawn"
             ) : List.of(
                 "За монеты можно купить защиту дома, кирки и вещи других игроков.",
                 "/quests — задания с наградой. Начните с них",
-                "/bal — монеты в кармане: для магазинов и рынка",
-                "/bank — монеты в банке: для мини-игр",
+                "/bal — монеты в кармане: для магазинов и рынка. Если вас убьёт игрок, они выпадут с вашей головой",
+                "/bank — монеты в банке: для мини-игр. Их никто не отнимет",
                 "/services repair — починить предмет в руке. Сначала вы увидите цену",
                 "/casino — мини-игры в казино на спавне");
             case "travel" -> en ? List.of(

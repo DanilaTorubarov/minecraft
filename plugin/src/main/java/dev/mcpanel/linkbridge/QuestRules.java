@@ -39,7 +39,7 @@ final class QuestRules {
         new StarterQuest(7,  "starter_bed",     "A Safe Night",      "Place or sleep in a bed",                  "Спокойная ночь",       "Поставьте кровать или поспите в ней", "RED_BED"),
         new StarterQuest(8,  "starter_private", "Claim Territory",   "Place a private core (/ps buy)",           "Своя территория",      "Поставьте Ядро привата (/ps buy)", "LODESTONE"),
         new StarterQuest(9,  "starter_13",      "Copper Prospector", "Mine {n} natural copper ore",               "Разведчик меди",       "Добудьте {n} природной медной руды", "COPPER_ORE"),
-        new StarterQuest(10, "starter_iron",    "The Iron Forge",    "Mine {n} iron ore & smelt {n} ingots",       "Железная кузница",     "Добудьте {n} железной руды и выплавьте {n} слитков", "BLAST_FURACE"),
+        new StarterQuest(10, "starter_iron",    "The Iron Forge",    "Mine {n} iron ore & smelt {n} ingots",       "Железная кузница",     "Добудьте {n} железной руды и выплавьте {n} слитков", "BLAST_FURNACE"),
         new StarterQuest(11, "starter_14",      "Shield Wall",       "Craft a combat shield",                    "Стена щитов",          "Скрафтите боевой щит", "SHIELD"),
         new StarterQuest(12, "starter_15",      "Iron Armorer",      "Craft {n} iron armor pieces",                "Железный бронник",     "Скрафтите {n} части железной брони", "IRON_CHESTPLATE"),
         new StarterQuest(13, "starter_25",      "Redstone Spark",    "Mine {n} natural redstone ore",             "Искра редстоуна",      "Добудьте {n} природной редстоуновой руды", "REDSTONE_ORE"),
@@ -69,6 +69,11 @@ final class QuestRules {
     );
     static StarterQuest starterByStage(int stage){return (stage>=1&&stage<=STARTER_QUESTS.size())?STARTER_QUESTS.get(stage-1):null;}
     static StarterQuest starterByKind(String kind){for(var q:STARTER_QUESTS)if(q.kind().equals(kind))return q;return null;}
+    /**
+     * Something made, placed or tamed before its quest came up still counts. The total never goes
+     * down and contains everything already reported, so only what is missing is added.
+     */
+    static int missingProgress(int target,long total,long counted){return (int)Math.max(0,Math.min(target,total)-Math.max(0,counted));}
     static boolean isDailyKind(String kind){return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").contains(kind);}
     static boolean fish(String type){return List.of("COD","SALMON","TROPICAL_FISH","PUFFERFISH").contains(type);}
     static boolean harvest(String type,int age,int max){return max>0&&age==max&&List.of("WHEAT","CARROTS","POTATOES","BEETROOTS").contains(type);}

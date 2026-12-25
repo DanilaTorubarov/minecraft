@@ -34,14 +34,14 @@ final class PrivateCommands {
     private void reclaimPrivateBlocks(Player player) {
         UUID uuid = player.getUniqueId();
         boolean en = plugin.languages.isEnglish(player);
-        player.sendMessage(en
+        plugin.hud.notice(player, en
             ? "[Private] Checking your purchased private blocks..."
             : "§b[Приват] §7Проверяем купленные приватные блоки...");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             var response = plugin.get(plugin.internalBase + "/private/list?uuid=" + uuid, plugin.requestTimeout);
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (response == null || response.statusCode() != 200) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Сервер недоступен. Попробуйте через секунду.",
                         "[Private] Cannot contact server right now. Try again shortly."));
                     return;
@@ -108,7 +108,7 @@ final class PrivateCommands {
                                     ? String.format(Locale.ROOT, "§a[Private] Recovered your purchased Protection Core #%d for free!", blockIndex)
                                     : String.format(Locale.ROOT, "§a[Приват] Ядро привата №%d бесплатно восстановлено в инвентарь!", blockIndex));
                             } else {
-                                player.sendMessage(plugin.languages.isEnglish(player)
+                                plugin.hud.notice(player, plugin.languages.isEnglish(player)
                                     ? String.format(Locale.ROOT, "§e[Private] Protection Core #%d is already in your inventory.", blockIndex)
                                     : String.format(Locale.ROOT, "§e[Приват] Ядро привата №%d уже лежит у вас в инвентаре.", blockIndex));
                             }
@@ -123,7 +123,7 @@ final class PrivateCommands {
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                     }
                 } catch (Exception e) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Ошибка чтения статуса приватных блоков.",
                         "[Private] Error reading your private block status."));
                 }
@@ -133,7 +133,7 @@ final class PrivateCommands {
 
     private void openPsMenuGui(Player player) {
         UUID uuid = player.getUniqueId();
-        player.sendMessage(plugin.languages.tr(player,
+        plugin.hud.notice(player, plugin.languages.tr(player,
             "§e[Приват] Открываем меню управления приватами...",
             "§e[Private] Opening protection manager..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -332,9 +332,9 @@ final class PrivateCommands {
                 boolean inInv = plugin.privateBlocks.hasCoreItemInInventory(player, targetIdx);
                 if (inInv) {
                     player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_YES, 0.8f, 1.0f);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Приват] Ядро №" + targetIdx + " уже лежит в вашем инвентаре! Поставьте его на землю.",
-                        "§e[Private] Protection Core #" + targetIdx + " is already in your inventory! Place it on the ground."));
+                        "§e[Private] Protection Core #" + targetIdx + " is already in your inventory! Place it."));
                 } else {
                     player.closeInventory();
                     player.getInventory().addItem(plugin.customItems.createProtectionCoreItem(targetIdx, player.getUniqueId(), player.getName(), plugin.languages.getPlayerLang(player)));
@@ -401,7 +401,7 @@ final class PrivateCommands {
                 }
             }
             if (targetIndex < 1 || targetIndex > 3) {
-                player.sendMessage(en ? "§c[Private] Invalid Protection Core index. Choose 1, 2, or 3." : "§c[Приват] Укажите номер ядра: 1, 2 или 3.");
+                plugin.hud.notice(player, en ? "§c[Private] Invalid Protection Core index. Choose 1, 2, or 3." : "§c[Приват] Укажите номер ядра: 1, 2 или 3.");
                 return;
             }
             handlePrivateTeleport(player, targetIndex);
@@ -418,7 +418,7 @@ final class PrivateCommands {
         if (args[0].equalsIgnoreCase("buy")) {
             UUID uuid = player.getUniqueId();
             String username = player.getName();
-            player.sendMessage(en ? "[Private] Checking private block availability..." : "§b[Приват] §7Проверяем доступные слоты привата...");
+            plugin.hud.notice(player, en ? "[Private] Checking private block availability..." : "§b[Приват] §7Проверяем доступные слоты привата...");
             plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
                 var listResp = plugin.get(plugin.internalBase + "/private/list?uuid=" + uuid, plugin.requestTimeout);
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
@@ -464,7 +464,7 @@ final class PrivateCommands {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     boolean nowEn = plugin.languages.isEnglish(player);
                     if (response == null || response.statusCode() != 200) {
-                        player.sendMessage(nowEn ? "[Private] Cannot fetch your private blocks right now." : "§c[Приват] Не удалось загрузить список приватов.");
+                        plugin.hud.notice(player, nowEn ? "[Private] Cannot fetch your private blocks right now." : "§c[Приват] Не удалось загрузить список приватов.");
                         return;
                     }
                     try {
@@ -516,7 +516,7 @@ final class PrivateCommands {
                             }
                         }
                     } catch (Exception e) {
-                        player.sendMessage(nowEn ? "[Private] Error parsing block list." : "§c[Приват] Ошибка разбора списка приватов.");
+                        plugin.hud.notice(player, nowEn ? "[Private] Error parsing block list." : "§c[Приват] Ошибка разбора списка приватов.");
                     }
                 });
             });
@@ -525,7 +525,7 @@ final class PrivateCommands {
         if (args[0].equalsIgnoreCase("info")) {
             PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(player.getLocation());
             if (pb == null) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] You are not currently standing inside any protected zone."
                     : "§e[Приват] Вы находитесь на дикой территории (вне привата).");
                 return;
@@ -574,20 +574,20 @@ final class PrivateCommands {
             }
             PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(player.getLocation());
             if (pb == null || !pb.ownerUuid.equals(player.getUniqueId())) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] You must be standing inside a private zone that YOU own!"
                     : "§c[Приват] Встаньте внутри привата, которым владеете вы!");
                 return;
             }
             Player target = plugin.getServer().getPlayer(args[1]);
             if (target == null || !target.isOnline()) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] Player '" + args[1] + "' is not online."
                     : "§c[Приват] Игрок «" + args[1] + "» сейчас не в сети.");
                 return;
             }
             if (target.getUniqueId().equals(player.getUniqueId())) {
-                player.sendMessage(en ? "[Private] You are already the owner of this zone!" : "§e[Приват] Вы уже владелец этого привата!");
+                plugin.hud.notice(player, en ? "[Private] You are already the owner of this zone!" : "§e[Приват] Вы уже владелец этого привата!");
                 return;
             }
             if (!pb.members.contains(target.getUniqueId())) {
@@ -601,7 +601,7 @@ final class PrivateCommands {
                     "§a[Приват] Игрок §f" + player.getName() + " §aдобавил вас в свой приват!",
                     "[Private] You were added as a trusted member to " + player.getName() + "'s private zone!"));
             } else {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] " + target.getName() + " is already a member of this zone."
                     : "§e[Приват] " + target.getName() + " уже состоит в этом привате.");
             }
@@ -614,7 +614,7 @@ final class PrivateCommands {
             }
             PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(player.getLocation());
             if (pb == null || !pb.ownerUuid.equals(player.getUniqueId())) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] You must be standing inside a private zone that YOU own!"
                     : "§c[Приват] Встаньте внутри привата, которым владеете вы!");
                 return;
@@ -628,7 +628,7 @@ final class PrivateCommands {
                     ? "[Private] Removed " + target.getName() + " from this zone."
                     : "§a[Приват] Игрок §f" + target.getName() + " §aудалён из этого привата.");
             } else {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "[Private] Player not found in this zone's member list."
                     : "§c[Приват] Игрок не найден в списке участников этого привата.");
             }
@@ -643,7 +643,7 @@ final class PrivateCommands {
             try {
                 requestedIndex = Integer.parseInt(args[1]);
                 if (requestedIndex < 1 || requestedIndex > 3) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Номер ядра должен быть 1, 2 или 3.",
                         "§c[Private] Core index must be 1, 2, or 3."));
                     return;
@@ -686,13 +686,13 @@ final class PrivateCommands {
         }
 
         if (pb == null || !pb.placed) {
-            player.sendMessage(plugin.languages.tr(player,
-                "§c[Приват] В этом мире нет установленного Ядра привата. Купите и поставьте: /ps buy.",
-                "§c[Private] No placed Protection Core found in this world. Buy & place one with /ps buy."));
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§c[Приват] В этом мире нет вашего ядра привата. Купить: /ps buy",
+                "§c[Private] You have no Protection Core in this world. Buy one: /ps buy"));
             return;
         }
         if (!pb.world.equals(worldName)) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Приват] Ядро привата №" + pb.blockIndex + " находится в мире «" + pb.world + "».",
                 "§c[Private] Protection Core #" + pb.blockIndex + " is in world '" + pb.world + "'."));
             return;
@@ -706,7 +706,7 @@ final class PrivateCommands {
         int size = PrivateRules.radiusToSize(effectiveRadius);
         int chunks = PrivateRules.radiusToChunks(effectiveRadius);
 
-        player.sendMessage(String.format(
+        plugin.hud.notice(player, String.format(
             Locale.ROOT,
             plugin.languages.tr(
                 player,
@@ -763,27 +763,27 @@ final class PrivateCommands {
         PlacedPrivateBlock pb = plugin.privateBlocks.getPlacedBlockByUserAndIndex(player.getUniqueId(), targetIndex);
         boolean en = plugin.languages.isEnglish(player);
         if (pb == null || !pb.placed) {
-            player.sendMessage(en
-                ? String.format(Locale.ROOT, "§c[Private] Protection Core #%d is not placed in the world! Use /ps list to view status.", targetIndex)
-                : String.format(Locale.ROOT, "§c[Приват] Ядро привата №%d не установлено в мире! Проверить статус: /ps list.", targetIndex));
+            plugin.hud.notice(player, en
+                ? String.format(Locale.ROOT, "§c[Private] Core #%d is not placed. Your cores: /ps list", targetIndex)
+                : String.format(Locale.ROOT, "§c[Приват] Ядро №%d не установлено. Ваши ядра: /ps list", targetIndex));
             return;
         }
         if (pb.effectiveFuelSeconds() <= 0) {
-            player.sendMessage(en
-                ? String.format(Locale.ROOT, "§c[Private] Protection Core #%d is dormant (out of fuel)! Deposit fuel crystals to activate fast travel.", targetIndex)
-                : String.format(Locale.ROOT, "§c[Приват] Ядро привата №%d без топлива! Загрузите кристаллы, чтобы включить телепорт.", targetIndex));
+            plugin.hud.notice(player, en
+                ? String.format(Locale.ROOT, "§c[Private] Core #%d is out of fuel! Add crystals to travel to it.", targetIndex)
+                : String.format(Locale.ROOT, "§c[Приват] Ядро №%d без топлива! Загрузите кристаллы для телепорта.", targetIndex));
             return;
         }
         World destinationWorld = plugin.getServer().getWorld(pb.world);
         if (destinationWorld == null) {
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "§c[Private] Destination world '" + pb.world + "' is currently unavailable."
                 : "§c[Приват] Мир «" + pb.world + "» сейчас недоступен.");
             return;
         }
 
         if (plugin.pvpCombat.isInPvpCombat(player)) {
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "§c[Private] You cannot teleport while in PvP combat!"
                 : "§c[Приват] Нельзя телепортироваться в режиме PvP!");
             return;
@@ -792,7 +792,7 @@ final class PrivateCommands {
         long now = System.currentTimeMillis();
         if (now - lastCombat < 10_000L) {
             long waitSec = (10_000L - (now - lastCombat) + 999) / 1000;
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "§c[Private] You cannot fast travel while in combat! Wait " + waitSec + "s without taking damage."
                 : "§c[Приват] Нельзя телепортироваться в бою! Подождите " + waitSec + " с без урона.");
             return;
@@ -801,14 +801,14 @@ final class PrivateCommands {
         long cdUntil = plugin.teleportCooldowns.getOrDefault(player.getUniqueId(), 0L);
         if (now < cdUntil) {
             long remainSec = (cdUntil - now + 999) / 1000;
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "§e[Private] Fast travel is on cooldown. Wait " + remainSec + "s."
                 : "§e[Приват] Телепорт перезаряжается. Подождите " + remainSec + " с.");
             return;
         }
 
         if (plugin.activeTeleportWarmups.containsKey(player.getUniqueId())) {
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "§e[Private] You already have an active fast travel in progress!"
                 : "§e[Приват] Телепортация уже выполняется!");
             return;
@@ -821,9 +821,9 @@ final class PrivateCommands {
         Location landingLoc = new Location(destinationWorld, pb.x + 0.5, landY, pb.z + 0.5, player.getLocation().getYaw(), player.getLocation().getPitch());
 
         Location origin = player.getLocation().clone();
-        player.sendMessage(en
-            ? String.format(Locale.ROOT, "§e[Private] Fast traveling to Protection Core #%d in 3 seconds... Do not move! (Cost: " + ServerRules.number(ServerRules.current().travelPrice(), true) + " coins)", targetIndex)
-            : String.format(Locale.ROOT, "§e[Приват] Телепорт к Ядру привата №%d через 3 секунды... Не двигайтесь! (Цена: " + ServerRules.number(ServerRules.current().travelPrice(), false) + " монет)", targetIndex));
+        plugin.hud.notice(player, en
+            ? String.format(Locale.ROOT, "§e[Private] Teleporting to core #%d in 3s. Do not move! (Cost: " + ServerRules.number(ServerRules.current().travelPrice(), true) + " coins)", targetIndex)
+            : String.format(Locale.ROOT, "§e[Приват] Телепорт к ядру №%d через 3 с. Не двигайтесь! (Цена: " + ServerRules.number(ServerRules.current().travelPrice(), false) + " монет)", targetIndex));
         player.playSound(origin, Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
 
         org.bukkit.scheduler.BukkitTask warmupTask = new BukkitRunnable() {
@@ -843,6 +843,10 @@ final class PrivateCommands {
 
                 if (ticksElapsed % 20 == 0 && ticksElapsed < 60) {
                     player.playSound(current, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.2f);
+                    int left = (60 - ticksElapsed) / 20;
+                    plugin.hud.notice(player, en
+                        ? "§eTeleporting to core #" + targetIndex + " in " + left + "s. Do not move!"
+                        : "§eТелепорт к ядру №" + targetIndex + " через " + left + " с. Не двигайтесь!");
                 }
 
                 if (ticksElapsed >= 60) {

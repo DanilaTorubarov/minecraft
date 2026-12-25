@@ -141,6 +141,12 @@ unlinking or deleting its website account. Ledger reconciliation per UUID:
 SELECT uuid, sum(delta) AS ledger_balance FROM coin_ledger GROUP BY uuid;
 ```
 
+## Coins on a kill
+
+A player killed by another player loses all pocket coins: they drop with the head and go to whoever
+picks it up (`head_dropped`, `head_claimed` in the ledger). After a day without a finder they return
+to the victim (`head_returned`). Web bank coins, deaths to mobs and the spawn arena are not affected.
+
 ## Starter grant and quest contracts
 
 The plugin sends a durable economy report after AuthMe authentication, including
@@ -153,6 +159,10 @@ per UUID, not a claim that different accounts represent different humans.
 - `/quests`: sync pending progress and show the latest personal contract.
 - `/quests start`: accept/resume the starter objective or a repeatable quest. There are at most four
   acceptances per UTC day per UUID, including abandoned/expired contracts.
+- One-off starter work done before its quest came up counts (`QuestLog.countEarlierWork`): a private core
+  that stands now, a bed, everything crafted, enchanted or tamed. The plugin reads the player's own Minecraft
+  statistics every ten seconds and reports only what is missing. Gathering, cooking, breeding, hunting and
+  fishing quests ask for new work, which can always be repeated.
 - `/bal` or `/balance`: sync reports and return the same database wallet the site
   shows. No stale balance is substituted if synchronization fails.
 

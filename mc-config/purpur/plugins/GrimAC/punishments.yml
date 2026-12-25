@@ -81,13 +81,27 @@ Punishments:
       - "Break"
       - "FastBreak"
       - "Place"
-      - "MultiActions"
+      - "MultiActionsA"
+      - "MultiActionsB"
+      - "MultiActionsE"
+      - "MultiActionsF"
+      - "MultiActionsG"
     commands:
       - "4:2 [alert]"
       - "1:1 [log]"
       - "6:3 [webhook]"
       - "6:3 [proxy]"
-      - "8:0 kick %player% Подозрительная активность (Nuker / FastBreak / Place)"
+      - "15:0 kick %player% Подозрительная активность (Nuker / FastBreak / Place)"
+  # MultiActionsC / D: an item was clicked, or the inventory closed, while moving. Grim already
+  # refuses such a click, and lag alone can cause a series of them, so it only reports.
+  InventoryMove:
+    remove-violations-after: 60
+    checks:
+      - "MultiActionsC"
+      - "MultiActionsD"
+    commands:
+      - "4:4 [alert]"
+      - "1:1 [log]"
   Elytra:
     remove-violations-after: 180
     checks:

@@ -89,36 +89,59 @@ final class AdminConsole implements Listener {
         maybeForwardMinerTrackAlert(cleaned);
     }
 
-    private void maybeForwardGrimAlert(String line) {
-        if (line == null || plugin.antiCheatAlertUrl.isBlank()) return;
+    record GrimAlert(String player, String check, int vl) {}
+
+    private static final java.util.regex.Pattern GRIM_ALERT = java.util.regex.Pattern.compile(
+        "([A-Za-z0-9_.]{2,17})\\s+(?:failed|flagged|нарушил)\\s+([A-Za-z0-9_.-]+)\\*?(?:\\s*\\(?[x×]?(\\d+)\\)?)?",
+        java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+    /** How every kick in GrimAC/punishments.yml begins. */
+    static final String GRIM_KICK = "Подозрительная активность";
+    /** The last check each player failed: the kick itself does not name it. */
+    private final Map<String, Long> reportedKicks = new ConcurrentHashMap<>();
+    private final Map<UUID, GrimAlert> lastGrimAlert = new ConcurrentHashMap<>();
+
+    /** Reads "Grim » player нарушил Check (x4) ..." in the language of GrimAC/messages.yml or in English. */
+    static GrimAlert grimAlert(String line) {
+        if (line == null) return null;
         String lower = line.toLowerCase(Locale.ROOT);
-        if (!(lower.contains("grim") && (lower.contains("failed ") || lower.contains("flagged ")))) {
-            return;
+        // Not our own log echo, a startup error or a stack trace.
+        if (!lower.contains("grim") || lower.contains("[anticheat]") || lower.contains("[error]")
+                || lower.contains("exception") || lower.contains("brigadier") || lower.contains(".jar//")) {
+            return null;
         }
-        // Ignore LinkBridge's own log echo and server startup errors/stacktraces.
-        if (lower.contains("[anticheat]")
-                || lower.contains("[error]")
-                || lower.contains("exception")
-                || lower.contains("brigadier")
-                || lower.contains(".jar//")) {
-            return;
-        }
-        String clean = line.replaceAll("§[0-9a-fk-orA-FK-OR]", "").trim();
-        if (clean.length() > 220) clean = clean.substring(0, 220);
-        // Extract player name heuristically from "Grim » <player> failed <check> (x<vl>) ..."
-        java.util.regex.Matcher m = java.util.regex.Pattern
-            .compile("([A-Za-z0-9_.]{2,17})\\s+(?:failed|flagged)\\s+([A-Za-z0-9_.-]+)(?:\\s*\\(?[x×]?(\\d+)\\)?)?", java.util.regex.Pattern.CASE_INSENSITIVE)
-            .matcher(clean);
-        if (!m.find()) {
-            return;
-        }
-        String player = m.group(1);
-        String check = m.group(2);
+        var m = GRIM_ALERT.matcher(line.replaceAll("§[0-9a-fk-orA-FK-OR]", ""));
+        if (!m.find()) return null;
         int vl = 0;
         if (m.group(3) != null) {
             try { vl = Integer.parseInt(m.group(3)); } catch (NumberFormatException ignored) {}
         }
-        reportAntiCheatAlertAsync(player, check, clean, "flag", vl);
+        return new GrimAlert(m.group(1), m.group(2), vl);
+    }
+
+    private void maybeForwardGrimAlert(String line) {
+        GrimAlert alert = grimAlert(line);
+        if (alert == null) return;
+        Player player = plugin.getServer().getPlayerExact(alert.player());
+        if (player != null) lastGrimAlert.put(player.getUniqueId(), alert);
+        String clean = line.replaceAll("§[0-9a-fk-orA-FK-OR]", "").trim();
+        if (clean.length() > 220) clean = clean.substring(0, 220);
+        reportAntiCheatAlertAsync(alert.player(), alert.check(), clean, "flag", alert.vl());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onAntiCheatKick(org.bukkit.event.player.PlayerKickEvent event) {
+        String reason = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(event.reason())
+            .replaceAll("§[0-9a-fk-orA-FK-OR]", "").strip();
+        // Our own checks kick with the same words and have reported it already.
+        Long reported = reportedKicks.remove(event.getPlayer().getName());
+        if (!reason.startsWith(GRIM_KICK) || (reported != null && System.currentTimeMillis() - reported < 2_000L)) return;
+        GrimAlert last = lastGrimAlert.remove(event.getPlayer().getUniqueId());
+        reportAntiCheatAlertAsync(event.getPlayer().getName(), last == null ? "GrimAC" : last.check(), reason, "kick", last == null ? 0 : last.vl());
+    }
+
+    @EventHandler
+    public void onAntiCheatQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        lastGrimAlert.remove(event.getPlayer().getUniqueId());
     }
 
     private void maybeForwardMinerTrackAlert(String line) {
@@ -155,6 +178,7 @@ final class AdminConsole implements Listener {
         }
         String key = (username + ":" + checkName + ":" + action).toLowerCase(Locale.ROOT);
         long now = System.currentTimeMillis();
+        if ("kick".equalsIgnoreCase(action)) reportedKicks.put(username, now);
         // Always send kicks immediately; throttle repeated flags per player+check to 1 every 4s.
         if (!"kick".equalsIgnoreCase(action)) {
             Long last = antiCheatAlertCooldown.get(key);

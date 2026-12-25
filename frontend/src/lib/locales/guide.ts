@@ -88,7 +88,7 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.how':
       'To fight without losing anything, use the arena at spawn: items are kept there.\nTo escape, get away and wait until the bar disappears. Every new hit starts it again.',
     'guide.topic.pvp.tips':
-      'If you leave the game during combat, your character dies.\nTeleports, the market, the bank, mail and private commands are blocked during combat.\nYou cannot run into spawn during combat: the border pushes you back.',
+      'A killed player drops their head with all the coins from their pocket. Whoever picks up the head gets the coins.\nCoins in the web bank are safe: put them there with `/bank`.\nIf you leave the game during combat, your character dies.\nTeleports, the market, the bank, mail and private commands are blocked during combat.\nYou cannot run into spawn during combat: the border pushes you back.',
 
     'guide.sizes': 'Private sizes',
     'guide.sizesHint': 'Width × length in blocks, with the core in the middle. The size depends on how many of your cores stand together and which crystal is burning.',
@@ -124,7 +124,7 @@ export const guide: LocaleDict = {
     'guide.topic.money.how':
       'Type `/quests`. First come 36 starter quests, from chopping wood to diamonds.\nAfter them, daily contracts open: hunting, fishing, farming, mining and others. You can take two a day.\nSell what you do not need on the market.\nType `/bal` to see how many coins you have.',
     'guide.topic.money.tips':
-      'Rewards are paid automatically, and you see the amount before you start.\nOnly things you do after taking a quest count. Blocks you placed yourself do not.\nOnce you have started a daily contract, finish it within 24 hours.',
+      'Rewards are paid automatically, and you see the amount before you start.\nFor the starter tasks, things you crafted, placed or tamed earlier count too, and so does your private core. Mining, cooking, harvesting, hunting and fishing count from the moment the task begins. Blocks you placed yourself do not count.\nOnce you have started a daily contract, finish it within 24 hours.',
     'guide.topic.market.title': 'Market and mail',
     'guide.topic.market.short': 'How to sell, buy and receive parcels',
     'guide.topic.market.what': 'Players sell things to each other here. The market in the game and the Marketplace window on this website are the same.',
@@ -312,7 +312,7 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.how':
       'Чтобы сражаться без потерь, идите на арену на спавне: там вещи сохраняются.\nЧтобы выйти из боя, оторвитесь от противника и дождитесь, пока полоса исчезнет. Каждый новый удар запускает отсчёт заново.',
     'guide.topic.pvp.tips':
-      'Если выйти из игры во время боя, персонаж погибнет.\nВо время боя не работают телепорты, рынок, банк, почта и команды привата.\nУбежать на спавн во время боя нельзя: граница оттолкнёт вас.',
+      'Из убитого игрока выпадает голова, а вместе с ней все монеты из кармана. Их получает тот, кто подберёт голову.\nМонеты в веб-банке в безопасности: положить их туда можно через `/bank`.\nЕсли выйти из игры во время боя, персонаж погибнет.\nВо время боя не работают телепорты, рынок, банк, почта и команды привата.\nУбежать на спавн во время боя нельзя: граница оттолкнёт вас.',
 
     'guide.sizes': 'Размеры приватов',
     'guide.sizesHint': 'Ширина × длина в блоках, ядро — в центре. Размер зависит от того, сколько ваших ядер стоит рядом и какой кристалл сейчас горит.',
@@ -348,7 +348,7 @@ export const guide: LocaleDict = {
     'guide.topic.money.how':
       'Введите `/quests`. Сначала идут 36 стартовых квестов: от рубки дерева до алмазов.\nПосле них откроются ежедневные контракты: охота, рыбалка, ферма, добыча руды и другие. В день можно взять два.\nПродавайте ненужные вещи на рынке.\nВведите `/bal`, чтобы узнать, сколько у вас монет.',
     'guide.topic.money.tips':
-      'Награда приходит автоматически, а её размер виден заранее.\nЗасчитывается только то, что сделано после начала квеста. Блоки, которые вы поставили сами, не считаются.\nНа ежедневный контракт даётся 24 часа.',
+      'Награда приходит автоматически, а её размер виден заранее.\nВ стартовых заданиях учитывается и то, что вы скрафтили, поставили или приручили раньше, в том числе ядро привата. Добыча, готовка, урожай, охота и рыбалка считаются с начала задания. Блоки, которые вы поставили сами, не засчитываются.\nНа ежедневный контракт даётся 24 часа.',
     'guide.topic.market.title': 'Рынок и почта',
     'guide.topic.market.short': 'Как продавать, покупать и получать посылки',
     'guide.topic.market.what': 'Здесь игроки продают вещи друг другу. Рынок в игре и окно «Маркетплейс» на сайте — это одно и то же.',

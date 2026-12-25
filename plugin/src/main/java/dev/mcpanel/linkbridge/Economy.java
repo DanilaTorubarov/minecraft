@@ -99,7 +99,7 @@ final class Economy implements Listener {
                     } else if (json.isJsonObject()) {
                         var contract = json.getAsJsonObject();
                         if (contract.has("status") && "active".equals(contract.get("status").getAsString())) {
-                            plugin.contracts.put(uuid, contract);
+                            plugin.questLog.remember(uuid, contract);
                         } else {
                             plugin.contracts.remove(uuid);
                         }
@@ -110,7 +110,12 @@ final class Economy implements Listener {
             plugin.questLog.queryContract(player, false, false);
         });
     }
+    private final java.util.concurrent.atomic.AtomicLong reportVersion = new java.util.concurrent.atomic.AtomicLong();
+    /** Odd while an accepted report moves from the pending counts into the quest itself. */
+    long reportVersion() { return reportVersion.get(); }
+
     private void sampleEconomy() {
+        for (Player player : plugin.getServer().getOnlinePlayers()) plugin.questLog.countEarlierWork(player);
         // A ten-second sample is credited only following recent physical activity.
         // Lag never creates extra time, and ticks on UTC midnight belong to the
         // preceding interval, avoiding a fabricated activity day from a boundary.
@@ -409,6 +414,14 @@ final class Economy implements Listener {
         var response = plugin.post(plugin.economyBase + "/report", payload, timeout);
         if (response == null || response.statusCode() != 200) return false;
         try { Files.deleteIfExists(economyOutbox); } catch (IOException error) { return false; }
+        reportVersion.incrementAndGet();
+        try {
+            return settleReport(payload, response);
+        } finally {
+            reportVersion.incrementAndGet();
+        }
+    }
+    private boolean settleReport(String payload, java.net.http.HttpResponse<String> response) {
         synchronized (plugin.economyLock) {
             for (var entry : economyPendingCounts.entrySet()) {
                 var count = plugin.economyCounts.get(entry.getKey()); if (count == null) continue;
@@ -430,7 +443,7 @@ final class Economy implements Listener {
                     if (respJson.has("active_contract") && !respJson.get("active_contract").isJsonNull()) {
                         var candidate = respJson.getAsJsonObject("active_contract");
                         if (candidate.has("status") && "active".equals(candidate.get("status").getAsString())) {
-                            plugin.contracts.put(uuid, candidate);
+                            plugin.questLog.remember(uuid, candidate);
                             nextActive = candidate;
                         } else {
                             plugin.contracts.remove(uuid);
@@ -452,7 +465,7 @@ final class Economy implements Listener {
                                     String cKind = c.has("kind") ? c.get("kind").getAsString() : "hunting";
                                     long cReward = c.has("reward") ? c.get("reward").getAsLong() : 0L;
                                     String cTitle = plugin.questLog.formatQuestDisplayName(cKind, en);
-                                    if ("starter_36".equals(cKind)) finishedAllStarters = true;
+                                    if (QuestRules.STARTER_QUESTS.getLast().kind().equals(cKind)) finishedAllStarters = true;
                                     p.sendMessage(en
                                         ? "§8[§6Quests§8] §a✔ Quest completed: §f" + cTitle + " §8(§6+" + cReward + " coins§8)"
                                         : "§8[§6Квесты§8] §a✔ Квест выполнен: §f" + cTitle + " §8(§6+" + cReward + " монет§8)");
@@ -465,9 +478,9 @@ final class Economy implements Listener {
                                         p.sendMessage(en
                                             ? "§8[§6Quests§8] §b▶ Next Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true) + " §7(" + nextStarter.desc(true) + ", §6" + nextStarter.reward() + " coins§7)"
                                             : "§8[§6Квесты§8] §b▶ Следующий этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false) + " §7(" + nextStarter.desc(false) + ", §6" + nextStarter.reward() + " монет§7)");
-                                        p.sendActionBar(Component.text(en
+                                        plugin.hud.notice(p, en
                                             ? "§b▶ Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true)
-                                            : "§b▶ Этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false)));
+                                            : "§b▶ Этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false));
                                     }
                                 } else if (finishedAllStarters) {
                                     p.sendMessage(en
@@ -544,9 +557,9 @@ final class Economy implements Listener {
         }
         UUID uuid=player.getUniqueId();
         if(pendingRepairs.containsKey(uuid)) {
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§e[Услуги] Заявка на починку уже ожидает подтверждения от сайта.",
-                "[Economy] A saved repair request is awaiting confirmation from the panel. It will retry automatically."));
+                "[Economy] Your repair request is still waiting for the website."));
             return;
         }
         if(args.length==2) {
@@ -566,7 +579,7 @@ final class Economy implements Listener {
                     "§a[Услуги] Починка запрошена за " + price + " монет. Не убирайте предмет из слота — при подмене монеты вернутся.",
                     "[Economy] Repair requested for "+price+" coins. Keep the item in its slot; a changed item will be refunded."));
             }catch(IOException error) {
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Услуги] Не удалось сохранить заявку на починку.",
                     "[Economy] Cannot save your repair request. No request was sent."));
             }
@@ -574,16 +587,16 @@ final class Economy implements Listener {
         }
         ItemStack item=player.getInventory().getItemInMainHand();
         if(item.isEmpty()||item.getAmount()!=1||!RepairRules.isRepairableMaterial(item.getType().name())||!(item.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable damage)||damage.getDamage()<=0) {
-            player.sendMessage(plugin.languages.tr(player,
-                "§e[Услуги] Возьмите в руку повреждённую железную экипировку или золотую/алмазную/незеритовую броню.",
-                "[Economy] Hold a damaged iron tool, weapon or armor item, or a golden/diamond/netherite armor item."));
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§e[Услуги] Возьмите в руку повреждённую железную вещь или броню.",
+                "[Economy] Hold a damaged iron item or piece of armor."));
             return;
         }
         int max=damage.hasMaxDamage()?damage.getMaxDamage():item.getType().getMaxDurability();
         var body=new com.google.gson.JsonObject();body.addProperty("uuid",uuid.toString());body.addProperty("username",player.getName());body.addProperty("id",UUID.randomUUID().toString());body.addProperty("slot",player.getInventory().getHeldItemSlot());
         try {body.addProperty("fingerprint",InventoryNbt.fingerprint(item.serializeAsBytes()));}
         catch(Exception error){
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Услуги] Не удалось прочитать этот предмет.",
                 "[Economy] Cannot read this item. No repair request was sent."));
             return;
