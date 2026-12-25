@@ -39,6 +39,7 @@ mod chat;
 mod clans;
 mod discord;
 mod economy;
+mod game_progress;
 mod games;
 mod inventory;
 mod linking;

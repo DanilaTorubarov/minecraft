@@ -12,7 +12,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'vendor', test: /node_modules/, priority: 4 },
-            { name: 'minecraft-names', test: /locales\/minecraftNames/, priority: 3 },
+            { name: 'minecraft-names', test: /locales\/minecraft(Names|Progress)/, priority: 3 },
             { name: 'locales', test: /src\/lib\/(locales\/|i18n)/, priority: 2 },
             // Lowest priority: a group also takes the shared code its files import.
             { name: 'admin', test: /src\/(pages|components)\/Admin/, priority: 1 },

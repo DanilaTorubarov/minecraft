@@ -97,6 +97,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final Statistics statistics = new Statistics(this);
     final PvpCombat pvpCombat = new PvpCombat(this);
     final Hud hud = new Hud(this);
+    final GameProgress gameProgress = new GameProgress(this);
     final Languages languages = new Languages(this);
     final HelpMenu helpMenu = new HelpMenu(this);
     final StaffMode staffMode = new StaffMode(this);
@@ -401,6 +402,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             .runTaskTimerAsynchronously(this, adminConsole::syncAdmin, 25L, 25L);
         getServer().getScheduler()
             .runTaskTimer(this, hud::updateTabList, 10L, 20L);
+        getServer().getScheduler()
+            .runTaskTimer(this, hud::animatePrefixes, 15L, 4L);
+        getServer().getScheduler()
+            .runTaskTimerAsynchronously(this, gameProgress::sync, 200L, 400L);
         getServer().getScheduler()
             .runTaskTimer(this, shopPurchases::tickPurchases, 100L, 100L);
         getServer().getScheduler()

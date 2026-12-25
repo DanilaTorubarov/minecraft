@@ -20,7 +20,7 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 | `Caddyfile` | TLS termination, security headers, BlueMap `/map/*` route, and the `/internal/*` block |
 | `mc-config/` | Committed Minecraft config templates — mirrors the server directory 1:1 |
 | `plugin/` | **LinkBridge `1.18.0`** Java plugin source, built by `./scripts/build-plugin.sh` |
-| `scripts/` | `mc-init.sh`, `build-plugin.sh`, `deploy.sh`, `auto-backup.sh`, `export.sh`, `simulate-economy.sh`, `trust-localhost.sh`, `gen-minecraft-names.mjs` |
+| `scripts/` | `mc-init.sh`, `build-plugin.sh`, `deploy.sh`, `auto-backup.sh`, `export.sh`, `simulate-economy.sh`, `trust-localhost.sh`, `gen-minecraft-names.mjs`, `gen-minecraft-progress.mjs` |
 
 `mc/` (the Minecraft world, plugins, secrets and player accounts), `target/`, `frontend/dist/`, `.plugin-build/` and `plugin/build/` are all generated locally and never committed.
 
@@ -218,6 +218,7 @@ crafting, fishing, damage, ...
                                   every five seconds, on quit,
                                   and on shutdown:
                                   POST /internal/stats/report
+                                  POST /internal/progress/report
                                   Authorization: Bearer <LINK_SERVICE_TOKEN>
                                   { report_id, players: [{ uuid, username,
                                     play_seconds, blocks_placed,
@@ -232,6 +233,7 @@ GET /api/stats  → the user's linked accounts, each with its stats
 | Method | Path | Auth | Result |
 | --- | --- | --- | --- |
 | `POST` | `/internal/stats/report` | service token | `200`, `400` malformed entry or empty batch, `401` bad token, `503` not configured |
+| `POST` | `/internal/progress/report` | service token | `200`, `400` malformed entry or empty batch, `401` bad token |
 | `GET` | `/api/stats` | session cookie | `200` `{accounts: [...], summary: {...}}`, `401` without a session |
 
 Details:

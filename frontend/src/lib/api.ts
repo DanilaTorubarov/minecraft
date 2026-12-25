@@ -2154,6 +2154,8 @@ export interface PlayerProfileBadge {
   unlocked: boolean
   value: number
   target: number
+  level: number
+  goals: number[]
 }
 
 export interface PlayerActivityEvent {
@@ -2188,6 +2190,26 @@ export async function searchPlayers(q = '', limit = 20): Promise<PlayerSearchRes
   if (limit !== 20) params.set('limit', String(limit))
   const suffix = params.toString()
   const response = await send('GET', `/api/players/search${suffix ? `?${suffix}` : ''}`)
+  if (!response.ok) throw new ApiError(response.status)
+  return response.json()
+}
+
+export interface GameAdvancementProgress {
+  done: boolean
+  steps: number
+  at: string | null
+}
+
+/** Minecraft's own menus: category to entry to value, and advancement id to progress. */
+export interface GameProgress {
+  uuid: string
+  updated_at: string | null
+  stats: Record<string, Record<string, number>>
+  advancements: Record<string, GameAdvancementProgress>
+}
+
+export async function getGameProgress(identifier: string): Promise<GameProgress> {
+  const response = await send('GET', `/api/players/${encodeURIComponent(identifier)}/progress`)
   if (!response.ok) throw new ApiError(response.status)
   return response.json()
 }

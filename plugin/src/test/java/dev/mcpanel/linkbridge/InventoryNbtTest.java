@@ -19,6 +19,26 @@ public final class InventoryNbtTest {
         check(!PrivateRules.zoneTouchesSpawn(300,300,32),"Far away nothing changes");
     }
 
+    static void gameProgress() {
+        var stats=GameProgress.readStats("{\"stats\":{\"minecraft:mined\":{\"minecraft:stone\":5,\"minecraft:dirt\":0}},\"DataVersion\":1}");
+        check(stats.toString().equals("{\"minecraft:mined\":{\"minecraft:stone\":5}}"),"Statistics as the game wrote them");
+        var adv=GameProgress.readAdvancements("{\"minecraft:story/root\":{\"criteria\":{\"b\":\"2026-12-25 10:00:00 +0000\",\"a\":\"2026-12-25 09:00:00 +0000\"},\"done\":true},"
+            +"\"minecraft:recipes/misc/x\":{\"criteria\":{},\"done\":true},\"DataVersion\":1}");
+        check(adv.size()==1,"Recipes and the version number are not advancements");
+        var root=adv.getAsJsonObject("minecraft:story/root");
+        check(root.get("done").getAsBoolean() && root.get("steps").getAsInt()==2 && root.get("at").getAsString().startsWith("2026-12-25 10"),"Steps and the last date");
+    }
+
+    static void prefixes() {
+        check(new PlayerPrefixInfo("[VIP]","#ff0000",null,"none",1).tag(0).equals("<color:#ff0000><bold>[VIP]</bold></color>"),"One plain colour");
+        check(new PlayerPrefixInfo("[VIP]","#ff0000","#0000ff","none",1).tag(0).equals("<gradient:#ff0000:#0000ff><bold>[VIP]</bold></gradient>"),"Gradient");
+        var flow=new PlayerPrefixInfo("[VIP]","#ff0000","#0000ff","flow",1);
+        check(!flow.tag(0).equals(flow.tag(1000)) && flow.tag(0).equals(flow.tag(3000)),"Flow moves and repeats");
+        var pulse=new PlayerPrefixInfo("[VIP]","#ff0000","#0000ff","pulse",1);
+        check(pulse.tag(0).contains("#ff0000") && pulse.tag(1500).contains("#0000ff"),"Pulse goes from one colour to the other");
+        check(new PlayerPrefixInfo("<red>\\x","bad","bad","none",1).tag(0).equals("<color:#38bdf8><bold>redx</bold></color>"),"No markup from a prefix");
+    }
+
     static void mapTimeLeft() {
         check(PrivateRules.timeLeft(57300,true).equals("15 h 55 min"),"Hours and minutes");
         check(PrivateRules.timeLeft(97200,false).equals("1 д 3 ч"),"Days and hours");
@@ -183,6 +203,8 @@ public final class InventoryNbtTest {
         deliveries();
         spawnStaysFree();
         mapTimeLeft();
+        gameProgress();
+        prefixes();
         check(QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
         check(QuestRules.starterByStage(18).kind().equals("starter_36"),"Starter stage 18 is starter_36");
         check(QuestRules.starterByStage(36).kind().equals("starter_35"),"Starter stage 36 is starter_35");

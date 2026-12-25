@@ -476,7 +476,42 @@ pub(crate) struct PlayerProfileBadge {
     pub(crate) id: &'static str,
     pub(crate) unlocked: bool,
     pub(crate) value: i64,
+    /// What the next level needs, or the last level's goal once all are reached.
     pub(crate) target: i64,
+    pub(crate) level: usize,
+    pub(crate) goals: &'static [i64],
+}
+
+impl PlayerProfileBadge {
+    pub(crate) fn new(id: &'static str, value: i64, goals: &'static [i64]) -> Self {
+        let level = goals.iter().filter(|goal| value >= **goal).count();
+        let target = goals.get(level).or(goals.last()).copied().unwrap_or(1);
+        Self { id, unlocked: level > 0, value, target, level, goals }
+    }
+}
+
+/// The website's own achievements. Every value is a counter the server already has.
+pub(crate) fn profile_badges(stats: Option<&AccountStats>, trades: i64, contracts: i64, in_clan: bool) -> Vec<PlayerProfileBadge> {
+    let of = |pick: fn(&AccountStats) -> i64| stats.map_or(0, pick);
+    vec![
+        PlayerProfileBadge::new("veteran", of(|s| s.play_seconds), &[36_000, 180_000, 720_000]),
+        PlayerProfileBadge::new("explorer", of(|s| s.distance_cm), &[1_000_000, 10_000_000, 50_000_000]),
+        PlayerProfileBadge::new("builder", of(|s| s.blocks_placed), &[1_000, 10_000, 100_000]),
+        PlayerProfileBadge::new("miner", of(|s| s.blocks_broken), &[2_500, 25_000, 100_000]),
+        PlayerProfileBadge::new("prospector", of(|s| s.ores_mined), &[100, 1_000, 10_000]),
+        PlayerProfileBadge::new("lumberjack", of(|s| s.logs_chopped), &[250, 2_500, 10_000]),
+        PlayerProfileBadge::new("crafter", of(|s| s.items_crafted), &[500, 5_000, 25_000]),
+        PlayerProfileBadge::new("enchanter", of(|s| s.items_enchanted), &[10, 100, 500]),
+        PlayerProfileBadge::new("farmer", of(|s| s.crops_harvested), &[250, 2_500, 10_000]),
+        PlayerProfileBadge::new("breeder", of(|s| s.animals_bred), &[25, 250, 1_000]),
+        PlayerProfileBadge::new("angler", of(|s| s.fish_caught), &[50, 500, 2_000]),
+        PlayerProfileBadge::new("slayer", of(|s| s.mobs_killed), &[250, 2_500, 10_000]),
+        PlayerProfileBadge::new("defender", of(|s| s.raids_won), &[1, 10, 50]),
+        PlayerProfileBadge::new("advancer", of(|s| s.advancements), &[10, 40, 100]),
+        PlayerProfileBadge::new("trader", trades, &[1, 25, 100]),
+        PlayerProfileBadge::new("contractor", contracts, &[1, 10, 50]),
+        PlayerProfileBadge::new("clan_member", i64::from(in_clan), &[1]),
+    ]
 }
 
 #[derive(serde::Serialize)]
@@ -628,11 +663,11 @@ pub(crate) async fn search_players(
     ))
 }
 
-pub(crate) async fn get_player_profile(
-    State(pool): State<sqlx::PgPool>,
-    headers: HeaderMap,
-    Path(identifier): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+/// The UUID and name behind what somebody typed or clicked: either works.
+pub(crate) async fn resolve_known_player(
+    pool: &sqlx::PgPool,
+    identifier: &str,
+) -> Result<(String, String), StatusCode> {
     let ident = identifier.trim();
     if ident.is_empty() || ident.len() > 64 {
         return Err(StatusCode::BAD_REQUEST);
@@ -654,11 +689,19 @@ pub(crate) async fn get_player_profile(
          LIMIT 1"
     )
     .bind(ident)
-    .fetch_optional(&pool)
+    .fetch_optional(pool)
     .await
     .map_err(|e| internal_error(e))?;
 
-    let (uuid, username) = resolved.ok_or(StatusCode::NOT_FOUND)?;
+    resolved.ok_or(StatusCode::NOT_FOUND)
+}
+
+pub(crate) async fn get_player_profile(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Path(identifier): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (uuid, username) = resolve_known_player(&pool, &identifier).await?;
 
     let stats_row = sqlx::query(
         "SELECT coins,
@@ -792,32 +835,7 @@ pub(crate) async fn get_player_profile(
     .await
     .map_err(|e| internal_error(e))?;
 
-    let (play_secs, placed, broken, mobs, advs) = match stats.as_ref() {
-        Some(st) => (
-            st.play_seconds,
-            st.blocks_placed,
-            st.blocks_broken,
-            st.mobs_killed,
-            st.advancements,
-        ),
-        None => (0, 0, 0, 0, 0),
-    };
-
-    let badges = vec![
-        PlayerProfileBadge { id: "veteran", unlocked: play_secs >= 36_000, value: play_secs, target: 36_000 },
-        PlayerProfileBadge { id: "builder", unlocked: placed >= 1_000, value: placed, target: 1_000 },
-        PlayerProfileBadge { id: "miner", unlocked: broken >= 2_500, value: broken, target: 2_500 },
-        PlayerProfileBadge { id: "slayer", unlocked: mobs >= 250, value: mobs, target: 250 },
-        PlayerProfileBadge { id: "advancer", unlocked: advs >= 10, value: advs, target: 10 },
-        PlayerProfileBadge { id: "trader", unlocked: trades_count >= 1, value: trades_count, target: 1 },
-        PlayerProfileBadge { id: "contractor", unlocked: completed_contracts >= 1, value: completed_contracts, target: 1 },
-        PlayerProfileBadge {
-            id: "clan_member",
-            unlocked: clan.is_some(),
-            value: if clan.is_some() { 1 } else { 0 },
-            target: 1,
-        },
-    ];
+    let badges = profile_badges(stats.as_ref(), trades_count, completed_contracts, clan.is_some());
 
     let activity_rows = sqlx::query(
         "SELECT id, kind, created_at::text AS created_at, amount, meta
