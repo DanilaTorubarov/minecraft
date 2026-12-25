@@ -333,20 +333,26 @@ No real players or Minecraft clients are needed to run the simulator:
 ```
 
 Both commands run **960 control years** (5 assumption sets × 12 scenarios × 8
-seeds × 2 policies), plus **2,880 experimental years** (six candidates × the same
-5 × 12 × 8 matrix), totaling **3,840 virtual years** in the separate `compose.economy-sim.yaml` service. They never
+seeds × 2 policies), plus **3,360 experimental years** (seven candidates × the same
+5 × 12 × 8 matrix), totaling **4,320 virtual years** (plus 48 time-value sensitivity
+runs) in the separate `compose.economy-sim.yaml` service. They never
 load `.env.docker`, start Minecraft/Postgres, or join the production Compose
 network. Hardened-image login is needed as for the normal project build. The
 Rust dependency cache uses a dedicated Docker volume; generated data goes to
 ignored `reports/economy/`. `cargo test` runs a short reproducibility/hoarding/AFK
 regression; the full year test is explicitly ignored unless invoked by the runner.
 
-The adaptive run now uses the implemented coin budget and iron-work onboarding, including
-prior-day eligibility/grants and disabled teleport. The frozen neutral control
-retains the historical unlimited-issuance behavior. Shared production helpers
-provide budget arithmetic, fair allocation, controller
-transitions, activity defaults, contract terms, fees and chest/mine deals. Production wrappers still use OS randomness; deterministic seeded
-randomness exists only under `cfg(test)` and cannot be enabled on a live route.
+The adaptive run uses the implemented rules: all 36 starter quests in order with their
+production rewards (outside the budget and the daily limit; daily quests open after the
+last one), the coin budget with prior-day eligibility, the 500-coin newcomer minimum on
+top of it, and disabled teleport. The frozen neutral control retains the historical
+unlimited daily issuance. Shared production helpers provide budget arithmetic, fair
+allocation, controller transitions, activity defaults, contract terms, fees, the casino
+pool's scaling and limits, and Lucky Chest, Minesweeper and Minefall outcomes (Minefall
+draws from a table of 4,096 production physics results per pickaxe). Production wrappers
+still use OS randomness; deterministic seeded randomness exists only under `cfg(test)`
+and cannot be enabled on a live route. Worlds run in parallel on all cores; results do
+not depend on scheduling.
 No balances or policy settings in the running stack are touched.
 
 Scenarios cover stable population, growth 5→20, half departing, wealthy returnees,
@@ -380,24 +386,37 @@ presented as real Minecraft data. No production policy parameters were tuned:
 | high_wear | 24 | 12 | 2 | 6 |
 
 These are separate gathering rates: one minute can produce **one** good or count
-toward a quest, never both. Agents have 75–125% persistent skill, traders have
+toward a quest, never both. The starter iron quest is the exception that mirrors the
+game: its ten iron are mined at the gathering rate and kept. Agents have 75–125% persistent skill, traders have
 150% productivity and daily productivity varies 80–120%. Fractional yields carry
 between sessions (including during the eightfold scarcity shock). Food use is
 one bundle per active hour; established iron demand follows play time instead
 of an unconditional daily purchase. Unfilled replacement needs are capped at
 12 iron/3 food. Existing lower-demand and abundant-supply scenarios remain.
 
-Agents compare quest reward/minute with gathering value using their posted
-reservation prices, personal needs and the prior day's observed sell-through
-(smoothed 75% old/25% new, initially 25%). Sale value includes commission; self-use
-can remain valuable with no buyers. This simple local choice replaces mandatory
-quest-first behavior. It is not a perfect optimizer: it has no future price
-knowledge, Minecraft navigation or measured player preferences. The full play
-budget is asserted to equal quest minutes plus gathering minutes each day.
+Every player has their own **value of time**, spread evenly over 10–100% of what a first
+daily quest pays per minute. Dividing it by today's yield gives that player's cost per
+unit. Sellers never ask less than their own cost and buyers never pay more than theirs,
+because they would rather keep the time or gather the good. This replaced an earlier rule
+under which unsold goods fell to one coin, which made the affordability goal pass for the
+wrong reason. The value of time is the least certain input, so `summary.md` repeats the
+live policy with 5–30% and 50–150%.
 
-Initial asking prices are 8–16 coins per iron and 15–30 per food bundle. Sellers
-adjust to sales/stock rather than the monetary target. Agents use their own
-reserves before offering goods, and only buy unmet needs from others. Goods sold
+Players follow the starter chain whenever its next step is possible: the core quest needs
+400 coins for the first core (kept aside until then), the armor quest needs 24 iron. The
+minutes per starter quest are assumptions listed in `manifest.json`. Afterwards agents
+compare the daily quest reward per minute with gathering, using personal needs, posted
+prices and the prior day's observed sell-through (smoothed 75% old/25% new, initially
+25%, unchanged while the market is closed). An empty shelf with unmet demand counts as a
+shortage, not as missing demand. If nothing is worth their time, the minutes become
+**own time** (building, exploring) instead of goods nobody buys. This is not a perfect
+optimizer: it has no future price knowledge, Minecraft navigation or measured player
+preferences. Quest, gathering and own-time minutes must add up to the play budget daily.
+
+Asking prices start at the seller's cost. They rise 5% after sales from low stock or
+during a visible shortage and fall 2% when nothing sells, never following the monetary
+target. Agents use their own reserves before offering goods, and only buy unmet needs from
+others. Goods sold
 or self-used leave tradable inventory and are reconciled as consumed, including
 abstract crafting/equipment; actual Minecraft crafting and durability are not
 simulated. A market purchase is an immediately filled new listing, not a
@@ -415,9 +434,11 @@ session, so it is a conservative session-granularity estimate.
 A full market quote is sampled **after production/self-use, before purchases**,
 avoiding the old bias of pricing only leftovers after everybody has shopped.
 Private hoards and closed weekly-trading days do not create market offers.
-Missing complete baskets remain unknown. The original quest-funded beginner
-probe is retained: real grant/progression, today's fixed price/level and at most
-1,460 contracts. Its sixty-minute objective is unchanged and is distinct from
+Missing complete baskets remain unknown. The beginner probe starts with the real grant,
+follows the starter quests, pays for the required core, buys the kit with the coins, and
+mines iron itself only where the armor quest needs more than it can pay for. Daily quests
+follow at today's fixed level and allowance. Its sixty-minute objective is unchanged and
+is distinct from
 actual mixed-route equipment acquisition. A market quote can fail that objective
 even when newcomers equip themselves by gathering. Neither outcome is hidden.
 
@@ -479,17 +500,34 @@ all five sets and separates market affordability from actual kit completion.
 Shaded bands show the full range across eight seeds, not statistical confidence
 intervals. Missing market quotes and beyond-horizon probes remain gaps.
 
-Earlier quest-first simulation findings (historical; rerun the improved model for current results): the normal mixed-player model can approach the
-money target while starter prices/availability still fail; hoarding/low turnover
-continues to accumulate money, and heavy minigames drains it. More goods can keep
-starter equipment cheap while the money target still fails. These are reasons to
-review issuance budgets, optional sinks and starter-item supply before rollout;
-they are not grounds for claiming that the live server's prices were measured.
+### Results of the corrected model — 2026-12-24
+
+Live rules, 80 normal-population runs (synthetic, not measurements):
+
+- **Money target: 71/80.** Coins per player grow slowly from about 6,900 after a week to
+  11,400 after a month, 25,900 after three months and 58,600 after a year. The policy sits
+  at its most generous level (−2, 0% commission) for practically the whole year. There is
+  no sign of runaway inflation; the misses are too few coins, not too many.
+- **Starter affordability: 11/80**, almost all with productive gathering. A full iron kit
+  bought on the market costs about 3,000 coins, roughly two hours of beginner play. The
+  previous 64/80 came from prices that had collapsed to one coin. All late newcomers still
+  equip themselves, because the starter chain has them mine iron.
+- **Heavy gambling is the one bad case (0/40).** When everybody bets ten percent of their
+  wallet thirty times a day, wallets stay empty and the casino pool collects about 1.7
+  million coins that never return to players.
+- **Shop spending does not fund quests.** Production's budget counts commission, repairs
+  and casino losses as removed coins, but not cores, pickaxes, teleports or raid items.
+  The `shops_fund_quests` candidate changes only that: money per player over the last
+  ninety days rises from 0.71 to 0.81 of the target in the reference case, and the number
+  of runs passing both goals stays 11/80.
+
+Do not change live prices from these numbers alone. Watch total coins, quest payouts and
+the casino pool during the first weeks and replace the assumptions with measurements.
 
 
 ### Experimental issuance budgets and voluntary services
 
-The six historical candidates remain test-only parameter comparisons. Current
+The first six candidates are historical, test-only parameter comparisons; the seventh changes one rule of the live policy. Current
 now means the implemented package above and is the strict release gate; a successful hypothetical variant cannot
 make an unimplemented production policy pass CI. The same run emits comparisons
 and uploads all candidate traces before enforcing that gate.
@@ -502,6 +540,7 @@ and uploads all candidate traces before enforcing that gate.
 | services_35 | 60 days | 35% | none |
 | services_70 | 60 days | 70% | none |
 | starter_materials | 60 days | 35% | 3/8/8/8 iron + one initial food bundle |
+| shops_fund_quests | 60 days | 35% | none; live rules, but shop spending counts as removed coins |
 
 Daily candidate funding is recent **signed net** coins removed (commission,
 services and stakes minus payouts; seven-day EMA) plus the smoothed target/supply
@@ -524,11 +563,11 @@ within the day; durable multi-day reservations are implemented and SQL-tested, b
 represented in the agent model; unused daily entitlements are not banked. Lifetime coin earnings still drive the production
 quest-difficulty curve.
 
-Travel costs 25 coins and saves two quest-travel minutes. Repair costs 10 per
-iron-equivalent unit of current wear demand, at most three/day; it creates no
+Travel costs 25 coins and saves two quest-travel minutes. Repair costs the production
+price (35) per iron-equivalent unit of current wear demand, at most three/day; it creates no
 tradable iron. A player needs to retain a 1,000-coin reserve and perceive economic
 benefit to buy. Willingness is a separate deterministic daily draw, never forced
-spending. Hoarders refuse both services. Zero adoption is explicitly represented
+spending. Hoarders refuse both services and buy only the core their starter quest needs. Zero adoption is explicitly represented
 by budget_60. These prices, preferences and utility estimates are hypotheses,
 not measured behavior. Production has the bounded durability repair service;
 its modeled iron-equivalent benefit is an approximation. Teleport remains disabled
@@ -550,8 +589,7 @@ will choose to mine.
 
 The original market affordability objective is unchanged. Candidate probes use
 the candidate's actual daily funding share for a hypothetical new entrant,
-held fixed with the day's quote/policy. The implemented run includes a one-day
-coin-allocation onboarding delay. It does not assume zero income forever just
+held fixed with the day's quote/policy. It does not assume zero income forever just
 because a hypothetical entrant arrived today. Zero funding cannot become unlimited
 probe income. Material rewards, self-gathering and useful service benefits show
 up in actual cohorts, separate from that coin-only probe. A further diagnostic
@@ -566,12 +604,14 @@ Reports:
 - `comparison.json`: all candidate/current scenario summaries, complete accounting,
   censored cohorts and reference-case monetary curves.
 - `experiment-acceptance.json`: candidate pass/fail counts under the original goals.
-- `experiments/<candidate>/runs.json`: full daily traces for each of six candidates.
+- `experiments/<candidate>/runs.json`: full daily traces for each of seven candidates.
 - `comparison.png/svg`: monetary, market and actual newcomer progress side by side.
 - `comparison-money.png/svg`: reference/stable-population money paths across all variants.
 
 Every candidate checks coin/goods conservation, labor budgets, nonnegative
-wallets and actual issuance ≤ allocated funding every day. Services and material
+wallets and actual issuance ≤ allocated funding every day. In the live rules the newcomer
+minimum may exceed the shared budget; that day's book then grows by exactly the excess,
+as in production. Services and material
 rewards have their own accounting. Unit regressions cover allocation fairness,
 zero population, zero newcomer funding, finite materials, optional service use,
 reproducibility and the personal progression gate. The selected package now has production reservations and delivery tests.
@@ -606,7 +646,7 @@ price stability. Backend/receipt tests pass, but live client interaction remains
 an operator rollout check. No production migration or runtime restart was made.
 
 
-### Quest-model scope after migration 0018
+### Quest-model scope after migration 0018 (historical, before the 36-quest chain)
 
 Current simulation agents mine ten iron through their shared gathering budget,
 then spend five assumed smelting minutes, before taking the hunting repeatable
@@ -619,7 +659,7 @@ regressions cover all objective counters, but this hunting-route benchmark does
 not predict the effect of automatic farms or real fishing/crop yields. Keep the
 strict goals unchanged and collect real gameplay data before tuning rewards.
 
-Current hunting-route benchmark after removing free materials: money passes
+Hunting-route benchmark at that time, after removing free materials: money passes
 80/80 normal runs; market affordability 64/80; late kits eventually 240/240,
 with 195/240 within sixty active minutes. Sixteen release failures keep strict
 CI red. These results supersede the material-grant policy's faster onboarding;

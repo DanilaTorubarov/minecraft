@@ -23,6 +23,7 @@ import {
   type ChatParticipant,
   type ChatUserSearchResult,
 } from '../lib/api'
+import { CHAT_POLL_OVERLAP, mergeMessages } from '../lib/chatMerge'
 import { useAuth } from '../lib/auth-context'
 import { intlLocale, translate, type Locale } from '../lib/i18n'
 import { displayPlayerName } from '../lib/playerName'
@@ -161,27 +162,23 @@ function ChatThread({
 
     const fetchLatest = async () => {
       try {
-        const sinceId = lastIdRef.current > 0 ? lastIdRef.current : undefined
+        const newest = lastIdRef.current
+        const sinceId = newest > 0 ? Math.max(0, newest - CHAT_POLL_OVERLAP) : undefined
         const fetched = isRealm
           ? await getChatMessages(sinceId, 50)
           : await getConversationMessages(selection, sinceId, 50)
         if (!active) return
 
-        if (fetched.length > 0) {
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((message) => message.id))
-            const newOnes = fetched.filter((message) => !existingIds.has(message.id))
-            if (newOnes.length === 0) return prev
-            const combined = [...prev, ...newOnes]
-            lastIdRef.current = combined[combined.length - 1].id
-            return combined
-          })
+        const newestFetched = fetched.at(-1)?.id ?? 0
+        setMessages((prev) => mergeMessages(prev, fetched))
+        if (newestFetched > newest) {
+          lastIdRef.current = newestFetched
           if (isScrolledToBottomRef.current) {
             setTimeout(() => scrollToBottom(), 50)
           }
           if (!isRealm && userId !== null && document.visibilityState === 'visible') {
             try {
-              await markConversationRead(selection, fetched[fetched.length - 1].id)
+              await markConversationRead(selection, newestFetched)
               onRefreshList()
             } catch {
               // A failed read receipt must not break the conversation.
@@ -229,11 +226,9 @@ function ChatThread({
         : await sendConversationMessage(selection, trimmed)
       playSound('done')
       setText('')
-      setMessages((prev) => {
-        if (prev.some((message) => message.id === sent.id)) return prev
-        lastIdRef.current = sent.id
-        return [...prev, sent]
-      })
+      // The poll position stays where it was: moving it to my own message would skip
+      // everything others wrote since the last poll.
+      setMessages((prev) => mergeMessages(prev, [sent]))
       if (!isRealm) {
         try {
           await markConversationRead(selection, sent.id)

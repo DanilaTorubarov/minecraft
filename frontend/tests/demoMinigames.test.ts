@@ -49,10 +49,10 @@ const RULES: MinigameRules = {
     rtp_x10000: 9400,
     pity_limit: 7,
     pickaxes: [
-      { id: 'wooden', name: 'Wooden', durability: 100, buy_multiplier_x100: 299, description: '' },
-      { id: 'stone', name: 'Stone', durability: 150, buy_multiplier_x100: 565, description: '' },
-      { id: 'iron', name: 'Iron', durability: 200, buy_multiplier_x100: 844, description: '' },
-      { id: 'diamond', name: 'Diamond', durability: 400, buy_multiplier_x100: 1050, description: '' },
+      { id: 'wooden', name: 'Wooden', durability: 100, buy_multiplier_x100: 185, description: '' },
+      { id: 'stone', name: 'Stone', durability: 150, buy_multiplier_x100: 343, description: '' },
+      { id: 'iron', name: 'Iron', durability: 200, buy_multiplier_x100: 530, description: '' },
+      { id: 'diamond', name: 'Diamond', durability: 400, buy_multiplier_x100: 709, description: '' },
     ],
     blocks: [],
   },
@@ -89,7 +89,7 @@ test('demo Minesweeper start, reveal, and cashout work without a backend', () =>
 })
 
 test('demoPlayMinefall honors pity limit and bonus buy mode', () => {
-  const pity = demoPlayMinefall(RULES, 100, 'spin', undefined, DEMO_INITIAL_BALANCE, 6)
+  const pity = demoPlayMinefall(RULES, 100, 'spin', undefined, DEMO_INITIAL_BALANCE, 7)
   assert.notEqual(pity.reel_outcome, 'cross')
   assert.equal(pity.pity_streak, 0)
   assert.equal(pity.balance, DEMO_INITIAL_BALANCE - pity.bet + pity.payout)

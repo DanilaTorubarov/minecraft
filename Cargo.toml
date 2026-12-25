@@ -24,3 +24,11 @@ lettre = { version = "0.11.23", default-features = false, features = ["builder",
 [dev-dependencies]
 rand = "0.10.3"
 tower = { version = "0.5", features = ["util"] }
+
+# Password hashing is about thirty times slower without optimisation, which made the
+# login tests take minutes and outlive their rate-limit window.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

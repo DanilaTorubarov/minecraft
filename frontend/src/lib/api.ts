@@ -728,13 +728,14 @@ export async function getMinigameRules(): Promise<MinigameRules> {
 }
 
 /** The full minigame state (active Minesweeper round + Falling Pickaxe pity streak). */
-export async function getMinigameFullState(): Promise<{ active: MinesRound | null; minefall_miss_streak: number }> {
+export async function getMinigameFullState(): Promise<{ active: MinesRound | null; minefall_miss_streak: number; minefall_pity_max_bet: number }> {
   const response = await send('GET', '/api/minigames/state')
   if (!response.ok) throw new ApiError(response.status)
-  const body = await response.json() as { active: MinesRound | null; minefall_miss_streak?: number }
+  const body = await response.json() as { active: MinesRound | null; minefall_miss_streak?: number; minefall_pity_max_bet?: number }
   return {
     active: body.active ?? null,
     minefall_miss_streak: typeof body.minefall_miss_streak === 'number' ? body.minefall_miss_streak : 0,
+    minefall_pity_max_bet: typeof body.minefall_pity_max_bet === 'number' ? body.minefall_pity_max_bet : 0,
   }
 }
 
@@ -1488,6 +1489,8 @@ export type AdminSecurityAuditEntry = {
   email: string | null
   detail: string | null
   ip: string | null
+  category: string
+  level: 'info' | 'warning' | 'error'
 }
 
 export type AdminSecurityAuditResponse = {
@@ -1589,12 +1592,16 @@ export type AdminSecurityAltGroup = {
 export async function getAdminSecurityAudit(query?: {
   q?: string
   event?: string
+  category?: string
+  problems?: boolean
   limit?: number
   beforeId?: number
 }): Promise<AdminSecurityAuditResponse> {
   const params = new URLSearchParams()
   if (query?.q?.trim()) params.set('q', query.q.trim())
   if (query?.event?.trim()) params.set('event', query.event.trim())
+  if (query?.category) params.set('category', query.category)
+  if (query?.problems) params.set('problems', 'true')
   if (query?.limit) params.set('limit', String(query.limit))
   if (query?.beforeId) params.set('before_id', String(query.beforeId))
   const qs = params.toString()
@@ -1840,9 +1847,10 @@ export async function sendAdminMailParcel(input: AdminMailSendInput): Promise<nu
   return data.sent_count
 }
 
-export async function cancelAdminMailParcel(parcelId: string): Promise<void> {
+export async function cancelAdminMailParcel(parcelId: string): Promise<{ returned: boolean }> {
   const response = await send('POST', `/api/admin/mail/parcels/${encodeURIComponent(parcelId)}/cancel`, {})
   if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { returned: boolean }
 }
 
 // --- Admin Server Controls, Broadcast & Maintenance -------------------------

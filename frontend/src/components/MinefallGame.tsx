@@ -21,6 +21,7 @@ import {
   MINEFALL_ROWS,
   PICKAXE_CONFIGS,
   createMinefallSim,
+  minefallBuyMultiplierX100,
   generateMinefallGrid,
   minefallCollisionImpulse,
   minefallCollisionSpinStep,
@@ -293,6 +294,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const { balance, applySettled } = useStakedBalance(payer.uuid, bankCoins)
   const [bet, setBet] = useState(() => clampBet(Math.max(rules.min_bet, 10), rules.min_bet, rules.max_bet, bankCoins))
   const [pityStreak, setPityStreak] = useState(0)
+  // The guarantee only covers stakes up to the smallest one that built the streak.
+  const [pityMaxBet, setPityMaxBet] = useState(0)
   const [bonusTier, setBonusTier] = useState<PickaxeTier | null>(null)
   const [showBonusModal, setShowBonusModal] = useState(false)
   const [showRulesModal, setShowRulesModal] = useState(false)
@@ -310,7 +313,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
   const clampedBet = clampBet(bet, rules.min_bet, rules.max_bet, balance)
   const currentCost = bonusTier
-    ? bonusBuyCost(clampedBet, PICKAXE_CONFIGS[bonusTier].buyMultiplierX100)
+    ? bonusBuyCost(clampedBet, minefallBuyMultiplierX100(mfRules, bonusTier))
     : clampedBet
   const canAffordRound = currentCost > 0 && currentCost <= balance && clampedBet >= rules.min_bet && (rules.max_bet === null || clampedBet <= rules.max_bet)
 
@@ -322,7 +325,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
   // Animation mutable refs for smooth 60fps Canvas without React re-renders
   const simRef = useRef<MinefallSimState | null>(null)
-  const previewGridRef = useRef<BlockType[][]>(generateMinefallGrid(0x5a17c91f, rules.economy.level))
+  const previewGridRef = useRef<BlockType[][]>(generateMinefallGrid(0x5a17c91f))
   const particlesRef = useRef<Particle[]>([])
   const popupsRef = useRef<FloatingText[]>([])
   const phaseRef = useRef<GamePhase>('idle')
@@ -341,6 +344,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const mutedRef = useRef(muted)
   const bonusTierRef = useRef<PickaxeTier | null>(bonusTier)
   const pityStreakRef = useRef(pityStreak)
+  const pityReadyRef = useRef(false)
   const balanceRef = useRef(balance)
   const tRef = useRef(t)
   const applySettledRef = useRef(applySettled)
@@ -350,6 +354,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   useEffect(() => { mutedRef.current = muted }, [muted])
   useEffect(() => { bonusTierRef.current = bonusTier }, [bonusTier])
   useEffect(() => { pityStreakRef.current = pityStreak }, [pityStreak])
+  const pityReady = pityStreak >= MINEFALL_PITY_LIMIT && clampedBet <= pityMaxBet
+  useEffect(() => { pityReadyRef.current = pityReady }, [pityReady])
   useEffect(() => { balanceRef.current = balance }, [balance])
   useEffect(() => { tRef.current = t }, [t])
   useEffect(() => { applySettledRef.current = applySettled }, [applySettled])
@@ -359,7 +365,9 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     if (!demo) {
       getMinigameFullState()
         .then((s) => {
-          if (!unmountedRef.current) setPityStreak(s.minefall_miss_streak)
+          if (unmountedRef.current) return
+          setPityStreak(s.minefall_miss_streak)
+          setPityMaxBet(s.minefall_pity_max_bet)
         })
         .catch(() => {})
     }
@@ -512,7 +520,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     if (busy || phaseRef.current !== 'idle' && phaseRef.current !== 'result' && phaseRef.current !== 'miss') return
     const modeTier = overrideBonusTier !== undefined ? overrideBonusTier : bonusTierRef.current
     const cost = modeTier
-      ? bonusBuyCost(clampedBet, PICKAXE_CONFIGS[modeTier].buyMultiplierX100)
+      ? bonusBuyCost(clampedBet, minefallBuyMultiplierX100(rules.minefall, modeTier))
       : clampedBet
     if (cost <= 0 || cost > balanceRef.current) {
       setAutoRemaining(0)
@@ -554,6 +562,10 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       activeRoundRef.current = round
       setActiveRound(round)
       setPityStreak(round.pity_streak)
+      if (round.reel_outcome === 'cross') {
+        const firstMiss = pityStreakRef.current === 0
+        setPityMaxBet((prev) => (firstMiss ? round.base_bet : Math.min(prev, round.base_bet)))
+      }
       pendingSettlementRef.current = { balance: round.balance, payerUuid: payer.uuid, bankCoins }
       setHistory((prev) => [round, ...prev].slice(0, 12))
 
@@ -581,7 +593,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           setPhase('spinning')
         }
       } else {
-        const sim = createMinefallSim(round.reel_outcome, round.seed, round.economy_level)
+        const sim = createMinefallSim(round.reel_outcome, round.seed)
         simRef.current = sim
         reelOutcomeRef.current = round.reel_outcome
         if (reducedMotion) {
@@ -1113,7 +1125,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                   ? 'cross'
                   : bonusTierRef.current
                     ? bonusTierRef.current
-                    : pityStreakRef.current >= MINEFALL_PITY_LIMIT
+                    : pityReadyRef.current
                       ? 'wooden'
                       : 'cross'
 
@@ -1162,7 +1174,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             ctx.lineTo(cx, cy + radius - 9)
             ctx.fill()
 
-            if (curPhase === 'idle' && pityStreakRef.current >= MINEFALL_PITY_LIMIT && !bonusTierRef.current) {
+            if (curPhase === 'idle' && pityReadyRef.current && !bonusTierRef.current) {
               ctx.fillStyle = '#22c55e'
               ctx.beginPath()
               ctx.roundRect(cx - 64, cy + radius + 12, 128, 22, 11)
@@ -1266,7 +1278,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const isActionBusy = busy || phase === 'spinning' || phase === 'dropping'
   const currentDepth = activeRound ? activeRound.max_depth : 0
   const displayedMult = phase === 'dropping' ? liveMultiplierX100 : (phase === 'result' && activeRound ? activeRound.multiplier_x100 : 100)
-  const cheapestBonusCost = Math.min(...TIERS.map((tier) => bonusBuyCost(clampedBet, PICKAXE_CONFIGS[tier].buyMultiplierX100)))
+  const cheapestBonusCost = Math.min(...TIERS.map((tier) => bonusBuyCost(clampedBet, minefallBuyMultiplierX100(mfRules, tier))))
 
   return (
     <div className="minigame-workspace minefall-workspace">
@@ -1277,7 +1289,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           <span className="game-risk-badge is-low">{locale === 'en' ? 'Low risk' : 'Низкий риск'}</span>
         </div>
         <div className="minefall-top-right">
-          <div className={`aero-badge ${pityStreak >= MINEFALL_PITY_LIMIT ? 'minefall-pity-ready' : ''}`} data-tone={pityStreak >= MINEFALL_PITY_LIMIT ? 'ok' : 'info'}>
+          <div className={`aero-badge ${pityReady ? 'minefall-pity-ready' : ''}`} data-tone={pityReady ? 'ok' : 'info'}>
             <span>{t('games.minefall.pityStreak')}</span>
             <strong className="tabular-nums">{pityStreak} / {MINEFALL_PITY_LIMIT}</strong>
           </div>
@@ -1516,7 +1528,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
             <div className="minefall-bonus-grid">
               {TIERS.map((tier) => {
                 const cfg = PICKAXE_CONFIGS[tier]
-                const cost = bonusBuyCost(clampedBet, cfg.buyMultiplierX100)
+                const buyMultX100 = minefallBuyMultiplierX100(mfRules, tier)
+                const cost = bonusBuyCost(clampedBet, buyMultX100)
                 const affordable = cost <= balance
                 const spriteUrl = tier === 'wooden' ? woodenPickUrl : tier === 'stone' ? stonePickUrl : tier === 'iron' ? ironPickUrl : diamondPickUrl
                 const pickLabel = t(`games.minefall.pickaxe.${tier}`)
@@ -1534,7 +1547,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
                     <img src={spriteUrl} alt={pickLabel} className="pixelated" />
                     <div className="minefall-bonus-meta">
                       <strong>{pickLabel}</strong>
-                      <span className="muted">{t('games.minefall.bonusCardMeta', { hp: cfg.durability, mult: (cfg.buyMultiplierX100 / 100).toFixed(2) })}</span>
+                      <span className="muted">{t('games.minefall.bonusCardMeta', { hp: cfg.durability, mult: (buyMultX100 / 100).toFixed(2) })}</span>
                     </div>
                     <span className="minefall-bonus-price tabular-nums">{formatCoinsLabel(cost, locale)}</span>
                   </button>

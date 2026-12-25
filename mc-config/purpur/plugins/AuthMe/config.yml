@@ -39,12 +39,12 @@ settings:
         # Regex pattern of allowed characters in the player name.
         # Floodgate prepends '.' to Bedrock usernames (e.g. .Kokochi7232), so '.' must be allowed.
         allowedNicknameCharacters: '[a-zA-Z0-9_.]*'
-        # Up to 100 in-game registrations may share one IP address (supports LAN, multi-account, and console players).
-        maxRegPerIp: 100
-        # A single IP may have up to 100 players logged in at once.
-        maxLoginPerIp: 100
+        # Up to 15 in-game registrations may share one IP address: many players share VPN exits.
+        maxRegPerIp: 15
+        # A single IP may have up to 15 players logged in at once.
+        maxLoginPerIp: 15
         # Same, for accounts allowed to join (registered or not).
-        maxJoinPerIp: 100
+        maxJoinPerIp: 15
         # Time in seconds players have to log in or register (300s / 5min for console/Xbox controller typing).
         loginTimeout: 300
         registerTimeout: 300

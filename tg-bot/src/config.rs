@@ -8,6 +8,9 @@ pub struct Config {
     pub group_chat_id: Option<i64>,
     /// Dedicated Telegram news channel (ТГК, @username or -100...). Never falls back to group_chat_id.
     pub news_channel_id: Option<String>,
+    /// Private chat or channel that receives the whole admin log. Without it only
+    /// warnings and errors are sent, to the owners.
+    pub log_chat_id: Option<i64>,
     pub panel_url: String,
     pub service_token: Option<String>,
 }
@@ -45,6 +48,16 @@ impl Config {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
+        let log_chat_id = env::var("TELEGRAM_LOG_CHAT_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|raw| {
+                raw.parse::<i64>()
+                    .map_err(|e| format!("Invalid TELEGRAM_LOG_CHAT_ID ('{raw}'): {e}"))
+            })
+            .transpose()?;
+
         let panel_url = env::var("PANEL_INTERNAL_URL")
             .ok()
             .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -61,6 +74,7 @@ impl Config {
             owner_ids,
             group_chat_id,
             news_channel_id,
+            log_chat_id,
             panel_url,
             service_token,
         })

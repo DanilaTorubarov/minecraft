@@ -103,7 +103,7 @@ motd:
 
   # Maximum amount of players that can connect.
   # This is only visual, and is only applied if passthrough-motd is disabled.
-  max-players: 100
+  max-players: 50
 
   # Whether to relay the player count and max players from the Java server to Bedrock players.
   passthrough-player-counts: true

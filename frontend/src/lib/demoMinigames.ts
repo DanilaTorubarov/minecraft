@@ -3,7 +3,7 @@
 // Asset-free on purpose so `node --test` can load and verify it directly.
 import {
   MINEFALL_PITY_LIMIT,
-  PICKAXE_CONFIGS,
+  minefallBuyMultiplierX100,
   runMinefallSimToCompletion,
   type MinefallMode,
   type MinefallRound,
@@ -228,10 +228,10 @@ export function demoCashOutMines(state: DemoMinesState): DemoMinesState {
 }
 
 function rollDemoPickaxeTier(): PickaxeTier {
-  const r = randomInt(100)
-  if (r < 45) return 'wooden'
-  if (r < 75) return 'stone'
-  if (r < 93) return 'iron'
+  const r = randomInt(1000)
+  if (r < 700) return 'wooden'
+  if (r < 900) return 'stone'
+  if (r < 980) return 'iron'
   return 'diamond'
 }
 
@@ -246,8 +246,7 @@ export function demoPlayMinefall(
   const stake = Math.floor(bet)
   const buyMult =
     mode === 'bonus_buy' && bonusTier
-      ? (rules.minefall?.pickaxes?.find((p) => p.id === bonusTier)?.buy_multiplier_x100 ??
-        PICKAXE_CONFIGS[bonusTier].buyMultiplierX100)
+      ? minefallBuyMultiplierX100(rules.minefall, bonusTier)
       : 100
   const cost = mode === 'bonus_buy' && bonusTier ? Math.floor((stake * buyMult) / 100) : stake
   if (stake < rules.min_bet || cost > balance) {
@@ -257,7 +256,7 @@ export function demoPlayMinefall(
   let reel_outcome: ReelOutcome = 'cross'
   if (mode === 'bonus_buy' && bonusTier) {
     reel_outcome = bonusTier
-  } else if (pityStreak + 1 >= MINEFALL_PITY_LIMIT || randomInt(100) < 35) {
+  } else if (pityStreak >= MINEFALL_PITY_LIMIT || randomInt(1000) < 386) {
     reel_outcome = rollDemoPickaxeTier()
   }
 
@@ -270,7 +269,7 @@ export function demoPlayMinefall(
       base_bet: stake,
       mode,
       reel_outcome: 'cross',
-      pity_streak: pityStreak + 1,
+      pity_streak: Math.min(pityStreak + 1, MINEFALL_PITY_LIMIT),
       seed: 0,
       final_pickaxe: null,
       ores_collected: {},
@@ -286,7 +285,7 @@ export function demoPlayMinefall(
   }
 
   const seed = randomSeedU32()
-  const sim = runMinefallSimToCompletion(reel_outcome, seed, rules.economy.level)
+  const sim = runMinefallSimToCompletion(reel_outcome, seed)
   const multiplier_x100 = sim.multiplierX100
   const payout = Math.floor((stake * multiplier_x100) / 100)
   return {

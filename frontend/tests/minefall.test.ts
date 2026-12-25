@@ -22,29 +22,29 @@ test('Falling Pickaxe constants match the 10x600 server shaft and 4 tiers', () =
   assert.equal(MINEFALL_PITY_LIMIT, 7)
 
   assert.equal(PICKAXE_CONFIGS.wooden.durability, 100)
-  assert.equal(PICKAXE_CONFIGS.wooden.buyMultiplierX100, 299)
+  assert.equal(PICKAXE_CONFIGS.wooden.buyMultiplierX100, 185)
   assert.equal(PICKAXE_CONFIGS.stone.durability, 150)
-  assert.equal(PICKAXE_CONFIGS.stone.buyMultiplierX100, 565)
+  assert.equal(PICKAXE_CONFIGS.stone.buyMultiplierX100, 343)
   assert.equal(PICKAXE_CONFIGS.iron.durability, 200)
-  assert.equal(PICKAXE_CONFIGS.iron.buyMultiplierX100, 844)
+  assert.equal(PICKAXE_CONFIGS.iron.buyMultiplierX100, 530)
   assert.equal(PICKAXE_CONFIGS.diamond.durability, 400)
-  assert.equal(PICKAXE_CONFIGS.diamond.buyMultiplierX100, 1050)
+  assert.equal(PICKAXE_CONFIGS.diamond.buyMultiplierX100, 709)
 
   assert.equal(BLOCK_CONFIGS.copper_ore.hp, 2)
-  assert.equal(BLOCK_CONFIGS.copper_ore.multiplierX100, 1)
+  assert.equal(BLOCK_CONFIGS.copper_ore.multiplierX100, 2)
   assert.equal(BLOCK_CONFIGS.redstone_ore.hp, 2)
   assert.equal(BLOCK_CONFIGS.redstone_ore.multiplierX100, 5)
   assert.equal(BLOCK_CONFIGS.gold_ore.hp, 3)
-  assert.equal(BLOCK_CONFIGS.gold_ore.multiplierX100, 20)
+  assert.equal(BLOCK_CONFIGS.gold_ore.multiplierX100, 15)
   assert.equal(BLOCK_CONFIGS.diamond_ore.hp, 4)
-  assert.equal(BLOCK_CONFIGS.diamond_ore.multiplierX100, 100)
+  assert.equal(BLOCK_CONFIGS.diamond_ore.multiplierX100, 45)
   assert.equal(BLOCK_CONFIGS.emerald_ore.hp, 6)
-  assert.equal(BLOCK_CONFIGS.emerald_ore.multiplierX100, 500)
+  assert.equal(BLOCK_CONFIGS.emerald_ore.multiplierX100, 120)
 })
 
 test('generateMinefallGrid creates 600x10 deterministic strata with grass_dirt surface and ore veins', () => {
-  const g1 = generateMinefallGrid(0x12345678, 0)
-  const g2 = generateMinefallGrid(0x12345678, 0)
+  const g1 = generateMinefallGrid(0x12345678)
+  const g2 = generateMinefallGrid(0x12345678)
   assert.equal(g1.length, 600)
   assert.equal(g1[0].length, 10)
   assert.ok(g1[0].every((b) => b === 'grass_dirt'))
@@ -52,8 +52,8 @@ test('generateMinefallGrid creates 600x10 deterministic strata with grass_dirt s
 })
 
 test('createMinefallSim & stepMinefallTick run deterministically across ticks', () => {
-  const simA = createMinefallSim('wooden', 0xdeadbeef, 0)
-  const simB = runMinefallSimToCompletion('wooden', 0xdeadbeef, 0)
+  const simA = createMinefallSim('wooden', 0xdeadbeef)
+  const simB = runMinefallSimToCompletion('wooden', 0xdeadbeef)
 
   const seenEvents = new Set<string>()
   while (!simA.done) {
@@ -74,7 +74,7 @@ test('createMinefallSim & stepMinefallTick run deterministically across ticks', 
 })
 
 test('high-speed pickaxe cannot tunnel past a solid ore barrier', () => {
-  const sim = createMinefallSim('diamond', 0x12345678, 0)
+  const sim = createMinefallSim('diamond', 0x12345678)
   for (let r = 0; r < 10; r += 1) {
     for (let c = 0; c < 10; c += 1) {
       sim.grid[r][c] = r === 5 ? 'diamond_ore' : 'air'
@@ -161,14 +161,14 @@ test('Minefall pickaxe bounces across the shaft width and hits side walls', () =
 
 test('Minefall simulation matches backend Rust parity vectors', () => {
   const cases = [
-    ['wooden', 1, 'stone', 387, 25, 198, 3, 1, 2],
-    ['stone', 0xdeadbeef, 'iron', 773, 47, 341, 1, 1, 2],
-    ['iron', 2654435761, 'iron', 156, 29, 200, 2, 0, 3],
-    ['diamond', 987654321, 'diamond', 287, 56, 400, 0, 0, 4],
+    ['wooden', 1, 'stone', 249, 25, 198, 3, 1, 2],
+    ['stone', 0xdeadbeef, 'iron', 451, 47, 341, 1, 1, 2],
+    ['iron', 2654435761, 'iron', 142, 29, 200, 2, 0, 3],
+    ['diamond', 987654321, 'diamond', 299, 56, 400, 0, 0, 4],
   ] as const
 
   for (const [startPick, seed, endPick, mult, maxDepth, hits, tnt, wb, arrows] of cases) {
-    const sim = runMinefallSimToCompletion(startPick, seed, 0)
+    const sim = runMinefallSimToCompletion(startPick, seed)
     assert.equal(sim.pickaxe, endPick)
     assert.equal(sim.multiplierX100, mult)
     assert.equal(sim.maxDepth, maxDepth)

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Automated incremental & deduplicated Minecraft world + Postgres backup script
+# Automated incremental & deduplicated Minecraft world, plugin data and Postgres
+# backup script
 # powered by restic (local repository every 2h + Google Drive via rclone daily).
 #
 # Usage:
@@ -28,10 +29,22 @@ RESTIC_GDRIVE_REPO="${RESTIC_GDRIVE_REPO:-rclone:${RCLONE_REMOTE}:oasis-restic}"
 
 WORLD_KEEP_WITHIN="${WORLD_KEEP_WITHIN:-48h}"
 WORLD_KEEP_LAST="${WORLD_KEEP_LAST:-24}"
+# Older than that, one world a day and one a week are kept, so damage noticed after
+# two days can still be undone. restic stores only changed blocks.
+WORLD_KEEP_DAILY="${WORLD_KEEP_DAILY:-14}"
+WORLD_KEEP_WEEKLY="${WORLD_KEEP_WEEKLY:-4}"
+GDRIVE_WORLD_KEEP_DAILY="${GDRIVE_WORLD_KEEP_DAILY:-7}"
+GDRIVE_WORLD_KEEP_WEEKLY="${GDRIVE_WORLD_KEEP_WEEKLY:-2}"
 DB_KEEP_WITHIN="${DB_KEEP_WITHIN:-72h}"
+DB_KEEP_DAILY="${DB_KEEP_DAILY:-30}"
+DB_KEEP_WEEKLY="${DB_KEEP_WEEKLY:-12}"
+# A snapshot with this tag is never removed by the cleanup.
+KEEP_TAG="${KEEP_TAG:-release-clean-25dec}"
 DB_RETENTION_MINUTES="${DB_RETENTION_MINUTES:-4320}" # 72h (3 days)
 SAVE_FLUSH_WAIT_SECONDS="${SAVE_FLUSH_WAIT_SECONDS:-3}"
 UPLOAD_ON_2H="${UPLOAD_ON_2H:-0}"
+# Plugin data (in-game passwords, graves, permissions, NPCs) is tiny, so keep it longer.
+PLUGINS_KEEP_WITHIN="${PLUGINS_KEEP_WITHIN:-14d}"
 
 export RESTIC_PASSWORD_FILE
 export RCLONE_DRIVE_USE_TRASH=false
@@ -54,7 +67,49 @@ if ! flock -n 9; then
 fi
 
 save_disabled=0
+failed_parts=""
 tmp_files=()
+step="start"
+completed=0
+
+env_value() {
+  sed -n "s/^$1=//p" "$PROJECT_DIR/.env.docker" 2>/dev/null | tail -n 1 | tr -d "\"'\r"
+}
+
+# The bot token goes to curl on stdin: arguments are visible to every user of the host.
+alert_telegram() {
+  local text="$1" token owner
+  token="$(env_value TELEGRAM_BOT_TOKEN)"
+  [[ -n "$token" ]] || return 0
+  for owner in $(env_value TELEGRAM_OWNER_IDS | tr ',' ' '); do
+    printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" |
+      curl --config - --silent --show-error --fail --max-time 20 --output /dev/null \
+        --data-urlencode "chat_id=$owner" --data-urlencode "text=$text" || true
+  done
+}
+
+# Writes the result to the panel's log. From there it reaches the website, Discord and
+# Telegram, and the panel raises its own alert when results stop coming.
+record_result() {
+  timeout 20 docker exec -i "$DB_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 \
+    -v event="$1" -v level="$2" -v detail="$3" -U "$DB_USER" "$DB_NAME" >/dev/null 2>&1 <<'SQL'
+INSERT INTO audit_log (event, detail, category, level) VALUES (:'event', :'detail', 'server', :'level');
+SQL
+}
+
+report_result() {
+  local rc="$1" detail
+  if [[ "$rc" -eq 0 ]]; then
+    [[ "$completed" -eq 1 ]] || return 0
+    # Only the local run counts as the regular backup the panel waits for.
+    local event="backup_ok"
+    [[ "$MODE" == "gdrive" ]] && event="backup_offsite_ok"
+    record_result "$event" info "$MODE" || echo "[$(date -Is)] Could not record the result in the panel log." >&2
+    return 0
+  fi
+  detail="$MODE backup failed at step: $step (exit code $rc)"
+  record_result backup_failed error "$detail" || alert_telegram "Oasis Aero: $detail"
+}
 
 cleanup() {
   local rc=$?
@@ -66,6 +121,7 @@ cleanup() {
   for f in "${tmp_files[@]:-}"; do
     [[ -n "$f" && -f "$f" ]] && rm -f "$f" || true
   done
+  report_result "$rc" || true
   exit "$rc"
 }
 trap cleanup EXIT
@@ -90,6 +146,7 @@ collect_world_paths() {
 
 backup_world_to_repo() {
   local repo="$1"
+  step="world"
   collect_world_paths
   if [[ "${#world_paths[@]}" -eq 0 ]]; then
     echo "[$(date -Is)] No world* directories found in $PROJECT_DIR/mc/purpur; skipping world backup."
@@ -123,7 +180,81 @@ backup_world_to_repo() {
   fi
 }
 
+# AuthMe and GravesSystem keep SQLite files open and write to them at any moment,
+# so a plain file copy can be torn. SQLite's own backup API gives a clean copy.
+snapshot_plugin_databases() {
+  local plugins="$1" stage="$2"
+  python3 - "$plugins" "$stage" <<'PY'
+import pathlib, shutil, sqlite3, sys
+
+plugins, stage = map(pathlib.Path, sys.argv[1:])
+failed = False
+if stage.exists():
+    shutil.rmtree(stage)
+stage.mkdir(mode=0o700, parents=True)
+for source in sorted(plugins.glob('*/**/*.db')):
+    with open(source, 'rb') as handle:
+        if handle.read(16) != b'SQLite format 3\0':
+            continue  # e.g. LuckPerms' H2 store, copied as a file
+    target = stage / source.relative_to(plugins)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        live = sqlite3.connect(f'{source.resolve().as_uri()}?mode=ro', uri=True, timeout=20)
+        copy = sqlite3.connect(target)
+        live.backup(copy)
+        ok = copy.execute('PRAGMA integrity_check').fetchone()[0]
+        copy.close()
+        live.close()
+        if ok != 'ok':
+            raise sqlite3.DatabaseError(ok)
+    except sqlite3.Error as error:
+        print(f'could not copy {source}: {error}', file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PY
+}
+
+# A problem here is reported by the exit code but never stops the world, database
+# or off-site backup. Restore the *.db files from the plugin-db copy, not the raw ones.
+backup_plugins_to_repo() {
+  local repo="$1" data="$PROJECT_DIR/mc/purpur"
+  step="plugins"
+  [[ -d "$data/plugins" ]] || return 0
+  local stage="$BACKUP_ROOT/plugin-db"
+  if ! snapshot_plugin_databases "$data/plugins" "$stage"; then
+    echo "[$(date -Is)] WARNING: a plugin database could not be copied cleanly" >&2
+    failed_parts+=" plugins"
+  fi
+
+  local paths=("$data/plugins" "$stage") item
+  for item in ops.json whitelist.json banned-players.json banned-ips.json; do
+    [[ -f "$data/$item" ]] && paths+=("$data/$item")
+  done
+  # Jars and libraries are downloaded again; the two secrets come from .env.docker
+  # and mc-init.sh and stay out of the off-site copy.
+  local rc=0
+  restic -r "$repo" backup \
+    --tag plugins \
+    --exclude '*.jar' \
+    --exclude '*.jar.disabled' \
+    --exclude "$data/plugins/*/libs" \
+    --exclude "$data/plugins/.paper-remapped" \
+    --exclude "$data/plugins/AuthMe/authme.log" \
+    --exclude "$data/plugins/LinkBridge/config.yml" \
+    --exclude "$data/plugins/floodgate/key.pem" \
+    "${paths[@]}" || rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 3 ]]; then
+    echo "[$(date -Is)] WARNING: restic plugin backup failed with exit code $rc" >&2
+    failed_parts+=" plugins"
+    return 0
+  fi
+  # Group by tag only: the path list changes when a file such as ops.json appears.
+  restic -r "$repo" forget --tag plugins --group-by host,tags \
+    --keep-within "$PLUGINS_KEEP_WITHIN" || failed_parts+=" plugins"
+}
+
 dump_db_local() {
+  step="database dump"
   local ts
   ts="$(date +%Y%m%d-%H%M%S)"
   local db_tmp="$DB_DIR/.db-$ts.dump.tmp"
@@ -135,16 +266,33 @@ dump_db_local() {
   echo "[$(date -Is)] DB backup written: $db_out"
 }
 
+forget_old_databases() {
+  restic -r "$1" forget \
+    --tag db \
+    --keep-tag "$KEEP_TAG" \
+    --keep-within "$DB_KEEP_WITHIN" \
+    --keep-daily "$DB_KEEP_DAILY" \
+    --keep-weekly "$DB_KEEP_WEEKLY"
+}
+
 run_local_backup() {
   echo "[$(date -Is)] Starting incremental local restic backup"
 
-  # 1. Database dump (keeps 3 days locally)
+  # 1. Database dump (files for 3 days, older ones in the restic repository)
   dump_db_local
+  # The dump file itself is already safe; a problem here must not stop the world backup.
+  if ! restic -r "$RESTIC_LOCAL_REPO" backup --tag db "$DB_DIR/db-latest.dump" ||
+    ! forget_old_databases "$RESTIC_LOCAL_REPO"; then
+    echo "[$(date -Is)] WARNING: the database history was not updated" >&2
+    failed_parts+=" database-history"
+  fi
   find "$DB_DIR" -maxdepth 1 -type f -name 'db-2*.dump' -mmin +"$DB_RETENTION_MINUTES" -delete || true
 
   # 2. Incremental hot world backup into local restic repository
   backup_world_to_repo "$RESTIC_LOCAL_REPO"
+  backup_plugins_to_repo "$RESTIC_LOCAL_REPO"
 
+  step="config"
   # 3. Local config snapshot (secrets stay local-only)
   local cfg_items=()
   for item in .env.docker compose.override.yaml caddy-local; do
@@ -159,13 +307,18 @@ run_local_backup() {
     mv "$cfg_tmp" "$cfg_out"
   fi
 
-  # 4. Prune local restic repo (keep 2 days / up to 24 snapshots)
+  # 4. Prune local restic repo
+  step="cleanup"
   restic -r "$RESTIC_LOCAL_REPO" forget \
     --tag world \
+    --keep-tag "$KEEP_TAG" \
+    --keep-daily "$WORLD_KEEP_DAILY" \
+    --keep-weekly "$WORLD_KEEP_WEEKLY" \
     --keep-last "$WORLD_KEEP_LAST" \
     --keep-within "$WORLD_KEEP_WITHIN" \
     --prune
 
+  completed=1
   echo "[$(date -Is)] Local incremental backup complete."
 }
 
@@ -185,21 +338,26 @@ run_gdrive_sync() {
   if [[ ! -f "$DB_DIR/db-latest.dump" ]]; then
     dump_db_local
   fi
+  step="Google Drive database"
   restic -r "$RESTIC_GDRIVE_REPO" backup --tag db "$DB_DIR/db-latest.dump"
 
   # 2. Incremental hot world backup directly to Google Drive (only changed blocks transferred)
   backup_world_to_repo "$RESTIC_GDRIVE_REPO"
+  backup_plugins_to_repo "$RESTIC_GDRIVE_REPO"
 
-  # 3. Prune Google Drive snapshots: world > 48h (cap 24), db > 72h
+  # 3. Prune Google Drive snapshots
+  step="Google Drive cleanup"
   restic -r "$RESTIC_GDRIVE_REPO" forget \
     --tag world \
+    --keep-tag "$KEEP_TAG" \
+    --keep-daily "$GDRIVE_WORLD_KEEP_DAILY" \
+    --keep-weekly "$GDRIVE_WORLD_KEEP_WEEKLY" \
     --keep-within "$WORLD_KEEP_WITHIN" \
     --keep-last "$WORLD_KEEP_LAST"
-  restic -r "$RESTIC_GDRIVE_REPO" forget \
-    --tag db \
-    --keep-within "$DB_KEEP_WITHIN"
+  forget_old_databases "$RESTIC_GDRIVE_REPO"
   restic -r "$RESTIC_GDRIVE_REPO" prune
 
+  completed=1
   echo "[$(date -Is)] Google Drive incremental backup complete."
 }
 
@@ -210,4 +368,10 @@ if [[ "$MODE" == "local" ]]; then
   fi
 else
   run_gdrive_sync
+fi
+
+if [[ -n "$failed_parts" ]]; then
+  step="incomplete:$failed_parts"
+  echo "[$(date -Is)] Finished, but the backup is incomplete:$failed_parts" >&2
+  exit 1
 fi

@@ -67,6 +67,8 @@ const BTN_REP_OTHER: &str = "💬 Другое";
 
 const BTN_ADM_BROADCAST: &str = "📢 Объявление";
 const BTN_ADM_CONSOLE: &str = "⚙️ Консоль";
+const BTN_ADM_LOGS: &str = "📜 Логи";
+const BTN_ADM_PROBLEMS: &str = "🚨 Проблемы";
 const BTN_ADM_WL_LIST: &str = "📋 Whitelist list";
 const BTN_ADM_WL_ADD: &str = "➕ Whitelist add";
 const BTN_ADM_WL_REMOVE: &str = "➖ Whitelist remove";
@@ -116,6 +118,7 @@ fn report_kind_keyboard() -> &'static [&'static [&'static str]] {
 
 fn admin_menu_keyboard() -> &'static [&'static [&'static str]] {
     &[
+        &[BTN_ADM_LOGS, BTN_ADM_PROBLEMS],
         &[BTN_ADM_BROADCAST, BTN_ADM_CONSOLE],
         &[BTN_ADM_WL_LIST, BTN_ADM_WL_ADD, BTN_ADM_WL_REMOVE],
         &[BTN_BACK],
@@ -131,8 +134,6 @@ struct AppState {
     tg: TgClient,
     panel: PanelClient,
     bot_username: String,
-    // (chat_id, message_id) -> conversation_id for replying to web DMs/groups in Telegram DM.
-    dm_reply_map: RwLock<HashMap<(i64, i64), String>>,
     // Owner DM message_id -> player telegram_id for replying to support tickets.
     ticket_reply_map: RwLock<HashMap<(i64, i64), i64>>,
     // (chat_id, message_id) -> (report_id, is_staff) for replying to report cards/notifications.
@@ -200,7 +201,6 @@ async fn main() {
         tg,
         panel,
         bot_username,
-        dm_reply_map: RwLock::new(HashMap::new()),
         ticket_reply_map: RwLock::new(HashMap::new()),
         report_reply_map: RwLock::new(HashMap::new()),
         pending_input: RwLock::new(HashMap::new()),
@@ -213,6 +213,9 @@ async fn main() {
 
         let s = Arc::clone(&state);
         tokio::spawn(async move { reports_loop(s).await });
+
+        let s = Arc::clone(&state);
+        tokio::spawn(async move { admin_log_loop(s).await });
 
         let s = Arc::clone(&state);
         tokio::spawn(async move { chat_bridge_loop(s).await });
@@ -422,6 +425,7 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
             "ticket" => handle_ticket(&state, &msg, from, args).await,
             "console" => handle_console(&state, &msg, from.id, args).await,
             "broadcast" => handle_broadcast(&state, &msg, from.id, args).await,
+            "logs" => handle_logs(&state, &msg, from.id, args).await,
             "whitelist" => handle_whitelist(&state, &msg, from.id, args).await,
             "mute" => handle_mod_mute(&state, &msg, from.id, args).await,
             "kick" => handle_mod_kick(&state, &msg, from.id).await,
@@ -649,29 +653,6 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
 
         if let Some(reply) = msg.reply_to_message.as_ref() {
             let key = (msg.chat.id, reply.message_id);
-            if let Some(conv_id) = state.dm_reply_map.read().await.get(&key).cloned() {
-                if let Err(err) = state
-                    .panel
-                    .send_chat(
-                        from.id,
-                        &from.display_name(),
-                        &msg.message_id.to_string(),
-                        text,
-                        Some(&conv_id),
-                    )
-                    .await
-                {
-                    let _ = state
-                        .tg
-                        .send_message(
-                            msg.chat.id,
-                            &format!("⚠️ Не удалось отправить сообщение в чат сайта: {}", escape_html(&err.to_string())),
-                            None,
-                        )
-                        .await;
-                }
-                return;
-            }
             if let Some(target_tg_id) = state.ticket_reply_map.read().await.get(&key).copied() {
                 let _ = state
                     .tg
@@ -737,7 +718,6 @@ async fn handle_message(state: Arc<AppState>, msg: TgMessage) {
                 &from.display_name(),
                 &msg.message_id.to_string(),
                 text,
-                None,
             )
             .await
         {
@@ -957,6 +937,14 @@ async fn handle_menu_button(
                 .await;
             true
         }
+        BTN_ADM_LOGS if is_owner => {
+            handle_logs(state, msg, from.id, "").await;
+            true
+        }
+        BTN_ADM_PROBLEMS if is_owner => {
+            handle_logs(state, msg, from.id, "problems").await;
+            true
+        }
         BTN_ADM_WL_LIST if is_owner => {
             handle_whitelist(state, msg, from.id, "list").await;
             true
@@ -1013,8 +1001,7 @@ async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
          /report bug|other текст — отправить репорт\n\
          /report player ник текст — жалоба на игрока\n\
          /myreports — мои репорты и их статусы\n\
-         /ticket текст — отправить тикет в поддержку\n\n\
-         <i>Отвечайте (Reply) на входящие ЛС с сайта, чтобы отвечать прямо из Telegram.</i>",
+         /ticket текст — отправить тикет в поддержку",
     );
     if is_owner {
         text.push_str(
@@ -1022,6 +1009,7 @@ async fn handle_help(state: &AppState, msg: &TgMessage, user_id: i64) {
              /console команда — выполнить в консоли\n\
              /broadcast текст — объявление на сервер\n\
              /whitelist add|remove|list|reload [ник]\n\
+             /logs [problems|категория] — последние записи журнала\n\
              /mute [мин] / /kick / /ban (ответом в группе)",
         );
     }
@@ -2375,6 +2363,110 @@ async fn reports_loop(state: Arc<AppState>) {
     }
 }
 
+/// Log lines from players may hold any text, so every part is escaped.
+fn audit_line(ev: &panel::AuditEvent) -> String {
+    let mark = match ev.level.as_str() {
+        "error" => "🔴",
+        "warning" => "🟠",
+        _ => "▫️",
+    };
+    let time = ev.at.get(5..19).unwrap_or(&ev.at);
+    let mut line = format!("{mark} <code>{}</code> <b>{}</b>", escape_html(time), escape_html(&ev.event));
+    for part in [ev.user_login.as_deref(), ev.detail.as_deref(), ev.ip.as_deref()].into_iter().flatten() {
+        let part: String = part.trim().chars().take(400).collect();
+        if !part.is_empty() {
+            line.push_str(" · ");
+            line.push_str(&escape_html(&part));
+        }
+    }
+    line
+}
+
+/// Joins lines into messages below Telegram's 4096-character limit, never cutting a
+/// line: half an HTML tag makes Telegram refuse the whole message.
+fn join_log_lines(lines: &[String]) -> Vec<String> {
+    let mut messages: Vec<String> = Vec::new();
+    for line in lines {
+        match messages.last_mut() {
+            Some(text) if text.chars().count() + 1 + line.chars().count() <= 3900 => {
+                text.push('\n');
+                text.push_str(line);
+            }
+            _ => messages.push(line.clone()),
+        }
+    }
+    messages
+}
+
+async fn admin_log_loop(state: Arc<AppState>) {
+    let mut interval = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        interval.tick().await;
+        let events = match state.panel.poll_audit(50).await {
+            Ok(events) => events,
+            Err(err) => {
+                warn!(error = %err, "Failed to poll the admin log");
+                continue;
+            }
+        };
+        let Some(last_id) = events.last().map(|ev| ev.id) else {
+            continue;
+        };
+        let (targets, lines): (Vec<i64>, Vec<String>) = match state.config.log_chat_id {
+            Some(chat) => (vec![chat], events.iter().map(audit_line).collect()),
+            None => (
+                state.config.owner_ids.iter().copied().collect(),
+                events.iter().filter(|ev| ev.level != "info").map(audit_line).collect(),
+            ),
+        };
+        let messages = join_log_lines(&lines);
+        let mut delivered = messages.is_empty() || targets.is_empty();
+        for &chat in &targets {
+            for text in &messages {
+                match state.tg.send_message(chat, text, None).await {
+                    Ok(_) => delivered = true,
+                    Err(err) => warn!(error = %err, chat, "Failed to send the admin log"),
+                }
+            }
+        }
+        // Nobody got it: keep the position and try again on the next pass.
+        if delivered {
+            if let Err(err) = state.panel.ack_audit(last_id).await {
+                warn!(error = %err, "Failed to acknowledge the admin log");
+            }
+        }
+    }
+}
+
+async fn handle_logs(state: &AppState, msg: &TgMessage, user_id: i64, args: &str) {
+    // Logs hold IP addresses, so they are shown in a private chat only.
+    if !state.config.is_owner(user_id) || msg.chat.kind != "private" {
+        let _ = state
+            .tg
+            .send_message(msg.chat.id, "⛔ Команда доступна только владельцу в личном чате.", None)
+            .await;
+        return;
+    }
+    let text = match state.panel.recent_audit(args.trim()).await {
+        Ok(events) if events.is_empty() => vec!["📜 Записей нет.".to_string()],
+        Ok(events) => join_log_lines(&events.iter().rev().map(audit_line).collect::<Vec<_>>()),
+        Err(err) => vec![format!("⚠️ Ошибка: {}", escape_html(&err.to_string()))],
+    };
+    for part in text {
+        let _ = state.tg.send_message(msg.chat.id, &part, None).await;
+    }
+    if args.trim().is_empty() {
+        let _ = state
+            .tg
+            .send_message(
+                msg.chat.id,
+                "Фильтр: <code>/logs problems</code> или категория: anticheat, auth, links, moderation, economy, server, activity, errors, other.",
+                None,
+            )
+            .await;
+    }
+}
+
 async fn chat_bridge_loop(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(Duration::from_secs(3));
     loop {
@@ -2395,24 +2487,7 @@ async fn chat_bridge_loop(state: Arc<AppState>) {
 
         let group_id = *state.runtime_group_id.read().await;
         for msg in res.messages {
-            if let Some(conv_id) = msg.conversation_id.as_deref() {
-                let title = msg.conversation_title.as_deref().unwrap_or("ЛС");
-                let html = format!(
-                    "✉️ <i>{}</i>\n<b>{}:</b> {}\n\n<i>Ответьте (Reply) на это сообщение, чтобы ответить.</i>",
-                    escape_html(title),
-                    escape_html(&msg.sender_name),
-                    escape_html(&msg.text)
-                );
-                for &tg_id in &msg.participant_telegram_ids {
-                    if let Ok(sent) = state.tg.send_message(tg_id, &html, None).await {
-                        state
-                            .dm_reply_map
-                            .write()
-                            .await
-                            .insert((tg_id, sent.message_id), conv_id.to_string());
-                    }
-                }
-            } else if let Some(gid) = group_id {
+            if let Some(gid) = group_id {
                 let source_tag = match msg.source.as_str() {
                     "game" => "[Игра] ",
                     "web" => "[Сайт] ",
@@ -2696,5 +2771,38 @@ async fn news_channel_loop(state: Arc<AppState>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(detail: &str) -> panel::AuditEvent {
+        panel::AuditEvent {
+            id: 1,
+            at: "2026-12-25 18:30:00.123+00".into(),
+            event: "server_error".into(),
+            user_login: None,
+            detail: Some(detail.into()),
+            ip: None,
+            level: "error".into(),
+        }
+    }
+
+    #[test]
+    fn log_lines_escape_what_players_typed() {
+        let line = audit_line(&event("<b>name & co"));
+        assert!(line.contains("&lt;b&gt;name &amp; co"), "{line}");
+        assert!(line.contains("12-25 18:30:00"), "{line}");
+    }
+
+    #[test]
+    fn long_logs_are_split_between_lines_under_the_telegram_limit() {
+        let lines: Vec<String> = (0..40).map(|_| audit_line(&event(&"ж".repeat(390)))).collect();
+        let messages = join_log_lines(&lines);
+        assert!(messages.len() > 1);
+        assert!(messages.iter().all(|m| m.chars().count() <= 4096));
+        assert_eq!(messages.join("\n"), lines.join("\n"));
     }
 }

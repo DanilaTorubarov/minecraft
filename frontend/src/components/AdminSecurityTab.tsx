@@ -34,6 +34,17 @@ type Props = {
   onSuccess: (msg: string) => void
 }
 
+const LOG_CATEGORIES = [
+  'errors', 'auth', 'moderation', 'economy', 'server', 'anticheat', 'links', 'activity', 'other',
+]
+
+/** An event the website has no name for yet is shown as the server wrote it. */
+function eventName(t: (key: string) => string, event: string): string {
+  const key = `admin.log.event.${event}`
+  const name = t(key)
+  return name === key ? event : name
+}
+
 type SecuritySubTab = 'audit' | 'accounts' | 'alts' | 'staff'
 
 export default function AdminSecurityTab({ visible, onError, onSuccess }: Props) {
@@ -47,6 +58,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
   const [auditEntries, setAuditEntries] = useState<AdminSecurityAuditEntry[]>([])
   const [auditEvents, setAuditEvents] = useState<string[]>([])
   const [eventFilter, setEventFilter] = useState('')
+  // '' for everything, 'problems' for warnings and errors, otherwise a category.
+  const [logView, setLogView] = useState('')
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditLoadingMore, setAuditLoadingMore] = useState(false)
   const [auditHasMore, setAuditHasMore] = useState(false)
@@ -85,6 +98,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
           const res = await getAdminSecurityAudit({
             q: appliedQuery || undefined,
             event: eventFilter || undefined,
+            category: logView === 'problems' ? undefined : logView || undefined,
+            problems: logView === 'problems',
             limit: 60,
           })
           if (!active) return
@@ -136,7 +151,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
     return () => {
       active = false
     }
-  }, [visible, subTab, appliedQuery, eventFilter, reloadSeq, onError, t])
+  }, [visible, subTab, appliedQuery, eventFilter, logView, reloadSeq, onError, t])
 
   useEffect(() => {
     if (!visible || selectedUserId === null) return
@@ -168,6 +183,8 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
       const res = await getAdminSecurityAudit({
         q: appliedQuery || undefined,
         event: eventFilter || undefined,
+        category: logView === 'problems' ? undefined : logView || undefined,
+        problems: logView === 'problems',
         limit: 60,
         beforeId: last.id,
       })
@@ -434,6 +451,30 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <select
+                  aria-label={t('admin.sec.audit.viewFilter')}
+                  value={logView}
+                  onChange={(e) => {
+                    playSound('click')
+                    setLogView(e.target.value)
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--frame)',
+                    background: 'var(--surface-soft)',
+                    color: 'var(--text)',
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="">{t('admin.sec.audit.allCategories')}</option>
+                  <option value="problems">{t('admin.sec.audit.problems')}</option>
+                  {LOG_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {t(`admin.log.cat.${category}`)}
+                    </option>
+                  ))}
+                </select>
+                <select
                   aria-label={t('admin.sec.audit.eventFilter')}
                   value={eventFilter}
                   onChange={(e) => {
@@ -444,7 +485,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                   <option value="">{t('admin.sec.audit.allEvents')}</option>
                   {auditEvents.map((ev) => (
                     <option key={ev} value={ev}>
-                      {ev}
+                      {eventName(t, ev)}
                     </option>
                   ))}
                 </select>
@@ -487,7 +528,16 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                               {formatDateTime(locale, entry.at)}
                             </td>
                             <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
-                              <code style={{ fontSize: 11 }}>{entry.event}</code>
+                              <span title={entry.event}>{eventName(t, entry.event)}</span>
+                              {entry.level !== 'info' && (
+                                <span
+                                  className="aero-badge"
+                                  data-tone={entry.level === 'error' ? 'danger' : 'warn'}
+                                  style={{ fontSize: 10, marginLeft: 6 }}
+                                >
+                                  {t(`admin.log.level.${entry.level}`)}
+                                </span>
+                              )}
                             </td>
                             <td style={{ padding: '7px 8px' }}>
                               {entry.user_id !== null ? (
@@ -1216,7 +1266,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-                            <code>{ev.event}</code>
+                            <span title={ev.event}>{eventName(t, ev.event)}</span>
                             <span style={{ color: 'var(--muted)' }}>{formatDateTime(locale, ev.at)}</span>
                           </div>
                           {(ev.ip || ev.detail) && (
