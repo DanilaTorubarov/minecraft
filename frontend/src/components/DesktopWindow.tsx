@@ -29,7 +29,7 @@ const FOOTER: Record<WindowKind, [string, string]> = {
   reports: ['Player & Bug Reports', '/report in game, this window on the web'],
   news: ['Oasis Aero News', 'Synced with Discord & Telegram channel'],
   profile: ['Player Profile', 'Stats, presence & direct actions'],
-  guide: ['Server Guide', 'Interactive newcomer onboarding & commands'],
+  guide: ['Server Guide', 'First steps, features and commands'],
   trout: ['Secret Aquarium', 'Frutiger Aero Trout'],
   music: ['Music Player', 'Background soundtrack'],
 }

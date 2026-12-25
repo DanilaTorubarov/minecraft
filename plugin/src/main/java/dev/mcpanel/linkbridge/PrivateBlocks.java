@@ -135,16 +135,10 @@ final class PrivateBlocks {
                         "Время вылазки истекло! Вы возвращены на поверхность.",
                         "Expedition time expired! You have been returned to the surface."));
                 } else {
-                    var bar = plugin.expeditionBossBars.get(u);
-                    if (bar != null) {
-                        float progress = Math.max(0.0f, Math.min(1.0f, (float) leftSeconds / 300.0f));
-                        bar.progress(progress);
-                        bar.name(Component.text(plugin.languages.tr(p,
-                            "⏳ [Вылазка в шахту] Осталось: " + ExpeditionRules.formatDuration(leftSeconds),
-                            "⏳ [Mine Expedition] " + ExpeditionRules.formatDuration(leftSeconds) + " remaining")));
-                    }
+                    plugin.mining.showTimeLeft(p, leftSeconds);
                 }
             }
+            plugin.mining.resumeLostTrips();
 
             // 2. Ore regeneration
             var it = plugin.regeneratingNodes.entrySet().iterator();

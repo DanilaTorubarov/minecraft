@@ -30,22 +30,89 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 
 /** The mining dimension and the prospector pickaxes. */
 final class Mining implements Listener {
 
     private final LinkBridgePlugin plugin;
+    private final org.bukkit.NamespacedKey tripKey;
 
     private final Map<UUID, java.util.Set<Integer>> destroyedPickaxes = new java.util.concurrent.ConcurrentHashMap<>();
 
     Mining(LinkBridgePlugin plugin) {
         this.plugin = plugin;
+        this.tripKey = new org.bukkit.NamespacedKey(plugin, "mine_trip");
+    }
+
+    /** Starts or continues a trip: the timer, the bar on top and the line in the side panel. */
+    private void startTrip(Player player, Location returnTo, long seconds) {
+        UUID uuid = player.getUniqueId();
+        if (returnTo != null) plugin.mineReturnLocations.put(uuid, returnTo);
+        plugin.activeMineExpeditions.put(uuid, System.currentTimeMillis() + seconds * 1000L);
+        var bar = net.kyori.adventure.bossbar.BossBar.bossBar(Component.empty(), 1.0f,
+            net.kyori.adventure.bossbar.BossBar.Color.BLUE, net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS);
+        var old = plugin.expeditionBossBars.put(uuid, bar);
+        if (old != null) player.hideBossBar(old);
+        showTimeLeft(player, seconds);
+        player.showBossBar(bar);
+    }
+
+    /** Every second: refreshes the bar and the copy of the trip that survives a restart. */
+    void showTimeLeft(Player player, long seconds) {
+        var bar = plugin.expeditionBossBars.get(player.getUniqueId());
+        if (bar != null) {
+            bar.progress(Math.max(0.0f, Math.min(1.0f, (float) seconds / ServerRules.current().mineDuration())));
+            bar.name(Component.text(plugin.languages.tr(player,
+                "⏳ [Вылазка в шахту] Осталось: " + ExpeditionRules.formatDuration(seconds),
+                "⏳ [Mine Expedition] " + ExpeditionRules.formatDuration(seconds) + " remaining")));
+        }
+        Location back = plugin.mineReturnLocations.get(player.getUniqueId());
+        if (back == null || back.getWorld() == null) back = plugin.getServer().getWorlds().getFirst().getSpawnLocation();
+        player.getPersistentDataContainer().set(tripKey, PersistentDataType.STRING, new MineTrip(seconds, back.getWorld().getName(),
+            back.getX(), back.getY(), back.getZ(), back.getYaw(), back.getPitch()).encode());
+    }
+
+    void forgetTrip(Player player) {
+        player.getPersistentDataContainer().remove(tripKey);
+    }
+
+    /**
+     * Every second: nobody stays in the mine without a timer. A restart keeps players in the mine
+     * (they are saved where they stood) but clears the timers, so the trip goes on with the time
+     * that was left, or ends if nothing is known about it.
+     */
+    void resumeLostTrips() {
+        for (Player player : plugin.getServer().getOnlinePlayers()) {
+            if (!player.getWorld().getName().equals("mine_world") || player.isDead()
+                    || plugin.activeMineExpeditions.containsKey(player.getUniqueId())
+                    || !plugin.isAuthenticated(player) || plugin.staffMode.isStaffCharacter(player)) {
+                continue;
+            }
+            MineTrip trip = MineTrip.decode(player.getPersistentDataContainer().get(tripKey, PersistentDataType.STRING));
+            World home = trip == null ? null : plugin.getServer().getWorld(trip.world());
+            if (home != null) {
+                plugin.mineReturnLocations.put(player.getUniqueId(),
+                    new Location(home, trip.x(), trip.y(), trip.z(), trip.yaw(), trip.pitch()));
+            }
+            if (trip == null || trip.secondsLeft() <= 0) {
+                endMineExpedition(player, plugin.languages.tr(player,
+                    "Время вылазки истекло! Вы возвращены на поверхность.",
+                    "Expedition time expired! You have been returned to the surface."));
+                continue;
+            }
+            startTrip(player, null, Math.min(trip.secondsLeft(), ServerRules.current().mineDuration()));
+            player.sendMessage(plugin.languages.tr(player,
+                "§e[Шахта] Сервер перезапускался. Вылазка продолжается, осталось: §a",
+                "§e[Mine] The server restarted. Your trip goes on, time left: §a") + ExpeditionRules.formatDuration(trip.secondsLeft()));
+        }
     }
 
 
     void endMineExpedition(Player player, String message) {
         UUID uuid = player.getUniqueId();
         plugin.activeMineExpeditions.remove(uuid);
+        forgetTrip(player);
         var bar = plugin.expeditionBossBars.remove(uuid);
         if (bar != null) {
             player.hideBossBar(bar);
@@ -202,18 +269,9 @@ final class Mining implements Listener {
                         }
                         lightMineSpawnArea(mineWorld, spawn);
                         clearHostileMobsNear(spawn, 30.0);
-                        plugin.mineReturnLocations.put(uuid, player.getLocation().clone());
+                        Location returnTo = player.getLocation().clone();
                         player.teleport(spawn);
-                        long expires = System.currentTimeMillis() + 300_000L;
-                        plugin.activeMineExpeditions.put(uuid, expires);
-                        var bossBar = net.kyori.adventure.bossbar.BossBar.bossBar(
-                            Component.text(enNow ? "⏳ [Mine Expedition] 05:00 remaining" : "⏳ [Вылазка в шахту] Осталось: 05:00"),
-                            1.0f,
-                            net.kyori.adventure.bossbar.BossBar.Color.BLUE,
-                            net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS
-                        );
-                        player.showBossBar(bossBar);
-                        plugin.expeditionBossBars.put(uuid, bossBar);
+                        startTrip(player, returnTo, ServerRules.current().mineDuration());
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                         player.sendMessage(enNow ? "§a[Mine] Welcome to the Mining Caverns!" : "§a[Шахта] Добро пожаловать в добывающие пещеры!");
                         player.sendMessage(enNow ? "§eYou have " + ExpeditionRules.minutes() + " minutes to harvest fuel crystals. Watch out for cave monsters!" : "§eУ вас есть " + ExpeditionRules.minutes() + " мин на добычу топливных кристаллов. Остерегайтесь монстров!");

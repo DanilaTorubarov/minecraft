@@ -4968,6 +4968,46 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .bullet-list { padding-left: 18px; list-style: disc; }
 .bullet-list > li::marker { color: var(--link); }
 
+/* Server Guide: rows that open in place, one at a time. */
+.guide-page { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+.guide-intro { max-width: 72ch; margin: 0; font-size: 13.5px; line-height: 1.5; }
+.guide-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.guide-progress > .aqua-meter { flex: 1 1 180px; }
+.guide-list,
+.guide-commands { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--well-edge); border-radius: 3px; background: var(--well); box-shadow: var(--well-shade), 0 1px 0 var(--gloss-soft); list-style: none; }
+.guide-list > section + section,
+.guide-commands > li + li { border-top: 1px solid var(--line); }
+.guide-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 0; color: var(--text); background: none; font: inherit; text-align: left; cursor: pointer; }
+.guide-head:hover { background: var(--hover); }
+.guide-head:focus-visible { outline-offset: -3px; }
+.guide-head[aria-expanded='true'] { border-bottom: 1px solid var(--line); background: var(--pearl); }
+.guide-head-text { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.guide-head-text strong { font-size: 14px; }
+.guide-head-text > span { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.guide-number { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border: 1px solid var(--pearl-edge); border-radius: 50%; background: var(--pearl); font-size: 13px; font-weight: 700; }
+[data-done='true'] .guide-number { border-color: transparent; color: var(--primary-text); background: var(--gel); }
+.guide-arrow { flex: none; width: 8px; height: 8px; margin-right: 3px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+[aria-expanded='true'] > .guide-arrow { transform: rotate(45deg); }
+.guide-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 16px; font-size: 13.5px; line-height: 1.55; }
+.guide-body > p { max-width: 72ch; margin: 0; }
+.guide-body > h3 { margin: 6px 0 0; font-size: 13px; }
+.guide-body > :is(ol, .guide-tips) { display: grid; gap: 5px; max-width: 72ch; margin: 0; padding-left: 22px; }
+.guide-body > .guide-tips { list-style: disc; }
+.guide-sizes { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.guide-sizes caption { padding: 4px 0; font-weight: 700; text-align: left; }
+.guide-sizes :is(th, td) { padding: 5px 6px; border: 1px solid var(--line); text-align: center; }
+.guide-sizes thead th { background: var(--pearl); }
+.guide-body code,
+.guide-commands code { color: var(--link); font-weight: 700; overflow-wrap: anywhere; }
+.guide-commands > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }
+.guide-commands > li:nth-child(even) { background: var(--well-stripe); }
+.guide-commands > li > div { display: grid; gap: 1px; min-width: 0; }
+.guide-commands code { font-size: 13px; }
+.guide-commands span { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.guide-commands .btn { flex: none; }
+.guide-done { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; cursor: pointer; }
+.guide-page > .toolbar-search { justify-self: start; width: 100%; }
+
 /* ==========================================================================
    Responsive rules. Always last, widest first, so a narrow layout never loses
    to the desktop rule it overrides. Windows respond to their own width

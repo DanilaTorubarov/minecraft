@@ -1,4 +1,13 @@
-# Project checkpoint — 2026-12-23
+# Project checkpoint — 2026-12-25
+
+## Guide, /menu, mine trips, joined privates — 2026-12-25
+
+- Website guide rewritten (first steps, topics with a live table of private sizes, all commands); `/help` rewritten; new `/menu`.
+- Mine trips survive a restart or crash (`MineTrip`); before this a restart left players in the mine without a timer.
+- Admin staff characters can use WorldEdit and `/tp <player> <player>`.
+- Joined cores are one zone and one pin on the web map (`ZoneOutline`).
+- The admin panel shows the memory kept after the last clean-up; the JVM reserves all 16 GB at startup (`-Xms16G`, `AlwaysPreTouch`).
+- Spawn is 240x240.
 
 ## UI polish, price rebalance, full guide & CI fix — 2026-12-23
 

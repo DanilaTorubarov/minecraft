@@ -100,6 +100,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final GameProgress gameProgress = new GameProgress(this);
     final Languages languages = new Languages(this);
     final HelpMenu helpMenu = new HelpMenu(this);
+    final ServerMenu serverMenu = new ServerMenu(this);
     final StaffMode staffMode = new StaffMode(this);
 
     static final String PREFIX = "[Link] ";
@@ -334,6 +335,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (getCommand("vanish") != null) {
             getCommand("vanish").setExecutor(this);
             getCommand("vanish").setTabCompleter((sender, command, alias, args) -> List.of());
+        }
+        if (getCommand("help") != null) {
+            getCommand("help").setTabCompleter((sender, command, alias, args) -> args.length == 1
+                ? HelpMenu.topicIds().stream().filter(topic -> topic.startsWith(args[0].toLowerCase(Locale.ROOT))).toList()
+                : List.of());
         }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(spawnArea, this);
@@ -693,6 +699,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("help")) {
             helpMenu.helpCommand(player, args);
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("menu")) {
+            serverMenu.open(player);
             return true;
         }
         if (command.getName().equalsIgnoreCase("lang")) {

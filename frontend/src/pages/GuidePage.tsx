@@ -1,20 +1,26 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   GUIDE_COMMANDS,
+  GUIDE_STEPS,
+  GUIDE_TOPICS,
+  commandLabel,
+  commandToCopy,
   effectiveCompletedSteps,
   onboardingProgress,
   readOnboardingState,
   resetOnboardingState,
   toggleGuideStep,
   writeOnboardingState,
+  type GuideAction,
   type GuideCommandCategory,
+  type GuideEntry,
   type GuideStepId,
   type OnboardingState,
 } from '../lib/onboarding'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
-import { fillVars, ruleVars } from '../lib/rules'
+import { UNKNOWN, ruleVars, type GameRules } from '../lib/rules'
 import { useGameRules } from '../lib/useGameRules'
 
 interface Props {
@@ -29,156 +35,44 @@ interface Props {
   onOpenLeaderboards: () => void
 }
 
-interface GuideStepSpec {
-  id: GuideStepId
-  commands: string[]
+const TABS = ['start', 'topics', 'commands'] as const
+type Tab = (typeof TABS)[number]
+
+const CATEGORIES: readonly ('all' | GuideCommandCategory)[] = [
+  'all', 'basics', 'travel', 'privates', 'mine', 'economy', 'clans', 'chat',
+]
+
+/** Text between backticks is a command. */
+function withCommands(text: string): ReactNode[] {
+  return text.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))
 }
 
-const STEP_SPECS: readonly GuideStepSpec[] = [
-  { id: 'link', commands: ['/website link <code>', '/website email', '/lang ru'] },
-  { id: 'private', commands: ['/ps buy', '/ps gui', '/ps border', '/mine', '/minershop', '/home'] },
-  { id: 'market', commands: ['/ah', '/sell <price>', '/bank', '/mail'] },
-  { id: 'social', commands: ['/clan create <tag> <name>', '/tell <player> <msg>', '/r <msg>', '/sb'] },
-  { id: 'games', commands: ['/quests', '/casino', '/spawn', '/rtp', '/report bug <text>'] },
-]
-
-const CATEGORY_LABEL_KEYS: { id: 'all' | GuideCommandCategory; key: string }[] = [
-  { id: 'all', key: 'guide.cat.all' },
-  { id: 'basics', key: 'guide.cat.basics' },
-  { id: 'travel', key: 'guide.cat.travel' },
-  { id: 'spawn', key: 'guide.cat.spawn' },
-  { id: 'privates', key: 'guide.cat.privates' },
-  { id: 'economy', key: 'guide.cat.economy' },
-  { id: 'clans', key: 'guide.cat.clans' },
-  { id: 'chat', key: 'guide.cat.chat' },
-]
-
-interface FeatureCard {
-  id: string
-  ruTitle: string
-  enTitle: string
-  ruTag: string
-  enTag: string
-  ruPoints: string[]
-  enPoints: string[]
+/** Zone sizes in blocks: a row per number of linked cores, a column per crystal level. */
+function SizeTable({ title, radius }: { title: string; radius: GameRules['fuel']['radius_on_map'] | undefined }) {
+  const { t } = useI18n()
+  return (
+    <table className="guide-sizes">
+      <caption>{title}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{t('guide.sizesCores')}</th>
+          {[1, 2, 3, 4].map((level) => <th key={level} scope="col">{t('guide.sizesLevel', { level })}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {[1, 2, 3].map((cores) => (
+          <tr key={cores}>
+            <th scope="row">{cores}</th>
+            {[0, 1, 2, 3].map((level) => {
+              const blocks = radius?.[cores - 1]?.[level]
+              return <td key={level}>{blocks === undefined ? UNKNOWN : `${blocks * 2}×${blocks * 2}`}</td>
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
 }
-
-const FEATURE_CARDS: readonly FeatureCard[] = [
-  {
-    id: 'spawn',
-    ruTitle: 'Спавн 240x240 и NPC',
-    enTitle: 'Spawn 240x240 & NPCs',
-    ruTag: 'Безопасная зона',
-    enTag: 'Safe Zone',
-    ruPoints: [
-      'Защита от ломания/строек, нет урона от падения и постоянный снег.',
-      'Внутри спавна работает keepInventory. За пределами спавна сундуки смерти (GravesSystem) могут лутать другие игроки!',
-      'Естественный спавн мобов выключен. Точка возрождения всегда ровно (0, 194, 0).',
-      '5 двуязычных NPC: Аукцион, Кирки, Почта, Квесты, Шахта + Стартовый домик и 12 голограмм RU/EN.',
-    ],
-    enPoints: [
-      'Protected from griefing, zero fall damage, and constant snowfall.',
-      'keepInventory is active on spawn. Outside spawn, death graves (GravesSystem) can be looted by other players!',
-      'Natural mob spawning is disabled. Spawn point is fixed at (0, 194, 0).',
-      '5 bilingual NPCs: Auction, Pickaxes, Mail, Quests, Mine + Starter House and 12 RU/EN holograms.',
-    ],
-  },
-  {
-    id: 'pvp',
-    ruTitle: 'PvP-режим и арена',
-    enTitle: 'PvP Mode & Arena',
-    ruTag: '30с бой',
-    enTag: '30s Combat',
-    ruPoints: [
-      'Удар/стрела по игроку запускает 30-секундный таймер боя (BossBar у обоих).',
-      'В бою заблокированы /spawn, /bed, /rtp и /rtp far; движение сбивает 5с ожидание.',
-      'Во время боя нельзя забежать на спавн — барьер отталкивает назад.',
-      'На спавне есть PvP-арена (-62, 150, -46) -> (-14, 170, -14) с уведомлениями и keepInventory.',
-    ],
-    enPoints: [
-      'Melee or projectile hits start a 30s combat timer (BossBar for both players).',
-      '/spawn, /bed, /rtp, and /rtp far are blocked in combat; moving cancels the 5s warmup.',
-      'Players in combat are knocked back by the spawn barrier.',
-      'Spawn PvP Arena (-62, 150, -46) -> (-14, 170, -14) features chat alerts and keepInventory.',
-    ],
-  },
-  {
-    id: 'travel',
-    ruTitle: 'Телепорты и портал Шрека',
-    enTitle: 'Teleports & Shrek Portal',
-    ruTag: 'Навигация',
-    enTag: 'Travel',
-    ruPoints: [
-      '/rtp (200-950 блоков) и /rtp far (1100-4800 блоков) — общий кулдаун 1 час.',
-      '/spawn и /bed — общий кулдаун 1 минута. Перед любым ТП нужно стоять 5 секунд.',
-      'RTP автоматически обходит приваты и постройки в первых 5 попытках.',
-      'Портал в рту Шрека на спавне (-24, 157, -3) -> (-19, 158, 3) отправляет в /rtp far.',
-    ],
-    enPoints: [
-      '/rtp (200-950 blocks) and /rtp far (1100-4800 blocks) share a 1-hour cooldown.',
-      '/spawn and /bed share a 1-minute cooldown. All teleports require a 5s stand-still warmup.',
-      'RTP avoids privates and player structures during the first 5 attempts.',
-      'Shrek Mouth Portal at spawn (-24, 157, -3) -> (-19, 158, 3) triggers /rtp far.',
-    ],
-  },
-  {
-    id: 'privates',
-    ruTitle: 'Приваты, шахта и рейды',
-    enTitle: 'Privates, Mine & Raids',
-    ruTag: 'Текущие цены',
-    enTag: 'Current Prices',
-    ruPoints: [
-      'До {cores} ядер с бесконечной высотой Y: 1-е — {core1}, 2-е — {core2}, 3-е — {core3} монет. На карте приваты полные, вне карты — компактные (от {offMin} на 1 ур./1 ядре до {offOne} на 4 ур./1 ядре и {offMax} на 4 ур./3 ядрах).',
-      'Топливо хранится до {fuelMax}ч (кристаллы тира 1–4: +{fuelHours}ч). Подсветка: /ps border. Все кастомные предметы (ядра, топливо, кирки, заряды, TNT) отмечены эффектом зачарованности.',
-      'Шахта /mine (GUI подтверждения, {mineMinutes} мин, КД {mineCooldown}ч) возвращает на точку входа. Кирки: {picks} — если кирка уничтожена (лава/деспавн/бездна/поломка), её можно забрать бесплатно в /minershop (не при краже/хранении в сундуке).',
-      'Обычный TNT не ломает приваты. Пробивной заряд ({breach}) и Рейд-TNT ({tnt}) пробивают обсидиан, блоки под водой и контейнеры — после рейда всё автовосстанавливается, уведомления приходят на сайт.',
-    ],
-    enPoints: [
-      'Up to {cores} infinite-Y cores: 1st — {core1}, 2nd — {core2}, 3rd — {core3} coins. Full sizes on the rendered map; compact off-map ({offMin} at T1/1 core, {offOne} at T4/1 core, {offMax} at T4/3 cores).',
-      'Fuel stores up to {fuelMax}h (Tier 1–4 crystals: +{fuelHours}h). Borders: /ps border. All custom items (cores, fuel, pickaxes, breach charges, TNT) have an enchantment glint.',
-      'Fuel Mine /mine (confirmation GUI, {mineMinutes} min, {mineCooldown}h CD) returns you to your entry spot. Pickaxes: {picks} — destroyed pickaxes (lava/despawn/void/break) can be reclaimed free in /minershop (not if stolen or stored).',
-      'Normal TNT cannot break privates. Breach Charge ({breach}) & Raid TNT ({tnt}) blast obsidian, underwater blocks, and containers with full auto-regeneration and website breach alerts.',
-    ],
-  },
-  {
-    id: 'casino',
-    ruTitle: 'Казино и мини-игры',
-    enTitle: 'Casino & Minigames',
-    ruTag: 'Общий баланс',
-    enTag: 'Shared Coins',
-    ruPoints: [
-      'На спавне в зоне казино: /casino [roulette|mines] (Сундук удачи и Сапёр).',
-      'ПКМ по автоматам открывает «Сундук удачи», ПКМ по столу рулетки — «Сапёр».',
-      'На сайте доступны те же игры + эксклюзив «Падающая кирка» (Minefall) и бесплатный демо-режим.',
-      'Единый Web Bank, ставки от {minBet} до {maxBet} монет — все исходы считает сервер.',
-    ],
-    enPoints: [
-      'In the spawn casino area: /casino [roulette|mines] (Lucky Chest & Minesweeper).',
-      'Right-click slot machines for Lucky Chest, or the roulette table for Minesweeper.',
-      'The website offers those games plus exclusive Minefall (Falling Pickaxe) and free demo mode.',
-      'Shared Web Bank, bets from {minBet} to {maxBet} coins — all outcomes are decided server-side.',
-    ],
-  },
-  {
-    id: 'sync',
-    ruTitle: 'Сайт, Discord и Telegram',
-    enTitle: 'Web, Discord & Telegram',
-    ruTag: 'Синхронизация',
-    enTag: 'Live Sync',
-    ruPoints: [
-      'Вход с Java 1.13–26.4.1 (ViaVersion/ViaBackwards) и Bedrock (Geyser/Floodgate). Единая привязка, 3D-карта BlueMap, статистика и инвентарь.',
-      'Мост общего чата (Игра <-> Сайт <-> Discord <-> Telegram) + антиспам (1 сообщ./2с, 5/12с → автомут). ЛС приватны.',
-      'Защита GrimAC + Orebfuscator + MinerTrack с единым журналом античита на сайте и отдельной веткой в Discord.',
-      'Единые репорты с двусторонними ответами (/report reply <текст>) и автопубликация новостей в Discord и Telegram.',
-    ],
-    enPoints: [
-      'Supports Java 1.13–26.4.1 (ViaVersion/ViaBackwards) and Bedrock (Geyser/Floodgate). Unified linking, BlueMap 3D map, stats, and inventory.',
-      'Public realm chat bridge (Game <-> Web <-> Discord <-> Telegram) with anti-spam (1 msg/2s, 5/12s → auto-mute). DMs stay private.',
-      'Protected by GrimAC + Orebfuscator + MinerTrack synced to the website Anticheat Logs and a dedicated Discord thread.',
-      'Unified reports with two-way replies (/report reply <text>) and news syndicated to Discord and Telegram.',
-    ],
-  },
-]
 
 export default function GuidePage({
   linkedCount,
@@ -193,315 +87,270 @@ export default function GuidePage({
 }: Props) {
   const { locale, t } = useI18n()
   const ru = locale === 'ru'
-  const vars = ruleVars(useGameRules(), locale)
+  const rules = useGameRules()
+  const vars = ruleVars(rules, locale)
   const [state, setState] = useState<OnboardingState>(() => readOnboardingState())
+  const [tab, setTab] = useState<Tab>('start')
+  const [openTopic, setOpenTopic] = useState<string | null>(null)
+  // null: the first unfinished step is open, so ticking one moves on to the next.
+  const [openStep, setOpenStep] = useState<string | null>(null)
   const [category, setCategory] = useState<'all' | GuideCommandCategory>('all')
   const [query, setQuery] = useState('')
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
 
   const completed = effectiveCompletedSteps(state, linkedCount)
   const progress = onboardingProgress(state, linkedCount)
+  const currentStep = openStep ?? GUIDE_STEPS.find((step) => !completed.includes(step.id))?.id ?? ''
   const q = query.trim().toLowerCase()
   const visibleCommands = GUIDE_COMMANDS.filter((entry) => {
     if (category !== 'all' && entry.category !== category) return false
-    if (!q) return true
-    return (
-      entry.command.toLowerCase().includes(q) ||
-      t(`guide.cmd.${entry.id}`, vars).toLowerCase().includes(q)
-    )
+    return !q || `${entry.command} ${t(`guide.cmd.${entry.id}`, vars)}`.toLowerCase().includes(q)
   })
 
+  const openers: Record<GuideAction, () => void> = {
+    account: onOpenAccount,
+    player: onOpenPlayer,
+    market: onOpenMarket,
+    clan: onOpenClan,
+    chat: onOpenChat,
+    map: onOpenMap,
+    casino: onOpenCasino,
+    leaderboards: onOpenLeaderboards,
+  }
+
   function updateState(next: OnboardingState) {
+    playSound('click')
     setState(next)
+    setOpenStep(null)
     writeOnboardingState(next)
   }
 
-  function handleToggle(id: GuideStepId) {
-    playSound('click')
-    updateState(toggleGuideStep(state, id))
-  }
-
-  function handleReset() {
-    playSound('click')
-    updateState(resetOnboardingState())
-  }
-
-  async function handleCopyCommand(cmd: string) {
+  async function handleCopy(id: string, command: string) {
     playSound('click')
     try {
-      await navigator.clipboard.writeText(cmd)
-      setCopiedCmd(cmd)
-      window.setTimeout(() => {
-        setCopiedCmd((cur) => (cur === cmd ? null : cur))
-      }, 1800)
+      await navigator.clipboard.writeText(commandToCopy(command))
+      setCopied(id)
+      window.setTimeout(() => setCopied((current) => (current === id ? null : current)), 1800)
     } catch {
       // clipboard unsupported in this context
     }
   }
 
-  function renderStepActions(id: GuideStepId) {
-    switch (id) {
-      case 'link':
-        return (
-          <button type="button" className="btn btn-primary" onClick={onOpenAccount}>
-            {linkedCount > 0 ? t('guide.step.link.btnLinked') : t('guide.step.link.btnUnlinked')}
-          </button>
-        )
-      case 'private':
-        return (
-          <button type="button" className="btn btn-secondary" onClick={onOpenPlayer}>
-            {t('guide.step.private.btn')}
-          </button>
-        )
-      case 'market':
-        return (
+  function renderCommands(ids: readonly string[]) {
+    return (
+      <ul className="guide-commands">
+        {ids.map((id) => {
+          const entry = GUIDE_COMMANDS.find((item) => item.id === id)
+          if (!entry) return null
+          const label = commandLabel(entry.command, ru)
+          return (
+            <li key={id}>
+              <div>
+                <code>{label}</code>
+                <span>{t(`guide.cmd.${id}`, vars)}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                aria-label={t('guide.copyAria', { cmd: label })}
+                onClick={() => { void handleCopy(id, entry.command) }}
+              >
+                {copied === id ? t('guide.copied') : t('guide.copy')}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
+
+  /** The inside of a step or a topic: what it is, what to do, good to know, commands, windows. */
+  function renderBody(kind: 'step' | 'topic', entry: GuideEntry) {
+    const lines = (part: string) => t(`guide.${kind}.${entry.id}.${part}`, vars).split('\n')
+    return (
+      <div className="guide-body" id={`guide-${kind}-${entry.id}`}>
+        <p>{withCommands(lines('what')[0])}</p>
+        <h3>{t('guide.how')}</h3>
+        <ol>{lines('how').map((line) => <li key={line}>{withCommands(line)}</li>)}</ol>
+        {kind === 'topic' && (
           <>
-            <button type="button" className="btn btn-secondary" onClick={onOpenMarket}>
-              {t('guide.step.market.btnMarket')}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={onOpenPlayer}>
-              {t('guide.step.market.btnPlayer')}
-            </button>
+            <h3>{t('guide.tips')}</h3>
+            <ul className="guide-tips">{lines('tips').map((line) => <li key={line}>{withCommands(line)}</li>)}</ul>
           </>
-        )
-      case 'social':
-        return (
+        )}
+        {kind === 'topic' && entry.id === 'privates' && (
           <>
-            <button type="button" className="btn btn-secondary" onClick={onOpenClan}>
-              {t('guide.step.social.btnClan')}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={onOpenChat}>
-              {t('guide.step.social.btnChat')}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={onOpenMap}>
-              {t('guide.step.social.btnMap')}
-            </button>
+            <h3>{t('guide.sizes')}</h3>
+            <p>{t('guide.sizesHint')}</p>
+            <SizeTable title={t('guide.sizesOnMap')} radius={rules?.fuel.radius_on_map} />
+            <SizeTable title={t('guide.sizesOffMap')} radius={rules?.fuel.radius_off_map} />
           </>
-        )
-      case 'games':
-        return (
+        )}
+        {entry.commands.length > 0 && (
           <>
-            <button type="button" className="btn btn-secondary" onClick={onOpenCasino}>
-              {t('guide.step.games.btnGames')}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={onOpenLeaderboards}>
-              {t('guide.step.games.btnLeaderboards')}
-            </button>
+            <h3>{t('guide.commands')}</h3>
+            {renderCommands(entry.commands)}
           </>
-        )
-    }
+        )}
+        {entry.actions.length > 0 && (
+          <div className="btn-row">
+            {entry.actions.map((action) => (
+              <button key={action} type="button" className="btn btn-secondary" onClick={openers[action]}>
+                {t(`guide.open.${action}`)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function renderHead(kind: 'step' | 'topic', id: string, note: string, isOpen: boolean, toggle: () => void, lead?: ReactNode) {
+    return (
+      <button
+        type="button"
+        className="guide-head"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? `guide-${kind}-${id}` : undefined}
+        onClick={() => { playSound('click'); toggle() }}
+      >
+        {lead}
+        <span className="guide-head-text">
+          <strong>{t(`guide.${kind}.${id}.title`)}</strong>
+          {!(isOpen && kind === 'step') && <span>{note}</span>}
+        </span>
+        <span className="guide-arrow" aria-hidden="true" />
+      </button>
+    )
   }
 
   return (
     <div className="workspace stats-workspace">
-      <main className="main" style={{ display: 'grid', gap: 18 }}>
-        <WindowToolbar title={t('guide.title')} status={t('guide.subtitle')}>
-            <span className="aero-badge" data-tone={progress.done === progress.total ? 'ok' : undefined}>
-              {t('guide.progress', { done: progress.done, total: progress.total, percent: progress.percent })}
-            </span>
-            {(state.completedSteps.length > 0 || state.bannerDismissed) && (
-              <button type="button" className="btn btn-quiet" onClick={handleReset}>
-                {t('guide.reset')}
-              </button>
-            )}
-        </WindowToolbar>
-
-        <div
-          aria-label={t('guide.progressAria')}
-          className="aqua-meter"
-        >
-          <span style={{ width: `${progress.percent}%` }} />
-        </div>
-
-        {/* Complete Server Features Overview */}
-        <section aria-label={ru ? 'Все функции сервера' : 'Server features'} style={{ display: 'grid', gap: 12 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-              {ru ? 'Все возможности Oasis Aero' : 'All Oasis Aero Features'}
-            </h2>
-            <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-              {ru
-                ? 'Актуальный обзор спавна, PvP, телепортов, приватов, казино и кроссплатформенной синхронизации.'
-                : 'Up-to-date overview of spawn, PvP, teleports, privates, casino, and cross-platform sync.'}
-            </p>
-          </div>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
-              gap: 12,
-            }}
-          >
-            {FEATURE_CARDS.map((card) => (
-              <article
-                key={card.id}
-                className="aero-card"
-                style={{ padding: '14px 16px', display: 'grid', gap: 8, alignContent: 'start' }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>
-                    {ru ? card.ruTitle : card.enTitle}
-                  </h3>
-                  <span className="aero-badge" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                    {ru ? card.ruTag : card.enTag}
-                  </span>
-                </div>
-                <ul className="bullet-list" style={{ margin: 0, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)' }}>
-                  {(ru ? card.ruPoints : card.enPoints).map((point) => (
-                    <li key={point}>{fillVars(point, vars)}</li>
-                  ))}
-                </ul>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        {/* 5 Onboarding Steps */}
-        <section aria-label={t('guide.checklistAria')} style={{ display: 'grid', gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-            {ru ? 'Чек-лист новичка (5 шагов)' : 'Newcomer Checklist (5 Steps)'}
-          </h2>
-          {STEP_SPECS.map((step) => {
-            const isAutoLinked = step.id === 'link' && linkedCount > 0
-            const checked = completed.includes(step.id)
-            return (
-              <article
-                key={step.id}
-                className="aero-card"
-                style={{
-                  padding: '14px 16px',
-                  display: 'grid',
-                  gap: 10,
-                  opacity: checked ? 0.92 : 1,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                      {t(`guide.step.${step.id}.title`)}
-                    </h3>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t(`guide.step.${step.id}.subtitle`, vars)}
-                    </div>
-                  </div>
-                  <label
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: isAutoLinked ? 'default' : 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={isAutoLinked}
-                      onChange={() => handleToggle(step.id)}
-                    />
-                    <span>{isAutoLinked ? t('guide.status.linked') : checked ? t('guide.status.done') : t('guide.status.markDone')}</span>
-                  </label>
-                </div>
-
-                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{t(`guide.step.${step.id}.desc`, vars)}</p>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {step.commands.map((cmd) => (
-                    <button
-                      key={cmd}
-                      type="button"
-                      className="btn btn-quiet"
-                      onClick={() => { void handleCopyCommand(cmd) }}
-                      title={t('guide.copyCmdTitle')}
-                      style={{ fontFamily: 'monospace' }}
-                    >
-                      {copiedCmd === cmd ? t('guide.copiedCmd', { cmd }) : cmd}
-                    </button>
-                  ))}
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {renderStepActions(step.id)}
-                </div>
-              </article>
-            )
-          })}
-        </section>
-
-        {/* Full Searchable Command Reference */}
-        <section
-          aria-labelledby="guide-commands-heading"
-          className="aero-card"
-          style={{ padding: '16px', display: 'grid', gap: 12 }}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <div>
-              <h2 id="guide-commands-heading" style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                {t('guide.commandsTitle', { count: CATEGORY_LABEL_KEYS.length - 1 })}
-              </h2>
-              <p className="muted" style={{ margin: '2px 0 0', fontSize: 12 }}>
-                {t('guide.commandsSubtitle')}
-              </p>
+      <main className="main guide-page">
+        <WindowToolbar
+          title={t('guide.title')}
+          status={t('guide.subtitle')}
+          tabs={
+            <div className="aero-tabs" role="tablist" aria-label={t('guide.tabs')}>
+              {TABS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  className="aero-tab"
+                  aria-selected={tab === id}
+                  onClick={() => { playSound('click'); setTab(id) }}
+                >
+                  {t(`guide.tab.${id}`)}
+                </button>
+              ))}
             </div>
+          }
+        />
+
+        {tab === 'start' && (
+          <>
+            <p className="guide-intro">{t('guide.startIntro')}</p>
+            <div className="guide-progress">
+              <div
+                className="aqua-meter"
+                role="progressbar"
+                aria-label={t('guide.progressAria')}
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.done}
+              >
+                <span style={{ width: `${progress.percent}%` }} />
+              </div>
+              <span className="muted">{t('guide.progress', { done: progress.done, total: progress.total, percent: progress.percent })}</span>
+              {state.completedSteps.length > 0 && (
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => updateState({ ...resetOnboardingState(), bannerDismissed: state.bannerDismissed })}>
+                  {t('guide.reset')}
+                </button>
+              )}
+            </div>
+            <div className="guide-list">
+              {GUIDE_STEPS.map((step, index) => {
+                const done = completed.includes(step.id)
+                const linked = step.id === 'link' && linkedCount > 0
+                const isOpen = currentStep === step.id
+                return (
+                  <section key={step.id} data-done={done}>
+                    {renderHead(
+                      'step',
+                      step.id,
+                      done ? t(linked ? 'guide.status.linked' : 'guide.status.done') : t(`guide.step.${step.id}.what`, vars),
+                      isOpen,
+                      () => setOpenStep(isOpen ? '' : step.id),
+                      <span className="guide-number" aria-hidden="true">{index + 1}</span>,
+                    )}
+                    {isOpen && (
+                      <>
+                        {renderBody('step', step)}
+                        <label className="guide-done">
+                          <input
+                            type="checkbox"
+                            checked={done}
+                            disabled={linked}
+                            onChange={() => updateState(toggleGuideStep(state, step.id as GuideStepId))}
+                          />
+                          <span>{t(linked ? 'guide.status.linked' : done ? 'guide.status.done' : 'guide.status.markDone')}</span>
+                        </label>
+                      </>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          </>
+        )}
+
+        {tab === 'topics' && (
+          <>
+            <p className="guide-intro">{t('guide.topicsIntro')}</p>
+            <div className="guide-list">
+              {GUIDE_TOPICS.map((topic) => {
+                const isOpen = openTopic === topic.id
+                return (
+                  <section key={topic.id}>
+                    {renderHead('topic', topic.id, t(`guide.topic.${topic.id}.short`), isOpen, () => setOpenTopic(isOpen ? null : topic.id))}
+                    {isOpen && renderBody('topic', topic)}
+                  </section>
+                )
+              })}
+            </div>
+          </>
+        )}
+
+        {tab === 'commands' && (
+          <>
+            <p className="guide-intro">{t('guide.commandsHint')}</p>
             <input
               type="search"
+              className="toolbar-search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={ru ? 'Поиск команды…' : 'Search command…'}
-              aria-label={ru ? 'Поиск команды' : 'Search command'}
-              style={{ flex: '0 1 230px' }}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('guide.search')}
+              aria-label={t('guide.search')}
             />
-          </div>
-
-          <div className="segmented">
-            {CATEGORY_LABEL_KEYS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`stats-filter-pill${category === item.id ? ' is-active' : ''}`}
-                aria-pressed={category === item.id}
-                onClick={() => {
-                  playSound('click')
-                  setCategory(item.id)
-                }}
-              >
-                {t(item.key)}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ display: 'grid', gap: 8 }}>
-            {visibleCommands.length === 0 ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                {ru ? 'Ничего не найдено. Попробуйте другой запрос.' : 'No commands match your filter.'}
-              </p>
-            ) : (
-              visibleCommands.map((entry) => (
-                <div
-                  key={entry.command}
-                  className="split-row" style={{ alignItems: 'center', padding: '8px 10px', borderRadius: 8, background: 'var(--surface-soft)', border: '1px solid var(--line)' }}
+            <div className="segmented">
+              {CATEGORIES.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`stats-filter-pill${category === id ? ' is-active' : ''}`}
+                  aria-pressed={category === id}
+                  onClick={() => { playSound('click'); setCategory(id) }}
                 >
-                  <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-                    <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t(`guide.cmd.${entry.id}`, vars)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    onClick={() => { void handleCopyCommand(entry.command) }}
-                    style={{ flexShrink: 0 }}
-                  >
-                    {copiedCmd === entry.command ? t('guide.copied') : t('guide.copy')}
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
+                  {t(`guide.cat.${id}`)}
+                </button>
+              ))}
+            </div>
+            {visibleCommands.length === 0
+              ? <p className="muted">{t('guide.noResults')}</p>
+              : renderCommands(visibleCommands.map((entry) => entry.id))}
+          </>
+        )}
       </main>
     </div>
   )

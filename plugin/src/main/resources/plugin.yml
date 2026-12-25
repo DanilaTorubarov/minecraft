@@ -109,9 +109,14 @@ commands:
         usage: /reply <message>
         aliases: [r]
         permission: linkbridge.tell
+    menu:
+        description: Open a window with every server feature.
+        usage: /menu
+        aliases: [меню]
+        permission: linkbridge.menu
     help:
-        description: Show the interactive server newcomer guide and command reference.
-        usage: /help [basics|travel|spawn|privates|economy|clans|chat]
+        description: Show the server guide in chat, one topic at a time.
+        usage: /help [start|money|travel|privates|mine|market|spawn|raids|clans|chat|settings]
         aliases: [guide, start, newbie]
         permission: linkbridge.help
     lang:
@@ -150,6 +155,9 @@ permissions:
         default: false
     linkbridge.lang:
         description: Choose personal server message language (RU/EN).
+        default: true
+    linkbridge.menu:
+        description: Open the window with every server feature.
         default: true
     linkbridge.help:
         description: Open the interactive server newcomer guide and command reference.

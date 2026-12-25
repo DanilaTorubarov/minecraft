@@ -386,7 +386,14 @@ final class AdminConsole implements Listener {
         long totalMb = rt.totalMemory() / (1024 * 1024);
         long freeMb = rt.freeMemory() / (1024 * 1024);
         long maxMb = rt.maxMemory() / (1024 * 1024);
-        long usedMb = Math.max(0, totalMb - freeMb);
+        // What the game really needs is what stayed after the last clean-up. Java leaves old data
+        // lying around until it needs the room, so plain "used" is high even on an empty server.
+        long keptBytes = 0L;
+        for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+            var kept = pool.getType() == java.lang.management.MemoryType.HEAP ? pool.getCollectionUsage() : null;
+            if (kept != null) keptBytes += kept.getUsed();
+        }
+        long usedMb = keptBytes > 0 ? keptBytes / (1024 * 1024) : Math.max(0, totalMb - freeMb);
 
         // Collect online players
         com.google.gson.JsonArray playersJson = new com.google.gson.JsonArray();
