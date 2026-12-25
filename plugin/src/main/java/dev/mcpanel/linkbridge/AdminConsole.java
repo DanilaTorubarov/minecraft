@@ -46,7 +46,8 @@ final class AdminConsole implements Listener {
 
     private static final java.util.regex.Pattern ANSI_ESCAPE =
         java.util.regex.Pattern.compile("\u001B\\[[;\\d]*m");
-    private final Map<UUID, Integer> chatSpamStrikes = new ConcurrentHashMap<>();
+    /** Kept after a player leaves, so rejoining does not reset a flood. */
+    private final Map<UUID, ChatLimit> chatLimits = new ConcurrentHashMap<>();
 
     AdminConsole(LinkBridgePlugin plugin) {
         this.plugin = plugin;
@@ -312,58 +313,29 @@ final class AdminConsole implements Listener {
                 "§c[Moderation] You are currently muted.")));
             return;
         }
-        // --- Chat anti-spam: 1 msg / 2s + max 5 msgs / 12s (kick -> 5m -> 10m -> 20m...) ---
-        {
-            UUID uuid = player.getUniqueId();
-            long now = System.currentTimeMillis();
-            boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
-            java.util.Deque<Long> recent = plugin.chatRecentMessages.computeIfAbsent(uuid, k -> new java.util.ArrayDeque<>());
-            boolean burstViolation;
-            long lastMs;
-            synchronized (recent) {
-                while (!recent.isEmpty() && now - recent.peekFirst() > 12_000L) {
-                    recent.pollFirst();
-                }
-                lastMs = plugin.lastChatMessageAt.getOrDefault(uuid, 0L);
-                recent.addLast(now);
-                burstViolation = recent.size() >= 5;
-                if (burstViolation) {
-                    recent.clear();
-                }
+        long now = System.currentTimeMillis();
+        String text = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(event.message());
+        ChatLimit.Decision decision = chatLimits.computeIfAbsent(player.getUniqueId(), k -> new ChatLimit()).check(text, now);
+        if (decision.verdict() == ChatLimit.Verdict.SEND) return;
+        event.setCancelled(true);
+        switch (decision.verdict()) {
+            case MUTE -> {
+                boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
+                activeMutes.put(nameKey, new MuteInfo(player.getName(), en ? "Chat spam (auto-mute)" : "Спам в чате (автомут)", now + decision.waitMs()));
+                String time = formatMuteDuration(decision.waitMs(), en);
+                player.sendMessage(Component.text(en
+                    ? "§c[Chat] Too many messages. You can write again in §e" + time + "§c. You can keep playing."
+                    : "§c[Чат] Слишком много сообщений. Писать снова можно через §e" + time + "§c. Играть это не мешает."));
             }
-            if (burstViolation) {
-                event.setCancelled(true);
-                int strikes = chatSpamStrikes.merge(uuid, 1, Integer::sum);
-                if (strikes == 1) {
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
-                        if (player.isOnline()) {
-                            player.kick(Component.text(en
-                                ? "Spam detected (5+ messages in 12s). Next violation will result in a mute."
-                                : "Обнаружен спам (5 сообщений за 12 сек). При повторе будет выдан мут."));
-                        }
-                    });
-                } else {
-                    long mult = 1L << Math.min(strikes - 2, 8);
-                    long muteMs = Math.min(5L * 60_000L * mult, 24L * 60L * 60_000L);
-                    String reason = en ? "Chat spam (auto-mute)" : "Спам в чате (автомут)";
-                    activeMutes.put(nameKey, new MuteInfo(player.getName(), reason, now + muteMs));
-                    String dur = formatMuteDuration(muteMs, en);
-                    player.sendMessage(Component.text(en
-                        ? "§c[Anti-Spam] You have been muted for §e" + dur + " §cfor repeated spam."
-                        : "§c[Антиспам] Вы получили мут на §e" + dur + " §cза повторный спам."));
-                }
-                return;
+            case REPEATED -> plugin.hud.sendHudActionBar(player, LinkBridgePlugin.AB_PRIO_DENY, 2500L, plugin.languages.tr(player,
+                "§e[Чат] §7Вы уже написали это несколько раз",
+                "§e[Chat] §7You already wrote this several times"));
+            default -> {
+                String wait = String.format(Locale.ROOT, "%.1f", Math.max(0.1, decision.waitMs() / 1000.0));
+                plugin.hud.sendHudActionBar(player, LinkBridgePlugin.AB_PRIO_DENY, 2500L, plugin.languages.tr(player,
+                    "§e[Чат] §7Сообщение не отправлено: подождите " + wait + " с",
+                    "§e[Chat] §7Message not sent: wait " + wait + "s"));
             }
-            if (lastMs > 0L && now - lastMs < 2_000L) {
-                event.setCancelled(true);
-                double waitSec = Math.max(0.1, (2_000L - (now - lastMs)) / 1000.0);
-                String waitStr = String.format(Locale.ROOT, "%.1f", waitSec);
-                plugin.hud.sendHudActionBar(player, LinkBridgePlugin.AB_PRIO_DENY, 2000L, en
-                    ? "§e[Chat] §7Slow mode: 1 message every 2s (wait " + waitStr + "s)"
-                    : "§e[Чат] §7Лимит: 1 сообщение раз в 2 сек (ещё " + waitStr + "с)");
-                return;
-            }
-            plugin.lastChatMessageAt.put(uuid, now);
         }
     }
 

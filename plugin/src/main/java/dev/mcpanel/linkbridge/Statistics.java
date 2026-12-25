@@ -217,12 +217,18 @@ final class Statistics implements Listener {
             if (bar != null) {
                 player.hideBossBar(bar);
             }
+            boolean pickaxeWaits = plugin.mining.keepPickaxesForReclaim(player);
             event.getDrops().clear();
             event.setDroppedExp(0);
             player.getInventory().clear();
             player.sendMessage(plugin.languages.tr(player,
                 "§c[Шахта] Вы погибли в шахте! Все предметы утеряны.",
                 "§c[Mine] You perished in the Mining Caverns! All items were lost."));
+            if (pickaxeWaits) {
+                player.sendMessage(plugin.languages.tr(player,
+                    "§b[Шахтёры] Кирку старателя можно бесплатно забрать в /minershop.",
+                    "§b[Miners] Get your Prospector Pickaxe back for free in /minershop."));
+            }
         }
     }
 

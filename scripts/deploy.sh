@@ -62,7 +62,7 @@ fi
 # its variables change.
 restart_game=1
 if git diff --quiet "$(cat "$game_commit_file")" "$commit" -- \
-  plugin mc-config/purpur scripts/build-plugin.sh; then
+  plugin proxy-plugin mc-config scripts/build-plugin.sh; then
   restart_game=0
 fi
 
@@ -110,6 +110,9 @@ compose up -d --no-deps --force-recreate proxy
 # Plugin jars are bind-mounted; Compose does not detect changes to their contents.
 if (( restart_game )); then
   compose restart purpur
+  # Everyone is disconnected now, so the proxy loads its plugin and settings too. Never
+  # before the game stopped: losing the proxy looks like fleeing, and kills in a fight.
+  compose restart velocity
 else
   echo 'The plugin and game settings did not change: the game server was not restarted'
 fi

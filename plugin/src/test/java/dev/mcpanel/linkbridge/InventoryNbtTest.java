@@ -921,6 +921,9 @@ public final class InventoryNbtTest {
         check(!CasinoRules.isInsideCasinoZone("world", 0, 160, -34), "Z=-34 is outside casino zone");
         check(!CasinoRules.isInsideCasinoZone("world_nether", 0, 159, -46), "Nether is outside casino zone");
 
+        ChatRoleTest.run();
+        PickaxeReturnTest.run();
+        ChatLimitTest.run();
         RaidRestoreTest.runChecks();
         OrebfuscatorBridgeTest.runChecks();
 

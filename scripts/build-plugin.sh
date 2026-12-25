@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #
 # Builds the LinkBridge plugin and installs the jar into the backend's plugins
-# directory.
+# directory, and the small VisibleOnline plugin into the proxy's.
 #
 #   ./scripts/build-plugin.sh
 #
@@ -60,6 +60,18 @@ docker run --rm \
   "$GRADLE_IMAGE" \
   gradle --no-daemon --console=plain -PpluginVersion="$version" inventoryNbtTest jar
 
+echo "build-plugin: building VisibleOnline for the proxy"
+docker run --rm \
+  -v "$root:/w" -w /w/proxy-plugin \
+  -e GRADLE_USER_HOME=/w/.plugin-build/gradle-home \
+  "$GRADLE_IMAGE" \
+  gradle --no-daemon --console=plain jar
+proxy_built="$root/proxy-plugin/build/libs/VisibleOnline.jar"
+if [ ! -s "$proxy_built" ]; then
+  echo "build-plugin: Gradle did not produce $proxy_built" >&2
+  exit 1
+fi
+
 built="$root/plugin/build/libs/LinkBridge-$version.jar"
 if [ ! -s "$built" ]; then
   echo "build-plugin: Gradle did not produce $built" >&2
@@ -73,4 +85,6 @@ for previous in "$root"/mc/purpur/plugins/LinkBridge-*.jar; do
   [ "$previous" = "$dest" ] || mv "$previous" "$previous.disabled"
 done
 cp "$built" "$dest"
+mkdir -p "$root/mc/velocity/plugins"
+cp "$proxy_built" "$root/mc/velocity/plugins/VisibleOnline.jar"
 echo "build-plugin: installed $dest"

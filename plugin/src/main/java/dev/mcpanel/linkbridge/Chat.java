@@ -109,7 +109,9 @@ final class Chat implements Listener {
             }
         }
 
-        String resolvedRecipient = target != null ? target.getName() : targetName;
+        // A hidden staff member still gets the message, but the sender must not notice it.
+        boolean known = target != null && plugin.staffMode.mayKnowOnline(sender, target);
+        String resolvedRecipient = known ? target.getName() : targetName;
         if (target != null && plugin.isAuthenticated(target)) {
             Component toRecipient = Component.text("[", NamedTextColor.DARK_GRAY)
                 .append(Component.text(plugin.languages.tr(target, "ЛС", "DM"), NamedTextColor.AQUA))
@@ -121,7 +123,8 @@ final class Chat implements Listener {
             target.sendMessage(toRecipient);
             target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
             plugin.lastDmPartner.put(target.getUniqueId(), sender.getName());
-
+        }
+        if (known && plugin.isAuthenticated(target)) {
             Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
                 .append(Component.text(plugin.languages.tr(sender, "ЛС", "DM"), NamedTextColor.AQUA))
                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
@@ -141,6 +144,26 @@ final class Chat implements Listener {
         if (outgoingDmQueue.size() < CHAT_QUEUE_LIMIT) {
             outgoingDmQueue.add(new DmSyncItem(UUID.randomUUID().toString(), sender.getName(), sender.getUniqueId().toString(), resolvedRecipient, cleanText));
         }
+    }
+
+    /** Role in front of the name. A staff character already has its own badge (AdminConsole). */
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void showRole(io.papermc.paper.event.player.AsyncChatEvent event) {
+        Player player = event.getPlayer();
+        if (plugin.staffMode.isStaffCharacter(player)) return;
+        PlayerPrefixInfo role = plugin.playerPrefixes.get(player.getName().toLowerCase(Locale.ROOT));
+        if (role == null || role.prefix() == null || role.prefix().isBlank()) return;
+        event.renderer(io.papermc.paper.chat.ChatRenderer.viewerUnaware(
+            (source, name, message) -> withRole(role, name, message, System.currentTimeMillis())));
+    }
+
+    /** "[ROLE] &lt;Name&gt; message": the usual chat line of the game with the role before it. */
+    static Component withRole(PlayerPrefixInfo role, Component name, Component message, long nowMs) {
+        return Component.text()
+            .append(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(role.tag(nowMs)))
+            .append(Component.space())
+            .append(Component.translatable("chat.type.text", name, message))
+            .build();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

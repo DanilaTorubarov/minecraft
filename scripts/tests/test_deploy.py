@@ -72,6 +72,8 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         self.assertLess(plugin, up)
         self.assertLess(up, proxy)
         self.assertLess(proxy, restart)
+        velocity = next(i for i, call in enumerate(calls) if call[-2:] == ['restart', 'velocity'])
+        self.assertLess(restart, velocity)
 
     def test_website_release_leaves_the_game_running(self):
         result, calls = self.deploy(GAME_DIFF='0')
@@ -79,7 +81,7 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         self.assertFalse(any('restart' in call or call[0] == 'build-plugin.sh' for call in calls))
         self.assertTrue(any(call[-6:] == ['up', '-d', 'db', 'app', 'purpur', 'velocity'] for call in calls))
         diff = next(call for call in calls if call[1] == 'diff')
-        self.assertEqual(diff[-3:], ['plugin', 'mc-config/purpur', 'scripts/build-plugin.sh'])
+        self.assertEqual(diff[-4:], ['plugin', 'proxy-plugin', 'mc-config', 'scripts/build-plugin.sh'])
         self.assertEqual((self.project / '.git/oasis-game-commit').read_text().strip(), self.sha)
 
     def test_unanswered_diff_restarts_the_game(self):

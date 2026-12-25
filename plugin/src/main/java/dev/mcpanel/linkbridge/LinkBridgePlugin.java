@@ -275,6 +275,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 List<String> names = new ArrayList<>();
                 for (Player online : getServer().getOnlinePlayers()) {
                     if (!online.getUniqueId().equals(player.getUniqueId())
+                            && staffMode.mayKnowOnline(player, online)
                             && online.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
                         names.add(online.getName());
                     }
@@ -1149,6 +1150,4 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     Handler adminLogHandler;
     org.apache.logging.log4j.core.Appender adminLog4jAppender;
 
-    final Map<UUID, Long> lastChatMessageAt = new ConcurrentHashMap<>();
-    final Map<UUID, java.util.Deque<Long>> chatRecentMessages = new ConcurrentHashMap<>();
 }

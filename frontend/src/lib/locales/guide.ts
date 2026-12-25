@@ -81,7 +81,7 @@ export const guide: LocaleDict = {
     'guide.step.mine.title': 'Get fuel for the core',
     'guide.step.mine.what': 'Fuel crystals are found only in the mine, a separate world you visit for {mineMinutes} minutes.',
     'guide.step.mine.how':
-      'Leave your valuables at home: if you die in the mine, you lose everything you carry.\nBuy a Prospector Pickaxe in `/minershop`. The first one costs {pick1} coins and mines copper crystals.\nType `/mine`, confirm, and mine crystals. `/mine leave` brings you back early.\nRight-click your core and put the crystals in.',
+      'Leave your valuables at home: if you die in the mine, you lose everything you carry. Only the pickaxe can be taken back for free.\nBuy a Prospector Pickaxe in `/minershop`. The first one costs {pick1} coins and mines copper crystals.\nType `/mine`, confirm, and mine crystals. `/mine leave` brings you back early.\nRight-click your core and put the crystals in.',
 
     'guide.topic.travel.title': 'Teleports',
     'guide.topic.travel.short': 'Spawn, bed, random places',
@@ -96,7 +96,7 @@ export const guide: LocaleDict = {
     'guide.topic.spawn.how':
       'Walk up to the characters at spawn: they open the market, pickaxe shop, mail, quests and mine.\nIf you die at spawn or in its arena, you keep your items and levels.\nIf you die anywhere else, a chest with your things appears where you died. Hurry back to it.',
     'guide.topic.spawn.tips':
-      'Any player can open your death chest, and it disappears when the timer above it runs out.\nThe mine is different: there is no chest, and everything you carried is lost.\nThere is no fall damage at spawn, and monsters do not appear there.',
+      'Any player can open your death chest, and it disappears when the timer above it runs out.\nThe mine is different: there is no chest, and everything you carried is lost. Only your Prospector Pickaxe waits for you in `/minershop`.\nThere is no fall damage at spawn, and monsters do not appear there.',
     'guide.topic.pvp.title': 'Fights with players',
     'guide.topic.pvp.short': 'Combat mode and the arena',
     'guide.topic.pvp.what': 'When one player hits another, both enter combat mode for 30 seconds. A bar at the top of the screen counts it down.',
@@ -105,6 +105,15 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.tips':
       'A killed player drops their head with all the coins from their pocket. Whoever picks up the head gets the coins.\nCoins in the web bank are safe: put them there with `/bank`.\nIf you leave the game during combat, your character dies.\nTeleports, the market, the bank, mail and private commands are blocked during combat.\nYou cannot run into spawn during combat: the border pushes you back.',
 
+    'guide.fuel': 'How long fuel lasts',
+    'guide.fuelHint': 'Each level has its own storage. The best crystal burns first, then the next one, so the times add up. Cores that stand together share one storage: they make the zone larger, not the time longer.',
+    'guide.fuelCrystal': 'Crystal',
+    'guide.fuelOne': 'One gives',
+    'guide.fuelFull': 'Most you can store',
+    'guide.fuelLasts': 'Full lasts',
+    'guide.fuelAll': 'All levels full',
+    'guide.fuelHours': '{hours} h',
+    'guide.fuelDays': '{days} d',
     'guide.sizes': 'Private sizes',
     'guide.sizesHint': 'Width × length in blocks, with the core in the middle. The size depends on how many of your cores stand together and which crystal is burning.',
     'guide.sizesOnMap': 'On the website map',
@@ -124,7 +133,7 @@ export const guide: LocaleDict = {
     'guide.topic.mine.how':
       'Put your valuables in a chest at home.\nBuy a pickaxe in `/minershop`. Prices from level 1 to 4: {picks} coins.\nType `/mine` and confirm.\nMine the ores: copper gives level 1 crystals, lapis level 2, redstone level 3, amethyst level 4. The pickaxe must be of the same level or higher.\nWhen time runs out, you return to where you entered. `/mine leave` brings you back earlier.',
     'guide.topic.mine.tips':
-      'If you die in the mine, everything you carried is lost for good.\nOne crystal feeds a core for {fuelHours} hours, depending on its level.\nProspector Pickaxes work only in the mine and cannot be enchanted.\nIf your pickaxe breaks or is destroyed, `/minershop` gives you a new one for free. A stolen pickaxe is not replaced.\n`/mine time` shows how long you have left.',
+      'If you die in the mine, everything you carried is lost for good, except your Prospector Pickaxe.\nOne crystal feeds a core for {fuelHours} hours, depending on its level.\nProspector Pickaxes work only in the mine and cannot be enchanted.\nIf you die in the mine with your pickaxe, or it is destroyed, `/minershop` gives you a new one for free. A stolen pickaxe is not replaced.\n`/mine time` shows how long you have left.',
     'guide.topic.raids.title': 'Raids',
     'guide.topic.raids.short': 'How to attack a private and what to expect',
     'guide.topic.raids.what': 'A raid is the only way to open chests in someone else’s private. It lasts 5 minutes and afterwards every broken block returns to its place.',
@@ -220,7 +229,7 @@ export const guide: LocaleDict = {
     'guide.cmd.mine': 'Enter the mine for {mineMinutes} minutes',
     'guide.cmd.mine_time': 'See how much time is left in the mine, or until you can enter',
     'guide.cmd.mine_leave': 'Leave the mine early',
-    'guide.cmd.minershop': 'Buy a Prospector Pickaxe or replace a destroyed one for free',
+    'guide.cmd.minershop': 'Buy a Prospector Pickaxe or replace a lost one for free',
     'guide.cmd.raid': 'Open the raid shop: Breach Charge and Raid TNT',
     'guide.cmd.quests': 'See quests and rewards',
     'guide.cmd.bal': 'See how many coins are in your pocket',
@@ -320,7 +329,7 @@ export const guide: LocaleDict = {
     'guide.step.mine.title': 'Добудьте топливо для ядра',
     'guide.step.mine.what': 'Топливные кристаллы есть только в шахте. Это отдельный мир, куда можно войти на {mineMinutes} минут.',
     'guide.step.mine.how':
-      'Оставьте ценные вещи дома: если вы погибнете в шахте, пропадёт всё, что у вас с собой.\nКупите кирку старателя в `/minershop`. Первая стоит {pick1} монет и добывает медные кристаллы.\nВведите `/mine`, подтвердите вход и добывайте кристаллы. Выйти раньше можно командой `/mine leave`.\nНажмите правой кнопкой мыши на ядро и положите в него кристаллы.',
+      'Оставьте ценные вещи дома: если вы погибнете в шахте, пропадёт всё, что у вас с собой. Бесплатно вернуть можно только кирку.\nКупите кирку старателя в `/minershop`. Первая стоит {pick1} монет и добывает медные кристаллы.\nВведите `/mine`, подтвердите вход и добывайте кристаллы. Выйти раньше можно командой `/mine leave`.\nНажмите правой кнопкой мыши на ядро и положите в него кристаллы.',
 
     'guide.topic.travel.title': 'Телепорты',
     'guide.topic.travel.short': 'Спавн, кровать, случайное место',
@@ -335,7 +344,7 @@ export const guide: LocaleDict = {
     'guide.topic.spawn.how':
       'Подойдите к персонажам на спавне: они открывают рынок, магазин кирок, почту, квесты и шахту.\nЕсли вы погибнете на спавне или на его арене, вещи и опыт останутся при вас.\nЕсли вы погибнете в другом месте, там появится сундук с вашими вещами. Поспешите за ним.',
     'guide.topic.spawn.tips':
-      'Сундук с вашими вещами может открыть любой игрок. Когда таймер над сундуком закончится, он исчезнет.\nВ шахте всё иначе: сундука не будет, и все вещи пропадут.\nНа спавне нет урона от падения и не появляются монстры.',
+      'Сундук с вашими вещами может открыть любой игрок. Когда таймер над сундуком закончится, он исчезнет.\nВ шахте всё иначе: сундука не будет, и все вещи пропадут. Только кирка старателя будет ждать вас в `/minershop`.\nНа спавне нет урона от падения и не появляются монстры.',
     'guide.topic.pvp.title': 'Бой с игроками',
     'guide.topic.pvp.short': 'Режим боя и арена',
     'guide.topic.pvp.what': 'Когда один игрок ударяет другого, для обоих на 30 секунд включается режим боя. Время показывает полоса вверху экрана.',
@@ -344,6 +353,15 @@ export const guide: LocaleDict = {
     'guide.topic.pvp.tips':
       'Из убитого игрока выпадает голова, а вместе с ней все монеты из кармана. Их получает тот, кто подберёт голову.\nМонеты в веб-банке в безопасности: положить их туда можно через `/bank`.\nЕсли выйти из игры во время боя, персонаж погибнет.\nВо время боя не работают телепорты, рынок, банк, почта и команды привата.\nУбежать на спавн во время боя нельзя: граница оттолкнёт вас.',
 
+    'guide.fuel': 'На сколько хватает топлива',
+    'guide.fuelHint': 'У каждого уровня свой запас. Сначала горит лучший кристалл, затем следующий, поэтому время складывается. У ядер, стоящих рядом, запас общий: они увеличивают приват, но не время его работы.',
+    'guide.fuelCrystal': 'Кристалл',
+    'guide.fuelOne': 'Один даёт',
+    'guide.fuelFull': 'Максимум штук',
+    'guide.fuelLasts': 'Хватит на',
+    'guide.fuelAll': 'Все уровни полные',
+    'guide.fuelHours': '{hours} ч',
+    'guide.fuelDays': '{days} дн.',
     'guide.sizes': 'Размеры приватов',
     'guide.sizesHint': 'Ширина × длина в блоках, ядро — в центре. Размер зависит от того, сколько ваших ядер стоит рядом и какой кристалл сейчас горит.',
     'guide.sizesOnMap': 'В пределах карты на сайте',
@@ -363,7 +381,7 @@ export const guide: LocaleDict = {
     'guide.topic.mine.how':
       'Уберите ценные вещи в сундук дома.\nКупите кирку в `/minershop`. Цены с 1-го по 4-й уровень: {picks} монет.\nВведите `/mine` и подтвердите вход.\nДобывайте руду: медная даёт кристаллы 1-го уровня, лазуритовая — 2-го, редстоуновая — 3-го, аметист — 4-го. Уровень кирки должен быть не ниже уровня кристалла.\nКогда время закончится, вы вернётесь туда, откуда вошли. Выйти раньше можно командой `/mine leave`.',
     'guide.topic.mine.tips':
-      'Если вы погибнете в шахте, все вещи, которые были с собой, пропадут навсегда.\nОдин кристалл питает ядро {fuelHours} часов в зависимости от уровня.\nКирки старателя работают только в шахте, и зачаровать их нельзя.\nЕсли кирка сломалась или пропала в лаве, в `/minershop` вам бесплатно дадут новую. Украденная кирка не возвращается.\nКоманда `/mine time` показывает, сколько времени осталось.',
+      'Если вы погибнете в шахте, все вещи, которые были с собой, пропадут навсегда — кроме кирки старателя.\nОдин кристалл питает ядро {fuelHours} часов в зависимости от уровня.\nКирки старателя работают только в шахте, и зачаровать их нельзя.\nЕсли вы погибли в шахте с киркой или она сгорела в лаве, в `/minershop` вам бесплатно дадут новую. Украденная кирка не возвращается.\nКоманда `/mine time` показывает, сколько времени осталось.',
     'guide.topic.raids.title': 'Рейды',
     'guide.topic.raids.short': 'Как напасть на приват и чего ждать',
     'guide.topic.raids.what': 'Рейд — единственный способ открыть сундуки в чужом привате. Он длится 5 минут, а потом все разрушенные блоки возвращаются на место.',

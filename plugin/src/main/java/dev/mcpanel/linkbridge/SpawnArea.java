@@ -83,6 +83,11 @@ final class SpawnArea implements Listener {
         return player != null && player.hasPermission("linkbridge.spawn.bypass");
     }
 
+    /** After access changed: someone standing in the zone sees the new text at the next step. */
+    void announceZoneAgain(UUID player) {
+        lastPrivateZoneByPlayer.remove(player);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSpawnBlockBreak(BlockBreakEvent event) {
         if (canBypassSpawnProtection(event.getPlayer())) {
@@ -230,8 +235,6 @@ final class SpawnArea implements Listener {
         lastPrivateZoneByPlayer.remove(id);
         insideSpawnZonePlayers.remove(id);
         plugin.actionBarDisabled.remove(id);
-        plugin.lastChatMessageAt.remove(id);
-        plugin.chatRecentMessages.remove(id);
         plugin.lastXpBottleThrowAt.remove(id);
         plugin.xpBottleThrowWindow.remove(id);
         plugin.xpBottleViolations.remove(id);
@@ -508,14 +511,14 @@ final class SpawnArea implements Listener {
                 } else {
                     lastPrivateZoneByPlayer.put(player.getUniqueId(), nextId);
                     boolean isOwner = nowZone.ownerUuid != null && nowZone.ownerUuid.equals(player.getUniqueId());
-                    boolean isMember = nowZone.members != null && nowZone.members.contains(player.getName().toLowerCase(Locale.ROOT));
-                    boolean isAlly = nowZone.ownerUuid != null && plugin.clans.isSameClan(nowZone.ownerUuid, player.getUniqueId());
+                    // The same rule that decides whether the player may build here.
+                    boolean mayBuild = plugin.clans.canAccessZone(player.getUniqueId(), nowZone);
                     String owner = (nowZone.ownerName == null || nowZone.ownerName.isBlank()) ? "?" : nowZone.ownerName;
                     if (isOwner) {
                         plugin.hud.sendHudActionBar(player, LinkBridgePlugin.AB_PRIO_ZONE, 2600L, en
                             ? "§a[Private] §fYour core #" + nowZone.blockIndex
                             : "§a[Приват] §fВаш приват #" + nowZone.blockIndex);
-                    } else if (isMember || isAlly) {
+                    } else if (mayBuild) {
                         plugin.hud.sendHudActionBar(player, LinkBridgePlugin.AB_PRIO_ZONE, 2600L, en
                             ? "§b[Private] §f" + owner + " §7(member)"
                             : "§b[Приват] §f" + owner + " §7(участник)");

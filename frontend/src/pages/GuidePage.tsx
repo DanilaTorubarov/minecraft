@@ -21,7 +21,8 @@ import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import JoinGuide from '../components/JoinGuide'
 import WindowToolbar from '../components/WindowToolbar'
-import { UNKNOWN, ruleVars, type GameRules } from '../lib/rules'
+import { formatNumber } from '../lib/i18n'
+import { UNKNOWN, crystalHours, fullTank, ruleVars, type GameRules } from '../lib/rules'
 import { useGameRules } from '../lib/useGameRules'
 
 interface Props {
@@ -70,6 +71,43 @@ function SizeTable({ title, radius }: { title: string; radius: GameRules['fuel']
             })}
           </tr>
         ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** How long a crystal of each level burns and how much of it a private can store. */
+function FuelTable({ rules }: { rules: GameRules | null }) {
+  const { locale, t } = useI18n()
+  const tanks = [1, 2, 3, 4].map((level) => fullTank(rules, level))
+  const sum = (pick: (tank: { crystals: number; days: number }) => number) =>
+    tanks.reduce<number | null>((total, tank) => (total === null || !tank ? null : total + pick(tank)), 0)
+  const days = (value: number | null | undefined) => (value == null ? UNKNOWN : t('guide.fuelDays', { days: formatNumber(locale, value) }))
+  return (
+    <table className="guide-sizes">
+      <thead>
+        <tr>
+          <th scope="col">{t('guide.fuelCrystal')}</th>
+          <th scope="col">{t('guide.fuelOne')}</th>
+          <th scope="col">{t('guide.fuelFull')}</th>
+          <th scope="col">{t('guide.fuelLasts')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {tanks.map((tank, index) => (
+          <tr key={index}>
+            <th scope="row">{t(`privates.crystal.${index + 1}`)} <span style={{ whiteSpace: 'nowrap' }}>({t('guide.sizesLevel', { level: index + 1 })})</span></th>
+            <td>{t('guide.fuelHours', { hours: crystalHours(rules, index + 1) })}</td>
+            <td>{tank ? formatNumber(locale, tank.crystals) : UNKNOWN}</td>
+            <td>{days(tank?.days)}</td>
+          </tr>
+        ))}
+        <tr>
+          <th scope="row">{t('guide.fuelAll')}</th>
+          <td>—</td>
+          <td>{sum((tank) => tank.crystals) ?? UNKNOWN}</td>
+          <td><strong>{days(sum((tank) => tank.days))}</strong></td>
+        </tr>
       </tbody>
     </table>
   )
@@ -181,6 +219,9 @@ export default function GuidePage({
         )}
         {kind === 'topic' && entry.id === 'privates' && (
           <>
+            <h3>{t('guide.fuel')}</h3>
+            <p>{t('guide.fuelHint')}</p>
+            <FuelTable rules={rules} />
             <h3>{t('guide.sizes')}</h3>
             <p>{t('guide.sizesHint')}</p>
             <SizeTable title={t('guide.sizesOnMap')} radius={rules?.fuel.radius_on_map} />

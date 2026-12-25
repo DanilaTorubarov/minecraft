@@ -1,0 +1,27 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
+    maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+    mavenCentral()
+}
+
+dependencies {
+    // Keep in step with the Velocity release the mc-proxy image runs.
+    compileOnly 'com.velocitypowered:velocity-api:4.4.1'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(25)
+    // The plugin description is a plain resource, so Velocity's processor is not needed.
+    options.compilerArgs.add('-proc:none')
+}

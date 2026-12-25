@@ -206,9 +206,7 @@ final class Hud {
         tabTick++;
         net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
         int online = players.size();
-        int visibleOnline = (int) players.stream()
-            .filter(pl -> !plugin.vanishedStaff.contains(pl.getUniqueId()))
-            .count();
+        int visibleOnline = plugin.staffMode.visibleOnline();
         int hiddenOnline = Math.max(0, online - visibleOnline);
         int max = plugin.getServer().getMaxPlayers();
 
@@ -473,7 +471,9 @@ final class Hud {
             String teamName = "pfx_" + Integer.toHexString(target.getUniqueId().hashCode());
             PlayerPrefixInfo pfx = plugin.playerPrefixes.get(target.getName().toLowerCase(Locale.ROOT));
             org.bukkit.scoreboard.Team team = board.getTeam(teamName);
-            if (pfx == null || pfx.prefix() == null || pfx.prefix().isBlank()) {
+            // Teams are sent to every player, so a hidden name must not be in one.
+            if (pfx == null || pfx.prefix() == null || pfx.prefix().isBlank()
+                    || plugin.vanishedStaff.contains(target.getUniqueId())) {
                 if (team != null) {
                     team.removeEntry(target.getName());
                     team.prefix(Component.empty());
@@ -580,7 +580,7 @@ final class Hud {
             lines.add(plugin.languages.tr(player, "<color:#94a3b8>○ Дикие</color>", "<color:#94a3b8>○ Wilderness</color>"));
         }
 
-        int online = plugin.getServer().getOnlinePlayers().size();
+        int online = plugin.staffMode.visibleOnline();
         int ping = player.getPing();
         String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
         lines.add("<color:#4ade80>●</color> <color:#38bdf8>" + online + "</color> <color:#475569>·</color> <color:" + pingColor + ">" + ping + (plugin.languages.isEnglish(player) ? "ms" : "мс") + "</color>");

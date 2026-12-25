@@ -32,6 +32,8 @@ Dockerfile.local
 # only the Gradle output and the downloaded compile-time jars are not.
 /.plugin-build/
 /plugin/build/
+/proxy-plugin/build/
+/proxy-plugin/.gradle/
 /plugin/.gradle/
 /plugin/buildSrc/build/
 /plugin/buildSrc/.gradle/

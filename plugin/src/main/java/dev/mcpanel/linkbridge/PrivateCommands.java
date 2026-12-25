@@ -580,7 +580,7 @@ final class PrivateCommands {
                 return;
             }
             Player target = plugin.getServer().getPlayer(args[1]);
-            if (target == null || !target.isOnline()) {
+            if (target == null || !target.isOnline() || !plugin.staffMode.mayKnowOnline(player, target)) {
                 plugin.hud.notice(player, en
                     ? "[Private] Player '" + args[1] + "' is not online."
                     : "§c[Приват] Игрок «" + args[1] + "» сейчас не в сети.");
@@ -592,6 +592,7 @@ final class PrivateCommands {
             }
             if (!pb.members.contains(target.getUniqueId())) {
                 pb.members.add(target.getUniqueId());
+                plugin.spawnArea.announceZoneAgain(target.getUniqueId());
                 plugin.privateBlocks.updateOwnedMetaFromBlock(pb);
                 plugin.privateBlocks.syncPrivateMembersAsync(pb);
                 player.sendMessage(en
@@ -622,6 +623,7 @@ final class PrivateCommands {
             Player target = plugin.getServer().getPlayer(args[1]);
             UUID targetUuid = target != null ? target.getUniqueId() : null;
             if (targetUuid != null && pb.members.remove(targetUuid)) {
+                plugin.spawnArea.announceZoneAgain(targetUuid);
                 plugin.privateBlocks.updateOwnedMetaFromBlock(pb);
                 plugin.privateBlocks.syncPrivateMembersAsync(pb);
                 player.sendMessage(en
