@@ -33,6 +33,7 @@ if name == 'git':
         print(os.environ['UNTRACKED_CONFLICT'])
     if args[0] == 'ls-files' and os.environ.get('TRACKED_PATH'):
         print(os.environ['TRACKED_PATH'])
+    if args[0] == 'diff': sys.exit(int(os.environ.get('GAME_DIFF', '1')))
     if args[0] == 'merge-base' and os.environ.get('UNTRUSTED'): sys.exit(1)
 if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
     sys.exit(17)
@@ -71,6 +72,30 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         self.assertLess(plugin, up)
         self.assertLess(up, proxy)
         self.assertLess(proxy, restart)
+
+    def test_website_release_leaves_the_game_running(self):
+        result, calls = self.deploy(GAME_DIFF='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('restart' in call or call[0] == 'build-plugin.sh' for call in calls))
+        self.assertTrue(any(call[-6:] == ['up', '-d', 'db', 'app', 'purpur', 'velocity'] for call in calls))
+        diff = next(call for call in calls if call[1] == 'diff')
+        self.assertEqual(diff[-3:], ['plugin', 'mc-config/purpur', 'scripts/build-plugin.sh'])
+        self.assertEqual((self.project / '.git/oasis-game-commit').read_text().strip(), self.sha)
+
+    def test_unanswered_diff_restarts_the_game(self):
+        result, calls = self.deploy(GAME_DIFF='128')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(call[-2:] == ['restart', 'purpur'] for call in calls))
+
+    def test_failed_release_is_compared_with_what_the_game_runs(self):
+        marker = self.project / '.git/oasis-game-commit'
+        marker.write_text('c' * 40)
+        result, _ = self.deploy(FAIL_BUILD='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(marker.read_text(), 'c' * 40)
+        _, calls = self.deploy()
+        diff = next(call for call in calls if call[1] == 'diff')
+        self.assertIn('c' * 40, diff)
 
     def test_proxy_is_force_recreated_so_bind_mounted_caddyfile_changes_apply(self):
         result, calls = self.deploy()
