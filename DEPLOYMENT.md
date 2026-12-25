@@ -1,8 +1,9 @@
 # GitHub tests and automatic deployment
 
-`.github/workflows/deploy.yml` runs on pushes to `main`. It checks frontend lint,
-tests and build, operator-script tests, `cargo check --tests`, Rust/Postgres tests,
-the production Docker image, and the LinkBridge build. Tests use a disposable
+`.github/workflows/deploy.yml` runs on pull requests and on pushes to `main`. It checks
+frontend lint, tests and build, operator-script tests, Rust/Postgres tests, both bots,
+the production Docker image, and the LinkBridge build. A pull request only runs the
+checks; nothing is deployed from it. Tests use a disposable
 GitHub-hosted runner and its own database, never the Ubuntu production database.
 Only a successful run deploys its exact commit over SSH and checks
 `https://oasisaero.ru/`. Manual runs deploy only when run against `main`.
@@ -103,3 +104,97 @@ mailbox delivery, or every API operation.
 If a run fails, inspect its Actions logs. Fix the failure and push another commit,
 or rerun the current commit. Do not rerun an older deployment after a newer commit
 has already been installed; the deployment script intentionally rejects it.
+
+## Require passing checks before a merge
+
+GitHub runs the checks on every pull request, but only branch protection makes them
+mandatory. In the repository open **Settings → Branches → Add branch protection rule**:
+
+1. Branch name pattern: `main`.
+2. Turn on **Require a pull request before merging**. With a single maintainer set the
+   required approvals to 0.
+3. Turn on **Require status checks to pass before merging** and select
+   `frontend-and-scripts`, `plugin`, `bots (bot)`, `bots (tg-bot)`, `backend` and
+   `docker-image`. A check appears in the search after its first run.
+4. Turn on **Do not allow bypassing the above settings**.
+
+## One-time server tasks
+
+These change the server or DNS, so they are done by hand.
+
+### 1. Install the new backup script
+
+The timer runs an installed copy, which a deployment does not replace. Check the free
+space first: the history is now longer (local: 14 daily and 4 weekly worlds, 30 daily
+and 12 weekly databases; Google Drive: 7 daily and 2 weekly worlds, the same databases).
+
+```sh
+df -h /mnt/hdd250_back-1
+rclone about gdrive:
+sudo install -m 755 /home/cyclicoff/minecraft/scripts/auto-backup.sh /usr/local/bin/oasis-backup.sh
+```
+
+If space is short, set smaller values in `/etc/oasis-backup.env`, for example
+`WORLD_KEEP_DAILY=7`, `WORLD_KEEP_WEEKLY=2`, `GDRIVE_WORLD_KEEP_DAILY=3`. Install the
+script after the panel with migration `0066` is deployed; before that a successful
+result cannot be recorded, and a failure goes straight to Telegram.
+
+Every run writes `backup_ok` (or `backup_offsite_ok`) or `backup_failed` to the admin
+log. If the database cannot take the entry, a failure is sent to `TELEGRAM_OWNER_IDS`
+directly. Once one `backup_ok` exists, the panel raises `backup_missing` when none
+follows for five hours.
+
+### 2. Docker log limits
+
+`compose.yaml` caps each service at 5 files of 20 MB. Docker applies this only to new
+containers, so the first deployment recreates every service it starts, the database
+and the Velocity proxy included; players are disconnected once. Containers of other
+projects on the host keep their own settings.
+
+### 3. A separate login for `discovod`
+
+Its deploy key is in the `authorized_keys` of `cyclicoff`, a member of the `docker`
+group. That is full control of the server. Do **not** add the new user to the `docker`
+group: it would bring the same rights back. Rootless Docker gives the project its own
+engine instead. These steps have not been tried on the server; plan a quiet hour.
+
+```sh
+sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras slirp4netns systemd-container
+sudo adduser --disabled-password --gecos "" discovod
+sudo loginctl enable-linger discovod
+sudo machinectl shell discovod@ /usr/bin/dockerd-rootless-setuptool.sh install
+sudo install -d -m 700 -o discovod -g discovod /home/discovod/.ssh
+```
+
+1. Back up its database and volumes, stop the project under `cyclicoff`, and move its
+   folder and data to `/home/discovod`. Volumes of the old engine are not visible in
+   the rootless one.
+2. Move only the discovod key line from `/home/cyclicoff/.ssh/authorized_keys` to
+   `/home/discovod/.ssh/authorized_keys` (owner `discovod`, mode 600). Put
+   `restrict,pty ` in front of the key. Keep your own session open while you do this.
+3. In its GitHub secrets change the deploy user to `discovod` and the path to the new
+   folder, then run its deployment.
+4. Rootless containers cannot use ports below 1024 by default and do not share a Docker
+   network with the Minecraft stack. If a proxy container reaches discovod by container
+   name, publish a port and point the proxy at the host instead.
+5. Check: `sudo -u discovod docker -H unix:///var/run/docker.sock ps` must answer
+   "permission denied", and logging in as `cyclicoff` with the discovod key must fail.
+
+### 4. DNS at reg.ru
+
+- **TTL:** the `A` record of `oasisaero.ru` lives 24 hours. Set the zone's TTL to 5-10
+  minutes. After a move to another address players then wait minutes, not a day. Do it
+  at least a day before you need it: the old value stays in caches for its full time.
+- **iCloud DKIM:** the record `sig1._domainkey` is missing, so mail sent from iCloud can
+  land in spam. Open the custom email domain settings on iCloud.com, choose
+  `oasisaero.ru` and copy the DKIM record exactly as shown there; it is normally a
+  `CNAME`. In the reg.ru form enter only `sig1._domainkey` as the subdomain. Do not
+  replace the records of the panel's own mail provider: one domain may have several
+  DKIM records, but only one SPF record.
+
+Check both afterwards:
+
+```sh
+dig +noall +answer oasisaero.ru A
+dig +short sig1._domainkey.oasisaero.ru CNAME
+```
