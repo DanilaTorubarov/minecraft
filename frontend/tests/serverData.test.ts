@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { invalidateServerData, onServerDataInvalidated } from '../src/lib/serverData.ts'
+import { holdResults, invalidateServerData, onServerDataInvalidated, resultsHeld } from '../src/lib/serverData.ts'
 
 test('server data invalidation only notifies matching subscribers', () => {
   let linkRefreshes = 0
@@ -27,4 +27,19 @@ test('unsubscribed views stop receiving invalidations', () => {
 
   invalidateServerData('stats')
   assert.equal(refreshes, 0)
+})
+
+test('balances are read again only after the last running round was shown', () => {
+  let refreshes = 0
+  const unsubscribe = onServerDataInvalidated('stats', () => { refreshes += 1 })
+  const first = holdResults()
+  const second = holdResults()
+  first()
+  first()
+  assert.equal(resultsHeld(), true)
+  assert.equal(refreshes, 0)
+  second()
+  assert.equal(resultsHeld(), false)
+  assert.equal(refreshes, 1)
+  unsubscribe()
 })
