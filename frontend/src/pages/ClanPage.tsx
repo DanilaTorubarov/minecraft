@@ -31,7 +31,7 @@ import netcenterIcon from '../assets/icons/vista-netcenter.png'
 import personalizationIcon from '../assets/icons/vista-personalization.png'
 import globeIcon from '../assets/icons/vista-search-globe.png'
 import StatusBadge from '../components/StatusBadge'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 interface Props {
   visible: boolean
@@ -323,55 +323,15 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       className="workspace clan-workspace"
     >
       {/* Header Banner */}
-      <PageHero
+      <WindowToolbar
+        titled={Boolean(clan)}
         icon={netcenterIcon}
         title={clan ? `[${clan.tag}] ${clan.name}` : t('clan.titleDefault')}
-        subtitle={clan ? clan.description || t('clan.descJoinedDefault') : t('clan.descDefault')}
+        status={clan ? clan.description || t('clan.descJoinedDefault') : t('clan.descDefault')}
         badge={clan && clanData?.my_role && (
           <span className="aero-badge" data-tone="info">{t(`clan.role.${clanData.my_role}`)}</span>
         )}
-      >
-        {/* Home Location Badge */}
-        {clan && clanData?.home && (
-          <div className="clan-home-badge">
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('clan.homeBadge')}</span>
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
-              {clanData.home.world} ({Math.round(clanData.home.x)}, {Math.round(clanData.home.y)}, {Math.round(clanData.home.z)})
-            </span>
-            {onOpenMap && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={onOpenMap}
-              >
-                {t('clan.mapBtn')}
-              </button>
-            )}
-          </div>
-        )}
-      </PageHero>
-
-      {/* Global Alerts */}
-      {error && (
-        <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
-          {error}
-        </div>
-      )}
-
-      {successMsg && (
-        <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
-          {successMsg}
-        </div>
-      )}
-
-      {loading ? (
-        <p className="muted" style={{ textAlign: 'center', padding: 32 }}>{t('clan.loading')}</p>
-      ) : clanData?.in_clan && clan ? (
-        /* ================================================================== */
-        /* IN-CLAN DASHBOARD VIEW                                             */
-        /* ================================================================== */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Tabs Navigation */}
+        tabs={clanData?.in_clan && clan ? (
           <nav role="tablist" className="aero-tabs">
             {(
               [
@@ -403,6 +363,48 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               )
             })}
           </nav>
+        ) : undefined}
+      >
+        {/* Home Location Badge */}
+        {clan && clanData?.home && (
+          <div className="clan-home-badge">
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t('clan.homeBadge')}</span>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+              {clanData.home.world} ({Math.round(clanData.home.x)}, {Math.round(clanData.home.y)}, {Math.round(clanData.home.z)})
+            </span>
+            {onOpenMap && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onOpenMap}
+              >
+                {t('clan.mapBtn')}
+              </button>
+            )}
+          </div>
+        )}
+      </WindowToolbar>
+
+      {/* Global Alerts */}
+      {error && (
+        <div className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="note" data-tone="ok" role="status" style={{ margin: 0 }}>
+          {successMsg}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="muted" style={{ textAlign: 'center', padding: 32 }}>{t('clan.loading')}</p>
+      ) : clanData?.in_clan && clan ? (
+        /* ================================================================== */
+        /* IN-CLAN DASHBOARD VIEW                                             */
+        /* ================================================================== */
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
           {/* TAB: ROSTER */}
           {activeTab === 'roster' && (

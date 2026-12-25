@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { fitWindow, initialWindow, resizeWindow, type ResizeDirection, type WindowKind, type WindowRect } from '../lib/windowGeometry'
 import { clearWindowLayout, readWindowLayout, writeWindowLayout } from '../lib/desktopState'
 import { useI18n } from '../lib/useI18n'
+import { WindowStatusContext } from '../lib/windowStatus'
 
 type Props = {
   id: string; title: string; icon: string | ReactNode; open: boolean; activation: number; active: boolean; zIndex?: number; kind?: WindowKind
@@ -60,6 +61,7 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
   const [rect, setRect] = useState(() => readWindowLayout(kind)?.rect ?? initialWindow(desktopSize(), kind))
   const [maximized, setMaximized] = useState(() => readWindowLayout(kind)?.maximized ?? false)
   const [dragging, setDragging] = useState(false)
+  const [statusBar, setStatusBar] = useState<HTMLElement | null>(null)
   const isFirstRender = useRef(true)
   const skipNextPersist = useRef(false)
   const windowRef = useRef<HTMLElement>(null)
@@ -246,8 +248,8 @@ export default function DesktopWindow({ id, title, icon, open, activation, activ
         <button className="window-reset" onClick={resetWindow}>{t('window.reset')}</button>
       </div>
       <p id={`${id}-help`} className="visually-hidden">{t('window.helpText')}</p>
-      <div className="window-body">{children}</div>
-      <footer className="window-footer"><span>{footerLeft}</span><span>{footerRight}</span></footer>
+      <WindowStatusContext value={statusBar}><div className="window-body">{children}</div></WindowStatusContext>
+      <footer className="window-footer"><span className="window-status" ref={setStatusBar} /><span className="window-status-default">{footerLeft}</span><span>{footerRight}</span></footer>
       {RESIZE_EDGES.map((direction) => (
         <div
           key={direction}

@@ -13,21 +13,27 @@ Short rules for every Oasis Aero window. `DESIGN.md` holds the full visual reaso
 | Smallest action, inside a note or alert | add `btn-xs` |
 | Action that reads as a link | `btn-link` |
 
-- Heights come from `--control-h` (38px), `--control-h-sm` (32px) and `--control-h-xs` (26px). Phones use 42, 36 and 32px. Never set a height, padding, radius or font size on one button.
+- Heights come from `--control-h` (32px), `--control-h-sm` (27px) and `--control-h-xs` (24px). Phones use 42, 36 and 32px. Never set a height, padding, radius or font size on one button.
 - Buttons side by side use the same size class. A button beside a field takes the field's height automatically.
 - An icon-only button needs an `aria-label`.
 
-## Fields, tabs and pills
+## Fields, segmented controls and tags
 
 - Wrap a field in `.field` with a `<label>`. Without a visible label, add `aria-label`. A placeholder is not a label.
 - Phone fields use 16px text; smaller text makes iOS zoom the page.
-- Views inside a window: `aero-tabs` + `aero-tab`. Filters: `stats-filter-pill`. Both stay on one row and scroll sideways when narrow.
-- Short states and tags: `aero-badge` with `data-tone` (`success`, `warning`, `danger`, `info`).
+- Views inside a window: `aero-tabs` + `aero-tab`. Filters: `segmented` + `stats-filter-pill`. Both are one joined control with one pressed segment, stay on one row and scroll sideways when narrow. Never leave a loose row of pills.
+- Search inside a toolbar: `toolbar-search`, the only rounded field.
+- Tags: `aero-badge` with `data-tone` (`success`, `warning`, `danger`, `info`) only when the state matters. Without a tone it is plain grey text, which is right for counts and notes.
+- Presence and connection: an `orb` beside its word, never a coloured pill.
 
 ## Page structure
 
-- Start a page with `<PageHero icon title subtitle actions>` from `src/components/PageHero.tsx`.
-- Group content in `aero-card`. Do not nest cards or add a coloured bar to one side.
+- The title bar already names the window, so a page never repeats it in a banner. Start with `<WindowToolbar title status tabs>` from `src/components/WindowToolbar.tsx`: views on the left, actions on the right. `status` is one sentence shown in the window's status bar. Pass `titled` only when the heading says something new, such as a clan's name.
+- Filters for the list below go in a `scope-bar` directly under the toolbar.
+- Toolbars reach the window edges through `--gx` and `--gy`. To change a page's padding, set those two variables, not `padding`.
+- Lists, tables and documents sit in a recessed well: `aero-table-wrap`, `list-well` or an `aero-list` of `aero-item-row`. Rows alternate; the selected row is solid blue with white text.
+- A list people compare gets `SortHeader` column headings.
+- Settings and forms sit in one light group box: `aero-card`. Do not nest boxes or add a coloured bar to one side.
 - Title on the left and actions on the right: `split-row`.
 - Pop-ups: `aero-modal-backdrop` > `aero-modal`. On phones they sit above the dock.
 - Tables: `aero-table` inside `aero-table-wrap`, which scrolls sideways. The window itself never does.
@@ -36,6 +42,7 @@ Short rules for every Oasis Aero window. `DESIGN.md` holds the full visual reaso
 
 - Text containers in flex or grid need `min-width: 0`. Names may be cut with an ellipsis; numbers may not.
 - Numbers use `font-variant-numeric: tabular-nums`. Text is at least 11px, except dock badges.
+- Materials are tokens too: `--bar-*` metal, `--pane`, `--group`, `--well-*`, `--pearl`, `--gel`, `--select`. Do not draw a new gradient for one app.
 - Use colour tokens only (`--text`, `--muted`, `--link`, `--success`, `--warning`, `--danger` and their `-bg` pairs), so Light and Dark both work. Normal text needs 4.5:1 contrast.
 - Every string exists in RU and EN. Icons are sourced files, never emoji.
 - Show Minecraft names through `displayPlayerName`.

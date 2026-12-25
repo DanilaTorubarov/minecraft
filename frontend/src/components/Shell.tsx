@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../lib/auth-context'
-import ThemeControl from './ThemeControl'
-import WallpaperControl from './WallpaperControl'
-import LanguageControl from './LanguageControl'
-import PerformanceControl from './PerformanceControl'
-import SoundControl from './SoundControl'
 import { useI18n } from '../lib/useI18n'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
 import MusicPlayer from './MusicPlayer'
+import SettingsPanes from './SettingsPanes'
 import DesktopWindow from './DesktopWindow'
 import LiveWallpaper from './LiveWallpaper'
 import ClickWaves from './ClickWaves'
@@ -99,7 +95,6 @@ import {
   type DesktopWindowId,
 } from '../lib/windowStack'
 import { readOpenWindows, writeOpenWindows } from '../lib/desktopState'
-import PageHero from './PageHero'
 
 const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   account: 0,
@@ -754,36 +749,9 @@ function Shell() {
                     })
                   : t('shell.presenceClick', { label: t(`status.${presence.user_status}`) })
               }
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '2px 9px',
-                borderRadius: '12px',
-                background: 'var(--surface-soft)',
-                border: '1px solid var(--frame)',
-                fontSize: '11px',
-                fontWeight: 600,
-                color: 'var(--text)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
+              data-tone={presence.user_status === 'in_game' ? 'ok' : presence.user_status === 'sleeping' ? 'warn' : 'info'}
             >
-              <span
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  backgroundColor:
-                    presence.user_status === 'in_game'
-                      ? 'var(--success)'
-                      : presence.user_status === 'sleeping'
-                        ? 'var(--muted)'
-                        : 'var(--link)',
-                  boxShadow:
-                    presence.user_status === 'in_game' ? '0 0 6px var(--success)' : undefined,
-                }}
-              />
+              <span className="orb" aria-hidden="true" />
               <span>
                 {presence.in_game_account
                   ? `${displayPlayerName(presence.in_game_account.username)}: ${t(`status.${presence.in_game_account.status}`)}`
@@ -1316,21 +1284,7 @@ function Shell() {
               : <div className="note"><p>{t('shell.linkPrompt')}</p><button className="btn" onClick={() => { navigate('/cabinet'); openAccount() }}>{t('shell.linkBtn')}</button></div>}</main></div>}
         </DesktopWindow>
         <DesktopWindow id="settings-window" title={t('app.settings')} icon={personalizationIcon} kind="settings" open={settingsOpen} activation={activations.settings} active={active === 'settings'} zIndex={10 + Math.max(0, openWindows.indexOf('settings'))} onFocus={() => focusWindow('settings')} onClose={hideSettings} onMinimize={hideSettings}>
-          <div className="settings-content">
-            <PageHero icon={personalizationIcon} title={t('settings.title')} subtitle={t('settings.subtitle')} />
-            <div className="settings-grid">
-              <div className="settings-col">
-                <section className="settings-appearance" aria-labelledby="appearance-heading"><h2 id="appearance-heading">{t('settings.appearance')}</h2><p>{t('settings.appearanceDesc')}</p><ThemeControl /></section>
-                <section className="settings-appearance" aria-labelledby="wallpaper-heading"><h2 id="wallpaper-heading">{t('settings.wallpaper')}</h2><p>{t('settings.wallpaperDesc')}</p><WallpaperControl /></section>
-              </div>
-              <div className="settings-col">
-                <section className="settings-appearance" aria-labelledby="language-heading"><h2 id="language-heading">{t('settings.language')}</h2><p>{t('settings.languageDesc')}</p><LanguageControl /></section>
-                <section className="settings-appearance" aria-labelledby="sound-heading"><h2 id="sound-heading">{t('settings.sound')}</h2><p>{t('settings.soundDesc')}</p><SoundControl /></section>
-                <section className="settings-appearance" aria-labelledby="performance-heading"><h2 id="performance-heading">{t('settings.performance')}</h2><p>{t('settings.performanceDesc')}</p><PerformanceControl /></section>
-              </div>
-            </div>
-            <p className="settings-footnote">{t('settings.footnote')}</p>
-          </div>
+          <SettingsPanes />
         </DesktopWindow>
         {(user?.is_admin || user?.is_moderator) && (
           <DesktopWindow

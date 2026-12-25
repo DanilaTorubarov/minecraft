@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import diamond from '../assets/items/diamond.png'
 import heart from '../assets/items/heart_of_the_sea.png'
 import trident from '../assets/items/trident.png'
@@ -22,7 +22,7 @@ import { useStakedBalance } from '../lib/useMinigames'
 import { playSound } from '../lib/sounds'
 import { clampBet, formatCoins, formatCoinsLabel, formatMultiplier, formatReturn, minigameFailure, newClientId, wait,
   type ChestSpin, type MinigameRules, type Payer } from '../lib/minigames'
-import PageHero from './PageHero'
+import WindowToolbar from './WindowToolbar'
 
 const ITEMS: Record<string, string> = { diamond, heart_of_the_sea: heart, trident, nautilus_shell: shell,
   prismarine_crystals: crystals, prismarine_shard: shard, pufferfish, tropical_fish: fish }
@@ -79,8 +79,8 @@ function BubbleReel({ symbol, phase, index }: { symbol: string; phase: 'idle' | 
 
 function tabStorage(): Storage | null { try { return sessionStorage } catch { return null } }
 
-export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer, rules, userId, bankCoins, demo = false, onDemoBalanceChange }: {
-  onBack: () => void; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; userId: number; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
+export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer, rules, userId, bankCoins, demo = false, onDemoBalanceChange, notices }: {
+  onBack: () => void; notices?: ReactNode; payer: Payer; accounts: Payer[]; onChoosePayer: (uuid: string) => void; rules: MinigameRules; userId: number; bankCoins: number; demo?: boolean; onDemoBalanceChange?: (next: number) => void
 }) {
   const { locale, t } = useI18n()
   const requestKey = `minecraft-chest-pending:${userId}`
@@ -158,8 +158,8 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
   })
 
   return <div className="minigame-workspace">
-    <div className="game-toolbar">
-      <button className="btn btn-quiet" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>
+    <WindowToolbar titled leading={<button className="btn btn-back" onClick={onBack} disabled={busy}>{t('games.allGamesBtn')}</button>}
+      icon={icon} title={t('games.chest.title')} status={t('games.chest.subtitle')}>
       <div className="chest-balance-pill casino-payer-pill web-bank-pill" title={t('games.bankPillTitle')}>
         <img src={coinIcon} alt="" className="chest-coin-icon" />
         <span className="bank-pill-label">{locale === 'en' ? 'Stake from Web Bank:' : 'Ставка с Web Bank:'}</span>
@@ -170,8 +170,8 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         <span className="muted" style={{ fontSize: 12 }}>{locale === 'en' ? 'Pocket:' : 'Карман:'}</span>
         {pending && !accounts.some((account) => account.uuid === pending.uuid) ? <span>{t('games.chest.recoverUnlinked')}</span> : <PayerSelect payer={selectedPayer} accounts={accounts} onChoose={onChoosePayer} disabled={busy || pending !== null} />}
       </div>
-    </div>
-    <PageHero icon={icon} title={t('games.chest.title')} subtitle={t('games.chest.subtitle')} />
+    </WindowToolbar>
+    {notices}
     {error && <p className="note" data-tone="error" role="alert">{error}</p>}
     {pending && !busy && <p className="note">{t('games.chest.unresolvedNote', { player: displayPlayerName(accounts.find((account) => account.uuid === pending.uuid)?.username) || t('games.chest.prevPlayerFallback') })}</p>}
     <div className="game-layout">

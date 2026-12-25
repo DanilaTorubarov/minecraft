@@ -12,17 +12,13 @@ const KNOWN_STATUSES = new Set(['in_game', 'sleeping', 'online_web', 'offline'])
 
 export default function StatusBadge({ status, label, ping, world, compact }: Props) {
   const { locale, t } = useI18n()
-  let dotColor = 'var(--muted)'
   let tone: 'ok' | 'info' | 'warn' | undefined
 
   if (status === 'in_game') {
-    dotColor = 'var(--success)'
     tone = 'ok'
   } else if (status === 'sleeping') {
-    dotColor = 'var(--warn)'
     tone = 'warn'
   } else if (status === 'online_web') {
-    dotColor = 'var(--link)'
     tone = 'info'
   }
 
@@ -34,30 +30,15 @@ export default function StatusBadge({ status, label, ping, world, compact }: Pro
 
   return (
     <span
-      className={`aero-badge status-badge status-badge-${status}`}
+      className="status-badge"
       data-tone={tone}
-      style={{
-        gap: 5,
-        padding: compact ? '2px 8px' : '3px 10px',
-        fontSize: compact ? 11 : 12,
-        whiteSpace: 'nowrap',
-      }}
+      data-compact={compact ? 'true' : undefined}
       title={ping != null ? `${baseTitle} (${ping} ${pingUnit})` : baseTitle}
     >
-      <span
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: '50%',
-          backgroundColor: dotColor,
-          boxShadow: status === 'in_game' ? `0 0 6px ${dotColor}` : undefined,
-          flexShrink: 0,
-        }}
-        aria-hidden="true"
-      />
+      <span className="orb" aria-hidden="true" />
       <span>{displayLabel}</span>
       {!compact && ping != null && ping > 0 && (
-        <span style={{ opacity: 0.75, fontSize: 11, fontWeight: 500 }}>
+        <span className="status-badge-ping">
           {ping}{pingUnit}
         </span>
       )}

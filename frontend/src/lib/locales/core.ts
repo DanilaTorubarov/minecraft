@@ -97,7 +97,7 @@ export const core: LocaleDict = {
     'alerts.copyCoords': 'Copy coords',
     'alerts.copied': 'Copied!',
     'alerts.showOnMap': 'Show on Map',
-    'alerts.openPlayer': 'View in Player Controls →',
+    'alerts.openPlayer': 'View in Player Controls',
 
     'notifications.title': 'Notifications',
     'notifications.tooltip': 'Notification Center',
@@ -470,7 +470,7 @@ export const core: LocaleDict = {
     'alerts.copyCoords': 'Копир. коорд.',
     'alerts.copied': 'Скопировано!',
     'alerts.showOnMap': 'На карте',
-    'alerts.openPlayer': 'Открыть в управлении →',
+    'alerts.openPlayer': 'Открыть в управлении',
 
     'notifications.title': 'Уведомления',
     'notifications.tooltip': 'Центр уведомлений',

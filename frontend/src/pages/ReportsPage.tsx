@@ -16,7 +16,7 @@ import {
   validateReportDraft,
   type ReportKind,
 } from '../lib/reports'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 type Props = {
   /** Opens the Account window (used by the sign-in call to action). */
@@ -139,7 +139,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
     return (
       <div className="workspace stats-workspace">
         <main className="main">
-          <PageHero icon={warningIcon} title={t('reports.title')} subtitle={t('reports.guestSub')} />
+          <WindowToolbar title={t('reports.title')} status={t('reports.guestSub')} />
           <div className="note">
             <p>{t('reports.guestNote')}</p>
             {onOpenAccount && (
@@ -156,7 +156,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
   return (
     <div className="workspace stats-workspace">
       <main className="main">
-        <PageHero icon={warningIcon} title={t('reports.title')} subtitle={t('reports.userSub')} />
+        <WindowToolbar title={t('reports.title')} status={t('reports.userSub')} />
 
         {successNote && <p className="note" data-tone="success" role="status">{successNote}</p>}
         {formError && <p className="note" data-tone="error" role="alert">{formError}</p>}
@@ -168,7 +168,7 @@ export default function ReportsPage({ onOpenAccount, initialPlayerTarget = null 
             </div>
             <div className="field">
               <span className="reports-field-label">{t('reports.kindLabel')}</span>
-              <div className="reports-kind-pills" role="radiogroup" aria-label={t('reports.kindLabel')}>
+              <div className="segmented" role="radiogroup" aria-label={t('reports.kindLabel')}>
                 {REPORT_KINDS.map((value) => (
                   <button
                     key={value}

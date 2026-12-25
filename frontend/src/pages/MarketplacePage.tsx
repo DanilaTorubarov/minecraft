@@ -32,7 +32,7 @@ import { displayPlayerName } from '../lib/playerName'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import PageHero from '../components/PageHero'
+import WindowToolbar from '../components/WindowToolbar'
 
 const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
   { id: 'all', key: 'market.cat.all' },
@@ -231,15 +231,17 @@ export default function MarketplacePage({
   const totalAccountCoins = accounts.reduce((sum, acc) => sum + (acc.coins ?? 0), 0)
   const primaryAccountUuid = buyerAccount?.uuid ?? accounts[0]?.uuid ?? null
   return <>
-    <PageHero
-      icon={marketIcon}
+    <WindowToolbar
       title={t('market.title')}
-      subtitle={t('market.subtitle')}
-      badge={market && (
-        <span className="aero-badge" title={t('market.commissionBanner', { rate: market.commission_bps / 100 })}>
-          {locale === 'en' ? `Fee: ${market.commission_bps / 100}%` : `Комиссия: ${market.commission_bps / 100}%`}
-        </span>
-      )}
+      status={<>{t('market.subtitle')}{market && <span title={t('market.commissionBanner', { rate: market.commission_bps / 100 })}> {locale === 'en' ? `Fee: ${market.commission_bps / 100}%.` : `Комиссия: ${market.commission_bps / 100}%.`}</span>}</>}
+      tabs={
+    <div className="aero-tabs" role="tablist" aria-label={t('market.title')}>
+      <button type="button" role="tab" aria-selected={viewMode === 'all'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'mine'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'analytics'} className="aero-tab" onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
+      <button type="button" role="tab" aria-selected={viewMode === 'history'} className="aero-tab" onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
+    </div>
+      }
     >
         {accounts.length > 0 && (
           <div className="chest-balance-pill casino-payer-pill web-bank-pill">
@@ -256,27 +258,20 @@ export default function MarketplacePage({
             {locale === 'en' ? 'Sell from inventory' : 'Продать из инвентаря'}
           </button>
         )}
-    </PageHero>
-
-    <div className="aero-tabs" role="tablist" aria-label={t('market.title')}>
-      <button type="button" role="tab" aria-selected={viewMode === 'all'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('all'); setCursors([]) }}>{t('market.tab.browse')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'mine'} className="aero-tab" onClick={() => { playSound('click'); setViewMode('mine'); setCursors([]) }}>{t('market.tab.mine')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'analytics'} className="aero-tab" onClick={() => { playSound('click'); setAnalyticsLoading(true); setViewMode('analytics'); dismiss() }}>{t('market.tab.analytics')}</button>
-      <button type="button" role="tab" aria-selected={viewMode === 'history'} className="aero-tab" onClick={() => { playSound('click'); setHistoryLoading(true); setViewMode('history'); dismiss() }}>{t('market.tab.history')}</button>
-    </div>
+    </WindowToolbar>
 
     {(viewMode === 'all' || viewMode === 'mine') && (
-      <div className="market-controls-bar">
+      <div className="scope-bar">
         <input
           type="search"
-          className="players-search-input market-search-input"
+          className="toolbar-search"
           value={search}
           maxLength={128}
           onChange={(event) => { setSearch(event.target.value); setCursors([]) }}
           placeholder={t('market.searchPlaceholder')}
           aria-label={t('market.searchLabel')}
         />
-        <div className="market-cat-pills" role="group" aria-label={t('market.title')}>
+        <div className="segmented" role="group" aria-label={t('market.title')}>
           {CATEGORY_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -316,7 +311,8 @@ export default function MarketplacePage({
               {t('market.analytics.subtitle')}
             </p>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <div className="market-period">
+            <div className="segmented">
             {(['7d', '30d', 'all'] as const).map((periodOpt) => (
               <button
                 key={periodOpt}
@@ -332,6 +328,7 @@ export default function MarketplacePage({
                 {t(`market.analytics.period.${periodOpt}`)}
               </button>
             ))}
+            </div>
             <button
               type="button"
               className="btn btn-quiet"
@@ -560,7 +557,8 @@ export default function MarketplacePage({
               {t('market.historySubtitle')}
             </p>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <div className="market-period">
+            <div className="segmented">
             {(['all', 'pocket', 'bank'] as const).map((kind) => (
               <button
                 key={kind}
@@ -576,6 +574,7 @@ export default function MarketplacePage({
                 {kind === 'all' ? t('market.historyAll') : kind === 'pocket' ? t('market.historyPocket') : t('market.historyBank')}
               </button>
             ))}
+            </div>
             <button
               type="button"
               className="btn btn-quiet"
