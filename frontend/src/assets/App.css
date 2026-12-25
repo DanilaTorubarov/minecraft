@@ -1717,21 +1717,24 @@ html[data-low-performance='true'] .entry:hover {
   cursor: not-allowed;
 }
 
-.minefall-modal {
+.aero-modal.minefall-modal {
   max-width: 560px;
   width: calc(100% - 24px);
 }
 
 .minefall-bonus-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
+/* Name, terms and price stack beside the icon, so any price fits in any language. */
 .minefall-bonus-card {
-  display: flex;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  column-gap: 12px;
+  row-gap: 4px;
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--frame);
@@ -1743,6 +1746,7 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 .minefall-bonus-card img {
+  grid-row: 1 / span 2;
   width: 32px;
   height: 32px;
 }
@@ -1750,7 +1754,7 @@ html[data-low-performance='true'] .entry:hover {
 .minefall-bonus-meta {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -1763,7 +1767,7 @@ html[data-low-performance='true'] .entry:hover {
 }
 
 .minefall-bonus-price {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--link);
   white-space: nowrap;
@@ -1792,7 +1796,11 @@ html[data-low-performance='true'] .entry:hover {
   font-size: 12px;
 }
 
+.minefall-paytable-list li > strong { text-align: right; }
+.aero-modal > .aero-card-head { flex-wrap: nowrap; align-items: flex-start; }
+.aero-modal > .aero-card-head > .btn { flex: none; }
 .minefall-paytable-list li {
+  gap: 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
