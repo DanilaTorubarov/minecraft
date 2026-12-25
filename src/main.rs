@@ -29,6 +29,7 @@ mod discord;
 mod economy;
 mod errors;
 mod inventory;
+mod game_progress;
 mod item_icons;
 mod limits;
 mod linking;
@@ -63,6 +64,7 @@ use discord::*;
 use economy::*;
 use errors::*;
 use inventory::*;
+use game_progress::*;
 use item_icons::*;
 use limits::*;
 use linking::*;
@@ -318,6 +320,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/minigames/mines/cashout", post(internal_cash_out_mines))
         .route("/api/players/search", get(search_players))
         .route("/api/players/{identifier}/profile", get(get_player_profile))
+        .route("/api/players/{identifier}/progress", get(get_player_game_progress))
         .route("/api/players/{uuid}/skin", get(player_skin).post(upload_player_skin)
             .layer(axum::extract::DefaultBodyLimit::max(300 * 1024)))
         .route("/api/players/{uuid}/inventory", get(player_inventory))
@@ -409,6 +412,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/locale", post(internal_get_locale))
         .route("/internal/locale/set", post(internal_set_locale))
         .route("/internal/stats/report", post(report_stats))
+        .route("/internal/progress/report", post(report_game_progress)
+            .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/internal/balance", post(balance_for_player))
         .route("/api/bank/deposit", post(api_bank_deposit))
         .route("/api/bank/withdraw", post(api_bank_withdraw))

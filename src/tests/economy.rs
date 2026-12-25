@@ -1940,7 +1940,7 @@ async fn player_profile_includes_badges_contracts_and_activity_feed() -> TestRes
     assert_eq!(profile["contracts"]["active"]["reward"], 150);
 
     let badges = profile["badges"].as_array().unwrap();
-    assert_eq!(badges.len(), 8);
+    assert_eq!(badges.len(), 17);
     assert!(badges.iter().any(|b| b["id"] == "veteran" && b["unlocked"] == true));
     assert!(badges.iter().any(|b| b["id"] == "slayer" && b["unlocked"] == false));
     assert!(badges.iter().any(|b| b["id"] == "contractor" && b["unlocked"] == true));

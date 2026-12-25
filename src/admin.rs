@@ -386,6 +386,8 @@ pub(crate) struct InternalPlayerPrefix {
     pub(crate) username: String,
     pub(crate) prefix: String,
     pub(crate) color: String,
+    pub(crate) color_to: Option<String>,
+    pub(crate) animation: String,
     pub(crate) priority: i32,
 }
 
@@ -413,6 +415,8 @@ pub(crate) struct AdminCustomRoleView {
     pub(crate) name: String,
     pub(crate) prefix: String,
     pub(crate) color: String,
+    pub(crate) color_to: Option<String>,
+    pub(crate) animation: String,
     pub(crate) priority: i32,
 }
 
@@ -423,6 +427,8 @@ pub(crate) struct AdminRoleAssignmentView {
     pub(crate) role_name: String,
     pub(crate) prefix: String,
     pub(crate) color: String,
+    pub(crate) color_to: Option<String>,
+    pub(crate) animation: String,
     pub(crate) priority: i32,
     pub(crate) assigned_by: String,
     pub(crate) assigned_at: String,
@@ -439,6 +445,8 @@ pub(crate) struct CreateCustomRoleInput {
     pub(crate) name: String,
     pub(crate) prefix: String,
     pub(crate) color: Option<String>,
+    #[serde(default)] pub(crate) color_to: Option<String>,
+    #[serde(default)] pub(crate) animation: Option<String>,
     pub(crate) priority: Option<i32>,
 }
 
@@ -448,12 +456,13 @@ pub(crate) struct AssignCustomRoleInput {
     pub(crate) role_id: i64,
 }
 
+pub(crate) fn is_hex_color(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+}
+
 pub(crate) fn sanitize_hex_color(raw: Option<&str>) -> String {
     let trimmed = raw.unwrap_or("").trim();
-    if trimmed.len() == 7
-        && trimmed.starts_with('#')
-        && trimmed.chars().skip(1).all(|c| c.is_ascii_hexdigit())
-    {
+    if is_hex_color(trimmed) {
         return trimmed.to_ascii_lowercase();
     }
     "#38bdf8".to_string()
@@ -488,7 +497,7 @@ pub(crate) async fn admin_list_custom_roles(
         return Err(StatusCode::FORBIDDEN);
     }
     let role_rows = sqlx::query(
-        "SELECT id, slug, name, prefix, color, priority FROM custom_roles ORDER BY priority DESC, id ASC"
+        "SELECT id, slug, name, prefix, color, color_to, animation, priority FROM custom_roles ORDER BY priority DESC, id ASC"
     )
     .fetch_all(&pool)
     .await
@@ -502,12 +511,14 @@ pub(crate) async fn admin_list_custom_roles(
             name: row.get("name"),
             prefix: row.get("prefix"),
             color: row.get("color"),
+            color_to: row.get("color_to"),
+            animation: row.get("animation"),
             priority: row.get("priority"),
         });
     }
 
     let assign_rows = sqlx::query(
-        "SELECT p.username, p.role_id, r.name AS role_name, r.prefix, r.color, r.priority, p.assigned_by, to_char(p.assigned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS assigned_at
+        "SELECT p.username, p.role_id, r.name AS role_name, r.prefix, r.color, r.color_to, r.animation, r.priority, p.assigned_by, to_char(p.assigned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS assigned_at
          FROM player_custom_roles p
          JOIN custom_roles r ON r.id = p.role_id
          ORDER BY r.priority DESC, p.username ASC"
@@ -524,6 +535,8 @@ pub(crate) async fn admin_list_custom_roles(
             role_name: row.get("role_name"),
             prefix: row.get("prefix"),
             color: row.get("color"),
+            color_to: row.get("color_to"),
+            animation: row.get("animation"),
             priority: row.get("priority"),
             assigned_by: row.get("assigned_by"),
             assigned_at: row.get("assigned_at"),
@@ -547,17 +560,28 @@ pub(crate) async fn admin_create_custom_role(
         return Err(StatusCode::BAD_REQUEST);
     }
     let color = sanitize_hex_color(input.color.as_deref());
+    let color_to = input.color_to.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    if color_to.is_some_and(|c| !is_hex_color(c)) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let color_to = color_to.map(str::to_ascii_lowercase);
+    let animation = input.animation.as_deref().unwrap_or("none");
+    if !["none", "flow", "pulse", "rainbow"].contains(&animation) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let priority = input.priority.unwrap_or(100).clamp(0, 1000);
     let slug = make_role_slug(name);
 
     sqlx::query(
-        "INSERT INTO custom_roles (slug, name, prefix, color, priority) VALUES ($1, $2, $3, $4, $5)"
+        "INSERT INTO custom_roles (slug, name, prefix, color, priority, color_to, animation) VALUES ($1, $2, $3, $4, $5, $6, $7)"
     )
     .bind(&slug)
     .bind(name)
     .bind(prefix)
     .bind(&color)
     .bind(priority)
+    .bind(&color_to)
+    .bind(animation)
     .execute(&pool)
     .await
     .map_err(|e| internal_error(e))?;
@@ -797,7 +821,7 @@ pub(crate) async fn internal_admin_sync(
     active_bans.sort();
 
     let prefix_rows = sqlx::query(
-        "SELECT p.username, r.prefix, r.color, r.priority
+        "SELECT p.username, r.prefix, r.color, r.color_to, r.animation, r.priority
          FROM player_custom_roles p
          JOIN custom_roles r ON r.id = p.role_id"
     )
@@ -811,6 +835,8 @@ pub(crate) async fn internal_admin_sync(
             username: row.get("username"),
             prefix: row.get("prefix"),
             color: row.get("color"),
+            color_to: row.get("color_to"),
+            animation: row.get("animation"),
             priority: row.get("priority"),
         });
     }

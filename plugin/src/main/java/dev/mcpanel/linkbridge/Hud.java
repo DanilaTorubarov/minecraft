@@ -223,26 +223,50 @@ final class Hud {
 
             p.sendPlayerListHeaderAndFooter(mm.deserialize(headerText), mm.deserialize(footerText));
 
-            // Animated asynchronous twinkling star next to each player's nickname + custom visual prefix
-            String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
+            p.playerListName(mm.deserialize(tabName(p)));
+        }
+    }
+
+    private String tabName(Player p) {
+        boolean en = plugin.languages.isEnglish(p);
+        int ping = p.getPing();
+        String pingColor = ping < 60 ? "#4ade80" : (ping < 130 ? "#facc15" : "#f87171");
+        // Animated asynchronous twinkling star next to each player's nickname + custom visual prefix
+        String playerStar = SPARKLES[(int) ((tabTick + Math.abs(p.getName().hashCode())) % SPARKLES.length)];
+        PlayerPrefixInfo pfx = plugin.playerPrefixes.get(p.getName().toLowerCase(Locale.ROOT));
+        String prefixTag = "";
+        if (plugin.staffMode.isStaffCharacter(p)) {
+            boolean isAdm = "admin".equalsIgnoreCase(plugin.staffRanks.get(p.getUniqueId()));
+            String rankTag = isAdm
+                ? "<color:#ef4444><bold>[Admin]</bold></color> "
+                : "<color:#38bdf8><bold>[Moder]</bold></color> ";
+            String hiddenTag = plugin.vanishedStaff.contains(p.getUniqueId())
+                ? "<color:#94a3b8>[Скрыт]</color> "
+                : "";
+            prefixTag = rankTag + hiddenTag;
+        } else if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
+            prefixTag = pfx.tag(System.currentTimeMillis()) + " ";
+        }
+        return "<color:#38bdf8>" + playerStar + "</color> " + prefixTag + "<color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
+    }
+
+    /** Moving prefixes need more than the usual once a second; only their owners are redrawn. */
+    void animatePrefixes() {
+        if (!plugin.isEnabled() || plugin.playerPrefixes.values().stream().noneMatch(PlayerPrefixInfo::animated)) return;
+        List<Player> animated = new ArrayList<>();
+        for (Player p : plugin.getServer().getOnlinePlayers()) {
             PlayerPrefixInfo pfx = plugin.playerPrefixes.get(p.getName().toLowerCase(Locale.ROOT));
-            String prefixTag = "";
-            if (plugin.staffMode.isStaffCharacter(p)) {
-                boolean isAdm = "admin".equalsIgnoreCase(plugin.staffRanks.get(p.getUniqueId()));
-                String rankTag = isAdm
-                    ? "<color:#ef4444><bold>[Admin]</bold></color> "
-                    : "<color:#38bdf8><bold>[Moder]</bold></color> ";
-                String hiddenTag = plugin.vanishedStaff.contains(p.getUniqueId())
-                    ? "<color:#94a3b8>[Скрыт]</color> "
-                    : "";
-                prefixTag = rankTag + hiddenTag;
-            } else if (pfx != null && pfx.prefix() != null && !pfx.prefix().isBlank()) {
-                String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
-                String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
-                prefixTag = "<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> ";
-            }
-            String nameFormat = "<color:#38bdf8>" + playerStar + "</color> " + prefixTag + "<color:#f8fafc>" + p.getName() + "</color> <color:#475569>[</color><color:" + pingColor + ">" + ping + (en ? "ms" : "мс") + "</color><color:#475569>]</color>";
-            p.playerListName(mm.deserialize(nameFormat));
+            if (pfx != null && pfx.animated()) animated.add(p);
+        }
+        if (animated.isEmpty()) return;
+        net.kyori.adventure.text.minimessage.MiniMessage mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
+        for (Player p : animated) {
+            if (plugin.isAuthenticated(p)) p.playerListName(mm.deserialize(tabName(p)));
+        }
+        var mgr = plugin.getServer().getScoreboardManager();
+        if (mgr != null) syncNametagPrefixes(mgr.getMainScoreboard(), animated, mm);
+        for (org.bukkit.scoreboard.Scoreboard board : plugin.playerScoreboards.values()) {
+            syncNametagPrefixes(board, animated, mm);
         }
     }
 
@@ -400,9 +424,7 @@ final class Hud {
             if (team == null) {
                 team = board.registerNewTeam(teamName);
             }
-            String safePrefix = pfx.prefix().replace("<", "").replace(">", "");
-            String safeColor = (pfx.color() != null && pfx.color().matches("^#[0-9a-fA-F]{6}$")) ? pfx.color() : "#38bdf8";
-            team.prefix(mm.deserialize("<color:" + safeColor + "><bold>" + safePrefix + "</bold></color> "));
+            team.prefix(mm.deserialize(pfx.tag(System.currentTimeMillis()) + " "));
             if (!team.hasEntry(target.getName())) {
                 team.addEntry(target.getName());
             }

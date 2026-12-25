@@ -2796,6 +2796,76 @@ html[data-low-performance='true'] .notification-dropdown { animation: none !impo
   margin-top: 2px;
 }
 
+/* Three levels per achievement: bronze, silver, gold. */
+.badge-levels { display: inline-flex; gap: 4px; flex: none; }
+.badge-level,
+.adv-medal {
+  --medal: var(--surface-soft);
+  border-radius: 50%;
+  border: 1px solid var(--frame);
+  background: radial-gradient(circle at 35% 25%, rgb(255 255 255 / 75%), transparent 45%), var(--medal);
+}
+.badge-level { width: 13px; height: 13px; }
+.badge-level[data-on] { border-color: color-mix(in srgb, var(--medal) 60%, var(--text)); }
+.badge-level[data-on][data-level='1'] { --medal: var(--medal-bronze); }
+.badge-level[data-on][data-level='2'] { --medal: var(--medal-silver); }
+.badge-level[data-on][data-level='3'] { --medal: var(--medal-gold); }
+
+.adv-grid {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 10px;
+}
+.adv-card { display: flex; gap: 11px; padding: 11px 13px; min-width: 0; }
+.adv-card[data-unlocked='true'] { border-color: var(--link); }
+.adv-medal { flex: none; width: 28px; height: 28px; margin-top: 2px; }
+.adv-medal[data-frame='challenge'] { border-radius: 5px; transform: rotate(45deg) scale(0.82); }
+.adv-medal[data-frame='goal'] { border-radius: 9px; }
+.adv-card[data-unlocked='true'] .adv-medal { --medal: var(--medal-gold); }
+.adv-body { display: grid; gap: 3px; min-width: 0; flex: 1; align-content: start; }
+.adv-body > strong { font-size: 13px; overflow-wrap: anywhere; }
+.adv-body > p { margin: 0; font-size: 12px; }
+.adv-meta { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.progress-tools { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.progress-general {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  column-gap: 26px;
+}
+.progress-general > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.progress-general dt { min-width: 0; }
+.progress-general dd { margin: 0; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.progress-table-wrap { overflow-x: auto; }
+.progress-updated { margin: 0; font-size: 12px; }
+
+/* Role prefixes: one colour, a gradient, or moving like in the game. */
+.prefix-text {
+  font-weight: 700;
+  color: transparent;
+  background: linear-gradient(90deg, var(--prefix-from), var(--prefix-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.prefix-text[data-animation='flow'] {
+  background-image: linear-gradient(90deg, var(--prefix-from), var(--prefix-to), var(--prefix-from));
+  background-size: 200% 100%;
+  animation: prefix-flow 3s linear infinite;
+}
+.prefix-text[data-animation='pulse'] { color: var(--prefix-from); background: none; animation: prefix-pulse 3s ease-in-out infinite; }
+.prefix-text[data-animation='rainbow'] {
+  background-image: linear-gradient(90deg in hsl longer hue, hsl(0 90% 60%), hsl(360 90% 60%));
+  background-size: 200% 100%;
+  animation: prefix-flow 3s linear infinite;
+}
+@keyframes prefix-flow { from { background-position: 0 0; } to { background-position: -200% 0; } }
+@keyframes prefix-pulse { 50% { color: var(--prefix-to); } }
+@media (prefers-reduced-motion: reduce) { .prefix-text { animation: none !important; } }
+
 .profile-progress-track {
   flex: 1;
   height: 7px;

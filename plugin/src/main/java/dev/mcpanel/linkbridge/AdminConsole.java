@@ -484,9 +484,11 @@ final class AdminConsole implements Listener {
                         String u = obj.has("username") ? obj.get("username").getAsString().toLowerCase(Locale.ROOT) : "";
                         String pfx = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
                         String clr = obj.has("color") ? obj.get("color").getAsString() : "#38bdf8";
+                        String clrTo = obj.has("color_to") && !obj.get("color_to").isJsonNull() ? obj.get("color_to").getAsString() : null;
+                        String anim = obj.has("animation") ? obj.get("animation").getAsString() : "none";
                         int prio = obj.has("priority") ? obj.get("priority").getAsInt() : 100;
                         if (!u.isEmpty() && !pfx.isEmpty()) {
-                            nextPrefixes.put(u, new PlayerPrefixInfo(pfx, clr, prio));
+                            nextPrefixes.put(u, new PlayerPrefixInfo(pfx, clr, clrTo, anim, prio));
                         }
                     }
                     plugin.playerPrefixes.keySet().retainAll(nextPrefixes.keySet());

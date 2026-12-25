@@ -13,6 +13,7 @@ import {
   type PlayerSearchEntry,
   type StatsAccount,
 } from '../lib/api'
+import GameProgressPanel from '../components/GameProgressPanel'
 import { useAuth } from '../lib/auth-context'
 import { formatDateTime, formatNumber } from '../lib/i18n'
 import { itemName } from '../lib/inventory'
@@ -25,13 +26,15 @@ import {
 } from '../lib/profileFeed'
 import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
-import { STAT_GROUPS, countersOf } from '../lib/statsFormat'
+import { STAT_GROUPS, countersOf, formatCount, formatDistance } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
 import PlayerHead from '../components/PlayerHead'
 import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.webp'
 import SortHeader from '../components/SortHeader'
 import WindowToolbar from '../components/WindowToolbar'
+
+const PROFILE_TABS = ['overview', 'stats', 'badges', 'advancements'] as const
 
 interface Props {
   visible: boolean
@@ -65,7 +68,7 @@ export default function PlayerProfilePage({
   const [query, setQuery] = useState('')
   const [directoryFilter, setDirectoryFilter] = useState<'all' | 'online' | 'game'>('all')
   const [directorySort, setDirectorySort] = useState<'online' | 'playtime' | 'name'>('online')
-  const [profileTab, setProfileTab] = useState<'overview' | 'stats'>('overview')
+  const [profileTab, setProfileTab] = useState<(typeof PROFILE_TABS)[number]>('overview')
   const [directoryState, setDirectoryState] = useState<{
     loaded: boolean
     players: PlayerSearchEntry[]
@@ -595,25 +598,19 @@ export default function PlayerProfilePage({
                 )}
               </section>
 
-              <div className="aero-tabs" role="tablist" aria-label={locale === 'en' ? 'Profile sections' : 'Разделы профиля'}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={profileTab === 'overview'}
-                  className="aero-tab"
-                  onClick={() => setProfileTab('overview')}
-                >
-                  {locale === 'en' ? 'Overview' : 'Обзор'}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={profileTab === 'stats'}
-                  className="aero-tab"
-                  onClick={() => setProfileTab('stats')}
-                >
-                  {locale === 'en' ? 'Statistics' : 'Статистика'}
-                </button>
+              <div className="aero-tabs" role="tablist" aria-label={t('profile.tabs')}>
+                {PROFILE_TABS.map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={profileTab === tab}
+                    className="aero-tab"
+                    onClick={() => setProfileTab(tab)}
+                  >
+                    {t(`profile.tab.${tab}`)}
+                  </button>
+                ))}
               </div>
 
               {profileTab === 'overview' && profile.contracts && (
@@ -655,7 +652,7 @@ export default function PlayerProfilePage({
                 </section>
               )}
 
-              {profileTab === 'overview' && profile.badges && profile.badges.length > 0 && (
+              {profileTab === 'badges' && profile.badges && profile.badges.length > 0 && (
                 <section className="section" aria-label={t('profile.badgesTitle')}>
                   <div className="section-head">
                     <h2>{t('profile.badgesTitle')}</h2>
@@ -664,11 +661,18 @@ export default function PlayerProfilePage({
                         unlocked: countUnlockedBadges(profile.badges),
                         total: profile.badges.length,
                       })}
+                      {' · '}
+                      {t('profile.badgeStars', {
+                        done: profile.badges.reduce((sum, badge) => sum + badge.level, 0),
+                        total: profile.badges.reduce((sum, badge) => sum + badge.goals.length, 0),
+                      })}
                     </span>
                   </div>
                   <div className="profile-badges-grid">
                     {profile.badges.map((badge) => {
                       const pct = badgeProgressPercent(badge.value, badge.target)
+                      const topLevel = badge.level === badge.goals.length
+                      const format = badge.id === 'veteran' ? formatDuration : badge.id === 'explorer' ? formatDistance : formatCount
                       return (
                         <div
                           key={badge.id}
@@ -677,17 +681,30 @@ export default function PlayerProfilePage({
                         >
                           <div className="profile-badge-head">
                             <strong>{t(`profile.badge.${badge.id}.title`)}</strong>
-                            {badge.unlocked && <span className="aero-badge">{t('profile.badgeUnlocked')}</span>}
+                            <span
+                              className="badge-levels"
+                              role="img"
+                              aria-label={t('profile.badgeLevel', { level: badge.level, total: badge.goals.length })}
+                            >
+                              {badge.goals.map((goal, index) => (
+                                <span key={goal} className="badge-level" data-level={index + 1} data-on={index < badge.level ? 'true' : undefined} />
+                              ))}
+                            </span>
                           </div>
                           <p className="muted" style={{ margin: 0, fontSize: 12 }}>
                             {t(`profile.badge.${badge.id}.desc`)}
                           </p>
-                          <div className="profile-progress-row">
-                            <div className="profile-progress-track">
-                              <div className="profile-progress-fill" style={{ width: `${pct}%` }} />
-                            </div>
-                            <span className="muted" style={{ fontSize: 11 }}>{pct}%</span>
+                          <div className="profile-progress-track">
+                            <div className="profile-progress-fill" style={{ width: `${pct}%` }} />
                           </div>
+                          <span className="adv-meta">
+                            {badge.goals.length === 1
+                              ? (badge.unlocked ? t('profile.badgeUnlocked') : '')
+                              : t(topLevel ? 'profile.badgeMax' : 'profile.badgeNext', {
+                                  value: format(badge.value, locale),
+                                  target: format(badge.target, locale),
+                                })}
+                          </span>
                         </div>
                       )
                     })}
@@ -757,6 +774,10 @@ export default function PlayerProfilePage({
                     </ul>
                   )}
                 </section>
+              )}
+
+              {(profileTab === 'stats' || profileTab === 'advancements') && (
+                <GameProgressPanel key={`${profile.uuid}:${reloadKey}`} uuid={profile.uuid} view={profileTab} />
               )}
 
               {profileTab === 'stats' && (statValues === null ? (

@@ -1,26 +1,35 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { playSound } from '../lib/sounds'
+import { PREFIX_ANIMATIONS, type PrefixAnimation, type PrefixLook } from '../lib/prefixStyle'
 import { useI18n } from '../lib/useI18n'
+import PrefixText from './PrefixText'
 
-type CustomRole = {
+type CustomRole = PrefixLook & {
   id: number
   slug: string
   name: string
   prefix: string
-  color: string
   priority: number
 }
 
-type RoleAssignment = {
+type RoleAssignment = PrefixLook & {
   username: string
   role_id: number
   role_name: string
   prefix: string
-  color: string
   priority: number
   assigned_by: string
   assigned_at: string
 }
+
+const ANIMATION_NAMES: Record<PrefixAnimation, { en: string; ru: string }> = {
+  none: { en: 'None', ru: 'Без анимации' },
+  flow: { en: 'Flowing gradient', ru: 'Бегущий градиент' },
+  pulse: { en: 'Pulse', ru: 'Пульсация' },
+  rainbow: { en: 'Rainbow', ru: 'Радуга' },
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/
 
 type Props = {
   visible: boolean
@@ -40,6 +49,9 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
   const [name, setName] = useState('')
   const [prefix, setPrefix] = useState('')
   const [color, setColor] = useState('#38bdf8')
+  const [gradient, setGradient] = useState(false)
+  const [colorTo, setColorTo] = useState('#a855f7')
+  const [animation, setAnimation] = useState<PrefixAnimation>('none')
   const [priority, setPriority] = useState('100')
 
   // Assign role fields
@@ -79,6 +91,10 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
     }
   }, [visible, en, onError])
 
+  const previewColor = HEX.test(color) ? color : '#38bdf8'
+  const previewColorTo = HEX.test(colorTo) ? colorTo : '#a855f7'
+  const look: PrefixLook = { color: previewColor, color_to: gradient ? previewColorTo : null, animation }
+
   const handleCreateRole = async (e: FormEvent) => {
     e.preventDefault()
     onError('')
@@ -98,7 +114,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
         body: JSON.stringify({
           name: trimmedName,
           prefix: trimmedPrefix,
-          color: /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#38bdf8',
+          ...look,
           priority: Math.max(0, Math.min(1000, Number.parseInt(priority, 10) || 100)),
         }),
       })
@@ -185,8 +201,6 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
     }
   }
 
-  const previewColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#38bdf8'
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div>
@@ -195,8 +209,8 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
         </h3>
         <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
           {en
-            ? 'Create visual role badges and assign them to players. Synced to Tab List and player nametags.'
-            : 'Создавайте визуальные роли с цветным префиксом и назначайте игрокам. Отображается в табе и над головой.'}
+            ? 'Create prefixes in one color, a gradient or with animation, and assign them to players. Synced to Tab List and player nametags.'
+            : 'Создавайте префиксы: одним цветом, градиентом или с анимацией, и назначайте игрокам. Отображается в табе и над головой.'}
         </p>
       </div>
 
@@ -255,6 +269,37 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
               />
             </div>
           </label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={gradient} onChange={(e) => setGradient(e.target.checked)} />
+              {en ? 'Second color (gradient)' : 'Второй цвет (градиент)'}
+            </label>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                type="color"
+                value={previewColorTo}
+                disabled={!gradient}
+                onChange={(e) => setColorTo(e.target.value)}
+                aria-label={en ? 'Pick the second color' : 'Выбрать второй цвет'}
+                style={{ width: 'var(--control-h)', height: 'var(--control-h)', padding: 2, borderRadius: 6, border: '1px solid var(--frame)', background: 'var(--surface-soft)' }}
+              />
+              <input
+                type="text"
+                maxLength={7}
+                value={colorTo}
+                disabled={!gradient}
+                onChange={(e) => setColorTo(e.target.value)}
+                aria-label={en ? 'Second color code' : 'Код второго цвета'}
+                style={{ width: 92 }}
+              />
+            </div>
+          </div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
+            <span>{en ? 'Animation' : 'Анимация'}</span>
+            <select value={animation} onChange={(e) => setAnimation(e.target.value as PrefixAnimation)}>
+              {PREFIX_ANIMATIONS.map((id) => <option key={id} value={id}>{ANIMATION_NAMES[id][locale]}</option>)}
+            </select>
+          </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
             <span>{en ? 'Priority' : 'Приоритет'}</span>
             <input
@@ -280,9 +325,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
                 border: '1px solid var(--frame)',
               }}
             >
-              <span style={{ color: previewColor, fontWeight: 700, marginRight: 5 }}>
-                {prefix.trim() || '[VIP]'}
-              </span>
+              <PrefixText text={prefix.trim() || '[VIP]'} look={look} />{' '}
               PlayerName
             </span>
           </div>
@@ -322,8 +365,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
                   fontSize: 12,
                 }}
               >
-                <span style={{ width: 10, height: 10, borderRadius: 99, background: role.color, display: 'inline-block' }} />
-                <span style={{ color: role.color, fontWeight: 700 }}>{role.prefix}</span>
+                <PrefixText text={role.prefix} look={role} />
                 <span>{role.name}</span>
                 <span style={{ color: 'var(--muted)' }}>#{role.priority}</span>
                 <button
@@ -394,7 +436,7 @@ export default function AdminRolesTab({ visible, onError, onSuccess }: Props) {
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong>{a.username}</strong>
-                  <span style={{ color: a.color, fontWeight: 700 }}>{a.prefix}</span>
+                  <PrefixText text={a.prefix} look={a} />
                   <span style={{ color: 'var(--muted)' }}>({a.role_name})</span>
                 </div>
                 <button
