@@ -113,6 +113,12 @@ final class WebMap {
                                 .depthTestEnabled(false)
                                 .detail(detail)
                                 .build();
+                        if (plugin.spawnArea.zoneTouchesSpawn(plugin.getServer().getWorld(pb.world), pb.x, pb.z, effRadius)) {
+                            int spawn = PrivateRules.SPAWN_RADIUS;
+                            zone.getHoles().add(de.bluecolored.bluemap.api.math.Shape.createRect(
+                                Math.max(-spawn, PrivateRules.minCoord(pb.x, effRadius)), Math.max(-spawn, PrivateRules.minCoord(pb.z, effRadius)),
+                                Math.min(spawn, PrivateRules.maxCoord(pb.x, effRadius)) + 1, Math.min(spawn, PrivateRules.maxCoord(pb.z, effRadius)) + 1));
+                        }
                         markerSet.getMarkers().put(shapeId, zone);
                     }
                 }

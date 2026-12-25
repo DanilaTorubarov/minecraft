@@ -143,7 +143,7 @@
 - Configured for `minecraft:overworld` and `minecraft:the_nether`; `mine_world` and `the_end` remain un-obfuscated.
 - Orebfuscator follows Bukkit block events only. Raid explosions clear blocks with `setType`, so they go through `clearRaidBlock`, which calls Orebfuscator's service (`OrebfuscatorBridge`) one tick later. Use it for any new raid block removal, or fake ores stay on the opened wall.
 - `NullSight 1.0.0` (corrupted chunk palettes on `26.4.1`) and `NeoAntiXray 5.0` (behavioral only) were removed.
-- Spawn protection is disabled in vanilla (`spawn-protection=0`, `SPAWN_PROTECTION: "0"`); **LinkBridge** provides the custom 200×200 spawn protection.
+- Spawn protection is disabled in vanilla (`spawn-protection=0`, `SPAWN_PROTECTION: "0"`); **LinkBridge** provides the custom 200×200 spawn protection. A private zone never covers it: a core whose basic zone would touch the spawn is refused before anything is registered, and a zone enlarged by fuel is cut at the border (`getProtectingBlock` answers nobody inside the spawn).
 
 ## Player skin uploads
 - `GET /api/players/{uuid}/skin` and multipart `POST` are session-protected and owner-only (`404` otherwise), with `Cache-Control: no-store`. POST requires `X-Player-Skin: upload`, `file` and `model` (`classic`/`slim`). Fully decode the PNG, enforce ≤256 KiB and 64×64/64×32, then re-encode to strip metadata. Accepted uploads return `202`; active uploads `409`, accepted-upload cooldown (30 s) `429`.

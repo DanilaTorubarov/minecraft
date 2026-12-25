@@ -296,6 +296,7 @@ final class Raids implements Listener {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
+                    if (plugin.spawnArea.isInSpawnZone(world, cx + dx, cz + dz)) continue;
                     Block b = world.getBlockAt(cx + dx, cy + dy, cz + dz);
                     if (PrivateRules.isRaidLootContainer(b.getType().name())) {
                         explodeRaidContainer(breach, b);

@@ -260,6 +260,15 @@ final class PrivateGuard implements Listener {
 
                 Location loc = block.getLocation();
 
+                if (plugin.spawnArea.zoneTouchesSpawn(loc.getWorld(), loc.getBlockX(), loc.getBlockZ(), 8)) {
+                    event.setCancelled(true);
+                    plugin.mining.resyncBlockNextTick(player, block);
+                    player.sendMessage(plugin.languages.tr(player,
+                        "§c[Приват] Слишком близко к спавну: зона привата не может заходить на спавн. Отойдите ещё на несколько блоков.",
+                        "§c[Private] Too close to spawn: a private zone cannot cover the spawn. Move a few blocks further away."));
+                    return;
+                }
+
                 PlacedPrivateBlock overlapping = plugin.privateBlocks.findForeignOverlapAtPlacement(player.getUniqueId(), loc, 8);
                 if (overlapping == null) {
                     PlacedPrivateBlock pointOverlap = plugin.privateBlocks.getProtectingBlock(loc);
