@@ -11,6 +11,7 @@ import LiveWallpaper from './LiveWallpaper'
 import ClickWaves from './ClickWaves'
 import PlayerApp from './PlayerApp'
 import PlayerHead from './PlayerHead'
+import JoinGuide from './JoinGuide'
 import { useStatistics } from '../lib/useStatistics'
 import MarketplacePage from '../pages/MarketplacePage'
 import StatisticsPage from '../pages/StatisticsPage'
@@ -139,6 +140,7 @@ function Shell() {
     location.pathname === '/login' ||
     location.pathname === '/register' ||
     location.pathname === '/forgot-password'
+  const joinPage = location.pathname === '/login' || location.pathname === '/register'
   const [leaving, setLeaving] = useState(false)
   const [logoutError, setLogoutError] = useState('')
   const [openWindows, setOpenWindows] = useState<DesktopWindowId[]>(() =>
@@ -1138,8 +1140,9 @@ function Shell() {
               {user === null ? <><NavLink to="/register" className="btn btn-quiet">{t('account.register')}</NavLink><NavLink to="/login" className="btn btn-quiet">{t('account.login')}</NavLink></> : <><NavLink to="/cabinet" end className="btn btn-quiet">{t('account.overview')}</NavLink><NavLink to="/cabinet/security" className="btn btn-quiet">{t('account.security')}</NavLink></>}
             </nav>
           </div>
-          <div className={`workspace ${authPage ? 'workspace-auth' : ''}`}>
-            {authPage && <aside className="welcome-scene" aria-label={t('account.welcomeTitle')}>
+          <div className={`workspace ${authPage ? 'workspace-auth' : ''} ${joinPage ? 'workspace-join' : ''}`}>
+            {joinPage && <aside className="join-scene"><JoinGuide formLink /></aside>}
+            {authPage && !joinPage && <aside className="welcome-scene" aria-label={t('account.welcomeTitle')}>
               <img className="welcome-icon" src={globeIcon} alt="" />
               <div><h2>{t('account.sceneTitle')}</h2><p>{t('account.sceneBody')}</p></div>
               <div className="scene-caption"><img src={firewallOnIcon} alt="" /><div><strong>{t('account.sceneSecurityTitle')}</strong><span>{t('account.sceneSecurityBody')}</span></div></div>

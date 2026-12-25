@@ -29,3 +29,26 @@ export function onServerDataInvalidated(
   listeners.add(scopedListener)
   return () => listeners.delete(scopedListener)
 }
+
+let roundsPlaying = 0
+
+/** A game is still showing a round whose result the server already knows. */
+export function resultsHeld(): boolean {
+  return roundsPlaying > 0
+}
+
+/**
+ * Keeps every balance on screen as it was until the round has been shown to its end.
+ * Call before the stake is sent; the returned function, safe to call twice, lets the
+ * windows read the new balance.
+ */
+export function holdResults(): () => void {
+  let held = true
+  roundsPlaying += 1
+  return () => {
+    if (!held) return
+    held = false
+    roundsPlaying -= 1
+    if (roundsPlaying === 0) invalidateServerData('stats')
+  }
+}

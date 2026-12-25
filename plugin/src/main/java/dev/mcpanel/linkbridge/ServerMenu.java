@@ -54,11 +54,11 @@ final class ServerMenu {
             List.of("Перенестись к своей кровати", "или якорю возрождения."),
             List.of("Go to your bed", "or respawn anchor.")));
         menu.put(5, run(Material.ENDER_PEARL, "rtp", "Случайное место", "Random place",
-            List.of("200–950 блоков от центра мира.", "Раз в час."),
-            List.of("200 to 950 blocks from the centre.", "Once an hour.")));
+            List.of("200–950 блоков от центра мира.", "Раз в 10 минут."),
+            List.of("200 to 950 blocks from the centre.", "Once every 10 minutes.")));
         menu.put(6, run(Material.ENDER_EYE, "rtp far", "Случайное место вдали", "Far random place",
-            List.of("1100–4800 блоков от центра мира.", "Там меньше игроков. Раз в час."),
-            List.of("1,100 to 4,800 blocks from the centre.", "Fewer people live there. Once an hour.")));
+            List.of("1100–4800 блоков от центра мира.", "Там меньше игроков. Раз в 10 минут."),
+            List.of("1,100 to 4,800 blocks from the centre.", "Fewer people live there. Once every 10 minutes.")));
         // Home and mine
         menu.put(11, run(Material.LODESTONE, "ps", "Мои приваты", "My privates",
             List.of("Купить ядро, посмотреть топливо,", "вернуться домой.", "Первое ядро: " + ServerRules.number(rules.privatePrices()[0], false) + " монет."),

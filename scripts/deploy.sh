@@ -45,11 +45,25 @@ if [[ -s "$conflicts" ]]; then
 fi
 rm -f "$conflicts"
 
+# The commit the game server last started with. Noted before the checkout moves, so a
+# deployment that fails halfway still restarts the game on the next try.
+game_commit_file=.git/oasis-game-commit
+[[ -s "$game_commit_file" ]] || git rev-parse HEAD > "$game_commit_file"
+
 git switch main
 git merge --ff-only "$commit"
 if [[ "$(git rev-parse HEAD)" != "$commit" ]]; then
   echo 'Checkout is ahead of the tested commit; refusing to deploy another revision' >&2
   exit 1
+fi
+
+# Players stay online when a release does not touch the game. Anything git cannot
+# answer counts as a change. Compose itself recreates purpur when compose.yaml or
+# its variables change.
+restart_game=1
+if git diff --quiet "$(cat "$game_commit_file")" "$commit" -- \
+  plugin mc-config/purpur scripts/build-plugin.sh; then
+  restart_game=0
 fi
 
 compose() { docker compose --env-file .env.docker "$@"; }
@@ -82,7 +96,10 @@ fi
 if grep -Eq '^TELEGRAM_BOT_TOKEN=.+' .env.docker; then
   compose --profile tg-bot build tg-bot
 fi
-./scripts/build-plugin.sh
+# Never replace the jar of a game server that keeps running.
+if (( restart_game )); then
+  ./scripts/build-plugin.sh
+fi
 compose up -d db app purpur velocity
 # The Caddyfile is a single-file bind mount. Docker pins that mount to the
 # file's inode, so a checkout that replaces the file (git merge, editors that
@@ -91,7 +108,12 @@ compose up -d db app purpur velocity
 # the committed routing table (e.g. /map/*) actually takes effect.
 compose up -d --no-deps --force-recreate proxy
 # Plugin jars are bind-mounted; Compose does not detect changes to their contents.
-compose restart purpur
+if (( restart_game )); then
+  compose restart purpur
+else
+  echo 'The plugin and game settings did not change: the game server was not restarted'
+fi
+printf '%s\n' "$commit" > "$game_commit_file"
 if grep -Eq '^DISCORD_BOT_TOKEN=.+' .env.docker; then
   compose --profile bot up -d bot
 fi

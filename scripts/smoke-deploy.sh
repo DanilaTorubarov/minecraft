@@ -109,13 +109,31 @@ if [[ ! -f "$purpur_log" ]]; then
   fail "Missing Purpur log file: ${purpur_log}"
 fi
 
-if ! grep -Fq "Enabling LinkBridge v${version}" "$purpur_log"; then
+# The log is rotated daily, and a website release leaves the game running, so its
+# startup may be in an older file: take the newest one that contains a startup.
+startup_log="$(mktemp)"
+trap 'rm -f "$startup_log"' EXIT
+while IFS= read -r file; do
+  case "$file" in
+    *.gz) gzip -dc "$file" > "$startup_log" ;;
+    *) cat "$file" > "$startup_log" ;;
+  esac
+  if grep -Fq 'Starting minecraft server version' "$startup_log"; then
+    purpur_log="$file"
+    break
+  fi
+done < <(printf '%s\n' "$purpur_log"; ls -t mc/purpur/logs/*.log.gz 2>/dev/null || true)
+if ! grep -Fq 'Starting minecraft server version' "$startup_log"; then
+  cat "$purpur_log" > "$startup_log"
+fi
+
+if ! grep -Fq "Enabling LinkBridge v${version}" "$startup_log"; then
   fail "Purpur log does not confirm Enabling LinkBridge v${version}"
 fi
 pass "Purpur enabled LinkBridge v${version}"
 
 for plug in AuthMe BlueMap GrimAC SkinsRestorer floodgate ViaVersion ViaBackwards; do
-  if ! grep -Fq "$plug" "$purpur_log"; then
+  if ! grep -Fq "$plug" "$startup_log"; then
     fail "Expected plugin '${plug}' not mentioned in ${purpur_log}"
   fi
 done

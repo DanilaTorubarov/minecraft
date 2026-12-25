@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, getStats, sharedMessage, type StatsView } from './api'
-import { onServerDataInvalidated } from './serverData'
+import { onServerDataInvalidated, resultsHeld } from './serverData'
 import { lowPerformanceEnabled } from './performanceSetting'
 import { pollLive } from './live'
 
@@ -14,15 +14,22 @@ export function useStatistics(userId: number | undefined) {
     const ownerId = userId
     let active = true
     let pending = false
+    let again = false
     async function refresh() {
-      if (pending) return
+      // The end of the round asks again, so nothing is missed.
+      if (resultsHeld()) return
+      if (pending) { again = true; return }
       pending = true
       try {
         const stats = await getStats()
-        if (active) { setSnapshot({ userId: ownerId, stats }); setFailure(null) }
+        // An answer from before the round, or one that already knows how it ends.
+        if (active && !resultsHeld()) { setSnapshot({ userId: ownerId, stats }); setFailure(null) }
       } catch (error) {
         if (active) setFailure({ userId: ownerId, message: (error instanceof ApiError ? sharedMessage(error.status) : null) ?? 'Could not load your statistics. Try again.' })
-      } finally { pending = false }
+      } finally {
+        pending = false
+        if (again && active) { again = false; void refresh() }
+      }
     }
     void refresh()
     const refreshVisible = () => { if (document.visibilityState === 'visible') void refresh() }

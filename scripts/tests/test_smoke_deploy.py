@@ -1,4 +1,5 @@
 """Unit tests for scripts/smoke-deploy.sh using fake docker and curl commands."""
+import gzip
 import os
 from pathlib import Path
 import subprocess
@@ -100,6 +101,18 @@ class SmokeDeployTests(unittest.TestCase):
         result = self.run_smoke()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn('[OK] All post-deploy smoke checks passed.', result.stdout)
+
+    def test_startup_is_found_in_a_rotated_log(self):
+        logs = self.project / 'mc/purpur/logs'
+        started = 'Starting minecraft server version 26.4.1\n' + (logs / 'latest.log').read_text()
+        (logs / 'latest.log').write_text('a new day\n')
+        with gzip.open(logs / '2026-12-25-1.log.gz', 'wt') as log:
+            log.write(started)
+        result = self.run_smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A later start without the plugin must not be excused by the older log.
+        (logs / 'latest.log').write_text('Starting minecraft server version 26.4.1\n')
+        self.assertNotEqual(self.run_smoke().returncode, 0)
 
     def test_wrong_api_me_status_fails(self):
         result = self.run_smoke(FAKE_ME_CODE='200')

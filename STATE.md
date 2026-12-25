@@ -3,6 +3,7 @@
 ## Guide, /menu, mine trips, joined privates — 2026-12-25
 
 - Website guide rewritten (first steps, topics with a live table of private sizes, all commands); `/help` rewritten; new `/menu`.
+- Sign-in, registration and the Guide's first tab start with `JoinGuide`: server address, three steps, Discord and Telegram links. Address and links live in `frontend/src/lib/community.ts`.
 - Pocket coins drop with a killed player's head; in-game casino names the reason of a refusal; short notices moved above the hotbar; Grim alerts and kicks reach the website and Discord, inventory-move check only reports.
 - Mine: leaving by teleport ends the trip, ores grow back after restarts, a failed entry returns the attempt, landing places are prepared in the background.
 - Starter quests count one-off work done before the quest came up (`QuestLog.countEarlierWork`).
@@ -50,7 +51,7 @@
   - `keepInventory` and `keepLevel` inside spawn (no `GravesSystem` death chests on spawn), natural mob spawning disabled (armor stands allowed), 30s PvP combat border knockback.
   - Spawn PvP Arena enabled at `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
   - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.
-  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` with private/structure avoidance (first 5 attempts), shared cooldowns (`1h` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
+  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` with private/structure avoidance (first 5 attempts), shared cooldowns (`10m` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
   - In-game `/casino [roulette|mines]` + right-click triggers on spawn slots (`7 157..159 -38`, `7 157..159 -36`) and roulette table (`3..4 157..158 -43..-40`) with `Shift + RMB` admin bypass.
   - 12 per-player RU/EN `TextDisplay` spawn holograms synced with `/lang` (chunk pre-load + 5s auto-respawn); 5 bilingual `FancyNpcs`.
   - Fixed offline `/whitelist add` (`proxies.velocity.online-mode: false` in `paper-global.yml` to match Velocity).

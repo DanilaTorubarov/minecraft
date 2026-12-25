@@ -94,7 +94,11 @@ merge, so a stale local copy can neither block a deployment nor be overwritten.
 Do not edit tracked files directly on the server. Both builds complete before running services are changed. The workflow
 does not copy its test environment file to production.
 
-Deployments restart Purpur to load LinkBridge and can briefly disconnect players.
+A deployment restarts Purpur, which disconnects players briefly, only when `plugin/`,
+`mc-config/purpur/` or `scripts/build-plugin.sh` changed since the game last started
+(its commit is in `.git/oasis-game-commit`), or when Compose recreates it for a changed
+`compose.yaml` or variable. A website or bot release leaves players online. To force a
+restart on the next deployment, write anything invalid into that file.
 Worlds, AuthMe data, secrets, and Docker volumes persist. Schema migrations run
 when the app starts. The pipeline does not make backups or automatically roll
 back database migrations; keep operational backups using `scripts/export.sh`.

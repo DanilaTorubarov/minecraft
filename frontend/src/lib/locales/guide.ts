@@ -6,6 +6,21 @@ import type { LocaleDict } from './types.ts'
  */
 export const guide: LocaleDict = {
   en: {
+    'join.title': 'How to join the server',
+    'join.toForm': 'I have an account: go to sign-in',
+    'join.address': 'Server address',
+    'join.copy': 'Copy address',
+    'join.open.title': 'Open Minecraft',
+    'join.open.body': 'On a computer: Java Edition, the newest version is best.\nOn a phone or tablet: the regular Minecraft app (Bedrock).',
+    'join.add.title': 'Add the server',
+    'join.add.body': 'On a computer: Multiplayer, then Add Server. Paste `{address}`.\nOn a phone: Play, Servers, Add Server. The address is the same, the port is `{port}`.',
+    'join.password.title': 'Join and choose a password',
+    'join.password.body': 'Open the chat in the game and type `/reg password password`, with your own password both times.\nNext time, type `/login password`. You do not need an account on this website to play.',
+    'join.social': 'News, chat and help',
+    'join.discord': 'Discord',
+    'join.channel': 'Telegram channel',
+    'join.chat': 'Telegram chat',
+
     'guide.title': 'Server Guide',
     'guide.subtitle': 'In the game, type /menu for a window with every feature, or /help for this guide in chat.',
     'guide.tabs': 'Parts of the guide',
@@ -74,7 +89,7 @@ export const guide: LocaleDict = {
     'guide.topic.travel.how':
       '`/spawn` takes you to spawn, and `/back` returns you while you are still there.\n`/bed` takes you to your bed or respawn anchor.\n`/rtp` drops you 200 to 950 blocks from the centre, on the part of the world shown on the website map.\n`/rtp far` drops you 1,100 to 4,800 blocks away, where there are fewer people.',
     'guide.topic.travel.tips':
-      'Stand still for 5 seconds after the command. If you move, the teleport is cancelled.\nYou can use `/spawn` or `/bed` once a minute, and `/rtp` or `/rtp far` once an hour.\nTeleports do not work during a fight with a player.\nJump into Shrek’s mouth at spawn for a free trip far away.',
+      'Stand still for 5 seconds after the command. If you move, the teleport is cancelled.\nYou can use `/spawn` or `/bed` once a minute, and `/rtp` or `/rtp far` once every 10 minutes.\nTeleports do not work during a fight with a player.\nJump into Shrek’s mouth at spawn for a free trip far away.',
     'guide.topic.spawn.title': 'Spawn and death',
     'guide.topic.spawn.short': 'What is safe and what happens to your things',
     'guide.topic.spawn.what': 'Spawn is the 240×240 block square in the middle of the world. Nobody can fight, build or break blocks there, except in the arena, where players can fight.',
@@ -230,6 +245,21 @@ export const guide: LocaleDict = {
     'guide.cmd.actionbar': 'Hide or show the hints above the hotbar',
   },
   ru: {
+    'join.title': 'Как зайти на сервер',
+    'join.toForm': 'Уже есть аккаунт? Ко входу на сайт',
+    'join.address': 'Адрес сервера',
+    'join.copy': 'Скопировать адрес',
+    'join.open.title': 'Откройте Minecraft',
+    'join.open.body': 'На компьютере: Java Edition, лучше самой новой версии.\nНа телефоне или планшете: обычное приложение Minecraft (Bedrock).',
+    'join.add.title': 'Добавьте сервер',
+    'join.add.body': 'На компьютере: «Сетевая игра», затем «Добавить». Вставьте `{address}`.\nНа телефоне: «Играть», «Серверы», «Добавить сервер». Адрес тот же, порт `{port}`.',
+    'join.password.title': 'Зайдите и придумайте пароль',
+    'join.password.body': 'Откройте чат в игре и введите `/reg пароль пароль`, оба раза свой пароль.\nВ следующий раз введите `/login пароль`. Аккаунт на сайте для игры не нужен.',
+    'join.social': 'Новости, общение и помощь',
+    'join.discord': 'Discord',
+    'join.channel': 'Telegram-канал',
+    'join.chat': 'Telegram-чат',
+
     'guide.title': 'Гайд по серверу',
     'guide.subtitle': 'В игре введите /menu, чтобы открыть окно со всеми функциями, или /help, чтобы прочитать гайд в чате.',
     'guide.tabs': 'Разделы гайда',
@@ -298,7 +328,7 @@ export const guide: LocaleDict = {
     'guide.topic.travel.how':
       '`/spawn` переносит на спавн, а `/back` возвращает обратно, пока вы ещё там.\n`/bed` переносит к вашей кровати или якорю возрождения.\n`/rtp` переносит в случайное место в 200–950 блоках от центра. Эта часть мира видна на карте сайта.\n`/rtp far` переносит дальше, на 1100–4800 блоков, где меньше игроков.',
     'guide.topic.travel.tips':
-      'После команды постойте на месте 5 секунд. Если сдвинуться, телепорт отменится.\n`/spawn` и `/bed` можно использовать раз в минуту, `/rtp` и `/rtp far` — раз в час.\nВо время боя с игроком телепорты не работают.\nПрыгните в рот Шреку на спавне, и он бесплатно отправит вас далеко от центра.',
+      'После команды постойте на месте 5 секунд. Если сдвинуться, телепорт отменится.\n`/spawn` и `/bed` можно использовать раз в минуту, `/rtp` и `/rtp far` — раз в 10 минут.\nВо время боя с игроком телепорты не работают.\nПрыгните в рот Шреку на спавне, и он бесплатно отправит вас далеко от центра.',
     'guide.topic.spawn.title': 'Спавн и смерть',
     'guide.topic.spawn.short': 'Где безопасно и что будет с вещами',
     'guide.topic.spawn.what': 'Спавн — это квадрат 240×240 блоков в центре мира. Там нельзя драться, строить и ломать блоки. Исключение — арена: на ней можно сражаться.',

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, getMinigameFullState, playMinefall } from '../lib/api'
-import { invalidateServerData } from '../lib/serverData'
+import { holdResults } from '../lib/serverData'
 import { demoPlayMinefall } from '../lib/demoMinigames'
 import {
   clampBet,
@@ -310,6 +310,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const [error, setError] = useState('')
   const [activeRound, setActiveRound] = useState<MinefallRound | null>(null)
   const [liveMultiplierX100, setLiveMultiplierX100] = useState(0)
+  const [liveDepth, setLiveDepth] = useState(0)
   const [history, setHistory] = useState<MinefallRound[]>([])
 
   const clampedBet = clampBet(bet, rules.min_bet, rules.max_bet, balance)
@@ -339,7 +340,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
   const shakeRef = useRef<number>(0)
   const pickAngleRef = useRef<number>(0)
   const pickSpinVelRef = useRef<number>(0)
-  const pendingSettlementRef = useRef<{ balance: number; payerUuid: string; bankCoins: number } | null>(null)
+  const pendingSettlementRef = useRef<{ round: MinefallRound; payerUuid: string; bankCoins: number } | null>(null)
+  const showBalancesRef = useRef<(() => void) | null>(null)
   const activeRoundRef = useRef<MinefallRound | null>(null)
   const turboRef = useRef(turbo)
   const mutedRef = useRef(muted)
@@ -375,6 +377,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     return () => {
       unmountedRef.current = true
       if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current)
+      showBalancesRef.current?.()
+      showBalancesRef.current = null
     }
   }, [demo])
 
@@ -505,6 +509,25 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     return { procedural, imgs, picks }
   }, [])
 
+  /** The round has been shown to its end: only now its balance, history and streak may appear. */
+  const settleRound = useCallback(() => {
+    const pending = pendingSettlementRef.current
+    pendingSettlementRef.current = null
+    if (pending) {
+      const { round } = pending
+      setHistory((prev) => [round, ...prev].slice(0, 12))
+      if (round.reel_outcome === 'cross') {
+        const firstMiss = pityStreakRef.current === 0
+        setPityMaxBet((prev) => (firstMiss ? round.base_bet : Math.min(prev, round.base_bet)))
+      }
+      setPityStreak(round.pity_streak)
+      if (demo) onDemoBalanceChange?.(round.balance)
+      else applySettledRef.current(round.balance, pending.payerUuid, pending.bankCoins)
+    }
+    showBalancesRef.current?.()
+    showBalancesRef.current = null
+  }, [demo, onDemoBalanceChange])
+
   const finishDropImmediately = useCallback(() => {
     const sim = simRef.current
     const round = activeRoundRef.current
@@ -513,9 +536,10 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       stepMinefallTick(sim)
     }
     setLiveMultiplierX100(round.multiplier_x100)
+    settleRound()
     if (round.payout > 0) playSfx('win')
     setPhase('result')
-  }, [playSfx])
+  }, [playSfx, settleRound])
 
   const triggerPlay = useCallback(async (overrideBonusTier?: PickaxeTier | null) => {
     if (busy || phaseRef.current !== 'idle' && phaseRef.current !== 'result' && phaseRef.current !== 'miss') return
@@ -531,6 +555,8 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     setError('')
     setBusy(true)
     setLiveMultiplierX100(0)
+    setLiveDepth(0)
+    if (!demo) showBalancesRef.current ??= holdResults()
     setShowBonusModal(false)
     setShowAutoMenu(false)
 
@@ -562,13 +588,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
       activeRoundRef.current = round
       setActiveRound(round)
-      setPityStreak(round.pity_streak)
-      if (round.reel_outcome === 'cross') {
-        const firstMiss = pityStreakRef.current === 0
-        setPityMaxBet((prev) => (firstMiss ? round.base_bet : Math.min(prev, round.base_bet)))
-      }
-      pendingSettlementRef.current = { balance: round.balance, payerUuid: payer.uuid, bankCoins }
-      setHistory((prev) => [round, ...prev].slice(0, 12))
+      pendingSettlementRef.current = { round, payerUuid: payer.uuid, bankCoins }
 
       particlesRef.current = []
       popupsRef.current = []
@@ -579,11 +599,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       if (round.reel_outcome === 'cross') {
         reelOutcomeRef.current = 'cross'
         if (reducedMotion) {
-          const pending = pendingSettlementRef.current
-          if (pending) {
-            pendingSettlementRef.current = null
-            if (demo) { onDemoBalanceChange?.(pending.balance) } else { applySettled(pending.balance, pending.payerUuid, pending.bankCoins); invalidateServerData('stats') }
-          }
+          settleRound()
           playSfx('miss')
           setPhase('miss')
           missTimerRef.current = 200
@@ -601,11 +617,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
           while (!sim.done) stepMinefallTick(sim)
           previewGridRef.current = sim.grid
           setLiveMultiplierX100(round.multiplier_x100)
-          const pending = pendingSettlementRef.current
-          if (pending) {
-            pendingSettlementRef.current = null
-            if (demo) { onDemoBalanceChange?.(pending.balance) } else { applySettled(pending.balance, pending.payerUuid, pending.bankCoins); invalidateServerData('stats') }
-          }
+          settleRound()
           if (round.payout > 0) playSfx('win')
           setPhase('result')
         } else if (round.mode === 'bonus_buy') {
@@ -622,6 +634,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
       }
     } catch (failure) {
       if (unmountedRef.current) return
+      settleRound()
       setAutoRemaining(0)
       if (failure instanceof ApiError && failure.status === 412) {
         window.dispatchEvent(new Event('economy-policy-changed'))
@@ -633,7 +646,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
     } finally {
       if (!unmountedRef.current) setBusy(false)
     }
-  }, [applySettled, bankCoins, busy, clampedBet, demo, locale, onDemoBalanceChange, payer.uuid, playSfx, rules])
+  }, [bankCoins, busy, clampedBet, demo, locale, payer.uuid, playSfx, rules, settleRound])
 
   // Auto-spin scheduler
   useEffect(() => {
@@ -745,12 +758,7 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
         spinTimerRef.current -= dtMs
         if (spinTimerRef.current <= 0) {
           if (reelOutcomeRef.current === 'cross') {
-            const pending = pendingSettlementRef.current
-            if (pending) {
-              pendingSettlementRef.current = null
-              applySettledRef.current(pending.balance, pending.payerUuid, pending.bankCoins)
-              invalidateServerData('stats')
-            }
+            settleRound()
             playSfx('miss')
             missTimerRef.current = turboRef.current ? 300 : 620
             setPhase('miss')
@@ -852,18 +860,14 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
               const px = SHAFT_LEFT + (ev.x / 1000) * TILE
               const py = SURFACE_Y + (ev.y / 1000) * TILE
               spawnParticles(px, py, '#e2e8f0', 18, 'spark')
-              const pending = pendingSettlementRef.current
-              if (pending) {
-                pendingSettlementRef.current = null
-                applySettledRef.current(pending.balance, pending.payerUuid, pending.bankCoins)
-                invalidateServerData('stats')
-              }
+              settleRound()
               if ((activeRoundRef.current?.payout ?? 0) > 0) playSfx('win')
               setLiveMultiplierX100(sim.multiplierX100)
               setPhase('result')
             }
           }
         }
+        setLiveDepth(sim.maxDepth)
         if (!sim.done) {
           const { angleDelta, nextSpinVel } = minefallCollisionSpinStep(
             pickSpinVelRef.current,
@@ -1274,10 +1278,10 @@ export default function MinefallGame({ payer, accounts, onChoosePayer, rules, on
 
     rafId = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(rafId)
-  }, [assets, playSfx])
+  }, [assets, playSfx, settleRound])
 
   const isActionBusy = busy || phase === 'spinning' || phase === 'dropping'
-  const currentDepth = activeRound ? activeRound.max_depth : 0
+  const currentDepth = phase === 'result' && activeRound ? activeRound.max_depth : liveDepth
   const displayedMult = phase === 'dropping' ? liveMultiplierX100 : (phase === 'result' && activeRound ? activeRound.multiplier_x100 : 100)
   const cheapestBonusCost = Math.min(...TIERS.map((tier) => bonusBuyCost(clampedBet, minefallBuyMultiplierX100(mfRules, tier))))
 

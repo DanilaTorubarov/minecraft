@@ -15,7 +15,7 @@ import GameBetControls from './GameBetControls'
 import { ApiError, spinChest } from '../lib/api'
 import { readChestRequest, writeChestRequest, type ChestRequest } from '../lib/chestRetry'
 import { plural } from '../lib/i18n'
-import { invalidateServerData } from '../lib/serverData'
+import { holdResults, invalidateServerData } from '../lib/serverData'
 import { demoSpinLuckyChest } from '../lib/demoMinigames'
 import { useI18n } from '../lib/useI18n'
 import { useStakedBalance } from '../lib/useMinigames'
@@ -107,6 +107,7 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
     setPending(request)
     if (!demo) writeChestRequest(tabStorage(), requestKey, request)
     setError(''); setResult(null); setPhase('spinning')
+    const showBalances = demo ? () => {} : holdResults()
     try {
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
       // Fast replies still get a full bubble cycle before the reels decelerate.
@@ -115,23 +116,18 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
         wait(reduced ? 0 : 650),
       ])
       // Resolve storage even if the window was unmounted while awaiting HTTP.
-      if (!demo) {
-        writeChestRequest(tabStorage(), requestKey, null)
-        invalidateServerData('stats')
-      }
+      if (!demo) writeChestRequest(tabStorage(), requestKey, null)
       if (!mounted.current) return
       setPending(null)
       const paidAccount = accounts.find((account) => account.uuid === request.uuid)
       if (!demo && paidAccount) { onChoosePayer(request.uuid) }
-      if (demo) {
-        onDemoBalanceChange?.(next.balance)
-      } else {
-        applySettled(next.balance, 'bank', bankCoins)
-      }
       setSymbols(next.reels)
       setPhase('settling')
       if (!reduced) await wait(1600)
       if (!mounted.current) return
+      // Only now: the balance would give the result away while the reels still turn.
+      if (demo) onDemoBalanceChange?.(next.balance)
+      else applySettled(next.balance, 'bank', bankCoins)
       setResult({ ...next, payerName: demo ? t('games.demo.balanceLabel') : paidAccount?.username ?? 'Web Bank' }); setHistory((old) => [next, ...old.slice(0, 4)])
       playSound(next.payout > 0 ? 'done' : 'click')
     } catch (failure) {
@@ -146,6 +142,7 @@ export default function LuckyChestGame({ onBack, payer, accounts, onChoosePayer,
       if (!demo) invalidateServerData('stats')
     } finally {
       sending.current = false
+      showBalances()
       if (mounted.current) setPhase('idle')
     }
   }
