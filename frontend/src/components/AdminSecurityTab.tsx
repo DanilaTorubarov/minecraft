@@ -502,7 +502,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
               ) : (
                 <>
                   <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--frame)', color: 'var(--muted)', textAlign: 'left' }}>
                           <th style={{ padding: '6px 8px' }}>{t('admin.sec.audit.colTime')}</th>
@@ -524,10 +524,10 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                                   : undefined,
                             }}
                           >
-                            <td style={{ padding: '7px 8px', whiteSpace: 'nowrap', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
+                            <td data-label={t('admin.sec.audit.colTime')} style={{ padding: '7px 8px', whiteSpace: 'nowrap', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
                               {formatDateTime(locale, entry.at)}
                             </td>
-                            <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                            <td data-label={t('admin.sec.audit.colEvent')} style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
                               <span title={entry.event}>{eventName(t, entry.event)}</span>
                               {entry.level !== 'info' && (
                                 <span
@@ -539,7 +539,7 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                                 </span>
                               )}
                             </td>
-                            <td style={{ padding: '7px 8px' }}>
+                            <td data-label={t('admin.sec.audit.colUser')} style={{ padding: '7px 8px' }}>
                               {entry.user_id !== null ? (
                                 <button
                                   type="button"
@@ -553,10 +553,10 @@ export default function AdminSecurityTab({ visible, onError, onSuccess }: Props)
                                 <span style={{ color: 'var(--muted)' }}>{t('admin.sec.audit.systemActor')}</span>
                               )}
                             </td>
-                            <td style={{ padding: '7px 8px', fontFamily: 'monospace', fontSize: 11, color: 'var(--muted)' }}>
+                            <td data-label={t('admin.sec.audit.colIp')} style={{ padding: '7px 8px', fontFamily: 'monospace', fontSize: 11, color: 'var(--muted)' }}>
                               {entry.ip || '—'}
                             </td>
-                            <td style={{ padding: '7px 8px', wordBreak: 'break-word', maxWidth: 320 }}>
+                            <td data-label={t('admin.sec.audit.colDetail')} style={{ padding: '7px 8px', wordBreak: 'break-word', maxWidth: 320 }}>
                               {entry.detail || '—'}
                             </td>
                           </tr>

@@ -507,7 +507,7 @@ export const core: LocaleDict = {
     'settings.wallpaper.asadal15': 'Город у озера',
     'settings.wallpaper.perfectHue1': 'Стеклянный атриум',
     'settings.wallpaper.perfectHue3': 'Полуночная волна',
-    'settings.performance': 'Производительность',
+    'settings.performance': 'Произво\u00ADдительность',
     'settings.performanceDesc': 'Оптимизация для игры: отключает тяжёлые WebGL-шейдеры и размытие, пока вы в Minecraft.',
     'settings.sound': 'Звук',
     'settings.soundDesc': 'Тихие звуки интерфейса для окон, кнопок и уведомлений. У плеера отдельная громкость.',

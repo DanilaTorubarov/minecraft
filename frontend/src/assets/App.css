@@ -5138,6 +5138,10 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .inv-close-btn { border-color: var(--pearl-edge); border-radius: 50%; background: var(--pearl); }
 .inv-ench-chip { padding: 0 6px; border-radius: 3px; }
 
+.lb-search { display: flex; flex-direction: row; align-items: center; gap: 8px; width: 260px; margin: 0; }
+.lb-search input { flex: 1 1 auto; min-width: 0; }
+.clan-coins { font-size: 28px; }
+
 /* News: one sheet of paper, stories divided by a hairline. */
 .news-feed { gap: 0; border: 1px solid var(--well-edge); background: var(--well); box-shadow: 0 2px 8px rgb(10 45 70 / 22%); }
 .news-card, .news-card[data-pinned='true'] { padding: 20px 28px 22px; border: 0; border-radius: 0; background: none; box-shadow: none; }
@@ -5653,7 +5657,6 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   .code { grid-template-areas: 'label' 'value' 'expiry' 'copy'; grid-template-columns: minmax(0, 1fr); }
   .code-copy { justify-self: start; margin-top: 4px; }
   .form-register { grid-template-columns: 1fr; }
-  .account-toolbar > span { max-width: 110px; }
   .desktop-menubar .menu-logout { font-size: 11px; padding: 3px 4px; }
 }
 
@@ -5845,6 +5848,68 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   }
 
   .games-bank-drawer .section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  /* Toolbars: every row runs the full width, and controls in a row share it. */
+  .window-toolbar-actions > :is(.btn, .web-bank-pill) { flex: 1 1 auto; justify-content: center; }
+  .window-toolbar:has(> :is(.segmented, .aero-tabs) + .window-toolbar-actions > .btn:only-child) { flex-wrap: nowrap; }
+  .window-toolbar:has(> :is(.segmented, .aero-tabs) + .window-toolbar-actions > .btn:only-child) > :is(.segmented, .aero-tabs) { flex: 1 1 0; width: auto; min-width: 0; }
+  .window-toolbar > .window-toolbar-actions:has(> .btn:only-child) { flex: none; }
+  .web-bank-pill:has(.bank-pill-label), .games-pocket-wrap { flex: 1 1 100%; }
+  .web-bank-pill .bank-pill-label { margin-right: auto; }
+  /* The pocket is one counter: its name on the left, its coins and player on the right. */
+  .games-pocket-wrap { display: flex; align-items: center; min-height: var(--control-h); padding: 2px 4px 2px 10px; border: 1px solid var(--well-edge); border-radius: var(--radius-control); background: var(--well); box-shadow: var(--well-shade), 0 1px 0 var(--gloss-soft); }
+  .games-pocket-wrap > .muted { flex: none; margin-right: auto; font-size: 12px !important; font-weight: 600; }
+  .games-pocket-wrap .casino-payer-pill { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+  .casino-payer-select { flex: 0 1 auto; max-width: none; min-height: 32px; }
+  .stats-hero-balance { flex: 1 1 100%; justify-content: space-between; }
+  .stats-hero-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px; width: 100%; }
+  .stats-acct-chip { min-width: 0; }
+  .stats-acct-chip-name { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+  .game-stake-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .lb-search { width: 100%; }
+  .clan-coins { font-size: 22px; }
+  .prefs-tab { padding-inline: 1px; }
+  .games-pocket-wrap .chest-balance-label { display: none; }
+  .chat-sidebar > div:first-child { flex-direction: row !important; }
+  .chat-sidebar > div:first-child > * { flex: 1 1 auto !important; width: auto !important; }
+
+  .map-hud-bar { flex-wrap: wrap; }
+  .map-hud-divider, .map-hud-label { display: none; }
+  .map-hud-group { flex: 1 1 auto; }
+  .map-hud-group > .btn, .map-hud-group .aero-tab { flex: 1 1 auto; }
+  .map-hud-group > .aero-tabs { flex: 1; }
+
+  .minefall-toolbar { gap: 8px; }
+  .minefall-toolbar .minefall-top-right { flex: 1 1 100%; }
+  .minefall-hud-center, .minefall-hud-right { width: 100%; gap: 6px; }
+  .minefall-stat-cell { flex: 1 1 0; min-width: 0; padding-inline: 4px; }
+  .minefall-chip-btn { padding-inline: 9px; }
+  .minefall-spin-group { flex: 1; min-width: 0; }
+  .minefall-spin-btn { flex: 1; min-width: 0; padding-inline: 8px; }
+  .minefall-step-btn { flex: none; }
+
+  .players-table :is(th, td) { padding-inline: 5px; }
+  .players-table td:first-child { width: 52%; }
+
+  .admin-chat-line { flex-wrap: wrap; gap: 4px 8px !important; }
+  .admin-chat-text { flex: 1 1 100%; }
+  .admin-workspace :is(input[style*='width: 180px'], input[style*='width: 200px'], input[style*='width: 220px'], input[style*='width: 240px']) { flex: 1 1 100%; width: 100% !important; min-width: 0 !important; }
+
+  /* A data table becomes a list of labelled records. */
+  .admin-workspace table.stack-table, table.stack-table { display: block; min-width: 0; }
+  .stack-table thead { display: none; }
+  .stack-table tbody { display: block; }
+  .stack-table tr { display: block; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  .stack-table td { display: flow-root; max-width: none !important; height: auto; min-height: 24px; padding: 3px 0 3px 104px !important; border: 0; text-align: left !important; white-space: normal !important; overflow-wrap: anywhere; }
+  .stack-table td[data-label]::before { content: attr(data-label); float: left; width: 96px; margin-left: -104px; color: var(--muted); font-family: var(--font, inherit); font-size: 11px; font-weight: 600; line-height: 18px; text-transform: none; }
+  .stack-table td:first-child { padding-left: 0 !important; font-weight: 700; }
+  .stack-table td:first-child::before { content: none !important; }
+  .stack-table td:empty { display: none; }
+  .stack-table td .btn { white-space: nowrap; }
+  .stack-table td > div:has(> .btn) { display: flex !important; flex-wrap: wrap; }
+  .stack-table td:last-child:has(> div > .btn) { padding: 6px 0 2px !important; }
+  .stack-table td:last-child:has(> div > .btn)::before { content: none; }
+  .stack-table td:last-child > div > .btn { flex: 1 1 auto; }
+
   .bank-quick-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
   .bank-quick-amounts > .btn:nth-child(4) { grid-column: 1 / -1; }
 
@@ -5995,18 +6060,7 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
     height: 170px;
     max-height: 170px;
   }
-  .map-hud-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    gap: 6px;
-    padding: 6px 8px;
-  }
 
-  .map-hud-bar::-webkit-scrollbar {
-    display: none;
-  }
 
   .map-hud-group {
     flex: 0 0 auto;
@@ -6071,6 +6125,7 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 }
 
 @container (max-width: 380px) {
+  .segmented[role='radiogroup'] > button { padding-inline: 5px; font-size: 12px; }
   .slot-machine, .mine-machine { padding: 10px; }
   .slot-reels { padding-inline: 0; gap: 2px; }
 }

@@ -443,7 +443,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
 
               {/* Roster Table */}
               <div className="aero-table-wrap">
-                <table className="aero-table">
+                <table className="aero-table stack-table">
                   <thead>
                     <tr>
                       <th>{t('clan.colMember')}</th>
@@ -456,7 +456,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   <tbody>
                     {clanData.members.map((m) => (
                       <tr key={m.uuid}>
-                        <td>
+                        <td data-label={t('clan.colMember')}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <span className="aero-avatar-chip" aria-hidden="true">
                               {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
@@ -482,15 +482,15 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             </div>
                           </div>
                         </td>
-                        <td>
+                        <td data-label={t('clan.colRank')}>
                           <span className="aero-badge" data-tone={m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'info' : undefined}>
                             {t(`clan.role.${m.role}`)}
                           </span>
                         </td>
-                        <td style={{ color: 'var(--muted)', fontSize: 12 }}>
+                        <td data-label={t('clan.colJoined')} style={{ color: 'var(--muted)', fontSize: 12 }}>
                           {new Date(m.joined_at).toLocaleDateString(intlLocale(locale))}
                         </td>
-                        <td>
+                        <td data-label={t('clan.colStatus')}>
                           <StatusBadge
                             status={m.status || (m.is_online ? 'in_game' : 'offline')}
                             label={m.status_label}
@@ -498,7 +498,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                           />
                         </td>
                         {isOfficerOrLeader && (
-                          <td style={{ textAlign: 'right' }}>
+                          <td data-label={t('clan.colActions')} style={{ textAlign: 'right' }}>
                             {m.uuid !== clanData.my_uuid && (
                               <div style={{ display: 'inline-flex', gap: 6 }}>
                                 {isLeader && m.role === 'member' && (
@@ -570,7 +570,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
                     <img src={coinIcon} alt="" style={{ width: 32, height: 32 }} />
-                    <span style={{ fontSize: 28, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+                    <span className="clan-coins" style={{ fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
                       {formatCoinsLabel(clan.coins, locale)}
                     </span>
                   </div>
@@ -621,7 +621,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12 }}>{t('clan.treasuryLogEmpty')}</p>
                 ) : (
                   <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                           <th style={{ padding: '6px 8px' }}>{t('clan.colDate')}</th>
@@ -634,13 +634,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       <tbody>
                         {clanData.treasury_logs.map((log) => (
                           <tr key={log.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                            <td style={{ padding: '8px', color: 'var(--muted)' }}>
+                            <td data-label={t('clan.colDate')} style={{ padding: '8px', color: 'var(--muted)' }}>
                               {formatDateTime(locale, log.created_at)}
                             </td>
-                            <td style={{ padding: '8px', fontWeight: 600, color: 'var(--text)' }}>
+                            <td data-label={t('clan.colPlayer')} style={{ padding: '8px', fontWeight: 600, color: 'var(--text)' }}>
                               {displayPlayerName(log.player_username)}
                             </td>
-                            <td style={{ padding: '8px' }}>
+                            <td data-label={t('clan.colAction')} style={{ padding: '8px' }}>
                               <span
                                 style={{
                                   fontSize: 11,
@@ -655,7 +655,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                                 {log.action === 'deposit' ? t('clan.txDeposit') : t('clan.txWithdraw')}
                               </span>
                             </td>
-                            <td
+                            <td data-label={t('clan.colAmount')}
                               style={{
                                 padding: '8px',
                                 fontWeight: 700,
@@ -666,7 +666,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               {log.action === 'deposit' ? '+' : '-'}
                               {formatCoinsLabel(log.amount, locale)}
                             </td>
-                            <td style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--muted)' }}>
+                            <td data-label={t('clan.colBalanceAfter')} style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--muted)' }}>
                               {formatCoinsLabel(log.balance_after, locale)}
                             </td>
                           </tr>
@@ -1136,7 +1136,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                 </p>
               ) : (
                 <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                     <thead>
                       <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                         <th style={{ padding: '8px 10px' }}>{t('clan.colClan')}</th>
@@ -1148,7 +1148,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     <tbody>
                       {filteredClans.map((c) => (
                         <tr key={c.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                          <td style={{ padding: '10px 10px' }}>
+                          <td data-label={t('clan.colClan')} style={{ padding: '10px 10px' }}>
                             <span style={{ fontWeight: 700, color: 'var(--link)', marginRight: 6 }}>
                               [{c.tag}]
                             </span>
@@ -1157,7 +1157,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{c.description}</div>
                             )}
                           </td>
-                          <td style={{ padding: '10px 10px', color: 'var(--text)' }}>
+                          <td data-label={t('clan.colLeader')} style={{ padding: '10px 10px', color: 'var(--text)' }}>
                             {onOpenProfile ? (
                               <button
                                 type="button"
@@ -1171,8 +1171,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                               displayPlayerName(c.leader_username)
                             )}
                           </td>
-                          <td style={{ padding: '10px 10px', color: 'var(--muted)' }}>{formatNumber(locale, c.member_count)}</td>
-                          <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--warning)' }}>
+                          <td data-label={t('clan.colMembers')} style={{ padding: '10px 10px', color: 'var(--muted)' }}>{formatNumber(locale, c.member_count)}</td>
+                          <td data-label={t('clan.colTreasury')} style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--warning)' }}>
                             {formatCoinsLabel(c.coins, locale)}
                           </td>
                         </tr>

@@ -340,14 +340,13 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                   {playerCountLabel}
                 </span>
               </div>
-              <div className="field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, margin: 0 }}>
+              <div className="field lb-search">
                 <input
                   type="search"
                   placeholder={t('lb.searchPlaceholder', { label: activeCategoryMeta?.label ?? '' })}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   aria-label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
-                  style={{ width: 210 }}
                 />
                 {search && (
                   <button
