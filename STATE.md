@@ -51,7 +51,7 @@
   - `keepInventory` and `keepLevel` inside spawn (no `GravesSystem` death chests on spawn), natural mob spawning disabled (armor stands allowed), 30s PvP combat border knockback.
   - Spawn PvP Arena enabled at `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
   - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.
-  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` with private/structure avoidance (first 5 attempts), shared cooldowns (`1h` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
+  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed` with private/structure avoidance (first 5 attempts), shared cooldowns (`10m` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
   - In-game `/casino [roulette|mines]` + right-click triggers on spawn slots (`7 157..159 -38`, `7 157..159 -36`) and roulette table (`3..4 157..158 -43..-40`) with `Shift + RMB` admin bypass.
   - 12 per-player RU/EN `TextDisplay` spawn holograms synced with `/lang` (chunk pre-load + 5s auto-respawn); 5 bilingual `FancyNpcs`.
   - Fixed offline `/whitelist add` (`proxies.velocity.online-mode: false` in `paper-global.yml` to match Velocity).

@@ -89,7 +89,7 @@ export const guide: LocaleDict = {
     'guide.topic.travel.how':
       '`/spawn` takes you to spawn, and `/back` returns you while you are still there.\n`/bed` takes you to your bed or respawn anchor.\n`/rtp` drops you 200 to 950 blocks from the centre, on the part of the world shown on the website map.\n`/rtp far` drops you 1,100 to 4,800 blocks away, where there are fewer people.',
     'guide.topic.travel.tips':
-      'Stand still for 5 seconds after the command. If you move, the teleport is cancelled.\nYou can use `/spawn` or `/bed` once a minute, and `/rtp` or `/rtp far` once an hour.\nTeleports do not work during a fight with a player.\nJump into Shrek’s mouth at spawn for a free trip far away.',
+      'Stand still for 5 seconds after the command. If you move, the teleport is cancelled.\nYou can use `/spawn` or `/bed` once a minute, and `/rtp` or `/rtp far` once every 10 minutes.\nTeleports do not work during a fight with a player.\nJump into Shrek’s mouth at spawn for a free trip far away.',
     'guide.topic.spawn.title': 'Spawn and death',
     'guide.topic.spawn.short': 'What is safe and what happens to your things',
     'guide.topic.spawn.what': 'Spawn is the 240×240 block square in the middle of the world. Nobody can fight, build or break blocks there, except in the arena, where players can fight.',
@@ -328,7 +328,7 @@ export const guide: LocaleDict = {
     'guide.topic.travel.how':
       '`/spawn` переносит на спавн, а `/back` возвращает обратно, пока вы ещё там.\n`/bed` переносит к вашей кровати или якорю возрождения.\n`/rtp` переносит в случайное место в 200–950 блоках от центра. Эта часть мира видна на карте сайта.\n`/rtp far` переносит дальше, на 1100–4800 блоков, где меньше игроков.',
     'guide.topic.travel.tips':
-      'После команды постойте на месте 5 секунд. Если сдвинуться, телепорт отменится.\n`/spawn` и `/bed` можно использовать раз в минуту, `/rtp` и `/rtp far` — раз в час.\nВо время боя с игроком телепорты не работают.\nПрыгните в рот Шреку на спавне, и он бесплатно отправит вас далеко от центра.',
+      'После команды постойте на месте 5 секунд. Если сдвинуться, телепорт отменится.\n`/spawn` и `/bed` можно использовать раз в минуту, `/rtp` и `/rtp far` — раз в 10 минут.\nВо время боя с игроком телепорты не работают.\nПрыгните в рот Шреку на спавне, и он бесплатно отправит вас далеко от центра.',
     'guide.topic.spawn.title': 'Спавн и смерть',
     'guide.topic.spawn.short': 'Где безопасно и что будет с вещами',
     'guide.topic.spawn.what': 'Спавн — это квадрат 240×240 блоков в центре мира. Там нельзя драться, строить и ломать блоки. Исключение — арена: на ней можно сражаться.',

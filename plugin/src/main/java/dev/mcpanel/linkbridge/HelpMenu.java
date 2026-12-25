@@ -178,7 +178,7 @@ final class HelpMenu {
                 "/spawn — go to spawn, once a minute",
                 "/back — return from spawn to where you were",
                 "/bed — go to your bed, once a minute",
-                "/rtp — random place 200 to 950 blocks from the centre, once an hour",
+                "/rtp — random place 200 to 950 blocks from the centre, once every 10 minutes",
                 "/rtp far — random place 1,100 to 4,800 blocks away",
                 "/home — go to your private for " + travel + " coins",
                 "!Teleports do not work during a fight with a player."
@@ -187,7 +187,7 @@ final class HelpMenu {
                 "/spawn — на спавн, раз в минуту",
                 "/back — вернуться со спавна туда, где вы были",
                 "/bed — к своей кровати, раз в минуту",
-                "/rtp — случайное место в 200–950 блоках от центра, раз в час",
+                "/rtp — случайное место в 200–950 блоках от центра, раз в 10 минут",
                 "/rtp far — случайное место в 1100–4800 блоках от центра",
                 "/home — в свой приват за " + travel + " монет",
                 "!Во время боя с игроком телепорты не работают.");

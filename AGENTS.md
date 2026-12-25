@@ -177,7 +177,7 @@
   - 240×240 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`, `keepInventory` & `keepLevel` (no `GravesSystem` chests at spawn), natural mob spawning disabled (armor stands allowed), and 30s PvP combat border knockback.
   - Spawn PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
   - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.
-  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed`: avoids privates/structures on first 5 attempts, shared cooldowns (`1h` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
+  - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed`: avoids privates/structures on first 5 attempts, shared cooldowns (`10m` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.
   - `/casino [roulette|mines]` GUI gated to spawn + right-click triggers on slot machines (`7 157..159 -38`, `7 157..159 -36`) and roulette table (`3..4 157..158 -43..-40`) with `Shift + RMB` admin bypass.
   - 12 per-player RU/EN `TextDisplay` spawn holograms synced with `/lang` (chunk pre-load + 5s auto-respawn); 5 bilingual `FancyNpcs`.
   - Essentials disables `mail`, `spawn`, `home`, `balance`, `bal`, `help` so `LinkBridge` owns them.

@@ -573,7 +573,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         if (command.getName().equalsIgnoreCase("rtp")) {
-            if (!teleports.checkCombatAndCooldown(player, rtpCooldownUntil, 3600_000L, "RTP")) {
+            if (!teleports.checkCombatAndCooldown(player, rtpCooldownUntil, RTP_COOLDOWN_MS, "RTP")) {
                 return true;
             }
             org.bukkit.World overworld = null;
@@ -590,7 +590,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             boolean far = args.length >= 1 && args[0].equalsIgnoreCase("far");
             final org.bukkit.World targetWorld = overworld;
             teleports.startTeleportWarmup(player, far ? "RTP Far" : "RTP", () -> {
-                rtpCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 3600_000L);
+                rtpCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + RTP_COOLDOWN_MS);
                 if (far) {
                     hud.notice(player, languages.tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
                     teleports.teleportRandom(player, targetWorld, 1100.0, 4800.0, 10);
@@ -1120,6 +1120,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final java.util.Map<java.util.UUID, Long> shrekPortalCooldowns =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Shared by /rtp and /rtp far. */
+    private static final long RTP_COOLDOWN_MS = 10 * 60_000L;
     private final java.util.Map<java.util.UUID, Long> rtpCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, Long> spawnBedCooldownUntil =
