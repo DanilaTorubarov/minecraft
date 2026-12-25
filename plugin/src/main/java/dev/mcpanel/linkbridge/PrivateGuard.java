@@ -158,9 +158,14 @@ final class PrivateGuard implements Listener {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             String key = plugin.privateBlocks.blockKey(block.getLocation());
             if (breach != null && breach.raiderPlacedBlocks.containsKey(key)) {
+                org.bukkit.block.data.BlockData bData = block.getBlockData();
+                // Breaking these leaves water, which still has to go when the raid ends.
+                if (BreachRestoreRules.leavesWaterWhenBroken(block.getType().name(),
+                        bData instanceof org.bukkit.block.data.Waterlogged wl && wl.isWaterlogged())) {
+                    return;
+                }
                 breach.raiderPlacedBlocks.remove(key);
                 breach.raiderPlacedBy.remove(key);
-                org.bukkit.block.data.BlockData bData = block.getBlockData();
                 if (bData instanceof Door door) {
                     BlockFace pFace = door.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP;
                     Block partner = block.getRelative(pFace);
