@@ -32,6 +32,7 @@ import personalizationIcon from '../assets/icons/vista-personalization.webp'
 import globeIcon from '../assets/icons/vista-search-globe.webp'
 import StatusBadge from '../components/StatusBadge'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 interface Props {
   visible: boolean
@@ -110,8 +111,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       }
     }
     void load()
+    const stop = pollLive(['clans'], load, 10000)
     return () => {
       active = false
+      stop()
     }
   }, [visible, t])
 

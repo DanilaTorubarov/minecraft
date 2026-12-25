@@ -9,6 +9,26 @@ import java.util.zip.GZIPOutputStream;
 /** Runs without a Minecraft server; fixtures use the pinned server's save layout. */
 public final class InventoryNbtTest {
     static void check(boolean value, String message) { if(!value) throw new AssertionError(message); }
+    static void serverRules() throws IOException {
+        String json;
+        try(var in=LinkBridgePlugin.class.getResourceAsStream("/game-rules.json")) { json=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8); }
+        var rules=LinkBridgePlugin.ServerRules.parse(json);
+        check(rules.maxStoredFuel()==LinkBridgePlugin.FuelRules.maxStoredFuel(),"The bundled rules are in force before the panel answers");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(2,4,true)==128 && LinkBridgePlugin.FuelRules.fuelRadius(3,1,false)==32,"Radii are read as [cores][tier]");
+        check(LinkBridgePlugin.FuelRules.fuelRadius(9,0,true)==120,"Unknown tiers and extra cores are clamped");
+        var wood=LinkBridgePlugin.QuestRules.starterByKind("starter_wood");
+        check(wood.target()==16 && wood.desc(true).equals("Chop 16 natural wood logs"),"Quest texts take their number from the rules");
+        for(var quest:LinkBridgePlugin.QuestRules.STARTER_QUESTS) check(!quest.desc(true).contains("{") && !quest.desc(false).contains("{"),"No placeholder is left in "+quest.kind());
+        long[] bets=LinkBridgePlugin.CasinoRules.betSteps();
+        check(bets[0]==10 && bets[bets.length-1]==5000 && bets.length==9,"Bet buttons end at the server's limits");
+        check(LinkBridgePlugin.CasinoRules.betStep(99)==5000,"A menu opened under older rules cannot leave the list");
+        check(LinkBridgePlugin.ServerRules.number(12000,true).equals("12,000") && LinkBridgePlugin.ServerRules.number(12000,false).equals("12 000"),"Prices are grouped per language");
+        for(String broken:List.of("{}",json.replace("\"travel_price\": 25","\"travel_price\": 0"),json.replace("starter_wood","starter_unknown"))) {
+            boolean refused=false;
+            try { LinkBridgePlugin.ServerRules.parse(broken); } catch(RuntimeException expected) { refused=true; }
+            check(refused,"Unusable rules are refused");
+        }
+    }
     static void string(DataOutputStream out,String name,String value) throws IOException {
         out.writeByte(8); out.writeUTF(name); out.writeUTF(value);
     }
@@ -124,6 +144,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.QuestRules.harvest("WHEAT",7,7)&&LinkBridgePlugin.QuestRules.harvest("BEETROOTS",3,3),"Mature supported crops qualify");
         check(!LinkBridgePlugin.QuestRules.harvest("WHEAT",6,7)&&!LinkBridgePlugin.QuestRules.harvest("WHEAT",0,7)&&!LinkBridgePlugin.QuestRules.harvest("COCOA",2,2),"Young replanted and unsupported crops cannot farm progress");
         check(LinkBridgePlugin.QuestRules.STARTER_QUESTS.size()==36,"Starter journey defines 36 quests");
+        serverRules();
         check(LinkBridgePlugin.QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
         check(LinkBridgePlugin.QuestRules.starterByStage(18).kind().equals("starter_36"),"Starter stage 18 is starter_36");
         check(LinkBridgePlugin.QuestRules.starterByStage(36).kind().equals("starter_35"),"Starter stage 36 is starter_35");
@@ -296,7 +317,7 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.FuelRules.calculateNewTier(1, 4) == 4, "Higher crystal tier upgrades zone tier");
         check(LinkBridgePlugin.FuelRules.calculateNewTier(4, 2) == 4, "Lower crystal tier retains existing higher tier");
         check(LinkBridgePlugin.FuelRules.calculateNewFuel(1000L, 1) == 8200L, "Fuel addition accumulates duration");
-        check(LinkBridgePlugin.FuelRules.calculateNewFuel(LinkBridgePlugin.FuelRules.MAX_STORED_FUEL - 100L, 4) == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, "Fuel accumulation caps at 72 hours");
+        check(LinkBridgePlugin.FuelRules.calculateNewFuel(LinkBridgePlugin.FuelRules.maxStoredFuel() - 100L, 4) == LinkBridgePlugin.FuelRules.maxStoredFuel(), "Fuel accumulation caps at 72 hours");
         check(LinkBridgePlugin.FuelRules.oreTier("COPPER_ORE") == 1, "Copper is Tier 1");
         check(LinkBridgePlugin.FuelRules.oreTier("DEEPSLATE_LAPIS_ORE") == 2, "Lapis is Tier 2");
         check(LinkBridgePlugin.FuelRules.oreTier("REDSTONE_ORE") == 3, "Redstone is Tier 3");
@@ -382,8 +403,8 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.RaidRules.BREACH_DURATION_SECONDS == 300L, "Breach lasts 5 minutes");
         check(LinkBridgePlugin.RaidRules.BREACH_RADIUS == 3, "Breach radius is 3 blocks");
         check(LinkBridgePlugin.RaidRules.FUSE_SECONDS == 10, "Fuse is 10 seconds");
-        check(LinkBridgePlugin.RaidRules.CHARGE_PRICE == 10000L, "Breach charge costs 10000 coins");
-        check(LinkBridgePlugin.RaidRules.TNT_PRICE == 4000L, "Raid TNT costs 4000 coins");
+        check(LinkBridgePlugin.RaidRules.chargePrice() == 10000L, "Breach charge costs 10000 coins");
+        check(LinkBridgePlugin.RaidRules.tntPrice() == 4000L, "Raid TNT costs 4000 coins");
 
         // Raid interactable and TNT damage permissions
         // In raid: only chests/barrels/shulkers can be opened, NOT doors or trapdoors
@@ -658,11 +679,11 @@ public final class InventoryNbtTest {
             "Dismantling solo core preserves its fuel on itself");
 
         // Fuel cap check during merge
-        core2.tier4Seconds = LinkBridgePlugin.FuelRules.MAX_STORED_FUEL - 100L;
+        core2.tier4Seconds = LinkBridgePlugin.FuelRules.maxStoredFuel() - 100L;
         core3Distant.placed = true;
         core3Distant.tier4Seconds = 5000L;
         LinkBridgePlugin.PrivateClusterRules.recomputeClusters(allCores);
-        check(core2.tier4Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL,
+        check(core2.tier4Seconds == LinkBridgePlugin.FuelRules.maxStoredFuel(),
             "Cluster fuel merge respects MAX_STORED_FUEL cap");
 
         // Raid restoration & water preservation invariants
@@ -747,11 +768,11 @@ public final class InventoryNbtTest {
         check(LinkBridgePlugin.PrivateClusterRules.resolveProtectingBlock(dormantContest, "world", 203, 200, null) == null,
             "Foreign expanded zone cannot claim another owner's dormant 1-chunk core reserve");
 
-        var capTest = new LinkBridgePlugin.PlacedPrivateBlock("cap", adjOwner, "Cap", 1, "world", 0, 64, 0, true, 8, 0L, 1, LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, 0L, 0L, 0L, List.of());
+        var capTest = new LinkBridgePlugin.PlacedPrivateBlock("cap", adjOwner, "Cap", 1, "world", 0, 64, 0, true, 8, 0L, 1, LinkBridgePlugin.FuelRules.maxStoredFuel(), 0L, 0L, 0L, List.of());
         check(!capTest.canDepositCrystal(1), "Tier 1 rejects deposit at 72h cap");
         check(capTest.canDepositCrystal(2), "Tier 2 still accepts deposit when empty");
         capTest.addFuel(1, 7200L);
-        check(capTest.tier1Seconds == LinkBridgePlugin.FuelRules.MAX_STORED_FUEL, "addFuel clamps at 72h cap");
+        check(capTest.tier1Seconds == LinkBridgePlugin.FuelRules.maxStoredFuel(), "addFuel clamps at 72h cap");
 
         check(LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", 7, 156, -57), "Casino corner (7,156,-57) is inside");
         check(LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world", -7, 162, -35), "Casino corner (-7,162,-35) is inside");

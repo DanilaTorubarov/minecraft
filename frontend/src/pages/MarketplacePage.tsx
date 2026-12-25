@@ -32,6 +32,7 @@ import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
+import { pollLive } from '../lib/live'
 
 const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
   { id: 'all', key: 'market.cat.all' },
@@ -113,11 +114,11 @@ export default function MarketplacePage({
       finally { pending = false }
     }
     void refresh()
-    const timer = window.setInterval(() => { void refresh() }, 5000)
+    const stop = pollLive(['market'], refresh, 5000)
     const focus = () => { void refresh() }
     window.addEventListener('focus', focus)
     document.addEventListener('visibilitychange', focus)
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus) }
+    return () => { active = false; stop(); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus) }
   }, [visible, version, mine, search, cursor, category, sort, t])
 
   useEffect(() => {

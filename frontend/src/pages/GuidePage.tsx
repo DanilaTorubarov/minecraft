@@ -14,6 +14,8 @@ import {
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
+import { fillVars, ruleVars } from '../lib/rules'
+import { useGameRules } from '../lib/useGameRules'
 
 interface Props {
   linkedCount: number
@@ -123,19 +125,19 @@ const FEATURE_CARDS: readonly FeatureCard[] = [
     id: 'privates',
     ruTitle: 'Приваты, шахта и рейды',
     enTitle: 'Privates, Mine & Raids',
-    ruTag: 'Цены 2026-12',
-    enTag: 'Updated Prices',
+    ruTag: 'Текущие цены',
+    enTag: 'Current Prices',
     ruPoints: [
-      'До 3 ядер с бесконечной высотой Y: 1-е — 400, 2-е — 12 000, 3-е — 30 000 монет. На карте приваты полные, вне карты — компактные (от 1×1 на 1 ур./1 ядре до 5×5 на 4 ур./1 ядре и 10×10 на 4 ур./3 ядрах).',
-      'Топливо хранится до 72ч (кристаллы тира 1–4: +2/3/4/6ч). Подсветка: /ps border. Все кастомные предметы (ядра, топливо, кирки, заряды, TNT) отмечены эффектом зачарованности.',
-      'Шахта /mine (GUI подтверждения, 5 мин, КД 4ч) возвращает на точку входа. Кирки: 200 / 1 800 / 9 500 / 24 000 — если кирка уничтожена (лава/деспавн/бездна/поломка), её можно забрать бесплатно в /minershop (не при краже/хранении в сундуке).',
-      'Обычный TNT не ломает приваты. Пробивной заряд (10 000) и Рейд-TNT (4 000) пробивают обсидиан, блоки под водой и контейнеры — после рейда всё автовосстанавливается, уведомления приходят на сайт.',
+      'До {cores} ядер с бесконечной высотой Y: 1-е — {core1}, 2-е — {core2}, 3-е — {core3} монет. На карте приваты полные, вне карты — компактные (от {offMin} на 1 ур./1 ядре до {offOne} на 4 ур./1 ядре и {offMax} на 4 ур./3 ядрах).',
+      'Топливо хранится до {fuelMax}ч (кристаллы тира 1–4: +{fuelHours}ч). Подсветка: /ps border. Все кастомные предметы (ядра, топливо, кирки, заряды, TNT) отмечены эффектом зачарованности.',
+      'Шахта /mine (GUI подтверждения, {mineMinutes} мин, КД {mineCooldown}ч) возвращает на точку входа. Кирки: {picks} — если кирка уничтожена (лава/деспавн/бездна/поломка), её можно забрать бесплатно в /minershop (не при краже/хранении в сундуке).',
+      'Обычный TNT не ломает приваты. Пробивной заряд ({breach}) и Рейд-TNT ({tnt}) пробивают обсидиан, блоки под водой и контейнеры — после рейда всё автовосстанавливается, уведомления приходят на сайт.',
     ],
     enPoints: [
-      'Up to 3 infinite-Y cores: 1st — 400, 2nd — 12,000, 3rd — 30,000 coins. Full sizes on the rendered map; compact off-map (1×1 at T1/1 core, 5×5 at T4/1 core, 10×10 at T4/3 cores).',
-      'Fuel stores up to 72h (Tier 1–4 crystals: +2/3/4/6h). Borders: /ps border. All custom items (cores, fuel, pickaxes, breach charges, TNT) have an enchantment glint.',
-      'Fuel Mine /mine (confirmation GUI, 5 min, 4h CD) returns you to your entry spot. Pickaxes: 200 / 1,800 / 9,500 / 24,000 — destroyed pickaxes (lava/despawn/void/break) can be reclaimed free in /minershop (not if stolen or stored).',
-      'Normal TNT cannot break privates. Breach Charge (10,000) & Raid TNT (4,000) blast obsidian, underwater blocks, and containers with full auto-regeneration and website breach alerts.',
+      'Up to {cores} infinite-Y cores: 1st — {core1}, 2nd — {core2}, 3rd — {core3} coins. Full sizes on the rendered map; compact off-map ({offMin} at T1/1 core, {offOne} at T4/1 core, {offMax} at T4/3 cores).',
+      'Fuel stores up to {fuelMax}h (Tier 1–4 crystals: +{fuelHours}h). Borders: /ps border. All custom items (cores, fuel, pickaxes, breach charges, TNT) have an enchantment glint.',
+      'Fuel Mine /mine (confirmation GUI, {mineMinutes} min, {mineCooldown}h CD) returns you to your entry spot. Pickaxes: {picks} — destroyed pickaxes (lava/despawn/void/break) can be reclaimed free in /minershop (not if stolen or stored).',
+      'Normal TNT cannot break privates. Breach Charge ({breach}) & Raid TNT ({tnt}) blast obsidian, underwater blocks, and containers with full auto-regeneration and website breach alerts.',
     ],
   },
   {
@@ -148,13 +150,13 @@ const FEATURE_CARDS: readonly FeatureCard[] = [
       'На спавне в зоне казино: /casino [roulette|mines] (Сундук удачи и Сапёр).',
       'ПКМ по автоматам открывает «Сундук удачи», ПКМ по столу рулетки — «Сапёр».',
       'На сайте доступны те же игры + эксклюзив «Падающая кирка» (Minefall) и бесплатный демо-режим.',
-      'Единый Web Bank, ставки от 10 до 100 000 монет — все исходы считает сервер.',
+      'Единый Web Bank, ставки от {minBet} до {maxBet} монет — все исходы считает сервер.',
     ],
     enPoints: [
       'In the spawn casino area: /casino [roulette|mines] (Lucky Chest & Minesweeper).',
       'Right-click slot machines for Lucky Chest, or the roulette table for Minesweeper.',
       'The website offers those games plus exclusive Minefall (Falling Pickaxe) and free demo mode.',
-      'Shared Web Bank, bets from 10 to 100,000 coins — all outcomes are decided server-side.',
+      'Shared Web Bank, bets from {minBet} to {maxBet} coins — all outcomes are decided server-side.',
     ],
   },
   {
@@ -191,6 +193,7 @@ export default function GuidePage({
 }: Props) {
   const { locale, t } = useI18n()
   const ru = locale === 'ru'
+  const vars = ruleVars(useGameRules(), locale)
   const [state, setState] = useState<OnboardingState>(() => readOnboardingState())
   const [category, setCategory] = useState<'all' | GuideCommandCategory>('all')
   const [query, setQuery] = useState('')
@@ -204,7 +207,7 @@ export default function GuidePage({
     if (!q) return true
     return (
       entry.command.toLowerCase().includes(q) ||
-      t(`guide.cmd.${entry.id}`).toLowerCase().includes(q)
+      t(`guide.cmd.${entry.id}`, vars).toLowerCase().includes(q)
     )
   })
 
@@ -345,7 +348,7 @@ export default function GuidePage({
                 </div>
                 <ul className="bullet-list" style={{ margin: 0, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)' }}>
                   {(ru ? card.ruPoints : card.enPoints).map((point) => (
-                    <li key={point}>{point}</li>
+                    <li key={point}>{fillVars(point, vars)}</li>
                   ))}
                 </ul>
               </article>
@@ -378,7 +381,7 @@ export default function GuidePage({
                       {t(`guide.step.${step.id}.title`)}
                     </h3>
                     <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t(`guide.step.${step.id}.subtitle`)}
+                      {t(`guide.step.${step.id}.subtitle`, vars)}
                     </div>
                   </div>
                   <label
@@ -402,7 +405,7 @@ export default function GuidePage({
                   </label>
                 </div>
 
-                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{t(`guide.step.${step.id}.desc`)}</p>
+                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{t(`guide.step.${step.id}.desc`, vars)}</p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {step.commands.map((cmd) => (
@@ -483,7 +486,7 @@ export default function GuidePage({
                   <div style={{ minWidth: 0, flex: '1 1 260px' }}>
                     <code style={{ fontWeight: 700, fontSize: 13 }}>{entry.command}</code>
                     <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t(`guide.cmd.${entry.id}`)}
+                      {t(`guide.cmd.${entry.id}`, vars)}
                     </div>
                   </div>
                   <button

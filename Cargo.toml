@@ -14,6 +14,7 @@ argon2 = "0.6.0"
 email_address = "0.2.9"
 dotenvy = "0.15.7"
 getrandom = "0.4"
+futures-util = { version = "0.3", default-features = false }
 hex = "0.4"
 sha2 = "0.10"
 base64 = "0.22"

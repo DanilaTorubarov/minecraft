@@ -14,7 +14,6 @@ import {
 } from '../lib/api'
 import {
   clusterExpansionHint,
-  clusterTierChunks,
   findClusterForBlock,
   groupPrivateClusters,
 } from '../lib/privateClusters'
@@ -23,8 +22,6 @@ import {
   formatFuelTime,
   radiusToChunks,
   crystalsAvailable,
-  FUEL_CRYSTAL_TYPES,
-  PRIVATE_BLOCK_PRICES,
   type FuelCrystalInfo,
 } from '../lib/fuel'
 import { isFuelCriticallyLow } from '../lib/parcels'
@@ -41,6 +38,9 @@ import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
 import firewallOffIcon from '../assets/icons/vista-firewall-off.webp'
 import marketplaceIcon from '../assets/icons/vista-marketplace.webp'
 import globeIcon from '../assets/icons/vista-search-globe.webp'
+import { UNKNOWN, crystalHours, ruleVars, zoneBlocks, zoneChunks } from '../lib/rules'
+import { useGameRules } from '../lib/useGameRules'
+import { pollLive } from '../lib/live'
 
 interface Props {
   uuid: string
@@ -58,6 +58,8 @@ interface InventoryCrystal {
 
 export default function PrivatesPage({ uuid, username, visible, onOpenMarketplace, onOpenMapAt }: Props) {
   const { locale, t } = useI18n()
+  const rules = useGameRules()
+  const vars = ruleVars(rules, locale)
   const [blocks, setBlocks] = useState<PrivateBlockView[] | null>(null)
   const [inventory, setInventory] = useState<InventoryView | null>(null)
   const [alerts, setAlerts] = useState<TerritoryAlert[]>([])
@@ -164,12 +166,10 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
       }
     }
     void load()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void load()
-    }, 5000)
+    const stop = pollLive(['privates', 'inventory'], load, 5000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [uuid, visible, t])
 
@@ -190,7 +190,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     }
   }
 
-  const handleDeposit = async (blockIndex: number, slotIndex: number, crystalName: string, hours: number) => {
+  const handleDeposit = async (blockIndex: number, slotIndex: number, crystalName: string, hours: number | string) => {
     if (syncBusy) return
     setSubmittingSlot(slotIndex)
     setActionError('')
@@ -231,7 +231,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     }
   }
 
-  const handleWithdraw = async (blockIndex: number, tier: number, crystalName: string, hours: number) => {
+  const handleWithdraw = async (blockIndex: number, tier: number, crystalName: string, hours: number | string) => {
     const key = `${blockIndex}-${tier}`
     if (syncBusy) return
     setWithdrawingKey(key)
@@ -289,7 +289,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           </p>
         </div>
         <div style={{ padding: '6px 14px', background: 'var(--content-glass)', border: '1px solid var(--line)', borderRadius: '20px', fontWeight: 600, fontSize: '13px' }}>
-          {t('privates.ownedBadge', { count: blocks.length })}
+          {t('privates.ownedBadge', { ...vars, count: blocks.length })}
         </div>
       </header>
 
@@ -386,7 +386,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
             <div style={{ flex: '1 1 240px' }}>
               <p style={{ margin: '0 0 4px', fontWeight: 600, fontSize: '13px' }}>{t('privates.noCrystalsTitle')}</p>
               <p style={{ margin: 0, fontSize: 12 }} className="muted">
-                {t('privates.noCrystalsBody')}
+                {t('privates.noCrystalsBody', vars)}
               </p>
             </div>
             {onOpenMarketplace && (
@@ -407,8 +407,9 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                   <div className="muted" style={{ fontSize: '11px' }}>
                     {t('privates.crystalTierSummary', {
                       tier: info.tier,
-                      hours: info.hours,
-                      footprint: t(`privates.footprint.${info.tier}`),
+                      hours: crystalHours(rules, info.tier),
+                      chunks: zoneChunks(rules, 1, info.tier),
+                      blocks: zoneBlocks(rules, 1, info.tier),
                     })}
                   </div>
                 </div>
@@ -464,7 +465,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     })}
                   </span>
                   <div className="muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-                    {clusterExpansionHint(c.coreIndices.length, locale)}
+                    {clusterExpansionHint(rules, c.coreIndices.length, locale)}
                   </div>
                 </div>
                 <span className="aero-badge" data-tone={c.totalFuelSeconds > 0 ? 'ok' : 'danger'}>
@@ -654,7 +655,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/ps tp {block.block_index}</code>
                             <span className="muted">{t('privates.orWord')}</span>
                             <code style={{ fontWeight: 600, color: 'var(--link)', background: 'var(--surface-soft)', padding: '2px 6px', borderRadius: '4px', border: '1px solid var(--line)' }}>/home {block.block_index}</code>
-                            <span className="muted" style={{ fontSize: '11px' }}>{t('privates.fastTravelCost')}</span>
+                            <span className="muted" style={{ fontSize: '11px' }}>{t('privates.fastTravelCost', vars)}</span>
                           </div>
                         ) : (
                           <span style={{ fontSize: '12px', color: 'var(--danger)' }}>
@@ -688,7 +689,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
                     <div style={{ display: 'grid', gap: '5px' }}>
                       {[4, 3, 2, 1].map((tier) => {
-                        const info = FUEL_CRYSTAL_TYPES[tier]
+                        const hours = crystalHours(rules, tier)
                         const crystalLabel = t(`privates.crystal.${tier}`)
                         const sec = tier === 4 ? (block.tier_4_seconds ?? 0) : tier === 3 ? (block.tier_3_seconds ?? 0) : tier === 2 ? (block.tier_2_seconds ?? 0) : (block.tier_1_seconds ?? 0)
                         const isTierActive = tier === 4
@@ -699,7 +700,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                           ? (block.tier_4_seconds ?? 0) === 0 && (block.tier_3_seconds ?? 0) === 0 && sec > 0
                           : (block.tier_4_seconds ?? 0) === 0 && (block.tier_3_seconds ?? 0) === 0 && (block.tier_2_seconds ?? 0) === 0 && sec > 0
 
-                        const canWithdraw = crystalsAvailable(sec, tier) > 0
+                        const canWithdraw = crystalsAvailable(rules, sec, tier) > 0
                         const isWithdrawingThis = withdrawingKey === `${block.block_index}-${tier}`
 
                         return (
@@ -710,7 +711,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
                               <span style={{ fontWeight: 600 }}>
-                                {t('privates.tierLabel', { tier, chunks: clusterTierChunks(cluster?.coreIndices.length ?? 1, tier) })}
+                                {t('privates.tierLabel', { tier, chunks: zoneChunks(rules, cluster?.coreIndices.length ?? 1, tier) })}
                               </span>{' '}
                               <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatFuelTime(sec, locale)}</span>
                               {isTierActive && (
@@ -730,8 +731,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                                 type="button"
                                 className="btn btn-xs btn-quiet"
                                 disabled={syncBusy}
-                                onClick={() => void handleWithdraw(block.block_index, tier, crystalLabel, info.hours)}
-                                title={t('privates.withdrawTitle', { crystal: crystalLabel, hours: info.hours })}
+                                onClick={() => void handleWithdraw(block.block_index, tier, crystalLabel, hours)}
+                                title={t('privates.withdrawTitle', { crystal: crystalLabel, hours })}
                               >
                                 {isWithdrawingThis ? t('privates.withdrawingBtn') : t('privates.withdrawBtn', { crystal: crystalLabel })}
                               </button>
@@ -764,12 +765,12 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             key={slot}
                             className="btn btn-quiet"
                             disabled={syncBusy}
-                            onClick={() => void handleDeposit(block.block_index, slot, crystalLabel, info.hours)}
+                            onClick={() => void handleDeposit(block.block_index, slot, crystalLabel, crystalHours(rules, info.tier))}
                             style={{ justifyContent: 'space-between', textAlign: 'left' }}
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <strong>{t('privates.depositPlus', { hours: info.hours })}</strong> {crystalLabel}
+                              <strong>{t('privates.depositPlus', { hours: crystalHours(rules, info.tier) })}</strong> {crystalLabel}
                             </span>
                             <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
                               {submittingSlot === slot ? t('privates.depositingBtn') : t('privates.depositBtn')}
@@ -799,7 +800,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           }
 
           // Unpurchased Slot
-          const price = PRIVATE_BLOCK_PRICES[index] || 400
+          const price = rules?.private.prices[index - 1]
           return (
             <article
               key={index}
@@ -823,10 +824,10 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-                {t('privates.unlockPriceLine', { index, price: formatCoinsLabel(price, locale) })}
+                {t('privates.unlockPriceLine', { index, price: price === undefined ? UNKNOWN : formatCoinsLabel(price, locale) })}
               </p>
               <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                {t('privates.unlockCmdHint')}
+                {t('privates.unlockCmdHint', vars)}
               </p>
             </article>
           )

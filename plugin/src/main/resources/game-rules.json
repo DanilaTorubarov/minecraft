@@ -1,0 +1,287 @@
+{
+  "fuel": {
+    "crystal_seconds": [
+      7200,
+      10800,
+      14400,
+      21600
+    ],
+    "max_seconds": 259200,
+    "radius_off_map": [
+      [
+        8,
+        16,
+        24,
+        40
+      ],
+      [
+        16,
+        32,
+        48,
+        56
+      ],
+      [
+        32,
+        48,
+        64,
+        80
+      ]
+    ],
+    "radius_on_map": [
+      [
+        8,
+        16,
+        32,
+        48
+      ],
+      [
+        40,
+        64,
+        96,
+        128
+      ],
+      [
+        120,
+        160,
+        200,
+        240
+      ]
+    ]
+  },
+  "max_linked_accounts": 3,
+  "mine": {
+    "cooldown_seconds": 14400,
+    "duration_seconds": 300
+  },
+  "minigames": {
+    "max_bet": 5000,
+    "min_bet": 10,
+    "mines": [
+      8,
+      10,
+      13,
+      16
+    ]
+  },
+  "pickaxe": {
+    "prices": [
+      200,
+      1800,
+      9500,
+      24000
+    ],
+    "reserves": [
+      0,
+      1000,
+      1000,
+      1000
+    ]
+  },
+  "private": {
+    "prices": [
+      400,
+      12000,
+      30000
+    ],
+    "reserves": [
+      0,
+      1000,
+      1000
+    ],
+    "travel_price": 25
+  },
+  "raid": {
+    "breach_price": 10000,
+    "tnt_price": 4000
+  },
+  "repair": {
+    "diamond": 200,
+    "gold": 50,
+    "iron": 35,
+    "netherite": 600,
+    "units_per_day": 3
+  },
+  "service_reserve": 1000,
+  "starter_quests": [
+    {
+      "kind": "starter_wood",
+      "reward": 150,
+      "target": 16
+    },
+    {
+      "kind": "starter_05",
+      "reward": 150,
+      "target": 32
+    },
+    {
+      "kind": "starter_07",
+      "reward": 150,
+      "target": 4
+    },
+    {
+      "kind": "starter_08",
+      "reward": 160,
+      "target": 2
+    },
+    {
+      "kind": "starter_09",
+      "reward": 175,
+      "target": 16
+    },
+    {
+      "kind": "starter_06",
+      "reward": 150,
+      "target": 16
+    },
+    {
+      "kind": "starter_bed",
+      "reward": 150,
+      "target": 1
+    },
+    {
+      "kind": "starter_private",
+      "reward": 300,
+      "target": 1
+    },
+    {
+      "kind": "starter_13",
+      "reward": 200,
+      "target": 16
+    },
+    {
+      "kind": "starter_iron",
+      "reward": 250,
+      "target": 10
+    },
+    {
+      "kind": "starter_14",
+      "reward": 200,
+      "target": 1
+    },
+    {
+      "kind": "starter_15",
+      "reward": 220,
+      "target": 4
+    },
+    {
+      "kind": "starter_25",
+      "reward": 300,
+      "target": 12
+    },
+    {
+      "kind": "starter_26",
+      "reward": 300,
+      "target": 8
+    },
+    {
+      "kind": "starter_27",
+      "reward": 325,
+      "target": 12
+    },
+    {
+      "kind": "starter_28",
+      "reward": 325,
+      "target": 12
+    },
+    {
+      "kind": "starter_29",
+      "reward": 400,
+      "target": 4
+    },
+    {
+      "kind": "starter_36",
+      "reward": 600,
+      "target": 24
+    },
+    {
+      "kind": "starter_23",
+      "reward": 250,
+      "target": 16
+    },
+    {
+      "kind": "starter_18",
+      "reward": 250,
+      "target": 8
+    },
+    {
+      "kind": "starter_17",
+      "reward": 220,
+      "target": 12
+    },
+    {
+      "kind": "starter_11",
+      "reward": 190,
+      "target": 16
+    },
+    {
+      "kind": "starter_19",
+      "reward": 250,
+      "target": 32
+    },
+    {
+      "kind": "starter_12",
+      "reward": 200,
+      "target": 16
+    },
+    {
+      "kind": "starter_10",
+      "reward": 175,
+      "target": 8
+    },
+    {
+      "kind": "starter_20",
+      "reward": 250,
+      "target": 6
+    },
+    {
+      "kind": "starter_21",
+      "reward": 275,
+      "target": 6
+    },
+    {
+      "kind": "starter_22",
+      "reward": 275,
+      "target": 32
+    },
+    {
+      "kind": "starter_24",
+      "reward": 300,
+      "target": 1
+    },
+    {
+      "kind": "starter_16",
+      "reward": 220,
+      "target": 5
+    },
+    {
+      "kind": "starter_30",
+      "reward": 425,
+      "target": 1
+    },
+    {
+      "kind": "starter_32",
+      "reward": 450,
+      "target": 8
+    },
+    {
+      "kind": "starter_31",
+      "reward": 425,
+      "target": 3
+    },
+    {
+      "kind": "starter_33",
+      "reward": 450,
+      "target": 16
+    },
+    {
+      "kind": "starter_34",
+      "reward": 500,
+      "target": 15
+    },
+    {
+      "kind": "starter_35",
+      "reward": 500,
+      "target": 10
+    }
+  ]
+}

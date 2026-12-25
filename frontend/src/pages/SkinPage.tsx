@@ -4,6 +4,7 @@ import steveSkin from '../assets/skins/steve.png'
 import { playerSkinSrc } from '../lib/playerSkin'
 import { useI18n } from '../lib/useI18n'
 import SkinFigure from '../components/SkinFigure'
+import { pollLive } from '../lib/live'
 
 export default function SkinPage({ uuid, username, visible }: { uuid: string; username: string; visible: boolean }) {
   const { t } = useI18n()
@@ -30,8 +31,8 @@ export default function SkinPage({ uuid, username, visible }: { uuid: string; us
       finally { pending = false }
     }
     void refresh()
-    const timer = window.setInterval(() => { void refresh() }, 5000)
-    return () => { active = false; window.clearInterval(timer) }
+    const stop = pollLive(['skin'], refresh, 5000)
+    return () => { active = false; stop() }
   }, [uuid, visible, version, t])
   const busy = sending || ['queued', 'signing', 'ready'].includes(skin?.upload?.status ?? '')
   async function chooseFile(selected: File | undefined) {

@@ -13,6 +13,8 @@ use argon2::{ Argon2, password_hash::{ PasswordHasher, PasswordVerifier, phc::Pa
 use sha2::{ Digest, Sha256 };
 use sqlx::Row;
 
+use live::Audience;
+
 const SESSION_TTL_HOURS: i32 = 24;
 const MAX_LINKED_ACCOUNTS: i64 = 3;
 const ECONOMY_STARTER_GRANT: i64 = 100;
@@ -38,6 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         shutdown_signal().await;
         println!("Stopping: finishing the requests already running");
+        live::stop();
         let _ = stop.send(true);
     });
     let mut drained = stopping.clone();
@@ -210,6 +213,9 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/stats", get(stats_for_user))
         .route("/api/leaderboards", get(get_leaderboards))
         .route("/api/economy", get(public_economy))
+        .route("/api/live", get(live::live_updates))
+        .route("/api/rules", get(public_game_rules))
+        .route("/internal/rules", get(internal_game_rules))
         .route("/internal/economy/session", post(economy_session))
         .route("/internal/economy/report", post(report_economy))
         .route("/internal/economy/contract", post(economy_contract))
@@ -437,11 +443,331 @@ fn app(pool: sqlx::PgPool) -> Router {
         // that this route exists.
         .fallback_service(ServeDir::new("frontend/dist").fallback(get(spa_fallback)))
         .layer(middleware::from_fn(cache_hashed_assets))
+        .layer(middleware::from_fn(live::announce_changes))
         .layer(middleware::from_fn_with_state(pool.clone(), record_activity))
         .layer(middleware::from_fn_with_state(pool.clone(), log_server_errors))
         .layer(middleware::from_fn(rate_limit_global_api))
         .layer(middleware::from_fn(enforce_csrf_origin))
         .with_state(pool)
+}
+
+// --- Live updates ------------------------------------------------------------
+
+mod live {
+    //! Live updates: `GET /api/live` tells a signed-in page *that* something changed, never
+    //! what. The page then asks the ordinary endpoint, which checks access as always, so this
+    //! stream can neither leak data nor be the only way to learn something: a lost signal
+    //! costs one slow poll.
+    //!
+    //! A handler calls [`note`]. The signals leave after its response succeeded, that is after
+    //! its transaction committed. Routes whose changes need no exact audience are listed in
+    //! [`topics_for`].
+
+    use std::{
+        cell::RefCell,
+        collections::{BTreeSet, HashMap, HashSet},
+        convert::Infallible,
+        sync::{LazyLock, Mutex},
+        time::Duration,
+    };
+
+    use axum::{
+        extract::{Request, State},
+        http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+        middleware::Next,
+        response::{IntoResponse, Response, sse::{Event, Sse}},
+    };
+    use tokio::{sync::{broadcast, watch}, time::Instant};
+
+    use super::{SessionUser, internal_error, optional_session_user_id};
+
+    /// Signals that arrive this close together leave as one message.
+    const GATHER: Duration = Duration::from_millis(120);
+    /// How often a stream proves it is alive and that its session still is.
+    const HEARTBEAT: Duration = Duration::from_secs(20);
+    const MAX_STREAMS_PER_USER: usize = 8;
+    const MAX_STREAMS: usize = 2000;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Audience {
+        Everyone,
+        User(i64),
+        /// Whoever linked this Minecraft account.
+        Player(String),
+    }
+
+    #[derive(Clone, Debug)]
+    struct Signal {
+        topic: &'static str,
+        audience: Audience,
+    }
+
+    static SIGNALS: LazyLock<broadcast::Sender<Signal>> = LazyLock::new(|| broadcast::channel(1024).0);
+    static STOPPING: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
+    static OPEN: LazyLock<Mutex<HashMap<i64, usize>>> = LazyLock::new(Default::default);
+
+    tokio::task_local! {
+        static NOTED: RefCell<Vec<Signal>>;
+    }
+
+    /// Announces a change. Inside a request it waits for the response to succeed; a
+    /// background job calls it after its own commit.
+    pub fn note(topic: &'static str, audience: Audience) {
+        let signal = Signal { topic, audience };
+        let mut signal = Some(signal);
+        let _ = NOTED.try_with(|noted| noted.borrow_mut().extend(signal.take()));
+        if let Some(signal) = signal {
+            let _ = SIGNALS.send(signal);
+        }
+    }
+
+    /// Ends every open stream, so that a restart need not wait for them.
+    pub fn stop() {
+        STOPPING.send_replace(true);
+    }
+
+    /// What a successful request to this route may have changed, for everyone.
+    fn topics_for(method: &Method, path: &str) -> &'static [&'static str] {
+        if method == Method::GET || method == Method::HEAD {
+            return &[];
+        }
+        let within = |prefixes: &[&str]| prefixes.iter().any(|prefix| {
+            path.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        });
+        // Questions and housekeeping that merely use POST.
+        if within(&["/api/marketplace/quote", "/internal/marketplace/sync", "/internal/marketplace/listings"]) {
+            return &[];
+        }
+        if within(&["/api/marketplace", "/api/admin/marketplace", "/internal/marketplace"]) {
+            return &["market", "mail", "inventory", "stats"];
+        }
+        if within(&["/api/parcels", "/api/admin/mail", "/internal/mail/claim", "/internal/mail/pack"]) {
+            return &["mail", "stats"];
+        }
+        if within(&["/api/clans", "/internal/clans/action"]) {
+            return &["clans", "stats"];
+        }
+        if within(&["/api/bank", "/internal/bank/action", "/api/admin/balance", "/api/admin/bank"]) {
+            return &["stats"];
+        }
+        if within(&["/internal/private/buy", "/internal/private/fuel-deliveries/ack"]) {
+            return &["privates", "inventory", "stats"];
+        }
+        if within(&["/internal/inventory/deletions/report"]) {
+            return &["inventory"];
+        }
+        if within(&["/api/link", "/internal/link/claim", "/api/discord/link", "/api/telegram/link", "/internal/telegram/link/claim"]) {
+            return &["links", "stats"];
+        }
+        if within(&["/internal/reports/notifications"]) {
+            return &[];
+        }
+        if within(&[
+            "/api/reports", "/api/admin/reports", "/internal/reports",
+            "/internal/discord/reports/status", "/internal/discord/reports/create",
+            "/internal/telegram/reports/status", "/internal/telegram/reports/create",
+        ]) {
+            return &["reports", "notifications"];
+        }
+        if within(&["/api/admin/news"]) {
+            return &["news", "notifications"];
+        }
+        if within(&["/api/admin/server/maintenance"]) {
+            return &["maintenance"];
+        }
+        &[]
+    }
+
+    /// Sends what the request noted once it succeeded, and drops it when it failed.
+    pub async fn announce_changes(request: Request, next: Next) -> Response {
+        let topics = topics_for(request.method(), request.uri().path());
+        let (response, noted) = NOTED.scope(RefCell::default(), async move {
+            let response = next.run(request).await;
+            (response, NOTED.with(|noted| noted.take()))
+        }).await;
+        if response.status().is_success() {
+            for signal in noted.into_iter().chain(
+                topics.iter().map(|topic| Signal { topic, audience: Audience::Everyone })
+            ) {
+                let _ = SIGNALS.send(signal);
+            }
+        }
+        response
+    }
+
+    /// One open stream, counted until it is dropped.
+    struct Slot(i64);
+
+    impl Slot {
+        fn take(user_id: i64) -> Option<Self> {
+            let mut open = OPEN.lock().unwrap_or_else(|broken| broken.into_inner());
+            if open.values().sum::<usize>() >= MAX_STREAMS {
+                return None;
+            }
+            let mine = open.entry(user_id).or_default();
+            if *mine >= MAX_STREAMS_PER_USER {
+                return None;
+            }
+            *mine += 1;
+            Some(Slot(user_id))
+        }
+    }
+
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            let mut open = OPEN.lock().unwrap_or_else(|broken| broken.into_inner());
+            if let Some(mine) = open.get_mut(&self.0) {
+                *mine -= 1;
+                if *mine == 0 {
+                    open.remove(&self.0);
+                }
+            }
+        }
+    }
+
+    struct Stream {
+        pool: sqlx::PgPool,
+        /// Only the cookie, to ask again whether the session is alive.
+        headers: HeaderMap,
+        user_id: i64,
+        players: HashSet<String>,
+        signals: broadcast::Receiver<Signal>,
+        stopping: watch::Receiver<bool>,
+        heartbeat: Instant,
+        greeted: bool,
+        _slot: Slot,
+    }
+
+    async fn linked_players(pool: &sqlx::PgPool, user_id: i64) -> Result<HashSet<String>, sqlx::Error> {
+        let uuids: Vec<String> = sqlx::query_scalar("SELECT lower(uuid) FROM minecraft_accounts WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+        Ok(uuids.into_iter().collect())
+    }
+
+    impl Stream {
+        fn concerns(&self, signal: &Signal) -> bool {
+            match &signal.audience {
+                Audience::Everyone => true,
+                Audience::User(id) => *id == self.user_id,
+                Audience::Player(uuid) => self.players.contains(uuid),
+            }
+        }
+
+        /// The next message, or `None` when the stream is over.
+        async fn next(&mut self) -> Option<Event> {
+            if !self.greeted {
+                self.greeted = true;
+                // Spread out, so a restart does not bring everyone back in the same instant.
+                let mut random = [0u8; 2];
+                let _ = getrandom::fill(&mut random);
+                let retry = 1500 + u64::from(u16::from_le_bytes(random)) % 4000;
+                return Some(Event::default().event("ready").data("ready").retry(Duration::from_millis(retry)));
+            }
+            let mut topics = BTreeSet::new();
+            let mut leave_at: Option<Instant> = None;
+            loop {
+                let wake = leave_at.unwrap_or(self.heartbeat);
+                tokio::select! {
+                    _ = async { let _ = self.stopping.wait_for(|stop| *stop).await; } => return None,
+                    received = self.signals.recv() => {
+                        match received {
+                            Ok(signal) if self.concerns(&signal) => { topics.insert(signal.topic); }
+                            Ok(_) => continue,
+                            // Too slow to hear them all: the page asks for everything once.
+                            Err(broadcast::error::RecvError::Lagged(_)) => { topics.insert("all"); }
+                            Err(broadcast::error::RecvError::Closed) => return None,
+                        }
+                        leave_at.get_or_insert_with(|| Instant::now() + GATHER);
+                    }
+                    _ = tokio::time::sleep_until(wake) => {
+                        if leave_at.is_some() {
+                            if topics.contains("links") {
+                                self.players = linked_players(&self.pool, self.user_id).await.ok()?;
+                            }
+                            let topics: Vec<&str> = topics.into_iter().collect();
+                            return Some(Event::default().data(topics.join(" ")));
+                        }
+                        // Signed out, expired or banned: the stream ends with the session.
+                        if optional_session_user_id(&self.pool, &self.headers).await != Some(self.user_id) {
+                            return None;
+                        }
+                        self.players = linked_players(&self.pool, self.user_id).await.ok()?;
+                        self.heartbeat = Instant::now() + HEARTBEAT;
+                        return Some(Event::default().comment(""));
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn live_updates(
+        State(pool): State<sqlx::PgPool>,
+        headers: HeaderMap,
+        SessionUser { user_id }: SessionUser,
+    ) -> Result<Response, StatusCode> {
+        let slot = Slot::take(user_id).ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+        let mut cookies = HeaderMap::new();
+        for cookie in headers.get_all(header::COOKIE) {
+            cookies.append(header::COOKIE, cookie.clone());
+        }
+        // Listen first: a change between the two steps must not be missed.
+        let signals = SIGNALS.subscribe();
+        let players = linked_players(&pool, user_id).await.map_err(|e| internal_error(e))?;
+        let stream = Stream {
+            pool,
+            headers: cookies,
+            user_id,
+            players,
+            signals,
+            stopping: STOPPING.subscribe(),
+            heartbeat: Instant::now() + HEARTBEAT,
+            greeted: false,
+            _slot: slot,
+        };
+        let messages = futures_util::stream::unfold(stream, |mut stream| async move {
+            let event = stream.next().await?;
+            Some((Ok::<_, Infallible>(event), stream))
+        });
+        let mut response = Sse::new(messages).into_response();
+        // `no-transform` keeps the proxy from compressing, and so from holding back, a signal.
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store, no-transform"));
+        Ok(response)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn routes_name_what_they_change() {
+            let post = |path| topics_for(&Method::POST, path);
+            assert_eq!(post("/api/marketplace/7/buy"), ["market", "mail", "inventory", "stats"]);
+            assert_eq!(post("/api/parcels/send"), ["mail", "stats"]);
+            assert_eq!(post("/api/clans/bank/deposit"), ["clans", "stats"]);
+            assert_eq!(topics_for(&Method::DELETE, "/api/link/x"), ["links", "stats"]);
+            // The server's own constant polling must not wake every page.
+            for quiet in [
+                "/internal/marketplace/sync", "/internal/marketplace/listings", "/api/marketplace/quote",
+                "/internal/reports/notifications/ack", "/internal/clans/sync", "/internal/chat/sync",
+                "/internal/admin/sync", "/internal/stats/report", "/internal/mail/pending", "/api/linkage",
+            ] {
+                assert!(post(quiet).is_empty(), "{quiet}");
+            }
+            assert!(topics_for(&Method::GET, "/api/parcels").is_empty());
+        }
+
+        #[test]
+        fn a_user_can_open_only_so_many_streams() {
+            let user = -4242;
+            let slots: Vec<_> = (0..MAX_STREAMS_PER_USER).map(|_| Slot::take(user).expect("free")).collect();
+            assert!(Slot::take(user).is_none());
+            drop(slots);
+            assert!(Slot::take(user).is_some());
+            assert!(!OPEN.lock().unwrap().contains_key(&user));
+        }
+    }
 }
 
 async fn not_found() -> StatusCode {
@@ -3903,6 +4229,7 @@ async fn internal_discord_chat_send(
     Json(body): Json<InternalDiscordChatSendRequest>,
 ) -> Result<StatusCode, StatusCode> {
     require_service_token(&headers)?;
+    live::note("chat", Audience::Everyone);
     // Private conversations are website-only, so a reply to an old relayed one is refused.
     if body.thread_id.is_some() {
         return Err(StatusCode::GONE);
@@ -5888,6 +6215,7 @@ async fn internal_telegram_chat_send(
     Json(body): Json<InternalTelegramChatSendRequest>,
 ) -> Result<StatusCode, StatusCode> {
     require_service_token(&headers)?;
+    live::note("chat", Audience::Everyone);
     // Private conversations are website-only, so a reply to an old relayed one is refused.
     if body.conversation_id.is_some() {
         return Err(StatusCode::GONE);
@@ -7153,6 +7481,9 @@ async fn report_stats(
     if !valid_stats_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    for player in &report.players {
+        live::note("stats", Audience::Player(player.uuid.clone()));
+    }
     let mut transaction = pool.begin().await.map_err(|e| internal_error(e))?;
     let payload_hash = hash_token(&serde_json::to_string(&report).map_err(|e| internal_error(e))?);
     let inserted = sqlx::query("INSERT INTO stats_reports (report_id, payload_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
@@ -7455,6 +7786,7 @@ async fn report_inventory(
     if !valid_inventory_report(&report) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    live::note("inventory", Audience::Player(report.uuid.clone()));
     let slots = serde_json::to_string(&report.slots).map_err(|e| internal_error(e))?;
     let ender_chest = report
         .ender_chest
@@ -8196,6 +8528,8 @@ async fn create_market_listing(
 ) -> Result<StatusCode, StatusCode> {
     market_header(&headers)?;
     let uuid = uuid.to_lowercase();
+    live::note("market", Audience::Everyone);
+    live::note("inventory", Audience::Player(uuid.clone()));
     if body.slot >= INVENTORY_SLOT_COUNT
         || !valid_item_fingerprint(&body.fingerprint)
         || !(1..=230).contains(&body.quantity)
@@ -13142,6 +13476,77 @@ async fn public_economy(State(pool): State<sqlx::PgPool>) -> Result<impl IntoRes
     }))))
 }
 
+/// Every price and rule that the website or the plugin shows. The constants in this file
+/// are the only source: neither keeps numbers of its own. The plugin also ships this
+/// answer as `game-rules.json`, for the moments before it can reach the panel, and
+/// `plugin_ships_the_current_rules` keeps that copy current.
+fn game_rules() -> serde_json::Value {
+    let tiers = |f: &dyn Fn(i32) -> i64| (1..=4).map(f).collect::<Vec<_>>();
+    let radii = |on_map: bool| {
+        (1..=PRIVATE_BLOCK_PRICES.len())
+            .map(|cores| tiers(&|tier| i64::from(fuel_radius_for_cores_at(cores, tier, on_map))))
+            .collect::<Vec<_>>()
+    };
+    let quests: Vec<_> = STARTER_QUESTS
+        .iter()
+        .map(|(kind, target, reward)| serde_json::json!({"kind": kind, "target": target, "reward": reward}))
+        .collect();
+    serde_json::json!({
+        "service_reserve": ECONOMY_SERVICE_RESERVE,
+        "max_linked_accounts": MAX_LINKED_ACCOUNTS,
+        "private": {
+            "prices": PRIVATE_BLOCK_PRICES,
+            "reserves": (1..=PRIVATE_BLOCK_PRICES.len() as i32).map(private_block_reserve).collect::<Vec<_>>(),
+            "travel_price": ECONOMY_TRAVEL_PRICE,
+        },
+        "fuel": {
+            "max_seconds": MAX_STORED_FUEL,
+            "crystal_seconds": tiers(&fuel_duration),
+            // [linked cores - 1][tier - 1], in blocks from the core.
+            "radius_on_map": radii(true),
+            "radius_off_map": radii(false),
+        },
+        "pickaxe": {
+            "prices": MINER_PICKAXE_PRICES,
+            "reserves": tiers(&miner_pickaxe_reserve),
+        },
+        "raid": {"breach_price": BREACH_CHARGE_PRICE, "tnt_price": RAID_TNT_PRICE},
+        "mine": {
+            "duration_seconds": MINE_EXPEDITION_DURATION_SECONDS,
+            "cooldown_seconds": MINE_EXPEDITION_COOLDOWN_SECONDS,
+        },
+        "repair": {
+            "iron": ECONOMY_REPAIR_PRICE,
+            "gold": ECONOMY_GOLD_REPAIR_PRICE,
+            "diamond": ECONOMY_DIAMOND_REPAIR_PRICE,
+            "netherite": ECONOMY_NETHERITE_REPAIR_PRICE,
+            "units_per_day": REPAIR_UNITS_PER_DAY,
+        },
+        "minigames": {
+            "min_bet": MINIGAME_MIN_BET,
+            "max_bet": MINIGAME_HARD_MAX_BET_DEFAULT,
+            "mines": MINES_PRESETS.iter().map(|preset| preset.mines).collect::<Vec<_>>(),
+        },
+        "starter_quests": quests,
+    })
+}
+
+/// The bet limit is the one rule an operator can change without a new build.
+fn live_game_rules() -> impl IntoResponse {
+    let mut rules = game_rules();
+    rules["minigames"]["max_bet"] = serde_json::json!(minigame_hard_max_bet());
+    ([(header::CACHE_CONTROL, "no-store")], Json(rules))
+}
+
+async fn public_game_rules() -> impl IntoResponse {
+    live_game_rules()
+}
+
+async fn internal_game_rules(headers: HeaderMap) -> Result<impl IntoResponse, StatusCode> {
+    require_service_token(&headers)?;
+    Ok(live_game_rules())
+}
+
 /// Defaults shared by the production activity query and virtual players.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 struct EconomyActivityRules {
@@ -13256,12 +13661,13 @@ fn legacy_starter_contract_items(completed: i64, needs_starter: bool) -> (i32, i
     };
     (iron, bread, if completed < 10 { 5 } else { 0 })
 }
+const REPAIR_UNITS_PER_DAY: i32 = 3;
 fn repair_units(damage: i32, max_damage: i32, used: i32) -> i32 {
     let per_unit = (max_damage + 3) / 4;
     if damage <= 0 || per_unit <= 0 {
         return 0;
     }
-    ((damage + per_unit - 1) / per_unit).min((3 - used).max(0))
+    ((damage + per_unit - 1) / per_unit).min((REPAIR_UNITS_PER_DAY - used).max(0))
 }
 fn iron_repair_key(key: &str) -> bool {
     matches!(
@@ -14874,6 +15280,7 @@ async fn sync_private_block(
     Json(body): Json<SyncPrivateBlockRequest>,
 ) -> Result<StatusCode, StatusCode> {
     require_service_token(&headers)?;
+    live::note("privates", Audience::Player(body.uuid.to_lowercase()));
     if !is_uuid(&body.uuid) || !(1..=3).contains(&body.block_index) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -15296,6 +15703,7 @@ async fn update_player_private_members(
     if !is_uuid(&uuid) || !(1..=3).contains(&block_index) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    live::note("privates", Audience::Player(uuid.clone()));
     let action = input.action.trim().to_ascii_lowercase();
     if action != "add" && action != "remove" {
         return Err(StatusCode::BAD_REQUEST);
@@ -15790,6 +16198,8 @@ async fn deposit_player_private_fuel(
     if !is_uuid(&uuid) || !(1..=3).contains(&block_index) || body.slot >= 36 {
         return Err(StatusCode::BAD_REQUEST);
     }
+    live::note("privates", Audience::Player(uuid.clone()));
+    live::note("inventory", Audience::Player(uuid.clone()));
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2)",
@@ -15932,6 +16342,8 @@ async fn withdraw_player_private_fuel(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    live::note("privates", Audience::Player(uuid.clone()));
+    live::note("inventory", Audience::Player(uuid.clone()));
     let mut tx = pool.begin().await.map_err(|e| market_db(e))?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE uuid=$1 AND user_id=$2)",
@@ -21487,6 +21899,7 @@ async fn send_chat_message(
         return Err(StatusCode::FORBIDDEN);
     }
     check_web_chat_antispam(user_id)?;
+    live::note("chat", Audience::Everyone);
     let (sender_name, sender_uuid) = resolve_chat_sender(&pool, user_id).await?;
 
     let row = sqlx::query(
@@ -21526,6 +21939,10 @@ async fn sync_chat_messages(
     require_service_token(&headers)?;
 
     let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+
+    if !input.incoming.is_empty() {
+        live::note("chat", Audience::Everyone);
+    }
 
     // Store in-game messages
     for msg in input.incoming {
@@ -21602,6 +22019,8 @@ async fn sync_chat_messages(
             if s_uid == r_uid {
                 continue;
             }
+            live::note("conversations", Audience::User(s_uid));
+            live::note("conversations", Audience::User(r_uid));
             let dm_key = format!("{}:{}", s_uid.min(r_uid), s_uid.max(r_uid));
             let conv_id: String = if let Some(inserted_id) = sqlx::query_scalar::<_, String>(
                 "INSERT INTO chat_conversations (kind, dm_key, created_by)
@@ -22030,6 +22449,9 @@ async fn create_chat_conversation(
     let mut member_ids = input.user_ids;
     member_ids.sort_unstable();
     member_ids.dedup();
+    for member in member_ids.iter().chain([&user_id]) {
+        live::note("conversations", Audience::User(*member));
+    }
     if kind != "dm" && member_ids.iter().any(|id| *id == user_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -22216,6 +22638,19 @@ async fn get_conversation_messages(
     Ok(Json(messages))
 }
 
+/// Tells everyone in a conversation, and nobody else, that it changed.
+async fn note_conversation(pool: &sqlx::PgPool, id: &str) -> Result<(), StatusCode> {
+    let members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM chat_participants WHERE conversation_id = $1::uuid")
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    for member in members {
+        live::note("conversations", Audience::User(member));
+    }
+    Ok(())
+}
+
 async fn send_conversation_message(
     State(pool): State<sqlx::PgPool>,
     Path(id): Path<String>,
@@ -22259,6 +22694,7 @@ async fn send_conversation_message(
         .await
         .map_err(|e| internal_error(e))?;
     tx.commit().await.map_err(|e| internal_error(e))?;
+    note_conversation(&pool, &id).await?;
 
     Ok((StatusCode::CREATED, Json(ChatMessageView {
         id: row.try_get("id").map_err(|e| internal_error(e))?,
@@ -22297,6 +22733,7 @@ async fn mark_conversation_read(
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
+    live::note("conversations", Audience::User(user_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -22371,6 +22808,7 @@ async fn add_conversation_members(
         .map_err(|e| internal_error(e))?;
     }
     tx.commit().await.map_err(|e| internal_error(e))?;
+    note_conversation(&pool, &id).await?;
 
     let view = chat_conversation_views(&pool, Some(&[id]), user_id)
         .await?
@@ -22397,6 +22835,8 @@ async fn leave_chat_conversation(
     .await
     .map_err(|e| internal_error(e))?;
 
+    live::note("conversations", Audience::User(user_id));
+    note_conversation(&pool, &id).await?;
     if result.rows_affected() == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -23623,6 +24063,7 @@ async fn internal_report_territory_alert(
 ) -> Result<StatusCode, StatusCode> {
     require_service_token(&headers)?;
     let uuid = body.uuid.trim().to_lowercase();
+    live::note("notifications", Audience::Player(uuid.clone()));
     let title = body.title.trim();
     let message = body.message.trim();
     let actor = match body.actor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -23888,6 +24329,7 @@ async fn insert_user_notification(
     .bind(target_window)
     .execute(pool)
     .await;
+    live::note("notifications", Audience::User(user_id));
 }
 
 async fn resolve_user_id_and_locale_by_uuid(
@@ -28363,6 +28805,7 @@ async fn admin_server_broadcast(
     }
 
     if input.web_notification {
+        live::note("notifications", Audience::Everyone);
         let notif_title = if title.is_empty() {
             "Объявление сервера".to_string()
         } else {
@@ -28764,6 +29207,7 @@ async fn upload_player_skin(
     // forms cannot set it, and the API deliberately provides no CORS permission.
     if headers.get("x-player-skin").and_then(|v| v.to_str().ok()) != Some("upload") { return Err(StatusCode::BAD_REQUEST); }
     let uuid = uuid.to_lowercase();
+    live::note("skin", Audience::Player(uuid.clone()));
     owns_player(&pool, user_id, &uuid).await?;
     let mut image = None;
     let mut model = None;
@@ -28885,6 +29329,7 @@ async fn process_skin_upload_locked(pool: &sqlx::PgPool, client: &reqwest::Clien
     if !status.is_success() || data["success"] == false || data["job"]["status"] == "failed" {
         sqlx::query("UPDATE skin_uploads SET status='failed',png=NULL,error='The skin service could not process this image. Please try again.',updated_at=NOW() WHERE request_id=$1")
             .bind(&request_id).execute(pool).await?;
+            live::note("skin", Audience::Everyone);
         return Ok(());
     }
     // Completed queue responses normally include the signed property. A result
@@ -28907,6 +29352,7 @@ async fn process_skin_upload_locked(pool: &sqlx::PgPool, client: &reqwest::Clien
         if texture_from_property(value).is_some() && !signature.is_empty() && signature.len() <= 8192 {
             sqlx::query("UPDATE skin_uploads SET status='ready',value=$2,signature=$3,png=NULL,error=NULL,updated_at=NOW() WHERE request_id=$1")
                 .bind(&request_id).bind(value).bind(signature).execute(pool).await?;
+            live::note("skin", Audience::Everyone);
             return Ok(());
         }
     }
@@ -28945,6 +29391,7 @@ async fn report_player_skin(State(pool): State<sqlx::PgPool>, headers: HeaderMap
     require_service_token(&headers)?;
     let uuid = report.uuid.to_lowercase();
     if !is_uuid(&uuid) { return Err(StatusCode::BAD_REQUEST); }
+    live::note("skin", Audience::Player(uuid.clone()));
     let texture = match report.value.as_deref() {
         Some(value) => Some(texture_from_property(value).ok_or(StatusCode::BAD_REQUEST)?),
         None => None,
@@ -32218,6 +32665,93 @@ mod test {
     fn market_input(quantity: i32) -> serde_json::Value {
         serde_json::json!({"slot":0,"fingerprint":"a".repeat(64),"quantity":quantity,"unit_price":10,"lot_price":15,"expected_commission_bps":200})
     }
+    #[test]
+    fn plugin_ships_the_current_rules() -> TestResult {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/src/main/resources/game-rules.json");
+        let current = serde_json::to_string_pretty(&game_rules())? + "\n";
+        if std::env::var("UPDATE_GAME_RULES").is_ok() {
+            std::fs::write(&path, &current)?;
+        }
+        assert_eq!(std::fs::read_to_string(&path)?, current,
+            "a rule changed: run UPDATE_GAME_RULES=1 cargo test plugin_ships_the_current_rules");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rules_are_public_and_the_plugin_route_needs_its_token() -> TestResult {
+        let pool = connect().await?;
+        let answer = send(&pool, "GET", "/api/rules", None, None).await?;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let rules = body_json(answer).await?;
+        assert_eq!(rules["private"]["prices"], serde_json::json!(PRIVATE_BLOCK_PRICES));
+        assert_eq!(rules["fuel"]["radius_on_map"][1][3], 128);
+        assert_eq!(send(&pool, "GET", "/internal/rules", None, None).await?.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    async fn next_live(body: &mut Body) -> Result<String, Box<dyn std::error::Error>> {
+        use axum::body::HttpBody;
+        let frame = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            std::future::poll_fn(|cx| std::pin::Pin::new(&mut *body).poll_frame(cx)),
+        ).await?.ok_or("the stream ended")??;
+        Ok(String::from_utf8(frame.into_data().map_err(|_| "not data")?.to_vec())?)
+    }
+
+    /// Other tests run beside this one and announce public topics, so only what this
+    /// user must, or must never, hear is looked at.
+    #[tokio::test]
+    async fn live_updates_reach_only_the_people_concerned() -> TestResult {
+        let pool = connect().await?;
+        assert_eq!(get_with_cookie(&pool, "/api/live", None).await?.status(), StatusCode::UNAUTHORIZED);
+        let mut people = Vec::new();
+        for _ in 0..3 {
+            let name = format!("live_{}", random_id()).to_lowercase();
+            let email = format!("{name}@example.com");
+            register_request(&pool, "Live", &name, &email, "a-long-test-password").await?;
+            let login = post_json_response(&pool, "/api/login",
+                serde_json::json!({ "email": email, "password": "a-long-test-password" })).await?;
+            let cookie = session_cookie_from(&login).ok_or("no session")?;
+            let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&email).fetch_one(&pool).await?;
+            let stream = get_with_cookie(&pool, "/api/live", Some(&cookie)).await?;
+            assert_eq!(stream.status(), StatusCode::OK);
+            assert_eq!(stream.headers()[header::CONTENT_TYPE], "text/event-stream");
+            let mut body = stream.into_body();
+            assert!(next_live(&mut body).await?.contains("event: ready"));
+            people.push((email, id, cookie, body));
+        }
+        let (friend, stranger) = (people[1].1, 2);
+
+        // Refused: nothing changed, so nobody is told.
+        let refused = send(&pool, "POST", "/api/chat/conversations", Some(&people[0].2),
+            Some(serde_json::json!({ "kind": "nonsense", "user_ids": [friend] }))).await?;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        live::note("chat", Audience::User(friend));
+        let first = loop {
+            let heard = next_live(&mut people[1].3).await?;
+            if heard.contains("chat") || heard.contains("conversations") { break heard; }
+        };
+        assert!(!first.contains("conversations"), "{first}");
+
+        let sent = send(&pool, "POST", "/api/chat/conversations", Some(&people[0].2),
+            Some(serde_json::json!({ "kind": "dm", "user_ids": [friend] }))).await?;
+        assert!(sent.status().is_success());
+        for person in 0..2 {
+            while !next_live(&mut people[person].3).await?.contains("conversations") {}
+        }
+        // Heard nothing private by the time a later signal arrives.
+        live::note("skin", Audience::User(people[stranger].1));
+        loop {
+            let heard = next_live(&mut people[stranger].3).await?;
+            assert!(!heard.contains("conversations"), "{heard}");
+            if heard.contains("skin") { break; }
+        }
+        for (email, ..) in &people {
+            sqlx::query("DELETE FROM users WHERE email = $1").bind(email).execute(&pool).await?;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn health_answers_without_a_token_and_reports_a_lost_database() -> TestResult {
         let pool = connect().await?;

@@ -584,7 +584,7 @@ Multi-layered protection secures both the web panel and the Minecraft network ag
 2. **Backend Server Protection (AuthMe)**:
    - AuthMe anti-bot is enabled (`enableProtection: true`, `enableAntiBot: true`) to throttle the authentication gate during join spikes, and kicks bots issuing instant commands on join (`denyCommandsBeforeMilliseconds: 1000`).
 3. **Web Proxy & API Rate Limiting (Caddy & Axum)**:
-   - **Caddy**: HTTP timeouts (`read_body 10s`, `read_header 5s`, `write 15s`, `idle 120s`) mitigate Slowloris / slow HTTP attacks. Request bodies are capped at 10MB to block buffer exhaustion attacks. Automated scanner user-agents (sqlmap, nikto, masscan, zgrab, etc.) are immediately rejected with 403 Forbidden.
+   - **Caddy**: HTTP timeouts (`read_body 10s`, `read_header 5s`, `write 1h` so live updates and slow downloads are not cut off, `idle 120s`) mitigate Slowloris / slow HTTP attacks. Request bodies are capped at 10MB to block buffer exhaustion attacks. Automated scanner user-agents (sqlmap, nikto, masscan, zgrab, etc.) are immediately rejected with 403 Forbidden.
    - **Axum**: An in-memory sliding-window burst limiter on `/api/*` (`rate_limit_global_api`) enforces a 25 req/sec ceiling per IP, returning 429 Too Many Requests immediately without taxing PostgreSQL.
 
 ### Anti-Xray (Orebfuscator 5.6.2 patched for Purpur 26.4.1)

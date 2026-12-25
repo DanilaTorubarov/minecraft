@@ -32,8 +32,6 @@ export type PickaxeConfig = {
   tier: PickaxeTier
   name: string
   durability: number
-  buyMultiplierX100: number
-  description: string
 }
 
 export const PICKAXE_CONFIGS: Record<PickaxeTier, PickaxeConfig> = {
@@ -41,36 +39,27 @@ export const PICKAXE_CONFIGS: Record<PickaxeTier, PickaxeConfig> = {
     tier: 'wooden',
     name: 'Wooden Pickaxe',
     durability: 100,
-    buyMultiplierX100: 185,
-    description: '100 HP. Agile starter pickaxe with reliable early-strata digs.',
   },
   stone: {
     tier: 'stone',
     name: 'Stone Pickaxe',
     durability: 150,
-    buyMultiplierX100: 343,
-    description: '150 HP. Breaks cleanly into mid-strata gold and diamond veins.',
   },
   iron: {
     tier: 'iron',
     name: 'Iron Pickaxe',
     durability: 200,
-    buyMultiplierX100: 530,
-    description: '200 HP. Reaches deep caverns, chained TNT pockets, and emerald veins.',
   },
   diamond: {
     tier: 'diamond',
     name: 'Diamond Pickaxe',
     durability: 400,
-    buyMultiplierX100: 709,
-    description: '400 HP. Apex durability for marathon plunges into deep emerald strata.',
   },
 }
 
-/** The price the server will charge; the local table is only the demo fallback. */
-export function minefallBuyMultiplierX100(rules: MinefallRules | undefined, tier: PickaxeTier): number {
-  return rules?.pickaxes?.find((p) => p.id === tier)?.buy_multiplier_x100
-    ?? PICKAXE_CONFIGS[tier].buyMultiplierX100
+/** The price the server will charge. Infinity, so it cannot be bought, if it named none. */
+export function minefallBuyMultiplierX100(rules: MinefallRules, tier: PickaxeTier): number {
+  return rules.pickaxes.find((p) => p.id === tier)?.buy_multiplier_x100 ?? Infinity
 }
 
 export type BlockConfig = {

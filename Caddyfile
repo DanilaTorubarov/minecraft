@@ -10,7 +10,9 @@
 		timeouts {
 			read_body 10s
 			read_header 5s
-			write 15s
+			# Counted from the request to the last byte of the answer, so it is also the
+			# longest a live update stream (/api/live) or a slow download may take.
+			write 1h
 			idle 120s
 		}
 		max_header_size 16KB

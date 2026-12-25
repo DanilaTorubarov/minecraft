@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useSyncExternalStore } from 'react'
 import { getPresence, type UserPresence } from './api'
 import { setInGameDetected, lowPerformanceEnabled } from './performanceSetting'
+import { pollLive } from './live'
 
 let currentPresence: UserPresence | null = null
 const presenceSubscribers = new Set<() => void>()
@@ -60,9 +61,7 @@ export function usePresence(enabled = true) {
 
     void poll()
 
-    const interval = setInterval(() => {
-      void poll()
-    }, lowPerformanceEnabled() ? 15000 : 6000)
+    const stop = pollLive(['stats'], poll, lowPerformanceEnabled() ? 15000 : 6000)
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -79,7 +78,7 @@ export function usePresence(enabled = true) {
 
     return () => {
       mounted = false
-      clearInterval(interval)
+      stop()
       window.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('focus', onFocus)
     }

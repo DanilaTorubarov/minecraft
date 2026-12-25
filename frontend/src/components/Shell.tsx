@@ -96,6 +96,7 @@ import {
   type DesktopWindowId,
 } from '../lib/windowStack'
 import { readOpenWindows, writeOpenWindows } from '../lib/desktopState'
+import { pollLive, startLive } from '../lib/live'
 
 const INITIAL_ACTIVATIONS: Record<DesktopWindowId, number> = {
   account: 0,
@@ -202,6 +203,8 @@ function Shell() {
   }, [alertDismissed])
   const [lowPerf] = useLowPerformanceSetting()
   const { presence } = usePresence(Boolean(user))
+  const signedInAs = user?.id
+  useEffect(() => (signedInAs === undefined ? undefined : startLive()), [signedInAs])
 
   useEffect(() => {
     if (!user) {
@@ -244,13 +247,13 @@ function Shell() {
     }
     void pollBadges()
     const intervalMs = lowPerf ? 30000 : 10000
-    const timer = window.setInterval(() => { void pollBadges() }, intervalMs)
+    const stop = pollLive(['conversations', 'mail'], pollBadges, intervalMs)
     const onFocus = () => { void pollBadges() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
@@ -267,12 +270,10 @@ function Shell() {
       }
     }
     void pollMaintenance()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void pollMaintenance()
-    }, 45000)
+    const stop = pollLive(['maintenance'], pollMaintenance, 45000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [location.pathname])
 
@@ -301,13 +302,13 @@ function Shell() {
     }
     void pollNotifications()
     const intervalMs = lowPerf ? 18000 : 5000
-    const timer = window.setInterval(() => { void pollNotifications() }, intervalMs)
+    const stop = pollLive(['notifications', 'privates'], pollNotifications, intervalMs)
     const onFocus = () => { void pollNotifications() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }

@@ -1,0 +1,85 @@
+import { formatNumber, type Locale } from './i18n.ts'
+
+/**
+ * Prices and rules, as the server applies them (`game_rules` in src/main.rs). The website
+ * keeps no copy: until the answer arrives a text shows UNKNOWN instead of a guess.
+ */
+export type GameRules = {
+  service_reserve: number
+  max_linked_accounts: number
+  private: { prices: number[]; reserves: number[]; travel_price: number }
+  fuel: {
+    max_seconds: number
+    /** [tier - 1] */
+    crystal_seconds: number[]
+    /** [linked cores - 1][tier - 1], in blocks from the core */
+    radius_on_map: number[][]
+    radius_off_map: number[][]
+  }
+  pickaxe: { prices: number[]; reserves: number[] }
+  raid: { breach_price: number; tnt_price: number }
+  mine: { duration_seconds: number; cooldown_seconds: number }
+  repair: { iron: number; gold: number; diamond: number; netherite: number; units_per_day: number }
+  minigames: { min_bet: number; max_bet: number; mines: number[] }
+}
+
+export const UNKNOWN = '…'
+
+function chunks(radius: number | undefined): string {
+  if (radius === undefined) return UNKNOWN
+  const side = Math.max(1, Math.floor((radius * 2) / 16))
+  return `${side}×${side}`
+}
+
+/** The zone of a cluster of `cores` linked cores burning a crystal of `tier`, on the map. */
+export function zoneChunks(rules: GameRules | null, cores: number, tier: number): string {
+  const rows = rules?.fuel.radius_on_map
+  return chunks(rows?.[Math.max(1, Math.min(rows.length, cores)) - 1]?.[tier - 1])
+}
+
+export function zoneBlocks(rules: GameRules | null, cores: number, tier: number): string {
+  const radius = rules?.fuel.radius_on_map[cores - 1]?.[tier - 1]
+  return radius === undefined ? UNKNOWN : `${radius * 2}×${radius * 2}`
+}
+
+export function crystalHours(rules: GameRules | null, tier: number): number | string {
+  const seconds = rules?.fuel.crystal_seconds[tier - 1]
+  return seconds === undefined ? UNKNOWN : seconds / 3600
+}
+
+/** Every number a text may name, ready for `t(key, vars)`. */
+export function ruleVars(rules: GameRules | null, locale: Locale): Record<string, string | number> {
+  const n = (value: number | undefined) => (value === undefined ? UNKNOWN : formatNumber(locale, value))
+  const hours = (seconds: number | undefined) => n(seconds === undefined ? undefined : seconds / 3600)
+  return {
+    core1: n(rules?.private.prices[0]),
+    core2: n(rules?.private.prices[1]),
+    core3: n(rules?.private.prices[2]),
+    cores: n(rules?.private.prices.length),
+    travel: n(rules?.private.travel_price),
+    reserve: n(rules?.service_reserve),
+    accounts: n(rules?.max_linked_accounts),
+    picks: rules ? rules.pickaxe.prices.map(n).join(' / ') : UNKNOWN,
+    breach: n(rules?.raid.breach_price),
+    tnt: n(rules?.raid.tnt_price),
+    mineMinutes: n(rules ? rules.mine.duration_seconds / 60 : undefined),
+    mineCooldown: hours(rules?.mine.cooldown_seconds),
+    fuelMax: hours(rules?.fuel.max_seconds),
+    fuelHours: rules ? rules.fuel.crystal_seconds.map(hours).join('/') : UNKNOWN,
+    repairUnits: n(rules?.repair.units_per_day),
+    minBet: n(rules?.minigames.min_bet),
+    maxBet: n(rules?.minigames.max_bet),
+    zoneMin: zoneChunks(rules, 1, 1),
+    zoneMax: zoneChunks(rules, 3, 4),
+    zoneMinBlocks: zoneBlocks(rules, 1, 1),
+    zoneMaxBlocks: zoneBlocks(rules, 3, 4),
+    offMin: chunks(rules?.fuel.radius_off_map[0]?.[0]),
+    offOne: chunks(rules?.fuel.radius_off_map[0]?.[3]),
+    offMax: chunks(rules?.fuel.radius_off_map[2]?.[3]),
+  }
+}
+
+/** Fills `{name}` in a text that is not in the locale files. */
+export function fillVars(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole))
+}

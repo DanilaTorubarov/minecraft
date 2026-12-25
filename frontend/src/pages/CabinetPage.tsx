@@ -35,8 +35,10 @@ import { useI18n } from '../lib/useI18n'
 import StatusBadge from '../components/StatusBadge'
 import BankTransferCard from '../components/BankTransferCard'
 import WindowToolbar from '../components/WindowToolbar'
+import { UNKNOWN } from '../lib/rules'
+import { useGameRules } from '../lib/useGameRules'
+import { pollLive } from '../lib/live'
 
-const ACCOUNT_LIMIT = 3
 
 function DiscordGlyph() {
   return (
@@ -58,10 +60,13 @@ function CabinetPage() {
   const { user } = useAuth()
   const outlet = useOutletContext<{ openPlayer?: (uuid?: string) => void } | null>()
   const { locale, t } = useI18n()
+  const accountLimit = useGameRules()?.max_linked_accounts
   const { presence } = usePresence(true)
   const { stats } = useStatistics(user?.id)
 
   const [accounts, setAccounts] = useState<LinkedAccount[]>([])
+  // Unknown yet: the server refuses one too many by itself.
+  const canLinkMore = accountLimit === undefined || accounts.length < accountLimit
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
@@ -324,12 +329,12 @@ function CabinetPage() {
     }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
-    const timer = code === null ? undefined : window.setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() <= expiresAt + 5000) void refresh()
+    const stop = code === null ? undefined : pollLive(['links'], () => {
+      if (Date.now() <= expiresAt + 5000) void refresh()
     }, 3000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop?.()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
     }
@@ -460,9 +465,9 @@ function CabinetPage() {
                   <div className="acct-card-title-group">
                     <img className="acct-shield-sm" src={firewallOnIcon} alt="" aria-hidden="true" />
                     <h2>{t('cabinet.linkedListTitle')}</h2>
-                    <span className="acct-pill" data-tone="success">{accounts.length} / {ACCOUNT_LIMIT}</span>
+                    <span className="acct-pill" data-tone="success">{accounts.length} / {(accountLimit ?? UNKNOWN)}</span>
                   </div>
-                  {!linking && accounts.length < ACCOUNT_LIMIT && (
+                  {!linking && canLinkMore && (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -628,12 +633,12 @@ function CabinetPage() {
             )}
 
             {/* Step-by-step Minecraft Linking Card */}
-            {(!linked || linking) && accounts.length < ACCOUNT_LIMIT && (
+            {(!linked || linking) && canLinkMore && (
               <section className="acct-card">
                 <div className="acct-card-head">
                   <h2>{linked ? t('cabinet.linkAnotherTitle') : t('cabinet.linkTitle')}</h2>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="acct-pill">{accounts.length} / {ACCOUNT_LIMIT}</span>
+                    <span className="acct-pill">{accounts.length} / {(accountLimit ?? UNKNOWN)}</span>
                     {linked && (
                       <button
                         type="button"
@@ -713,7 +718,7 @@ function CabinetPage() {
               </section>
             )}
 
-            {accounts.length >= ACCOUNT_LIMIT && <p className="note">{t('cabinet.limitReachedNote')}</p>}
+            {!canLinkMore && <p className="note">{t('cabinet.limitReachedNote')}</p>}
 
             {/* Compact Side-by-Side Discord & Telegram Integrations */}
             {(discord !== null || telegram !== null) && (
@@ -895,7 +900,7 @@ function CabinetPage() {
                   <span>Minecraft</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: linked ? 'var(--success)' : 'var(--muted)' }}>
                     <span className="acct-check-dot" data-on={linked || undefined} />
-                    {linked ? `${accounts.length}/${ACCOUNT_LIMIT}` : (ru ? 'Нет' : 'Off')}
+                    {linked ? `${accounts.length}/${(accountLimit ?? UNKNOWN)}` : (ru ? 'Нет' : 'Off')}
                   </span>
                 </div>
                 {discord !== null && (

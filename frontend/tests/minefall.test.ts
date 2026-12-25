@@ -22,13 +22,9 @@ test('Falling Pickaxe constants match the 10x600 server shaft and 4 tiers', () =
   assert.equal(MINEFALL_PITY_LIMIT, 7)
 
   assert.equal(PICKAXE_CONFIGS.wooden.durability, 100)
-  assert.equal(PICKAXE_CONFIGS.wooden.buyMultiplierX100, 185)
   assert.equal(PICKAXE_CONFIGS.stone.durability, 150)
-  assert.equal(PICKAXE_CONFIGS.stone.buyMultiplierX100, 343)
   assert.equal(PICKAXE_CONFIGS.iron.durability, 200)
-  assert.equal(PICKAXE_CONFIGS.iron.buyMultiplierX100, 530)
   assert.equal(PICKAXE_CONFIGS.diamond.durability, 400)
-  assert.equal(PICKAXE_CONFIGS.diamond.buyMultiplierX100, 709)
 
   assert.equal(BLOCK_CONFIGS.copper_ore.hp, 2)
   assert.equal(BLOCK_CONFIGS.copper_ore.multiplierX100, 2)

@@ -1,5 +1,6 @@
 import type { PrivateBlockView } from './api.ts'
 import type { Locale } from './i18n.ts'
+import { zoneChunks, type GameRules } from './rules.ts'
 
 export interface PrivateClusterSummary {
   primaryIndex: number
@@ -80,47 +81,19 @@ export function findClusterForBlock(
   return clusters.find((c) => c.coreIndices.includes(blockIndex))
 }
 
-export function clusterTierChunks(coreCount: number, tier: number): string {
-  const cores = Math.max(1, Math.min(3, coreCount))
-  if (cores === 1) {
-    switch (tier) {
-      case 1: return '1×1'
-      case 2: return '2×2'
-      case 3: return '4×4'
-      case 4: return '6×6'
-      default: return '1×1'
-    }
-  }
-  if (cores === 2) {
-    switch (tier) {
-      case 1: return '5×5'
-      case 2: return '8×8'
-      case 3: return '12×12'
-      case 4: return '16×16'
-      default: return '5×5'
-    }
-  }
-  switch (tier) {
-    case 1: return '15×15'
-    case 2: return '20×20'
-    case 3: return '25×25'
-    case 4: return '30×30'
-    default: return '15×15'
-  }
-}
-
-export function clusterExpansionHint(coreCount: number, locale: Locale = 'en'): string {
+export function clusterExpansionHint(rules: GameRules | null, coreCount: number, locale: Locale = 'en'): string {
+  const next = zoneChunks(rules, Math.min(3, coreCount + 1), 4)
   if (coreCount <= 1) {
     return locale === 'en'
-      ? 'Place Core #2 adjacent to expand this cluster up to 24×24 chunks with shared fuel.'
-      : 'Поставьте ядро №2 рядом, чтобы расширить этот кластер до 24×24 чанков с общим топливом.'
+      ? `Place Core #2 adjacent to expand this cluster up to ${next} chunks with shared fuel.`
+      : `Поставьте ядро №2 рядом, чтобы расширить этот кластер до ${next} чанков с общим топливом.`
   }
   if (coreCount === 2) {
     return locale === 'en'
-      ? 'Place Core #3 adjacent to unlock the maximum 30×30 chunks cluster footprint.'
-      : 'Поставьте ядро №3 рядом, чтобы открыть максимальную территорию кластера 30×30 чанков.'
+      ? `Place Core #3 adjacent to unlock the maximum ${next} chunks cluster footprint.`
+      : `Поставьте ядро №3 рядом, чтобы открыть максимальную территорию кластера ${next} чанков.`
   }
   return locale === 'en'
-    ? 'Maximum 3-core cluster active — fuel is shared seamlessly across up to 30×30 chunks.'
-    : 'Максимальный кластер из 3 ядер активен — топливо общее на всю зону до 30×30 чанков.'
+    ? `Maximum 3-core cluster active — fuel is shared seamlessly across up to ${next} chunks.`
+    : `Максимальный кластер из 3 ядер активен — топливо общее на всю зону до ${next} чанков.`
 }
