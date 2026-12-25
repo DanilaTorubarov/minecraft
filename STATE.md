@@ -34,7 +34,7 @@
   - Built-in Paper Anti-Xray does not work on `26.4.1`; `NullSight 1.0.0` broke chunk packets and `NeoAntiXray 5.0` was behavioral only.
   - Installed patched **`Orebfuscator-5.6.2-26.4.1.jar`** (`Chunk.skipBiomePalettedContainer()` updated for `26.4.1` 4096-entry / ≤8-bit biome containers) + **`ProtocolLib` (build 776)** + **`MinerTrack 2.1.2.0`**. Verified in-game against X-ray resource packs.
 - **Spawn, PvP, RTP, Casino & per-player RU/EN holograms (`LinkBridge 1.18.0`)**:
-  - 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`.
+  - 240×240 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`.
   - `keepInventory` and `keepLevel` inside spawn (no `GravesSystem` death chests on spawn), natural mob spawning disabled (armor stands allowed), 30s PvP combat border knockback.
   - Spawn PvP Arena enabled at `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
   - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.

@@ -143,7 +143,7 @@
 - Configured for `minecraft:overworld` and `minecraft:the_nether`; `mine_world` and `the_end` remain un-obfuscated.
 - Orebfuscator follows Bukkit block events only. Raid explosions clear blocks with `setType`, so they go through `clearRaidBlock`, which calls Orebfuscator's service (`OrebfuscatorBridge`) one tick later. Use it for any new raid block removal, or fake ores stay on the opened wall.
 - `NullSight 1.0.0` (corrupted chunk palettes on `26.4.1`) and `NeoAntiXray 5.0` (behavioral only) were removed.
-- Spawn protection is disabled in vanilla (`spawn-protection=0`, `SPAWN_PROTECTION: "0"`); **LinkBridge** provides the custom 200×200 spawn protection. A private zone never covers it: a core whose basic zone would touch the spawn is refused before anything is registered, and a zone enlarged by fuel is cut at the border (`getProtectingBlock` answers nobody inside the spawn).
+- Spawn protection is disabled in vanilla (`spawn-protection=0`, `SPAWN_PROTECTION: "0"`); **LinkBridge** provides the custom 240×240 spawn protection. A private zone never covers it: a core whose basic zone would touch the spawn is refused before anything is registered, and a zone enlarged by fuel is cut at the border (`getProtectingBlock` answers nobody inside the spawn).
 
 ## Player skin uploads
 - `GET /api/players/{uuid}/skin` and multipart `POST` are session-protected and owner-only (`404` otherwise), with `Cache-Control: no-store`. POST requires `X-Player-Skin: upload`, `file` and `model` (`classic`/`slim`). Fully decode the PNG, enforce ≤256 KiB and 64×64/64×32, then re-encode to strip metadata. Accepted uploads return `202`; active uploads `409`, accepted-upload cooldown (30 s) `429`.
@@ -167,7 +167,7 @@
 - Claim and status answer with bare status codes. Email-hint success returns only a masked plain-text address. The plugin maps status codes to messages and never parses JSON. Claim's `404` covers unknown, used **and** expired codes on purpose.
 - Mining Dimension (`mine_world`): 5-minute mining expeditions (`/mine enter`, `/mine leave`). Players' pre-expedition location is stored in `mineReturnLocations`; upon leaving, expedition expiration, or dying in `mine_world`, the player respawns / returns to the exact location where they were before entering the expedition rather than the world spawnpoint.
 - **Spawn, PvP, RTP, Casino & RU/EN holograms (`LinkBridge 1.18.0`)**:
-  - 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`, `keepInventory` & `keepLevel` (no `GravesSystem` chests at spawn), natural mob spawning disabled (armor stands allowed), and 30s PvP combat border knockback.
+  - 240×240 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `respawn_radius 0` at `(0, 194, 0)`, `keepInventory` & `keepLevel` (no `GravesSystem` chests at spawn), natural mob spawning disabled (armor stands allowed), and 30s PvP combat border knockback.
   - Spawn PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit chat notifications.
   - Shrek mouth RTP far portal `(-24, 157, -3) → (-19, 158, 3)` with red/green particles.
   - `/rtp` (`200–950`), `/rtp far` (`1100–4800`), `/spawn`, `/bed`: avoids privates/structures on first 5 attempts, shared cooldowns (`1h` RTP, `1m` spawn/bed), `5s` stand-still warmup, and unified 30s `isInPvpCombat` lock.

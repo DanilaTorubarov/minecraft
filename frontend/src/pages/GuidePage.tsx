@@ -66,8 +66,8 @@ interface FeatureCard {
 const FEATURE_CARDS: readonly FeatureCard[] = [
   {
     id: 'spawn',
-    ruTitle: 'Спавн 200x200 и NPC',
-    enTitle: 'Spawn 200x200 & NPCs',
+    ruTitle: 'Спавн 240x240 и NPC',
+    enTitle: 'Spawn 240x240 & NPCs',
     ruTag: 'Безопасная зона',
     enTag: 'Safe Zone',
     ruPoints: [

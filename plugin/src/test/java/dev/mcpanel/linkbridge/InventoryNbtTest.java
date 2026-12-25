@@ -10,12 +10,12 @@ public final class InventoryNbtTest {
     static void check(boolean value, String message) { if(!value) throw new AssertionError(message); }
     static void spawnStaysFree() {
         check(PrivateRules.zoneTouchesSpawn(0,0,8),"No core inside the spawn");
-        check(PrivateRules.zoneTouchesSpawn(107,2,8),"The basic zone may not reach the last spawn block");
-        check(!PrivateRules.zoneTouchesSpawn(108,2,8),"Right next to the spawn is allowed");
-        check(PrivateRules.zoneTouchesSpawn(-108,2,8) && !PrivateRules.zoneTouchesSpawn(-109,2,8),"West side");
-        check(PrivateRules.zoneTouchesSpawn(3,107,8) && !PrivateRules.zoneTouchesSpawn(3,108,8),"South side");
-        check(PrivateRules.zoneTouchesSpawn(3,-108,8) && !PrivateRules.zoneTouchesSpawn(3,-109,8),"North side");
-        check(PrivateRules.zoneTouchesSpawn(108,2,32),"A grown zone reaches the spawn and has to be cut");
+        check(PrivateRules.zoneTouchesSpawn(127,2,8),"The basic zone may not reach the last spawn block");
+        check(!PrivateRules.zoneTouchesSpawn(128,2,8),"Right next to the spawn is allowed");
+        check(PrivateRules.zoneTouchesSpawn(-128,2,8) && !PrivateRules.zoneTouchesSpawn(-129,2,8),"West side");
+        check(PrivateRules.zoneTouchesSpawn(3,127,8) && !PrivateRules.zoneTouchesSpawn(3,128,8),"South side");
+        check(PrivateRules.zoneTouchesSpawn(3,-128,8) && !PrivateRules.zoneTouchesSpawn(3,-129,8),"North side");
+        check(PrivateRules.zoneTouchesSpawn(128,2,32),"A grown zone reaches the spawn and has to be cut");
         check(!PrivateRules.zoneTouchesSpawn(300,300,32),"Far away nothing changes");
     }
 

@@ -114,8 +114,8 @@ final class HelpMenu {
             case "spawn" -> {
                 player.sendMessage(Component.text(en ? "Spawn, PvP Arena & Casino:" : "Спавн, PvP-арена и казино:", NamedTextColor.WHITE, TextDecoration.BOLD));
                 player.sendMessage(Component.text(en
-                        ? "  • Safe 200×200 zone: no fall damage, constant snow, keepInventory, no mobs."
-                        : "  • Зона 200×200: без урона от падения, снег, keepInventory, без мобов.", NamedTextColor.GRAY));
+                        ? "  • Safe 240×240 zone: no fall damage, constant snow, keepInventory, no mobs."
+                        : "  • Зона 240×240: без урона от падения, снег, keepInventory, без мобов.", NamedTextColor.GRAY));
                 player.sendMessage(Component.text(en
                         ? "  • Outside spawn, death graves (GravesSystem) can be looted by any player!"
                         : "  • Вне спавна сундуки смерти (GravesSystem) могут лутать другие игроки!", NamedTextColor.YELLOW));
