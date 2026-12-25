@@ -10743,6 +10743,7 @@ struct MinesState {
     economy_level: i32,
 }
 
+#[cfg(test)]
 fn new_mines_state_at(preset: &MinesPreset, level: i32) -> Result<MinesState, StatusCode> {
     new_mines_state_using_pool(preset, level, 10_000, random_below)
 }
@@ -34299,6 +34300,15 @@ mod test {
             .collect::<Vec<_>>()
             .into();
         migrator.run(&pool).await?;
+        // Every schema numbers its users from 1, but the chat spam limiter and web presence
+        // are kept per user id for the whole process. Start each schema at its own range, or
+        // "user 1" of one test is refused because "user 1" of another has just written.
+        let first_user = rand::rng().random_range(1_000_000i64..1_000_000_000_000);
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE users ALTER COLUMN id RESTART WITH {first_user}"
+        )))
+        .execute(&pool)
+        .await?;
         Ok((admin, pool, schema))
     }
     async fn drop_budget_pool(
