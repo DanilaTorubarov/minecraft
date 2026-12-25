@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth-context'
 import { useI18n } from '../lib/useI18n'
 import { useLowPerformanceSetting } from '../lib/performanceSetting'
 import MusicPlayer from './MusicPlayer'
+import MobileAppsWindow, { type MobileApp } from './MobileAppsWindow'
 import SettingsPanes from './SettingsPanes'
 import DesktopWindow from './DesktopWindow'
 import LiveWallpaper from './LiveWallpaper'
@@ -577,13 +578,17 @@ function Shell() {
   const unreadChatBadge = user ? formatBadgeCount(unreadChatCount) : ''
   const pendingParcelBadge = user ? formatBadgeCount(pendingParcelCount) : ''
 
-  const mobileApps = [
+  const openMobileApp = (app: MobileApp) => {
+    app.action()
+    setMobileAppsOpen(false)
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+  }
+  const mobileApps: MobileApp[] = [
     {
       id: 'account',
       title: t('app.account'),
       icon: <img src={getStartedIcon} alt="" />,
       isOpen: accountOpen,
-      windowId: 'account-window',
       action: openAccount,
     },
     {
@@ -591,7 +596,6 @@ function Shell() {
       title: t('app.stats'),
       icon: <img src={perfCenterIcon} alt="" />,
       isOpen: statsOpen,
-      windowId: 'stats-window',
       action: openStats,
     },
     {
@@ -599,7 +603,6 @@ function Shell() {
       title: t('app.leaderboards'),
       icon: <img src={bookIcon} alt="" />,
       isOpen: leaderboardsOpen,
-      windowId: 'leaderboards-window',
       action: openLeaderboards,
     },
     {
@@ -607,7 +610,6 @@ function Shell() {
       title: t('app.profile'),
       icon: <img src={collabIcon} alt="" />,
       isOpen: profileOpen,
-      windowId: 'profile-window',
       action: () => openProfile(),
     },
     {
@@ -615,7 +617,6 @@ function Shell() {
       title: t('app.casino'),
       icon: <img src={minigamesIcon} alt="" />,
       isOpen: casinoOpen,
-      windowId: 'casino-window',
       action: openCasino,
     },
     {
@@ -623,7 +624,6 @@ function Shell() {
       title: t('app.market'),
       icon: <img src={marketplaceIcon} alt="" />,
       isOpen: marketOpen,
-      windowId: 'marketplace-window',
       action: openMarket,
     },
     {
@@ -632,7 +632,6 @@ function Shell() {
       icon: <img src={messengerIcon} alt="" />,
       badge: unreadChatBadge,
       isOpen: chatOpen,
-      windowId: 'chat-window',
       action: openChat,
     },
     {
@@ -640,7 +639,6 @@ function Shell() {
       title: t('app.reports'),
       icon: <img src={warningIcon} alt="" />,
       isOpen: reportsOpen,
-      windowId: 'reports-window',
       action: openReports,
     },
     {
@@ -648,7 +646,6 @@ function Shell() {
       title: t('app.news'),
       icon: <img src={stickyNotesIcon} alt="" />,
       isOpen: newsOpen,
-      windowId: 'news-window',
       action: openNews,
     },
     {
@@ -656,7 +653,6 @@ function Shell() {
       title: t('app.map'),
       icon: <img src={globeIcon} alt="" />,
       isOpen: mapOpen,
-      windowId: 'map-window',
       action: openMap,
     },
     {
@@ -664,7 +660,6 @@ function Shell() {
       title: t('app.clan'),
       icon: <img src={netcenterIcon} alt="" />,
       isOpen: clanOpen,
-      windowId: 'clan-window',
       action: openClan,
     },
     {
@@ -677,7 +672,6 @@ function Shell() {
       ),
       badge: pendingParcelBadge,
       isOpen: playerOpen,
-      windowId: 'player-controls-window',
       action: () => openPlayer(),
     },
     {
@@ -685,7 +679,6 @@ function Shell() {
       title: t('app.settings'),
       icon: <img src={personalizationIcon} alt="" />,
       isOpen: settingsOpen,
-      windowId: 'settings-window',
       action: openSettings,
     },
     {
@@ -693,7 +686,6 @@ function Shell() {
       title: t('app.guide'),
       icon: <img src={guideIcon} alt="" />,
       isOpen: guideOpen,
-      windowId: 'guide-window',
       action: openGuide,
     },
     {
@@ -701,7 +693,6 @@ function Shell() {
       title: t('nav.music'),
       icon: <img src={movieIcon} alt="" />,
       isOpen: musicOpen,
-      windowId: 'music-window',
       action: openMusic,
     },
     ...(user?.is_admin || user?.is_moderator
@@ -711,7 +702,6 @@ function Shell() {
             title: user?.is_admin ? t('app.admin') : t('admin.modPanel.dock'),
             icon: <img src={adminIcon} alt="" />,
             isOpen: adminOpen,
-            windowId: 'admin-window',
             action: openAdmin,
           },
         ]
@@ -1136,35 +1126,9 @@ function Shell() {
           </aside>
         )}
         {openWindows.length === 0 && (
-          <section className="mobile-empty-stage" aria-label={t('nav.applications')}>
-            <div className="mobile-apps-header">
-              <div className="mobile-apps-header-title">
-                <span>{t('nav.applications')}</span>
-              </div>
-            </div>
-            <div className="mobile-apps-grid">
-              {mobileApps.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  className="mobile-app-item"
-                  data-active={app.isOpen}
-                  onClick={() => {
-                    app.action()
-                    requestAnimationFrame(() => {
-                      window.scrollTo({ top: 0, behavior: 'smooth' })
-                    })
-                  }}
-                >
-                  <div className="mobile-app-icon-wrap">
-                    {app.icon}
-                    {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
-                  </div>
-                  <span className="mobile-app-title">{app.title}</span>
-                </button>
-              ))}
-            </div>
-          </section>
+          <div className="mobile-empty-stage">
+            <MobileAppsWindow apps={mobileApps} onOpen={openMobileApp} />
+          </div>
         )}
         <DesktopWindow id="account-window" title={t('app.account')} icon={getStartedIcon} open={accountOpen} activation={activations.account} active={active === 'account'} zIndex={10 + Math.max(0, openWindows.indexOf('account'))} onFocus={() => focusWindow('account')} onClose={hideAccount} onMinimize={hideAccount}>
           <div className="account-toolbar">
@@ -1411,11 +1375,7 @@ function Shell() {
           aria-label={t('shell.mobileAppsMenu')}
           aria-expanded={mobileAppsOpen}
         >
-          <span className="mobile-hamburger" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
+          <img src={pcIcon} alt="" />
           <span className="mobile-apps-label">{t('nav.apps')}</span>
           {(unreadChatCount > 0 || pendingParcelCount > 0) && <span className="mobile-apps-alert-dot" aria-hidden="true" />}
         </button>
@@ -1428,15 +1388,10 @@ function Shell() {
                 type="button"
                 className="mobile-open-pill"
                 data-active={active === app.id}
+                aria-current={active === app.id ? 'true' : undefined}
                 aria-label={app.title}
                 title={app.title}
-                onClick={() => {
-                  app.action()
-                  setMobileAppsOpen(false)
-                  requestAnimationFrame(() => {
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                  })
-                }}
+                onClick={() => openMobileApp(app)}
               >
                 {app.icon}
                 {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
@@ -1458,8 +1413,7 @@ function Shell() {
           aria-controls="music-window"
           aria-expanded={musicOpen}
         >
-          <span className="mobile-music-icon" aria-hidden="true">♫</span>
-          <span>{musicOpen ? t('nav.hideMusic') : t('nav.music')}</span>
+          <img src={movieIcon} alt="" />
         </button>
       </div>
 
@@ -1473,66 +1427,15 @@ function Shell() {
             if (e.target === e.currentTarget) setMobileAppsOpen(false)
           }}
         >
-          <div className="mobile-apps-sheet">
-            <div className="mobile-apps-header">
-              <div className="mobile-apps-header-title">
-                <span className="mobile-hamburger" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-                <span>{t('nav.applications')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                {openWindows.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    data-ui-sound="close"
-                    onClick={() => {
-                      handleCloseAllWindows()
-                      setMobileAppsOpen(false)
-                    }}
-                  >
-                    {t('nav.closeAll')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mobile-apps-close"
-                  onClick={() => setMobileAppsOpen(false)}
-                  aria-label={t('shell.mobileCloseApps')}
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="mobile-apps-grid">
-              {mobileApps.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  className="mobile-app-item"
-                  data-active={app.isOpen}
-                  onClick={() => {
-                    app.action()
-                    setMobileAppsOpen(false)
-                    requestAnimationFrame(() => {
-                      window.scrollTo({ top: 0, behavior: 'smooth' })
-                    })
-                  }}
-                >
-                  <div className="mobile-app-icon-wrap">
-                    {app.icon}
-                    {'badge' in app && app.badge ? <em className="dock-badge">{app.badge}</em> : null}
-                  </div>
-                  <span className="mobile-app-title">{app.title}</span>
-                  {app.isOpen && <span className="mobile-app-dot" />}
-                </button>
-              ))}
-            </div>
-          </div>
+          <MobileAppsWindow
+            apps={mobileApps}
+            onOpen={openMobileApp}
+            onClose={() => setMobileAppsOpen(false)}
+            onCloseAll={openWindows.length > 0 ? () => {
+              handleCloseAllWindows()
+              setMobileAppsOpen(false)
+            } : undefined}
+          />
         </div>
       )}
     </div>

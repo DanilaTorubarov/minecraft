@@ -264,7 +264,6 @@ export default function InventoryPage({
       <header className="inv-hero">
         <div className="inv-hero-top">
           <div className="inv-hero-id">
-            <img className="inv-hero-icon" src={sidebarIcon} alt="" />
             <div>
               <div className="inv-hero-title-row">
                 <h1>{t('inv.title')}</h1>
@@ -288,8 +287,8 @@ export default function InventoryPage({
                   </strong>
                   <span>{t('inv.totalItems', { count: telemetry.totalItems })}</span>
                 </div>
-                <div className="inv-liquid-track" aria-hidden="true">
-                  <div className="inv-liquid-fill" style={{ width: `${capacityPct}%` }} />
+                <div className="aqua-meter" aria-hidden="true">
+                  <span style={{ width: `${capacityPct}%` }} />
                 </div>
               </div>
             )}
@@ -807,7 +806,7 @@ export default function InventoryPage({
                 <h2>{t('inv.inspector.emptyTitle')}</h2>
                 <p>{t('inv.inspector.emptyBody')}</p>
                 <div className="inv-meta-grid">
-                  <span style={{ fontSize: 12, fontWeight: 700 }}>{t('inv.inspector.summaryTitle')}</span>
+                  <strong className="inv-meta-title">{t('inv.inspector.summaryTitle')}</strong>
                   <div className="inv-meta-row">
                     <span>{t('inv.inspector.summaryUsed')}</span>
                     <strong>

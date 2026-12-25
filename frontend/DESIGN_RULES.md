@@ -60,3 +60,10 @@ A width rule placed earlier loses to the desktop rule it should replace. `tests/
 ## Before finishing a change
 
 Look at it in RU and EN, Light and Dark, at 1440px and 390px. Then run `npm run build`, `npm run lint` and `npm test`.
+
+## Phone launcher, dock and item slots
+
+- The phone home screen and the Apps sheet are the same `MobileAppsWindow`: a window with a metal bar, bare icons in a well, a status line. Icons never sit in tiles or boxes.
+- The bottom bar is the Dock's glass shelf. Open apps are bare icons with a light under them.
+- Low-performance mode and browsers without blur make `--glass`, `--content-glass` and `--pane` opaque and use `--shelf-solid` for the dock. Build surfaces from these tokens; never add a flat surface colour for this mode.
+- Item slots are square, sunk wells (`--slot*` tokens). Purple edge = enchanted, blue frame = selected, amount at the bottom right with no pill.
