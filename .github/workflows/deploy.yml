@@ -49,7 +49,7 @@ jobs:
             .plugin-build/gradle-home/wrapper
             .plugin-build/lib
             .plugin-build/client-textures
-          key: plugin-gradle-${{ runner.os }}-${{ hashFiles('plugin/build.gradle', 'plugin/settings.gradle', 'scripts/build-plugin.sh') }}
+          key: plugin-gradle-${{ runner.os }}-${{ hashFiles('plugin/build.gradle', 'plugin/settings.gradle', 'proxy-plugin/build.gradle', 'scripts/build-plugin.sh') }}
           restore-keys: |
             plugin-gradle-${{ runner.os }}-
       - name: Check Minecraft plugin build

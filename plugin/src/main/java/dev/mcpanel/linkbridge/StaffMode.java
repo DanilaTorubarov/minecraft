@@ -39,6 +39,18 @@ final class StaffMode implements Listener {
         return uuid != null && plugin.staffRanks.containsKey(uuid);
     }
 
+    /** Whether the viewer may learn that this player is online: hidden staff is known only to staff. */
+    boolean mayKnowOnline(Player viewer, Player target) {
+        return !plugin.vanishedStaff.contains(target.getUniqueId()) || isStaffCharacter(viewer);
+    }
+
+    /** Players online without hidden staff: the only count players may see. */
+    int visibleOnline() {
+        return (int) plugin.getServer().getOnlinePlayers().stream()
+            .filter(p -> !plugin.vanishedStaff.contains(p.getUniqueId()))
+            .count();
+    }
+
     boolean isStaffAdmin(Player player) {
         return player != null && "admin".equalsIgnoreCase(plugin.staffRanks.get(player.getUniqueId()));
     }
@@ -165,6 +177,8 @@ final class StaffMode implements Listener {
                 staff.showPlayer(plugin, other);
             }
         }
+        // Otherwise "1/2 players sleeping" gives them away and the night is not skipped.
+        staff.setSleepingIgnored(hidden);
         plugin.webMap.updateBlueMapPlayerVisibility(staff, !hidden);
     }
 
@@ -183,6 +197,7 @@ final class StaffMode implements Listener {
                 other.showPlayer(plugin, player);
             }
         }
+        player.setSleepingIgnored(false);
         plugin.webMap.updateBlueMapPlayerVisibility(player, true);
         player.recalculatePermissions();
         player.kick(Component.text(plugin.languages.tr(player,
@@ -297,10 +312,18 @@ final class StaffMode implements Listener {
     public void onPaperServerListPing(PaperServerListPingEvent event) {
         if (plugin.vanishedStaff.isEmpty()) return;
         event.getListedPlayers().removeIf(info -> info.id() != null && plugin.vanishedStaff.contains(info.id()));
-        int visible = (int) plugin.getServer().getOnlinePlayers().stream()
-            .filter(p -> !plugin.vanishedStaff.contains(p.getUniqueId()))
-            .count();
-        event.setNumPlayers(visible);
+        event.setNumPlayers(visibleOnline());
+    }
+
+    /** The game would tell everyone about it. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onHiddenAdvancement(org.bukkit.event.player.PlayerAdvancementDoneEvent event) {
+        if (plugin.vanishedStaff.contains(event.getPlayer().getUniqueId())) event.message(null);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onHiddenDeath(org.bukkit.event.entity.PlayerDeathEvent event) {
+        if (plugin.vanishedStaff.contains(event.getEntity().getUniqueId())) event.deathMessage(null);
     }
 
     void vanishCommand(Player player) {

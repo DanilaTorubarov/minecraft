@@ -1,0 +1,8 @@
+{
+  "id": "visibleonline",
+  "name": "VisibleOnline",
+  "version": "1.0.0",
+  "description": "Shows the game server's player count, without hidden staff, in the server list",
+  "authors": ["Oasis Aero"],
+  "main": "dev.mcpanel.proxy.VisibleOnline"
+}

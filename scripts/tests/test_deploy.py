@@ -67,7 +67,7 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         up = next(i for i, call in enumerate(calls) if 'up' in call)
         proxy = next(i for i, call in enumerate(calls)
                      if '--force-recreate' in call and call[-1] == 'proxy')
-        restart = next(i for i, call in enumerate(calls) if call[-2:] == ['restart', 'purpur'])
+        restart = next(i for i, call in enumerate(calls) if call[-3:] == ['restart', 'purpur', 'velocity'])
         self.assertLess(build, up)
         self.assertLess(plugin, up)
         self.assertLess(up, proxy)
@@ -79,13 +79,13 @@ if name == 'docker' and 'build' in args and os.environ.get('FAIL_BUILD'):
         self.assertFalse(any('restart' in call or call[0] == 'build-plugin.sh' for call in calls))
         self.assertTrue(any(call[-6:] == ['up', '-d', 'db', 'app', 'purpur', 'velocity'] for call in calls))
         diff = next(call for call in calls if call[1] == 'diff')
-        self.assertEqual(diff[-3:], ['plugin', 'mc-config/purpur', 'scripts/build-plugin.sh'])
+        self.assertEqual(diff[-4:], ['plugin', 'proxy-plugin', 'mc-config', 'scripts/build-plugin.sh'])
         self.assertEqual((self.project / '.git/oasis-game-commit').read_text().strip(), self.sha)
 
     def test_unanswered_diff_restarts_the_game(self):
         result, calls = self.deploy(GAME_DIFF='128')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any(call[-2:] == ['restart', 'purpur'] for call in calls))
+        self.assertTrue(any(call[-3:] == ['restart', 'purpur', 'velocity'] for call in calls))
 
     def test_failed_release_is_compared_with_what_the_game_runs(self):
         marker = self.project / '.git/oasis-game-commit'

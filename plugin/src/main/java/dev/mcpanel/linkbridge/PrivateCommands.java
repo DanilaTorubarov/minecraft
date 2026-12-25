@@ -580,7 +580,7 @@ final class PrivateCommands {
                 return;
             }
             Player target = plugin.getServer().getPlayer(args[1]);
-            if (target == null || !target.isOnline()) {
+            if (target == null || !target.isOnline() || !plugin.staffMode.mayKnowOnline(player, target)) {
                 plugin.hud.notice(player, en
                     ? "[Private] Player '" + args[1] + "' is not online."
                     : "§c[Приват] Игрок «" + args[1] + "» сейчас не в сети.");

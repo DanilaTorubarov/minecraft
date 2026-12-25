@@ -109,7 +109,9 @@ final class Chat implements Listener {
             }
         }
 
-        String resolvedRecipient = target != null ? target.getName() : targetName;
+        // A hidden staff member still gets the message, but the sender must not notice it.
+        boolean known = target != null && plugin.staffMode.mayKnowOnline(sender, target);
+        String resolvedRecipient = known ? target.getName() : targetName;
         if (target != null && plugin.isAuthenticated(target)) {
             Component toRecipient = Component.text("[", NamedTextColor.DARK_GRAY)
                 .append(Component.text(plugin.languages.tr(target, "ЛС", "DM"), NamedTextColor.AQUA))
@@ -121,7 +123,8 @@ final class Chat implements Listener {
             target.sendMessage(toRecipient);
             target.playSound(target.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.5f, 1.4f);
             plugin.lastDmPartner.put(target.getUniqueId(), sender.getName());
-
+        }
+        if (known && plugin.isAuthenticated(target)) {
             Component toSender = Component.text("[", NamedTextColor.DARK_GRAY)
                 .append(Component.text(plugin.languages.tr(sender, "ЛС", "DM"), NamedTextColor.AQUA))
                 .append(Component.text("] ", NamedTextColor.DARK_GRAY))
