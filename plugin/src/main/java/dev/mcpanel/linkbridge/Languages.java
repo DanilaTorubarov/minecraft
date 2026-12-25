@@ -76,7 +76,7 @@ final class Languages {
                         if (!plugin.scoreboardDisabled.contains(uuid)) {
                             plugin.hud.updatePlayerAeroScoreboard(player, net.kyori.adventure.text.minimessage.MiniMessage.miniMessage());
                         }
-                        plugin.refreshCustomItemsForPlayer(player);
+                        plugin.customItems.refreshCustomItemsForPlayer(player);
         plugin.refreshLocalizedHologramsForPlayer(player);
                     }
                 });
@@ -113,7 +113,7 @@ final class Languages {
         if (!plugin.scoreboardDisabled.contains(player.getUniqueId())) {
             plugin.hud.updatePlayerAeroScoreboard(player, net.kyori.adventure.text.minimessage.MiniMessage.miniMessage());
         }
-        plugin.refreshCustomItemsForPlayer(player);
+        plugin.customItems.refreshCustomItemsForPlayer(player);
         plugin.refreshLocalizedHologramsForPlayer(player);
         if (plugin.localeSetUrl != null && !plugin.localeSetUrl.isBlank() && plugin.serviceToken != null && !plugin.serviceToken.isBlank()) {
             String payload = "{\"uuid\":\"" + LinkBridgePlugin.jsonEscape(player.getUniqueId().toString()) + "\",\"locale\":\"" + choice + "\"}";

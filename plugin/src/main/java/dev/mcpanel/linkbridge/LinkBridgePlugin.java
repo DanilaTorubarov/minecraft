@@ -1,8 +1,6 @@
 package dev.mcpanel.linkbridge;
 
 import fr.xephi.authme.api.v3.AuthMeApi;
-import java.io.InputStream;
-import java.util.TreeMap;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,7 +42,6 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.ShulkerBox;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.type.Bed;
@@ -105,11 +102,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemFlag;
-import org.bukkit.inventory.PlayerInventory;
-import org.bukkit.inventory.meta.BlockStateMeta;
-import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.Damageable;
-import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -147,6 +140,14 @@ import org.bukkit.scheduler.BukkitRunnable;
 public final class LinkBridgePlugin extends JavaPlugin implements CommandExecutor, Listener {
 
     // Areas: each class holds one part of the game and reaches the others through this plugin.
+    final BankMenu bankMenu = new BankMenu(this);
+    final MarketMenu marketMenu = new MarketMenu(this);
+    final Inventories inventories = new Inventories(this);
+    final ItemArt itemArt = new ItemArt(this);
+    final Deliveries deliveries = new Deliveries(this);
+    final CustomItems customItems = new CustomItems(this);
+    final Mailbox mailbox = new Mailbox(this);
+    final ShopPurchases shopPurchases = new ShopPurchases(this);
     final ReportCommands reportCommands = new ReportCommands(this);
     final Accounts accounts = new Accounts(this);
     final Statistics statistics = new Statistics(this);
@@ -162,16 +163,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private static final long PLAY_TICK_TICKS = 200L;
 
     /** The latest inventory snapshot the panel accepted, per player UUID. */
-    private final Map<UUID, String> inventoryAccepted = new ConcurrentHashMap<>();
+    final Map<UUID, String> inventoryAccepted = new ConcurrentHashMap<>();
     /** Epoch millisecond of the last accepted inventory snapshot, per player UUID. */
-    private final Map<UUID, Long> inventoryAcceptedAt = new ConcurrentHashMap<>();
+    final Map<UUID, Long> inventoryAcceptedAt = new ConcurrentHashMap<>();
     /** Snapshots waiting for the panel; the newest body per UUID wins. */
-    private final Map<UUID, String> inventoryPending = new ConcurrentHashMap<>();
-    /** Item keys whose texture the panel has (or will never have) accepted. */
-    private final Set<String> iconsAccepted = ConcurrentHashMap.newKeySet();
-    /** Item keys queued for a texture upload; failures re-queue on the next sample. */
-    private final Set<String> iconsQueued = ConcurrentHashMap.newKeySet();
-    private final Object iconUploadLock = new Object();
+    final Map<UUID, String> inventoryPending = new ConcurrentHashMap<>();
     /** Names seen from a Player object; a quit flush may run after the player is offline. */
     final Map<UUID, String> names = new ConcurrentHashMap<>();
 
@@ -194,19 +190,18 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     String localeUrl = "";
     String localeSetUrl = "";
     String statsUrl = "";
-    private String marketplaceUrl = "";
-    private String marketplaceListingsUrl = "";
-    private String marketplaceBuyUrl = "";
-    private String marketplaceCancelUrl = "";
+    String marketplaceUrl = "";
+    String marketplaceListingsUrl = "";
+    String marketplaceBuyUrl = "";
+    String marketplaceCancelUrl = "";
     String balanceUrl = "";
     private String skinsSyncUrl = "";
     private String skinsReportUrl = "";
-    private String inventoryUrl = "";
-    private String inventoryDeletesUrl = "";
-    private final java.util.concurrent.atomic.AtomicBoolean inventoryFlushRunning = new java.util.concurrent.atomic.AtomicBoolean();
-    private String iconsUrl = "";
-    private String bankStatusUrl = "";
-    private String bankActionUrl = "";
+    String inventoryUrl = "";
+    String inventoryDeletesUrl = "";
+    String iconsUrl = "";
+    String bankStatusUrl = "";
+    String bankActionUrl = "";
     private final java.util.concurrent.atomic.AtomicBoolean skinSyncRunning = new java.util.concurrent.atomic.AtomicBoolean();
     String pendingBody;
     Path outbox;
@@ -214,7 +209,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     String serviceToken = "";
     long cooldownMillis;
     private long statsReportSeconds;
-    private long inventoryReportSeconds;
+    long inventoryReportSeconds;
     Duration requestTimeout = Duration.ofSeconds(10);
     long lastTickAt = 0;
     String reportsUrl = "";
@@ -370,7 +365,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (getCommand("mail") != null) {
             getCommand("mail").setExecutor(this);
         }
-        getServer().getScheduler().runTaskTimerAsynchronously(this, this::pollMailNotifications, 100L, 200L);
+        getServer().getScheduler().runTaskTimerAsynchronously(this, mailbox::pollMailNotifications, 100L, 200L);
         if (getCommand("inspect") != null) {
             getCommand("inspect").setExecutor(this);
             getCommand("inspect").setTabCompleter((sender, command, alias, args) -> {
@@ -401,6 +396,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("vanish").setTabCompleter((sender, command, alias, args) -> List.of());
         }
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(bankMenu, this);
+        getServer().getPluginManager().registerEvents(marketMenu, this);
+        getServer().getPluginManager().registerEvents(mailbox, this);
         getServer().getPluginManager().registerEvents(accounts, this);
         getServer().getPluginManager().registerEvents(statistics, this);
         getServer().getPluginManager().registerEvents(pvpCombat, this);
@@ -410,7 +408,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         initializeEconomy();
         initializeEconomyServices();
-        loadPendingPurchases();
+        shopPurchases.loadPendingPurchases();
         initializePrivateAndMining();
         setupOverworldBorder();
         buildWinterVillageSpawnIfNeeded();
@@ -430,12 +428,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // Bukkit inventories may only be read on the server thread, so the
         // sampler runs there; the actual HTTP work happens off-thread.
         getServer().getScheduler()
-            .runTaskTimer(this, this::snapshotInventories, 100L, 100L);
+            .runTaskTimer(this, inventories::snapshotInventories, 100L, 100L);
         getServer().getScheduler()
-            .runTaskTimerAsynchronously(this, this::flushInventories, 200L, 200L);
+            .runTaskTimerAsynchronously(this, inventories::flushInventories, 200L, 200L);
         if (!iconsUrl.isBlank()) {
             getServer().getScheduler()
-                .runTaskLaterAsynchronously(this, this::seedBundledIcons, 60L);
+                .runTaskLaterAsynchronously(this, itemArt::seedBundledIcons, 60L);
         }
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, this::syncChat, 20L, 20L);
@@ -456,11 +454,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimer(this, hud::updateTabList, 10L, 20L);
         getServer().getScheduler()
-            .runTaskTimer(this, this::tickPurchases, 100L, 100L);
+            .runTaskTimer(this, shopPurchases::tickPurchases, 100L, 100L);
         getServer().getScheduler()
             .runTaskTimer(this, hud::updateAeroScoreboards, 20L, 20L);
         getServer().getScheduler()
-            .runTaskTimer(this, this::refreshInspectGuis, 20L, 20L);
+            .runTaskTimer(this, inventories::refreshInspectGuis, 20L, 20L);
         getServer().getScheduler()
             .runTaskTimer(this, pvpCombat::checkAirStuckPlayers, 20L, 10L);
         getServer().getScheduler()
@@ -520,7 +518,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     if (!isAuthenticated(player)) {
                         continue;
                     }
-                    post(inventoryUrl, inventorySnapshot(player), Duration.ofSeconds(1));
+                    post(inventoryUrl, inventories.inventorySnapshot(player), Duration.ofSeconds(1));
                 }
             }
         } catch (Exception ignored) {
@@ -749,7 +747,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (command.getName().equalsIgnoreCase("mail")) {
-            mailCommand(player);
+            mailbox.mailCommand(player);
             return true;
         }
         if (command.getName().equalsIgnoreCase("casino")) {
@@ -787,7 +785,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Монеты] Использование: /bal или /balance", "[Coins] Usage: /bal or /balance"));
                 return true;
             }
-            showBalance(player);
+            bankMenu.showBalance(player);
             return true;
         }
         if (command.getName().equalsIgnoreCase("report")) {
@@ -803,7 +801,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (command.getName().equalsIgnoreCase("inspect")) {
-            inspectCommand(player, args);
+            inventories.inspectCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("stafflink")) {
@@ -827,7 +825,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
                 return true;
             }
-            sellCommand(player, args);
+            marketMenu.sellCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("market") || command.getName().equalsIgnoreCase("ah")) {
@@ -835,7 +833,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
                 return true;
             }
-            marketCommand(player, args);
+            marketMenu.marketCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("ps") || command.getName().equalsIgnoreCase("private") || command.getName().equalsIgnoreCase("protection")) {
@@ -884,7 +882,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Почта] Подождите пару секунд и повторите.", "[Mail] Wait a few seconds and try again."));
                 return true;
             }
-            handleMailCommand(player, args);
+            mailbox.handleMailCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("clan") || command.getName().equalsIgnoreCase("f") || command.getName().equalsIgnoreCase("faction") || command.getName().equalsIgnoreCase("clans")) {
@@ -900,7 +898,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Веб-банк] Подождите пару секунд и повторите.", "[Bank] Wait a few seconds and try again."));
                 return true;
             }
-            handleBankCommand(player, args);
+            bankMenu.handleBankCommand(player, args);
             return true;
         }
 
@@ -971,641 +969,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
 
         return true;
-    }
-
-    private void showBalance(Player player) {
-        UUID uuid = player.getUniqueId();
-        if (!accounts.allowAttempt(uuid)) {
-            player.sendMessage(languages.tr(player,
-                "§e[Монеты] Подождите пару секунд и повторите.",
-                "[Coins] Wait a few seconds and try again."));
-            return;
-        }
-        boolean en = languages.isEnglish(player);
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            String message = en
-                ? "[Coins] Balance unavailable. Try again shortly."
-                : "§c[Монеты] Баланс временно недоступен. Попробуйте чуть позже.";
-            // Flush this player's earnings before reading the shared balance. If
-            // synchronisation fails, never show a plausible but stale number.
-            synchronized (flushLock) {
-                if (statistics.flush(uuid, requestTimeout) && flushEconomy(requestTimeout)) {
-                    HttpResponse<String> response = post(balanceUrl,
-                        "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
-                    if (response != null && response.statusCode() == 200) {
-                        try {
-                            long coins = Long.parseLong(response.body().trim());
-                            if (coins >= 0) {
-                                message = en
-                                    ? "[Coins] Balance: " + coins + " coins."
-                                    : "§b[Монеты] Баланс в кармане: §f" + ScoreboardRules.formatCoins(coins) + " монет§b.";
-                            }
-                        } catch (NumberFormatException ignored) { }
-                    }
-                }
-            }
-            String reply = message;
-            try {
-                if (isEnabled()) getServer().getScheduler().runTask(this, () -> {
-                    if (player.isOnline() && isAuthenticated(player)) player.sendMessage(reply);
-                });
-            } catch (Exception ignored) { }
-        });
-    }
-
-    private void sellCommand(Player player, String[] args) {
-        if (serviceToken.isBlank() || serviceToken.contains("${")) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Маркетплейс не настроен на этом сервере.",
-                "[Market] Marketplace is not configured on this server."));
-            return;
-        }
-        if (args.length < 1 || args.length > 2) {
-            player.sendMessage(languages.tr(player,
-                "§e[Маркет] Использование: /sell <цена за шт.> [цена за весь стак]",
-                "[Market] Usage: /sell <price> [price for stack]"));
-            player.sendMessage(languages.tr(player,
-                "§7Выставляет предмет или стак из основной руки на Маркетплейс.",
-                "[Market] Lists the item or stack in your main hand on the marketplace."));
-            return;
-        }
-        long unitPrice;
-        try {
-            unitPrice = SellRules.parseUnitPrice(args[0]);
-        } catch (Exception e) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Цена должна быть целым числом от 1 до 1 000 000 000.",
-                "[Market] Price must be a positive integer between 1 and 1,000,000,000."));
-            return;
-        }
-        ItemStack item = player.getInventory().getItemInMainHand();
-        if (item.isEmpty() || item.getType() == Material.AIR) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Возьмите предмет или стак на продажу в основную руку.",
-                "[Market] Hold the item or stack you want to sell in your main hand."));
-            return;
-        }
-        if (isProtectionCoreItem(item)) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Ядро привата привязано к владельцу и не продаётся на маркете.",
-                "§c[Market] Protection Cores are soulbound and cannot be listed on the marketplace."));
-            return;
-        }
-        int quantity = item.getAmount();
-        if (quantity < 1 || quantity > 230) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Недопустимое количество предметов.",
-                "[Market] Invalid item quantity."));
-            return;
-        }
-        long lotPrice;
-        try {
-            lotPrice = SellRules.parseLotPrice(args.length == 2 ? args[1] : null, unitPrice, quantity);
-        } catch (ArithmeticException e) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Итоговая цена лота превышает 1 000 000 000 монет. Укажите цену за стак вручную.",
-                "[Market] Total lot price exceeds 1,000,000,000 coins. Specify a custom stack price."));
-            return;
-        } catch (Exception e) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Цена за стак должна быть целым числом от 1 до 1 000 000 000.",
-                "[Market] Price for stack must be a positive integer between 1 and 1,000,000,000."));
-            return;
-        }
-        int slot = player.getInventory().getHeldItemSlot();
-        String fingerprint;
-        try {
-            fingerprint = InventoryNbt.fingerprint(item.serializeAsBytes());
-        } catch (Exception error) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Не удалось прочитать этот предмет. Лот не создан.",
-                "[Market] Cannot read this item. No listing was created."));
-            return;
-        }
-        String itemJson = slotJson(item);
-        queueIconKey(item);
-        String customDisplayName = (item.getItemMeta() != null && item.getItemMeta().hasDisplayName())
-            ? item.getItemMeta().getDisplayName()
-            : null;
-        String displayName = SellRules.formatItemName(customDisplayName, item.getType().name());
-        UUID uuid = player.getUniqueId();
-
-        var payload = new com.google.gson.JsonObject();
-        payload.addProperty("uuid", uuid.toString());
-        payload.addProperty("slot", slot);
-        payload.addProperty("fingerprint", fingerprint);
-        payload.addProperty("quantity", quantity);
-        payload.addProperty("unit_price", unitPrice);
-        payload.addProperty("lot_price", lotPrice);
-        payload.add("item", com.google.gson.JsonParser.parseString(itemJson));
-
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            HttpResponse<String> response = post(marketplaceUrl + "/sell", payload.toString(), requestTimeout);
-            if (response == null) {
-                marketMessage(uuid, "Нет связи с Маркетплейсом. Попробуйте чуть позже.", "Could not reach the marketplace. Try again in a moment.");
-                return;
-            }
-            int code = response.statusCode();
-            if (code == 404) {
-                marketMessage(uuid, "Сначала привяжите аккаунт к сайту: /website link <код>.", "You must link your account to the website first. Use /website link <code>.");
-                return;
-            }
-            if (code == 409) {
-                marketMessage(uuid, "Сейчас выполняется другая операция с инвентарём. Повторите через секунду.", "Another inventory or marketplace transfer is pending. Try again in a moment.");
-                return;
-            }
-            if (code == 429) {
-                marketMessage(uuid, "Достигнут лимит в 100 активных лотов.", "You have reached the limit of 100 active listings.");
-                return;
-            }
-            if (code != 201 && code != 200 && code != 202) {
-                marketMessage(uuid, "Маркетплейс отклонил выставление лота (" + code + ").", "The marketplace rejected that listing request (" + code + ").");
-                return;
-            }
-            String taskId = null;
-            try {
-                var bodyObj = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                if (bodyObj.has("task_id")) taskId = bodyObj.get("task_id").getAsString();
-            } catch (Exception ignored) {}
-
-            syncMarketplace();
-
-            final String expectedTaskId = taskId;
-            getServer().getScheduler().runTask(this, () -> {
-                Player p = getServer().getPlayer(uuid);
-                if (p == null || !p.isOnline() || !isAuthenticated(p)) return;
-                var key = new NamespacedKey(this, "marketplace");
-                String receipt = p.getPersistentDataContainer().getOrDefault(key, org.bukkit.persistence.PersistentDataType.STRING, "");
-                boolean conflict = false;
-                if (!receipt.isEmpty()) {
-                    try {
-                        var obj = com.google.gson.JsonParser.parseString(receipt).getAsJsonObject();
-                        if (expectedTaskId == null || expectedTaskId.equals(obj.get("id").getAsString())) {
-                            String status = obj.get("status").getAsString();
-                            conflict = "conflict".equals(status);
-                        }
-                    } catch (Exception ignored) {}
-                }
-                if (conflict) {
-                    p.sendMessage(languages.tr(p,
-                        "§c[Маркет] Выставление отменено: предмет в слоте изменился.",
-                        "[Market] Listing cancelled: item in slot changed."));
-                } else {
-                    String msg = languages.isEnglish(p)
-                        ? (quantity > 1
-                            ? String.format(Locale.ROOT, "[Market] Listed %s x%d for %,d coins each (lot: %,d coins).", displayName, quantity, unitPrice, lotPrice)
-                            : String.format(Locale.ROOT, "[Market] Listed %s for %,d coins.", displayName, unitPrice))
-                        : (quantity > 1
-                            ? String.format(Locale.ROOT, "§a[Маркет] Лот выставлен: %s ×%d по %,d монет (весь стак: %,d монет).", displayName, quantity, unitPrice, lotPrice)
-                            : String.format(Locale.ROOT, "§a[Маркет] Лот выставлен: %s за %,d монет.", displayName, unitPrice));
-                    p.sendMessage(msg);
-                }
-            });
-        });
-    }
-
-    private void marketMessage(UUID uuid, String text) {
-        marketMessage(uuid, text, text);
-    }
-
-    private void marketMessage(UUID uuid, String ru, String en) {
-        try {
-            getServer().getScheduler().runTask(this, () -> {
-                Player p = getServer().getPlayer(uuid);
-                if (p != null && p.isOnline() && isAuthenticated(p)) {
-                    p.sendMessage(languages.tr(p, "§b[Маркет] §7" + ru, "[Market] " + en));
-                }
-            });
-        } catch (Exception ignored) {}
-    }
-
-    private void marketCommand(Player player, String[] args) {
-        if (serviceToken.isBlank() || serviceToken.contains("${")) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Маркетплейс не настроен на этом сервере.",
-                "[Market] Marketplace is not configured on this server."));
-            return;
-        }
-        if (args.length == 0) {
-            openMarket(player, 1, "");
-            return;
-        }
-        if (args[0].equalsIgnoreCase("search") || args[0].equalsIgnoreCase("find")) {
-            if (args.length < 2) {
-                player.sendMessage(languages.tr(player,
-                    "§e[Маркет] Использование: /market search <предмет или ник>",
-                    "[Market] Usage: /market search <item or player name>"));
-                return;
-            }
-            String query = String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length)).trim();
-            openMarket(player, 1, query);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("page") || args[0].equalsIgnoreCase("p")) {
-            if (args.length < 2) {
-                player.sendMessage(languages.tr(player,
-                    "§e[Маркет] Использование: /market page <номер>",
-                    "[Market] Usage: /market page <number>"));
-                return;
-            }
-            int page = MarketRules.parsePage(args[1]);
-            openMarket(player, page, "");
-            return;
-        }
-        if (args[0].equalsIgnoreCase("cancel") && args.length >= 2) {
-            cancelCommand(player, args[1].trim());
-            return;
-        }
-        try {
-            int page = Integer.parseInt(args[0].trim());
-            openMarket(player, Math.max(1, page), "");
-            return;
-        } catch (NumberFormatException ignored) {}
-        String query = String.join(" ", args).trim();
-        openMarket(player, 1, query);
-    }
-
-    private void openMarket(Player player, int page, String query) {
-        UUID uuid = player.getUniqueId();
-        player.sendMessage(languages.tr(player,
-            "§b[Маркет] §7Загрузка Маркетплейса...",
-            "[Market] Loading marketplace..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("buyer_uuid", uuid.toString());
-            body.addProperty("page", page);
-            body.addProperty("page_size", 45);
-            body.addProperty("query", query == null ? "" : query);
-
-            HttpResponse<String> response = post(marketplaceListingsUrl, body.toString(), requestTimeout);
-            if (response == null || response.statusCode() != 200) {
-                getServer().getScheduler().runTask(this, () -> {
-                    if (player.isOnline() && isAuthenticated(player)) {
-                        player.sendMessage(languages.tr(player,
-                            "§c[Маркет] Не удалось загрузить лоты. Попробуйте чуть позже.",
-                            "[Market] Could not load marketplace listings. Try again shortly."));
-                    }
-                });
-                return;
-            }
-
-            try {
-                var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                int curPage = json.has("page") ? json.get("page").getAsInt() : page;
-                int totalPages = json.has("total_pages") ? json.get("total_pages").getAsInt() : 1;
-                long buyerCoins = json.has("buyer_coins") ? json.get("buyer_coins").getAsLong() : 0L;
-                var listingsArr = json.has("listings") ? json.get("listings").getAsJsonArray() : new com.google.gson.JsonArray();
-
-                List<MarketListingEntry> entries = new ArrayList<>();
-                for (var elem : listingsArr) {
-                    var obj = elem.getAsJsonObject();
-                    String id = obj.get("id").getAsString();
-                    String seller = obj.get("seller").getAsString();
-                    String sellerUuid = obj.get("seller_uuid").getAsString();
-                    boolean isMine = obj.has("is_mine") && obj.get("is_mine").getAsBoolean();
-                    int remaining = obj.get("remaining").getAsInt();
-                    Long unitPrice = obj.has("unit_price") && !obj.get("unit_price").isJsonNull() ? obj.get("unit_price").getAsLong() : null;
-                    Long lotPrice = obj.has("lot_price") && !obj.get("lot_price").isJsonNull() ? obj.get("lot_price").getAsLong() : null;
-                    String itemBytes = obj.has("item_bytes") && !obj.get("item_bytes").isJsonNull() ? obj.get("item_bytes").getAsString() : null;
-
-                    var itemObj = obj.has("item") && obj.get("item").isJsonObject() ? obj.get("item").getAsJsonObject() : null;
-                    String itemKey = itemObj != null && itemObj.has("key") ? itemObj.get("key").getAsString() : "minecraft:chest";
-                    String displayName = itemObj != null && itemObj.has("display_name") && !itemObj.get("display_name").isJsonNull()
-                        ? itemObj.get("display_name").getAsString()
-                        : null;
-
-                    ItemStack raw = null;
-                    if (itemBytes != null && !itemBytes.isEmpty()) {
-                        try {
-                            raw = ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(itemBytes));
-                        } catch (Exception ignored) {}
-                    }
-                    if (raw == null || raw.isEmpty()) {
-                        String matName = itemKey.startsWith("minecraft:") ? itemKey.substring("minecraft:".length()).toUpperCase(Locale.ROOT) : itemKey.toUpperCase(Locale.ROOT);
-                        Material mat = Material.matchMaterial(matName);
-                        if (mat == null) mat = Material.CHEST;
-                        raw = new ItemStack(mat);
-                    }
-                    if (displayName == null) {
-                        displayName = SellRules.formatItemName(null, raw.getType().name());
-                    }
-
-                    entries.add(new MarketListingEntry(id, seller, sellerUuid, isMine, remaining, unitPrice, lotPrice, displayName, raw));
-                }
-
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!player.isOnline() || !isAuthenticated(player)) return;
-                    boolean en = languages.isEnglish(player);
-
-                    MarketHolder holder = new MarketHolder(curPage, totalPages, query, buyerCoins);
-                    String title = MarketRules.formatInventoryTitle(curPage, totalPages, query, en);
-                    Inventory inv = org.bukkit.Bukkit.createInventory(holder, 54, net.kyori.adventure.text.Component.text(title));
-                    holder.setInventory(inv);
-
-                    // Slots 0..44: listings
-                    for (int i = 0; i < entries.size() && i < 45; i++) {
-                        MarketListingEntry entry = entries.get(i);
-                        ItemStack display = entry.rawItem().clone();
-                        display.setAmount(Math.min(entry.remaining(), display.getMaxStackSize()));
-
-                        ItemMeta meta = display.getItemMeta();
-                        if (meta != null) {
-                            List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
-                            if (meta.hasLore() && meta.lore() != null) {
-                                lore.addAll(meta.lore());
-                            }
-                            lore.add(net.kyori.adventure.text.Component.text("§8----------------------------"));
-                            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Seller: §f" : "§7Продавец: §f") + entry.seller()));
-                            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Available: §e" : "§7В наличии: §e") + entry.remaining()));
-                            if (entry.unitPrice() != null) {
-                                lore.add(net.kyori.adventure.text.Component.text(en
-                                    ? String.format(Locale.ROOT, "§7Unit Price: §6%,d coins", entry.unitPrice())
-                                    : String.format(Locale.ROOT, "§7Цена за шт.: §6%,d монет", entry.unitPrice())));
-                            }
-                            if (entry.lotPrice() != null) {
-                                lore.add(net.kyori.adventure.text.Component.text(en
-                                    ? String.format(Locale.ROOT, "§7Lot Price: §6%,d coins", entry.lotPrice())
-                                    : String.format(Locale.ROOT, "§7За весь лот: §6%,d монет", entry.lotPrice())));
-                            }
-                            lore.add(net.kyori.adventure.text.Component.text(""));
-                            if (entry.isMine()) {
-                                lore.add(net.kyori.adventure.text.Component.text(en ? "§b[Your Listing]" : "§b[Ваш лот]"));
-                                lore.add(net.kyori.adventure.text.Component.text(en ? "§cShift-Click to Cancel" : "§cShift-Клик: снять с продажи"));
-                            } else {
-                                lore.add(net.kyori.adventure.text.Component.text(en ? "§a§lClick to Purchase" : "§a§lНажмите для покупки"));
-                                if (entry.unitPrice() != null && entry.lotPrice() != null && entry.remaining() > 1) {
-                                    lore.add(net.kyori.adventure.text.Component.text(en
-                                        ? "§eLeft-Click: §fBuy 1 §7| §eRight-Click: §fBuy All"
-                                        : "§eЛКМ: §fкупить 1 §7| §eПКМ: §fвыкупить всё"));
-                                } else if (entry.lotPrice() != null && entry.remaining() > 1) {
-                                    lore.add(net.kyori.adventure.text.Component.text(en
-                                        ? "§eClick: §fBuy Whole Lot"
-                                        : "§eКлик: §fвыкупить весь лот"));
-                                } else {
-                                    lore.add(net.kyori.adventure.text.Component.text(en ? "§eClick: §fBuy" : "§eКлик: §fкупить"));
-                                }
-                            }
-                            lore.add(net.kyori.adventure.text.Component.text("§8----------------------------"));
-                            meta.lore(lore);
-                            display.setItemMeta(meta);
-                        }
-
-                        inv.setItem(i, display);
-                        holder.putListing(i, entry);
-                    }
-
-                    // Bottom navigation row: slots 45..53
-                    ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-                    ItemMeta paneMeta = pane.getItemMeta();
-                    if (paneMeta != null) {
-                        paneMeta.displayName(net.kyori.adventure.text.Component.text(" "));
-                        pane.setItemMeta(paneMeta);
-                    }
-                    for (int slot = 45; slot < 54; slot++) {
-                        inv.setItem(slot, pane);
-                    }
-
-                    // Slot 45: Previous page
-                    if (curPage > 1) {
-                        ItemStack prev = new ItemStack(Material.ARROW);
-                        ItemMeta prevMeta = prev.getItemMeta();
-                        if (prevMeta != null) {
-                            prevMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§a◄ Previous Page" : "§a◄ Назад"));
-                            prevMeta.lore(List.of(net.kyori.adventure.text.Component.text((en ? "§7Go to page " : "§7Открыть страницу ") + (curPage - 1))));
-                            prev.setItemMeta(prevMeta);
-                        }
-                        inv.setItem(45, prev);
-                    }
-
-                    // Slot 48: Coins balance
-                    ItemStack bal = new ItemStack(Material.SUNFLOWER);
-                    ItemMeta balMeta = bal.getItemMeta();
-                    if (balMeta != null) {
-                        balMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§6Your Balance" : "§6Ваш баланс"));
-                        balMeta.lore(List.of(net.kyori.adventure.text.Component.text(en
-                            ? String.format(Locale.ROOT, "§e%,d coins", buyerCoins)
-                            : String.format(Locale.ROOT, "§e%,d монет", buyerCoins))));
-                        bal.setItemMeta(balMeta);
-                    }
-                    inv.setItem(48, bal);
-
-                    // Slot 49: Market info & refresh
-                    ItemStack info = new ItemStack(Material.COMPASS);
-                    ItemMeta infoMeta = info.getItemMeta();
-                    if (infoMeta != null) {
-                        infoMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§eMarketplace Info" : "§eО Маркетплейсе"));
-                        List<net.kyori.adventure.text.Component> infoLore = new ArrayList<>();
-                        infoLore.add(net.kyori.adventure.text.Component.text((en ? "§7Page: §f" : "§7Страница: §f") + curPage + "§7/§f" + totalPages));
-                        if (query != null && !query.isBlank()) {
-                            infoLore.add(net.kyori.adventure.text.Component.text((en ? "§7Filter: §e\"" : "§7Поиск: §e«") + query + (en ? "\"" : "»")));
-                            infoLore.add(net.kyori.adventure.text.Component.text(en ? "§cClick to clear search filter" : "§cНажмите, чтобы сбросить фильтр"));
-                        } else {
-                            infoLore.add(net.kyori.adventure.text.Component.text(en ? "§aClick to refresh listings" : "§aНажмите, чтобы обновить список"));
-                        }
-                        infoMeta.lore(infoLore);
-                        info.setItemMeta(infoMeta);
-                    }
-                    inv.setItem(49, info);
-
-                    // Slot 50: How to sell
-                    ItemStack sellInfo = new ItemStack(Material.CHEST);
-                    ItemMeta sellMeta = sellInfo.getItemMeta();
-                    if (sellMeta != null) {
-                        sellMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§aHow to Sell Items" : "§aКак выставить предмет"));
-                        sellMeta.lore(en
-                            ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Hold an item in hand and type:"),
-                                net.kyori.adventure.text.Component.text("§e/sell <price> [stack price]")
-                            )
-                            : List.of(
-                                net.kyori.adventure.text.Component.text("§7Возьмите предмет в руку и введите:"),
-                                net.kyori.adventure.text.Component.text("§e/sell <цена за шт.> [цена за стак]")
-                            ));
-                        sellInfo.setItemMeta(sellMeta);
-                    }
-                    inv.setItem(50, sellInfo);
-
-                    // Slot 53: Next page
-                    if (curPage < totalPages) {
-                        ItemStack next = new ItemStack(Material.ARROW);
-                        ItemMeta nextMeta = next.getItemMeta();
-                        if (nextMeta != null) {
-                            nextMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§aNext Page ►" : "§aВперёд ►"));
-                            nextMeta.lore(List.of(net.kyori.adventure.text.Component.text((en ? "§7Go to page " : "§7Открыть страницу ") + (curPage + 1))));
-                            next.setItemMeta(nextMeta);
-                        }
-                        inv.setItem(53, next);
-                    }
-
-                    player.openInventory(inv);
-                });
-            } catch (Exception e) {
-                getLogger().warning("Error displaying marketplace inventory: " + e.getMessage());
-            }
-        });
-    }
-
-    private void cancelCommand(Player player, String listingId) {
-        player.sendMessage(languages.tr(player,
-            "§b[Маркет] §7Снимаем лот с продажи...",
-            "[Market] Cancelling listing..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", player.getUniqueId().toString());
-            body.addProperty("listing_id", listingId);
-
-            HttpResponse<String> response = post(marketplaceCancelUrl, body.toString(), requestTimeout);
-            int code = response == null ? 500 : response.statusCode();
-
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline() || !isAuthenticated(player)) return;
-                if (code == 200 || code == 202) {
-                    player.sendMessage(languages.tr(player,
-                        "§a[Маркет] Лот снят! Предметы вернутся в ваш инвентарь.",
-                        "[Market] Listing cancelled! Your items will be returned to your inventory."));
-                    syncMarketplace();
-                } else if (code == 404) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Маркет] Лот не найден или принадлежит не вам.",
-                        "[Market] Listing not found or not owned by you."));
-                } else if (code == 429) {
-                    player.sendMessage(languages.tr(player,
-                        "§e[Маркет] Достигнут лимит в 5 ожидающих доставок. Освободите место в инвентаре.",
-                        "[Market] You have reached the limit of 5 pending item deliveries. Please empty inventory space first."));
-                } else {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Маркет] Не удалось снять лот (" + code + ").",
-                        "[Market] Failed to cancel listing (" + code + ")."));
-                }
-            });
-        });
-    }
-
-    private void buyListingInGame(Player player, MarketListingEntry entry, String pricing, int quantity, long total) {
-        UUID uuid = player.getUniqueId();
-        player.closeInventory();
-        player.sendMessage(languages.isEnglish(player)
-            ? String.format(Locale.ROOT, "[Market] Purchasing %dx %s for %,d coins...", quantity, entry.displayName(), total)
-            : String.format(Locale.ROOT, "§b[Маркет] §7Покупаем %d× %s за %,d монет...", quantity, entry.displayName(), total));
-
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("buyer_uuid", uuid.toString());
-            body.addProperty("listing_id", entry.id());
-            body.addProperty("pricing", pricing);
-            body.addProperty("quantity", quantity);
-            body.addProperty("expected_total", total);
-            body.addProperty("expected_remaining", entry.remaining());
-
-            HttpResponse<String> response = post(marketplaceBuyUrl, body.toString(), requestTimeout);
-            int code = response == null ? 500 : response.statusCode();
-
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline() || !isAuthenticated(player)) return;
-                if (code == 200 || code == 202) {
-                    player.sendMessage(languages.isEnglish(player)
-                        ? String.format(Locale.ROOT, "[Market] Successfully purchased %dx %s for %,d coins!", quantity, entry.displayName(), total)
-                        : String.format(Locale.ROOT, "§a[Маркет] Куплено %d× %s за %,d монет!", quantity, entry.displayName(), total));
-                    try {
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-                    } catch (Exception ignored) {}
-                    syncMarketplace();
-                } else if (code == 404) {
-                    player.sendMessage(languages.tr(player,
-                        "§e[Маркет] Этот лот уже недоступен.",
-                        "[Market] That listing is no longer available."));
-                } else if (code == 422) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Маркет] Недостаточно монет для покупки.",
-                        "[Market] You do not have enough coins to purchase this item."));
-                } else if (code == 429) {
-                    player.sendMessage(languages.tr(player,
-                        "§e[Маркет] У вас уже 5 ожидающих доставок. Освободите место в инвентаре.",
-                        "[Market] You have 5 pending item deliveries. Please empty space in your inventory first."));
-                } else if (code == 409) {
-                    player.sendMessage(languages.tr(player,
-                        "§e[Маркет] Лот уже раскупили или обновили.",
-                        "[Market] Marketplace conflict: the item was already sold or updated."));
-                } else {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Маркет] Покупка не удалась (" + code + ").",
-                        "[Market] Purchase failed (" + code + ")."));
-                }
-            });
-        });
-    }
-
-    @EventHandler
-    public void onMarketInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        if (!(event.getInventory().getHolder() instanceof MarketHolder holder)) return;
-
-        event.setCancelled(true);
-        if (event.getClickedInventory() != event.getInventory()) return;
-
-        int slot = event.getSlot();
-        if (slot < 0 || slot >= 54) return;
-
-        if (slot == 45 && holder.getPage() > 1) {
-            openMarket(player, holder.getPage() - 1, holder.getQuery());
-            return;
-        }
-        if (slot == 53 && holder.getPage() < holder.getTotalPages()) {
-            openMarket(player, holder.getPage() + 1, holder.getQuery());
-            return;
-        }
-        if (slot == 49) {
-            if (holder.getQuery() != null && !holder.getQuery().isBlank()) {
-                openMarket(player, 1, "");
-            } else {
-                openMarket(player, holder.getPage(), "");
-            }
-            return;
-        }
-
-        MarketListingEntry entry = holder.getListing(slot);
-        if (entry == null) return;
-
-        if (entry.isMine()) {
-            if (event.isShiftClick()) {
-                player.closeInventory();
-                cancelCommand(player, entry.id());
-            } else {
-                player.sendMessage(languages.tr(player,
-                    "§e[Маркет] Это ваш лот. Нажмите Shift+ЛКМ, чтобы снять его и вернуть предметы.",
-                    "[Market] This is your listing. Shift-click to cancel it and retrieve the items."));
-            }
-            return;
-        }
-
-        boolean buyLot = event.isRightClick() && entry.lotPrice() != null;
-        int quantity = MarketRules.computePurchaseQuantity(buyLot, entry.unitPrice(), entry.lotPrice(), entry.remaining());
-        long total;
-        try {
-            total = MarketRules.computePurchaseTotal(buyLot, entry.unitPrice(), entry.lotPrice(), quantity, entry.remaining());
-        } catch (Exception e) {
-            player.sendMessage(languages.tr(player,
-                "§c[Маркет] Неверная стоимость покупки.",
-                "[Market] Invalid purchase pricing."));
-            return;
-        }
-
-        String pricing = buyLot ? "lot" : (entry.unitPrice() != null ? "unit" : "lot");
-        if (holder.getBuyerCoins() < total) {
-            player.sendMessage(languages.isEnglish(player)
-                ? String.format(Locale.ROOT, "[Market] You need %,d coins but only have %,d.", total, holder.getBuyerCoins())
-                : String.format(Locale.ROOT, "§c[Маркет] Нужно %,d монет, а у вас %,d.", total, holder.getBuyerCoins()));
-            return;
-        }
-
-        buyListingInGame(player, entry, pricing, quantity, total);
-    }
-
-    @EventHandler
-    public void onMarketInventoryDrag(InventoryDragEvent event) {
-        if (event.getInventory().getHolder() instanceof MarketHolder) {
-            event.setCancelled(true);
-        }
     }
 
     @EventHandler
@@ -1734,10 +1097,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             int slot = event.getSlot();
             if ("inv".equals(inspectHolder.mode) && slot == 49) {
                 player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
-                openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "ec");
+                inventories.openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "ec");
             } else if ("ec".equals(inspectHolder.mode) && slot == 31) {
                 player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
-                openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "inv");
+                inventories.openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "inv");
             }
             return;
         }
@@ -1776,7 +1139,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (holder instanceof MailboxHolder mailHolder) {
             event.setCancelled(true);
             if (event.getClickedInventory() != event.getInventory()) return;
-            handleMailboxClick(player, mailHolder, event.getSlot());
+            mailbox.handleMailboxClick(player, mailHolder, event.getSlot());
             return;
         }
         if (holder instanceof CasinoHubHolder hubHolder) {
@@ -1812,12 +1175,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (event.getView().getTopInventory().getType() != InventoryType.CRAFTING) {
             for (ItemStack moved : event.getNewItems().values()) {
-                if (isProtectionCoreItem(moved)) {
+                if (customItems.isProtectionCoreItem(moved)) {
                     event.setCancelled(true);
                     return;
                 }
             }
-            if (isProtectionCoreItem(event.getOldCursor())) {
+            if (customItems.isProtectionCoreItem(event.getOldCursor())) {
                 event.setCancelled(true);
             }
         }
@@ -1832,7 +1195,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         ItemStack hotbar = (event.getClick() == org.bukkit.event.inventory.ClickType.NUMBER_KEY && event.getHotbarButton() >= 0)
             ? player.getInventory().getItem(event.getHotbarButton())
             : null;
-        if (isProtectionCoreItem(current) || isProtectionCoreItem(cursor) || isProtectionCoreItem(hotbar)) {
+        if (customItems.isProtectionCoreItem(current) || customItems.isProtectionCoreItem(cursor) || customItems.isProtectionCoreItem(hotbar)) {
             event.setCancelled(true);
             player.sendActionBar(Component.text(languages.tr(player,
                 "§c[Приват] Ядро привата нельзя перекладывать в контейнеры!",
@@ -1843,7 +1206,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onProtectionCoreDropGuard(PlayerDropItemEvent event) {
         ItemStack dropped = event.getItemDrop().getItemStack();
-        if (isProtectionCoreItem(dropped)) {
+        if (customItems.isProtectionCoreItem(dropped)) {
             event.setCancelled(true);
             event.getPlayer().sendActionBar(Component.text(languages.tr(event.getPlayer(),
                 "§c[Приват] Ядро привата нельзя выбросить — оно привязано к вашему аккаунту.",
@@ -1873,8 +1236,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String economyBase;
     String internalBase;
     private final Map<String, PlacedPrivateBlock> placedPrivateBlocks = new ConcurrentHashMap<>();
-    private final Map<String, OwnedPrivateMeta> ownedPrivateBlocks = new ConcurrentHashMap<>();
-    private volatile boolean privateOwnershipLoaded = false;
+    final Map<String, OwnedPrivateMeta> ownedPrivateBlocks = new ConcurrentHashMap<>();
+    volatile boolean privateOwnershipLoaded = false;
     final Map<UUID, Long> activeMineExpeditions = new ConcurrentHashMap<>();
     final Map<UUID, Location> mineReturnLocations = new ConcurrentHashMap<>();
     final Map<UUID, net.kyori.adventure.bossbar.BossBar> expeditionBossBars = new ConcurrentHashMap<>();
@@ -1889,8 +1252,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<String, String> activeRaidTntBlocks = new ConcurrentHashMap<>();
     final Map<UUID, org.bukkit.scheduler.BukkitTask> activeTeleportWarmups = new ConcurrentHashMap<>();
     final Map<UUID, Long> teleportCooldowns = new ConcurrentHashMap<>();
-    private final Map<UUID, Integer> lastKnownPendingMailCount = new ConcurrentHashMap<>();
-    private static final String MAIL_GUI_TITLE = "§bПочта — Посылки";
     final Map<UUID, Long> lastCombatMillis = new ConcurrentHashMap<>();
 
     volatile boolean pluginShuttingDown = false;
@@ -2429,7 +1790,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
         questProgress(player, "starter_31", 11, 1);
     }
-    private boolean flushEconomy(Duration timeout) {
+    boolean flushEconomy(Duration timeout) {
         synchronized (economyFlushLock) {
             if (economyPending!=null && !sendEconomyPending(timeout)) return false;
             // One immutable player batch at a time. Batches include zero activity
@@ -3496,1111 +2857,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         } finally { skinSyncRunning.set(false); }
     }
 
-    // --- Measuring and reporting inventories ---------------------------------
-
-    /**
-     * Samples the live inventories of authenticated players on the server
-     * thread (Bukkit inventories may only be read there) and queues anything
-     * new for the asynchronous sender.
-     *
-     * <p>A snapshot is current state, not a delta: the panel keeps only the
-     * newest one. A changed inventory is queued at once, and the same snapshot
-     * is re-sent once a while even without changes, so the panel's "last seen"
-     * stays honest and a lost send repairs itself.
-     */
-    private void snapshotInventories() {
-        long now = System.currentTimeMillis();
-        for (Player player : getServer().getOnlinePlayers()) {
-            if (!isAuthenticated(player) || staffMode.isStaffCharacter(player)) {
-                continue;
-            }
-            UUID uuid = player.getUniqueId();
-            try {
-                String snapshot = inventorySnapshot(player);
-                Long acceptedAt = inventoryAcceptedAt.get(uuid);
-                boolean changed = !snapshot.equals(inventoryAccepted.get(uuid));
-                boolean stale = acceptedAt == null || now - acceptedAt >= inventoryReportSeconds * 1000L;
-                if (changed || stale) {
-                    inventoryPending.put(uuid, snapshot);
-                }
-                queueIconKeys(player.getInventory());
-                for (ItemStack ecItem : player.getEnderChest().getContents()) {
-                    queueIconKey(ecItem);
-                }
-            } catch (Exception error) {
-                getLogger().warning("Could not read an inventory snapshot: " + error.getClass().getSimpleName());
-            }
-        }
-    }
-
-    /** Reads the 41-slot player layout + 27-slot ender chest. */
-    private String inventorySnapshot(Player player) {
-        PlayerInventory inventory = player.getInventory();
-        StringBuilder body = new StringBuilder("{\"uuid\":\"").append(player.getUniqueId())
-            .append("\",\"username\":\"").append(jsonEscape(player.getName()))
-            .append("\",\"slots\":[");
-        int index = 0;
-        for (ItemStack item : inventory.getStorageContents()) {
-            if (index++ > 0) body.append(',');
-            body.append(slotJson(item));
-        }
-        for (ItemStack item : inventory.getArmorContents()) {
-            if (index++ > 0) body.append(',');
-            body.append(slotJson(item));
-        }
-        if (index++ > 0) body.append(',');
-        body.append(slotJson(inventory.getItemInOffHand()));
-        body.append("],\"ender_chest\":[");
-        ItemStack[] ec = player.getEnderChest().getContents();
-        for (int i = 0; i < 27; i++) {
-            if (i > 0) body.append(',');
-            body.append(slotJson(i < ec.length ? ec[i] : null));
-        }
-        body.append("]}");
-        return body.toString();
-    }
-
-    private Path playerDataFile(UUID uuid) {
-        return getServer().getLevelDirectory().resolve("players/data").resolve(uuid + ".dat");
-    }
-
-    private void inspectCommand(Player viewer, String[] args) {
-        if (!viewer.hasPermission("linkbridge.inspect")) {
-            viewer.sendMessage(languages.tr(viewer,
-                "§c[Инспекция] У вас нет прав для просмотра чужого инвентаря.",
-                "§c[Inspect] You do not have permission to inspect players."));
-            return;
-        }
-        if (args.length < 1 || args.length > 2) {
-            viewer.sendMessage(languages.tr(viewer,
-                "§e[Инспекция] Использование: §f/inspect <игрок> [inv|ec]",
-                "§e[Inspect] Usage: §f/inspect <player> [inv|ec]"));
-            return;
-        }
-        String targetArg = args[0].trim();
-        if (targetArg.isEmpty() || targetArg.length() > 64) {
-            viewer.sendMessage(languages.tr(viewer,
-                "§c[Инспекция] Укажите корректный ник или UUID игрока.",
-                "§c[Inspect] Specify a valid player name or UUID."));
-            return;
-        }
-        String mode = "inv";
-        if (args.length == 2) {
-            String rawMode = args[1].trim().toLowerCase(Locale.ROOT);
-            if (rawMode.equals("ec") || rawMode.equals("ender") || rawMode.equals("enderchest")) {
-                mode = "ec";
-            } else if (rawMode.equals("inv") || rawMode.equals("inventory")) {
-                mode = "inv";
-            } else {
-                viewer.sendMessage(languages.tr(viewer,
-                    "§e[Инспекция] Использование: §f/inspect <игрок> [inv|ec]",
-                    "§e[Inspect] Usage: §f/inspect <player> [inv|ec]"));
-                return;
-            }
-        }
-
-        Player online = getServer().getPlayerExact(targetArg);
-        if (online == null) {
-            String bare = targetArg.startsWith(".") ? targetArg.substring(1) : targetArg;
-            for (Player p : getServer().getOnlinePlayers()) {
-                String pName = p.getName();
-                if (pName.equalsIgnoreCase(targetArg) || (pName.startsWith(".") && pName.substring(1).equalsIgnoreCase(bare))) {
-                    online = p;
-                    break;
-                }
-            }
-        }
-        if (online != null && online.isOnline()) {
-            openInspectByUuid(viewer, online.getUniqueId(), online.getName(), mode);
-            return;
-        }
-
-        String finalMode = mode;
-        viewer.sendMessage(languages.tr(viewer,
-            "§7[Инспекция] Ищем сохранённые данные игрока " + targetArg + "...",
-            "§7[Inspect] Looking up saved data for " + targetArg + "..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            UUID foundUuid = null;
-            String foundName = targetArg;
-            try {
-                foundUuid = UUID.fromString(targetArg);
-            } catch (IllegalArgumentException ignored) {
-                var cached = getServer().getOfflinePlayerIfCached(targetArg);
-                if (cached == null && !targetArg.startsWith(".")) {
-                    cached = getServer().getOfflinePlayerIfCached("." + targetArg);
-                }
-                if (cached == null) {
-                    cached = getServer().getOfflinePlayer(targetArg);
-                }
-                if (cached != null) {
-                    foundUuid = cached.getUniqueId();
-                    if (cached.getName() != null && !cached.getName().isBlank()) {
-                        foundName = cached.getName();
-                    }
-                }
-            }
-            if (foundUuid == null || !Files.exists(playerDataFile(foundUuid))) {
-                getServer().getScheduler().runTask(this, () -> {
-                    if (viewer.isOnline()) {
-                        viewer.sendMessage(languages.tr(viewer,
-                            "§c[Инспекция] Сохранённые данные игрока «" + targetArg + "» не найдены.",
-                            "§c[Inspect] No saved player data found for \"" + targetArg + "\"."));
-                    }
-                });
-                return;
-            }
-            UUID resolvedUuid = foundUuid;
-            String resolvedName = foundName;
-            getServer().getScheduler().runTask(this, () -> {
-                if (viewer.isOnline()) {
-                    openInspectByUuid(viewer, resolvedUuid, resolvedName, finalMode);
-                }
-            });
-        });
-    }
-
-    private void openInspectByUuid(Player viewer, UUID targetUuid, String targetName, String mode) {
-        if (!viewer.isOnline()) return;
-        Player online = getServer().getPlayer(targetUuid);
-        boolean en = Languages.isEnglish(languages.getPlayerLang(viewer));
-        if (online != null && online.isOnline()) {
-            String displayTarget = online.getName();
-            String title = en
-                ? ("ec".equals(mode) ? "Ender Chest: " + displayTarget : "Inventory: " + displayTarget)
-                : ("ec".equals(mode) ? "Эндер-сундук: " + displayTarget : "Инвентарь: " + displayTarget);
-            InspectGuiHolder holder = new InspectGuiHolder(targetUuid, displayTarget, mode, false);
-            Inventory gui = getServer().createInventory(holder, "ec".equals(mode) ? 36 : 54, Component.text(title));
-            holder.setInventory(gui);
-            populateInspectGuiFromOnline(viewer, gui, online, mode);
-            viewer.openInventory(gui);
-            return;
-        }
-
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            Path file = playerDataFile(targetUuid);
-            if (!Files.exists(file)) {
-                getServer().getScheduler().runTask(this, () -> {
-                    if (viewer.isOnline()) {
-                        viewer.sendMessage(languages.tr(viewer,
-                            "§c[Инспекция] Файл данных игрока не найден на диске.",
-                            "§c[Inspect] Player data file not found on disk."));
-                    }
-                });
-                return;
-            }
-            try {
-                InventoryNbt nbt = InventoryNbt.read(Files.readAllBytes(file));
-                Map<Integer, Map<String, InventoryNbt.Tag>> rawMap = "ec".equals(mode) ? nbt.enderSlots() : nbt.slots();
-                List<Map.Entry<Integer, byte[]>> serialized = new ArrayList<>();
-                for (Map.Entry<Integer, Map<String, InventoryNbt.Tag>> entry : rawMap.entrySet()) {
-                    try {
-                        serialized.add(Map.entry(entry.getKey(), nbt.itemBytes(entry.getValue())));
-                    } catch (Exception ignored) {}
-                }
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!viewer.isOnline()) return;
-                    boolean enNow = Languages.isEnglish(languages.getPlayerLang(viewer));
-                    String title = enNow
-                        ? ("ec".equals(mode) ? "Ender Chest (Offline): " + targetName : "Inventory (Offline): " + targetName)
-                        : ("ec".equals(mode) ? "Эндер-сундук (Офлайн): " + targetName : "Инвентарь (Офлайн): " + targetName);
-                    InspectGuiHolder holder = new InspectGuiHolder(targetUuid, targetName, mode, true);
-                    Inventory gui = getServer().createInventory(holder, "ec".equals(mode) ? 36 : 54, Component.text(title));
-                    holder.setInventory(gui);
-                    ItemStack[] decoded = new ItemStack["ec".equals(mode) ? 27 : 41];
-                    for (Map.Entry<Integer, byte[]> e : serialized) {
-                        int idx = e.getKey();
-                        if (idx >= 0 && idx < decoded.length) {
-                            try {
-                                decoded[idx] = ItemStack.deserializeBytes(e.getValue());
-                            } catch (Exception ignored) {}
-                        }
-                    }
-                    populateInspectGuiArrays(viewer, gui, decoded, targetName, mode, true);
-                    viewer.openInventory(gui);
-                });
-            } catch (Exception err) {
-                getServer().getScheduler().runTask(this, () -> {
-                    if (viewer.isOnline()) {
-                        viewer.sendMessage(languages.tr(viewer,
-                            "§c[Инспекция] Не удалось прочитать сохранённый инвентарь игрока.",
-                            "§c[Inspect] Failed to read saved player inventory."));
-                    }
-                });
-            }
-        });
-    }
-
-    private void refreshInspectGuis() {
-        for (Player viewer : getServer().getOnlinePlayers()) {
-            InventoryHolder topHolder = viewer.getOpenInventory().getTopInventory().getHolder();
-            if (!(topHolder instanceof InspectGuiHolder holder)) continue;
-            Player target = getServer().getPlayer(holder.targetUuid);
-            if (target != null && target.isOnline()) {
-                holder.offline = false;
-                populateInspectGuiFromOnline(viewer, holder.getInventory(), target, holder.mode);
-            } else if (!holder.offline) {
-                holder.offline = true;
-                ItemStack info = buildInspectInfoItem(viewer, holder.targetName, holder.mode, true);
-                holder.getInventory().setItem("ec".equals(holder.mode) ? 27 : 45, info);
-            }
-        }
-    }
-
-    private void populateInspectGuiFromOnline(Player viewer, Inventory gui, Player target, String mode) {
-        if ("ec".equals(mode)) {
-            ItemStack[] ec = target.getEnderChest().getContents();
-            ItemStack[] arr = new ItemStack[27];
-            for (int i = 0; i < 27 && i < ec.length; i++) {
-                if (ec[i] != null && !ec[i].getType().isAir()) arr[i] = ec[i].clone();
-            }
-            populateInspectGuiArrays(viewer, gui, arr, target.getName(), "ec", false);
-        } else {
-            PlayerInventory pinv = target.getInventory();
-            ItemStack[] arr = new ItemStack[41];
-            ItemStack[] storage = pinv.getStorageContents();
-            for (int i = 0; i < 36 && i < storage.length; i++) {
-                if (storage[i] != null && !storage[i].getType().isAir()) arr[i] = storage[i].clone();
-            }
-            ItemStack[] armor = pinv.getArmorContents();
-            for (int i = 0; i < 4 && i < armor.length; i++) {
-                if (armor[i] != null && !armor[i].getType().isAir()) arr[36 + i] = armor[i].clone();
-            }
-            ItemStack offhand = pinv.getItemInOffHand();
-            if (!offhand.getType().isAir()) arr[40] = offhand.clone();
-            populateInspectGuiArrays(viewer, gui, arr, target.getName(), "inv", false);
-        }
-    }
-
-    private void populateInspectGuiArrays(Player viewer, Inventory gui, ItemStack[] data, String targetName, String mode, boolean offline) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(viewer));
-        ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta fm = filler.getItemMeta();
-        if (fm != null) {
-            fm.displayName(Component.text(" "));
-            filler.setItemMeta(fm);
-        }
-
-        if ("ec".equals(mode)) {
-            for (int i = 0; i < 27; i++) {
-                ItemStack it = i < data.length ? data[i] : null;
-                gui.setItem(i, (it != null && !it.getType().isAir()) ? it.clone() : null);
-            }
-            for (int i = 27; i < 36; i++) {
-                gui.setItem(i, filler.clone());
-            }
-            gui.setItem(27, buildInspectInfoItem(viewer, targetName, "ec", offline));
-            ItemStack toInv = new ItemStack(Material.CHEST);
-            ItemMeta im = toInv.getItemMeta();
-            if (im != null) {
-                im.displayName(Component.text(en ? "§b§lSwitch to Inventory" : "§b§lОткрыть инвентарь"));
-                im.lore(List.of(Component.text(en ? "§7Click to view main inventory, armor & hotbar" : "§7Нажмите, чтобы посмотреть инвентарь и броню")));
-                toInv.setItemMeta(im);
-            }
-            gui.setItem(31, toInv);
-        } else {
-            // Slots 0-26: main storage (Bukkit slots 9-35)
-            for (int i = 0; i < 27; i++) {
-                int src = i + 9;
-                ItemStack it = src < data.length ? data[src] : null;
-                gui.setItem(i, (it != null && !it.getType().isAir()) ? it.clone() : null);
-            }
-            // Slots 27-35: hotbar (Bukkit slots 0-8)
-            for (int i = 0; i < 9; i++) {
-                ItemStack it = i < data.length ? data[i] : null;
-                gui.setItem(27 + i, (it != null && !it.getType().isAir()) ? it.clone() : null);
-            }
-            // Slots 36-39: helmet, chestplate, leggings, boots (Bukkit 39, 38, 37, 36)
-            gui.setItem(36, (data.length > 39 && data[39] != null && !data[39].getType().isAir()) ? data[39].clone() : null);
-            gui.setItem(37, (data.length > 38 && data[38] != null && !data[38].getType().isAir()) ? data[38].clone() : null);
-            gui.setItem(38, (data.length > 37 && data[37] != null && !data[37].getType().isAir()) ? data[37].clone() : null);
-            gui.setItem(39, (data.length > 36 && data[36] != null && !data[36].getType().isAir()) ? data[36].clone() : null);
-            // Slot 40: offhand (Bukkit 40)
-            gui.setItem(40, (data.length > 40 && data[40] != null && !data[40].getType().isAir()) ? data[40].clone() : null);
-            for (int i = 41; i < 54; i++) {
-                gui.setItem(i, filler.clone());
-            }
-            gui.setItem(45, buildInspectInfoItem(viewer, targetName, "inv", offline));
-            ItemStack toEc = new ItemStack(Material.ENDER_CHEST);
-            ItemMeta ecm = toEc.getItemMeta();
-            if (ecm != null) {
-                ecm.displayName(Component.text(en ? "§d§lSwitch to Ender Chest" : "§d§lОткрыть эндер-сундук"));
-                ecm.lore(List.of(Component.text(en ? "§7Click to view player's ender chest" : "§7Нажмите, чтобы посмотреть эндер-сундук игрока")));
-                toEc.setItemMeta(ecm);
-            }
-            gui.setItem(49, toEc);
-        }
-    }
-
-    private ItemStack buildInspectInfoItem(Player viewer, String targetName, String mode, boolean offline) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(viewer));
-        ItemStack info = new ItemStack(Material.PAPER);
-        ItemMeta pm = info.getItemMeta();
-        if (pm != null) {
-            pm.displayName(Component.text(en ? "§e§lRead-Only Inspection" : "§e§lПросмотр (только чтение)"));
-            pm.lore(en ? List.of(
-                Component.text("§7Player: §f" + targetName),
-                Component.text("§7Mode: §b" + ("ec".equals(mode) ? "Ender Chest" : "Inventory")),
-                Component.text("§7Status: " + (offline ? "§cOffline (saved playerdata)" : "§aOnline (live)")),
-                Component.text("§8Items cannot be taken or modified.")
-            ) : List.of(
-                Component.text("§7Игрок: §f" + targetName),
-                Component.text("§7Раздел: §b" + ("ec".equals(mode) ? "Эндер-сундук" : "Инвентарь")),
-                Component.text("§7Статус: " + (offline ? "§cОфлайн (сохранённые данные)" : "§aОнлайн (в реальном времени)")),
-                Component.text("§8Предметы нельзя забрать или изменить.")
-            ));
-            info.setItemMeta(pm);
-        }
-        return info;
-    }
-
-    private String slotJson(ItemStack item) {
-        return slotJson(item, 0, null);
-    }
-
-    @SuppressWarnings("UnstableApiUsage")
-    private String slotJson(ItemStack item, int depth, Integer containerSlot) {
-        if (item == null || item.getType() == Material.AIR) {
-            return "null";
-        }
-        StringBuilder slot = new StringBuilder("{");
-        if (containerSlot != null) {
-            slot.append("\"slot\":").append(containerSlot).append(',');
-        }
-        if (depth == 0) {
-            String fingerprint;
-            try { fingerprint = InventoryNbt.fingerprint(item.serializeAsBytes()); }
-            catch (Exception error) { throw new IllegalStateException("Cannot fingerprint inventory item", error); }
-            slot.append("\"fingerprint\":\"").append(fingerprint).append("\",");
-        } else {
-            slot.append("\"fingerprint\":null,");
-        }
-        String itemKey = item.getType().key().asString();
-        slot.append("\"key\":\"").append(jsonEscape(itemKey))
-            .append("\",\"amount\":").append(item.getAmount());
-        ItemMeta meta = item.getItemMeta();
-        if (meta instanceof Damageable damageable && item.getType().getMaxDurability() > 0) {
-            int max = damageable.hasMaxDamage() ? damageable.getMaxDamage() : item.getType().getMaxDurability();
-            int damage = Math.min(Math.max(0, damageable.getDamage()), max);
-            slot.append(",\"damage\":").append(damage)
-                .append(",\"max_damage\":").append(max);
-        } else {
-            slot.append(",\"damage\":null,\"max_damage\":null");
-        }
-        String display = null;
-        try {
-            var displayComponent = meta != null && meta.hasDisplayName()
-                ? meta.displayName()
-                : null;
-            if (displayComponent != null) {
-                display = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(displayComponent);
-            }
-        } catch (Exception error) {
-            display = null;
-        }
-        if (display != null) {
-            display = display.trim();
-            if (display.isEmpty()) {
-                display = null;
-            } else if (display.length() > 128) {
-                display = display.substring(0, 128);
-            }
-        }
-        slot.append(",\"display_name\":").append(display == null ? "null" : "\"" + jsonEscape(display) + "\"");
-        int verifiedFuelTier = getFuelCrystalTier(item);
-        slot.append(",\"fuel_tier\":").append(verifiedFuelTier);
-
-        Map<String, Integer> enchants = new LinkedHashMap<>();
-        for (Map.Entry<Enchantment, Integer> entry : item.getEnchantments().entrySet()) {
-            NamespacedKey key = entry.getKey().getKey();
-            if (key != null && entry.getValue() != null && entry.getValue() > 0) {
-                enchants.put(key.asString(), entry.getValue());
-            }
-        }
-        if (meta instanceof EnchantmentStorageMeta storageMeta) {
-            for (Map.Entry<Enchantment, Integer> entry : storageMeta.getStoredEnchants().entrySet()) {
-                NamespacedKey key = entry.getKey().getKey();
-                if (key != null && entry.getValue() != null && entry.getValue() > 0) {
-                    enchants.putIfAbsent(key.asString(), entry.getValue());
-                }
-            }
-        }
-        slot.append(",\"enchantments\":{");
-        int enchantIndex = 0;
-        for (Map.Entry<String, Integer> entry : enchants.entrySet()) {
-            if (enchantIndex++ > 0) slot.append(',');
-            slot.append('"').append(jsonEscape(entry.getKey())).append("\":").append(entry.getValue());
-        }
-        slot.append('}');
-
-        if (depth < 2) {
-            if (meta instanceof BlockStateMeta blockStateMeta && itemKey.endsWith("shulker_box")) {
-                slot.append(",\"contents\":[");
-                try {
-                    if (blockStateMeta.hasBlockState() && blockStateMeta.getBlockState() instanceof ShulkerBox shulker) {
-                        ItemStack[] boxContents = shulker.getInventory().getContents();
-                        int written = 0;
-                        int limit = Math.min(27, boxContents.length);
-                        for (int i = 0; i < limit; i++) {
-                            ItemStack child = boxContents[i];
-                            if (child == null || child.getType() == Material.AIR) {
-                                continue;
-                            }
-                            if (written++ > 0) slot.append(',');
-                            slot.append(slotJson(child, depth + 1, i));
-                        }
-                    }
-                } catch (Exception ignored) {}
-                slot.append(']');
-            } else if (meta instanceof BundleMeta bundleMeta) {
-                slot.append(",\"contents\":[");
-                try {
-                    int written = 0;
-                    for (ItemStack child : bundleMeta.getItems()) {
-                        if (child == null || child.getType() == Material.AIR) {
-                            continue;
-                        }
-                        if (written >= 64) {
-                            break;
-                        }
-                        if (written++ > 0) slot.append(',');
-                        slot.append(slotJson(child, depth + 1, null));
-                    }
-                } catch (Exception ignored) {}
-                slot.append(']');
-            }
-        }
-
-        slot.append('}');
-        return slot.toString();
-    }
-
-    /** Every item key whose texture the panel has not accepted yet. */
-    private void queueIconKeys(PlayerInventory inventory) {
-        for (ItemStack item : inventory.getStorageContents()) {
-            queueIconKey(item);
-        }
-        for (ItemStack item : inventory.getArmorContents()) {
-            queueIconKey(item);
-        }
-        queueIconKey(inventory.getItemInOffHand());
-    }
-
-    private void queueIconKey(ItemStack item) {
-        queueIconKey(item, 0);
-    }
-
-    @SuppressWarnings("UnstableApiUsage")
-    private void queueIconKey(ItemStack item, int depth) {
-        if (item == null || item.getType() == Material.AIR) {
-            return;
-        }
-        String key = item.getType().key().asString();
-        if (!iconsAccepted.contains(key)) {
-            iconsQueued.add(key);
-        }
-        if (depth >= 2) {
-            return;
-        }
-        ItemMeta meta = item.getItemMeta();
-        if (meta instanceof BlockStateMeta blockStateMeta && key.endsWith("shulker_box")) {
-            try {
-                if (blockStateMeta.hasBlockState() && blockStateMeta.getBlockState() instanceof ShulkerBox shulker) {
-                    for (ItemStack child : shulker.getInventory().getContents()) {
-                        queueIconKey(child, depth + 1);
-                    }
-                }
-            } catch (Exception ignored) {}
-        } else if (meta instanceof BundleMeta bundleMeta) {
-            try {
-                for (ItemStack child : bundleMeta.getItems()) {
-                    queueIconKey(child, depth + 1);
-                }
-            } catch (Exception ignored) {}
-        }
-    }
-
-    /**
-     * Sends queued item textures and inventory snapshots. Runs off-thread and
-     * never overlaps itself, because the scheduler re-arms it after it
-     * returns. One pass handles a bounded number of each, so a busy server or
-     * a slow panel keeps the pass short instead of starving the main loop.
-     */
-    private void flushInventories() {
-        if (!inventoryFlushRunning.compareAndSet(false, true)) return;
-        try {
-            syncInventoryDeletions();
-            syncMarketplace();
-            loadAllPlacedPrivateBlocks();
-            sendInventories();
-        } finally { inventoryFlushRunning.set(false); }
-    }
-
-    /** HTTP stays off-thread; live and offline changes run on the server thread,
-     * so login/logout and disk changes cannot overlap one another. */
-    private void syncInventoryDeletions() {
-        try {
-            var response = post(inventoryDeletesUrl, "{}", requestTimeout);
-            if(response == null || response.statusCode() != 200 || response.body().length() > 65536) return;
-            for(var element : com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray()) {
-                try {
-                var task = element.getAsJsonObject();
-                var result = getServer().getScheduler().callSyncMethod(this, () -> applyInventoryDeletion(task)).get();
-                if(result != null) {
-                    boolean refresh = task.get("request_id").isJsonNull();
-                    var accepted = post(refresh ? inventoryUrl : inventoryDeletesUrl + "/report", result, requestTimeout);
-                    if(accepted == null || accepted.statusCode() != 200) break;
-                }
-                } catch(Exception error) {
-                    // One unsupported player file must not block the rest of the batch.
-                    Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
-                        ? error.getCause() : error;
-                    getLogger().warning("Could not process an inventory task: " + cause.getClass().getSimpleName()
-                        + (cause.getMessage() != null ? " (" + cause.getMessage() + ")" : ""));
-                }
-            }
-        } catch(Exception error) {
-            getLogger().warning("Inventory deletion synchronization unavailable: " + error.getClass().getSimpleName());
-        }
-    }
-
-    private String applyInventoryDeletion(com.google.gson.JsonObject task) throws Exception {
-        UUID uuid = UUID.fromString(task.get("uuid").getAsString());
-        boolean refresh = task.get("request_id").isJsonNull();
-        String id = refresh ? "" : task.get("request_id").getAsString();
-        int index = refresh ? -1 : task.get("slot").getAsInt();
-        String expected = refresh ? "" : task.get("fingerprint").getAsString();
-        int qty = refresh || !task.has("quantity") || task.get("quantity").isJsonNull()
-            ? 1 : Math.max(1, task.get("quantity").getAsInt());
-        if(!refresh && (index < 0 || index > 40 || !id.matches("[0-9a-f]{64}"))) throw new IOException("Invalid deletion task");
-        Player player = getServer().getPlayer(uuid);
-        boolean deleted;
-        String itemBytesB64 = null;
-        String snapshot;
-        if(player != null) {
-            if(!player.isOnline() || !isAuthenticated(player)) return null;
-            var key = new NamespacedKey(this,"inventory_delete");
-            var data = player.getPersistentDataContainer();
-            String receipt = data.get(key,org.bukkit.persistence.PersistentDataType.STRING);
-            boolean replayDeleted = receipt != null && ((id + ":deleted").equals(receipt) || receipt.startsWith(id + ":deleted:"));
-            boolean replayConflict = (id + ":conflict").equals(receipt);
-            boolean replay = replayDeleted || replayConflict;
-            deleted = !refresh && replayDeleted;
-            if (replayDeleted && receipt.startsWith(id + ":deleted:")) {
-                itemBytesB64 = receipt.substring((id + ":deleted:").length());
-            }
-            if(!refresh && !replay) {
-                ItemStack current = player.getInventory().getItem(index);
-                deleted = current != null && !current.isEmpty()
-                    && current.getAmount() >= qty
-                    && expected.equals(InventoryNbt.fingerprint(current.serializeAsBytes()));
-                if(deleted) {
-                    ItemStack sentStack = current.clone();
-                    sentStack.setAmount(qty);
-                    String encoded = java.util.Base64.getEncoder().encodeToString(sentStack.serializeAsBytes());
-                    if (encoded.length() > 60_000) {
-                        deleted = false;
-                    } else {
-                        itemBytesB64 = encoded;
-                        if (current.getAmount() > qty) {
-                            current.setAmount(current.getAmount() - qty);
-                        } else {
-                            player.getInventory().setItem(index, null);
-                        }
-                    }
-                }
-                String newReceipt = deleted
-                    ? (itemBytesB64 != null ? id + ":deleted:" + itemBytesB64 : id + ":deleted")
-                    : (id + ":conflict");
-                data.set(key, org.bukkit.persistence.PersistentDataType.STRING, newReceipt);
-            }
-            // Item and receipt are saved together. A retry after a lost response
-            // sees the receipt and never removes a replacement stack.
-            if(!refresh) {
-                player.saveData();
-                // saveData logs some disk failures instead of throwing them.
-                // Verify the receipt on disk before telling the panel it saved.
-                Path saved = getServer().getLevelDirectory()
-                    .resolve("players/data").resolve(uuid + ".dat");
-                String savedReceipt = InventoryNbt.read(Files.readAllBytes(saved)).receipt();
-                boolean savedMatches = deleted
-                    ? ((id + ":deleted").equals(savedReceipt) || (savedReceipt != null && savedReceipt.startsWith(id + ":deleted:")))
-                    : (id + ":conflict").equals(savedReceipt);
-                if(!savedMatches) throw new IOException("Inventory was not saved");
-            }
-            snapshot = inventorySnapshot(player);
-        } else {
-            Path file = getServer().getLevelDirectory()
-                .resolve("players/data").resolve(uuid + ".dat");
-            if(!Files.isRegularFile(file)) return null;
-            var nbt = InventoryNbt.read(Files.readAllBytes(file));
-            // Decode the complete snapshot before writing, so unknown item
-            // formats fail closed without changing the player file.
-            var items = new java.util.TreeMap<Integer,ItemStack>();
-            for(var entry:nbt.slots().entrySet()) {
-                items.put(entry.getKey(),ItemStack.deserializeBytes(nbt.itemBytes(entry.getValue())));
-            }
-            String receipt = nbt.receipt();
-            boolean replayDeleted = receipt != null && ((id + ":deleted").equals(receipt) || receipt.startsWith(id + ":deleted:"));
-            boolean replayConflict = (id + ":conflict").equals(receipt);
-            boolean replay = replayDeleted || replayConflict;
-            deleted = !refresh && replayDeleted;
-            if (replayDeleted && receipt.startsWith(id + ":deleted:")) {
-                itemBytesB64 = receipt.substring((id + ":deleted:").length());
-            }
-            if(!refresh && !replay) {
-                ItemStack it = items.get(index);
-                if (it != null && it.getAmount() >= qty && expected.equals(InventoryNbt.fingerprint(it.serializeAsBytes()))) {
-                    ItemStack sentStack = it.clone();
-                    sentStack.setAmount(qty);
-                    String encoded = java.util.Base64.getEncoder().encodeToString(sentStack.serializeAsBytes());
-                    if (encoded.length() > 60_000) {
-                        deleted = false;
-                        nbt.receipt(id + ":conflict");
-                    } else {
-                        itemBytesB64 = encoded;
-                        if (it.getAmount() > qty) {
-                            it.setAmount(it.getAmount() - qty);
-                            nbt.replaceMarketItem(index, InventoryNbt.read(it.serializeAsBytes()).root);
-                            nbt.receipt(id + ":deleted:" + encoded);
-                            deleted = true;
-                        } else {
-                            deleted = nbt.delete(index, expected, id);
-                            if (deleted) {
-                                items.remove(index);
-                                nbt.receipt(id + ":deleted:" + encoded);
-                            }
-                        }
-                    }
-                } else {
-                    deleted = false;
-                    nbt.receipt(id + ":conflict");
-                }
-            }
-            if(!refresh && !replay) nbt.save(file);
-            String[] slots = new String[41];
-            java.util.Arrays.fill(slots,"null");
-            for(var entry:items.entrySet()) slots[entry.getKey()] = slotJson(entry.getValue());
-            snapshot = "{\"slots\":[" + String.join(",",slots) + "]}";
-        }
-        // Discard an older queued sample before acknowledging this operation.
-        // The sender and deletion synchronizer share one serial HTTP pass.
-        inventoryPending.remove(uuid);
-        inventoryAccepted.remove(uuid);
-        inventoryAcceptedAt.remove(uuid);
-        var result = com.google.gson.JsonParser.parseString(snapshot).getAsJsonObject();
-        result.addProperty("uuid",uuid.toString()); result.addProperty("request_id",id);
-        result.addProperty("username",task.get("username").getAsString());
-        result.addProperty("status",deleted ? "deleted" : "conflict");
-        if (deleted && itemBytesB64 != null && !itemBytesB64.isEmpty()) {
-            result.addProperty("item_bytes", itemBytesB64);
-        }
-        return result.toString();
-    }
-
-    /** Escrow and delivery use a saved receipt containing the withdrawn item.
-     * A lost HTTP acknowledgement therefore cannot remove or deliver it twice.
-     *
-     * Never run this on the server thread: it waits for `callSyncMethod` below,
-     * and only the server thread can execute that task. A caller on the server
-     * thread (for example a purchase callback) would deadlock the tick loop until
-     * the watchdog kills the server, so such a call just hands the work over. */
-    private void syncMarketplace() {
-        if (getServer().isPrimaryThread()) {
-            getServer().getScheduler().runTaskAsynchronously(this, this::syncMarketplace);
-            return;
-        }
-        syncMarketplaceOnce(null);
-    }
-
-    private final Object marketSyncLock = new Object();
-
-    /** One pass over the queue, for everyone or for one player. Passes must not
-     * overlap: the player keeps only the latest receipt, so a second pass holding
-     * an already finished task would not recognise it and deliver it again. */
-    private Pass syncMarketplaceOnce(UUID only) {
-        synchronized (marketSyncLock) { return runMarketplacePass(only); }
-    }
-
-    /** Hands a waiting player everything queued for them now, not on the next timed
-     * pass. False while something still waits, for example for a free slot. */
-    private boolean deliverNow(UUID uuid) {
-        Pass pass = Pass.EMPTY;
-        for (int i = 0; i < 45; i++) {
-            pass = syncMarketplaceOnce(uuid);
-            if (pass != Pass.APPLIED) break;
-        }
-        return pass != Pass.WAITING;
-    }
-
-    private Pass runMarketplacePass(UUID only) {
-        Pass pass = Pass.EMPTY;
-        try {
-            var response = post(marketplaceUrl + "/sync",
-                only == null ? "{}" : "{\"uuid\":\"" + only + "\"}", requestTimeout);
-            if(response == null || response.statusCode()!=200 || response.body().length()>40_000_000) return Pass.WAITING;
-            for(var element:com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray()) {
-                try {
-                    var result = getServer().getScheduler().callSyncMethod(this, () -> applyMarketTask(element.getAsJsonObject())).get();
-                    if(result == null) {
-                        if(pass == Pass.EMPTY) pass = Pass.WAITING;
-                    } else {
-                        var accepted = post(marketplaceUrl + "/report", result, requestTimeout);
-                        if(accepted == null || accepted.statusCode()!=200) return Pass.WAITING;
-                        pass = Pass.APPLIED;
-                    }
-                } catch(Exception error) {
-                    if(pass == Pass.EMPTY) pass = Pass.WAITING;
-                    Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
-                        ? error.getCause() : error;
-                    getLogger().warning("Marketplace synchronization deferred: " + cause.getClass().getSimpleName()
-                        + (cause.getMessage() != null ? " (" + cause.getMessage() + ")" : ""));
-                }
-            }
-        } catch(Exception error) {
-            getLogger().warning("Marketplace unavailable: " + error.getClass().getSimpleName());
-            return Pass.WAITING;
-        }
-        return pass;
-    }
-
-    /** Before the shared queue, fuel and purchases kept receipts of their own. A delivery
-     * that moved over while only its confirmation was missing must not be repeated. */
-    private boolean handedOverBefore(Player player, com.google.gson.JsonObject spec) {
-        var data = player.getPersistentDataContainer();
-        var string = org.bukkit.persistence.PersistentDataType.STRING;
-        if (spec.has("purchase") && spec.get("purchase").getAsString().equals(
-            data.get(new NamespacedKey(this, "last_purchase"), string))) return true;
-        return spec.has("fuel_delivery") && List.of(data.getOrDefault(
-            new NamespacedKey(this, "fuel_deliveries"), string, "").split(",")).contains(spec.get("fuel_delivery").getAsString());
-    }
-
-    /** Builds one piece of what the panel described; null when the player already has it. */
-    private ItemStack buildDelivery(Player player, com.google.gson.JsonObject spec) throws IOException {
-        String lang = languages.getPlayerLang(player);
-        UUID uuid = player.getUniqueId();
-        return switch (spec.get("kind").getAsString()) {
-            case "fuel" -> createFuelCrystalItem(spec.get("tier").getAsInt(), lang);
-            case "pickaxe" -> createProspectorPickaxeItem(spec.get("tier").getAsInt(), lang, uuid);
-            case "tnt" -> createRaidTntItem(1, lang);
-            case "breach" -> createBreachChargeItem(1, lang);
-            case "core" -> {
-                int index = spec.get("block_index").getAsInt();
-                var owned = ownedPrivateBlocks.putIfAbsent(uuid + ":" + index, new OwnedPrivateMeta(
-                    spec.get("private_id").getAsString(), uuid, player.getName(), index, false,
-                    "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()));
-                privateOwnershipLoaded = true;
-                // "/ps claim" may already have handed over this core.
-                yield (owned != null && owned.placed()) || hasCoreItemInInventory(player, index) ? null
-                    : createProtectionCoreItem(index, uuid, player.getName(), lang);
-            }
-            default -> throw new IOException("Unknown delivery kind");
-        };
-    }
-
-    private void announceDelivery(Player player, com.google.gson.JsonObject spec, int quantity) {
-        boolean en = languages.isEnglish(player);
-        long price = spec.has("price") ? spec.get("price").getAsLong() : 0;
-        int tier = spec.has("tier") ? spec.get("tier").getAsInt() : 0;
-        String message;
-        Sound sound;
-        switch (spec.get("kind").getAsString()) {
-            case "fuel" -> {
-                sound = Sound.ENTITY_ITEM_PICKUP;
-                message = en
-                    ? String.format(Locale.ROOT, "§a[Private] Received %dx Tier %d Fuel Crystal(s) withdrawn from the web panel!", quantity, tier)
-                    : String.format(Locale.ROOT, "§a[Приват] Получен кристалл топлива %d ур. (%dx) с сайта!", tier, quantity);
-            }
-            case "core" -> {
-                sound = Sound.ENTITY_PLAYER_LEVELUP;
-                message = String.format(Locale.ROOT, en
-                    ? "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone."
-                    : "§a[Приват] Куплено Ядро привата №%d за %,d монет! Поставьте его на землю для создания зоны.",
-                    spec.get("block_index").getAsInt(), price);
-            }
-            case "pickaxe" -> {
-                sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
-                message = String.format(Locale.ROOT, en ? "§a[Miners] Purchased %s for %,d coins!" : "§a[Шахтёры] Куплено «%s» за %,d монет!",
-                    PickaxeRules.pickaxeName(tier, en), price);
-            }
-            case "tnt" -> {
-                sound = Sound.ENTITY_TNT_PRIMED;
-                message = String.format(Locale.ROOT, en
-                    ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
-                    : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!", quantity, price);
-            }
-            default -> {
-                sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
-                message = String.format(Locale.ROOT, en
-                    ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
-                    : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.", price);
-            }
-        }
-        player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
-        player.sendMessage(message);
-    }
-
-    private String applyMarketTask(com.google.gson.JsonObject task) throws Exception {
-        UUID uuid=UUID.fromString(task.get("uuid").getAsString());
-        String id=task.get("id").getAsString(), kind=task.get("kind").getAsString();
-        int quantity=task.get("quantity").getAsInt();
-        if(!id.matches("[0-9a-f]{64}") || quantity<1 || quantity>230 || !(kind.equals("withdraw") || kind.equals("deliver"))) throw new IOException("Invalid market task");
-        Player player=getServer().getPlayer(uuid);
-        if(player!=null && (!player.isOnline() || !isAuthenticated(player))) return null;
-        Path file=getServer().getLevelDirectory().resolve("players/data").resolve(uuid+".dat");
-        InventoryNbt nbt=null;
-        String receipt;
-        var key=new NamespacedKey(this,"marketplace");
-        if(player!=null) receipt=player.getPersistentDataContainer().getOrDefault(key,org.bukkit.persistence.PersistentDataType.STRING,"");
-        else {
-            if(!Files.isRegularFile(file)) return null;
-            nbt=InventoryNbt.read(Files.readAllBytes(file));
-            receipt=nbt.marketReceipt();
-        }
-        com.google.gson.JsonObject result, delivered=null;
-        if(!receipt.isEmpty() && com.google.gson.JsonParser.parseString(receipt).getAsJsonObject().get("id").getAsString().equals(id)) {
-            result=com.google.gson.JsonParser.parseString(receipt).getAsJsonObject();
-        } else {
-            // On the death screen the inventory is thrown away at respawn: wait for it.
-            if(player!=null ? player.isDead() : nbt.dead()) return null;
-            result=new com.google.gson.JsonObject(); result.addProperty("id",id); result.addProperty("uuid",uuid.toString());
-            result.addProperty("status","done");
-            int slot;
-            if(kind.equals("withdraw")) {
-                slot=task.get("slot").getAsInt();
-                if(slot<0 || slot>40) throw new IOException("Invalid market slot");
-                ItemStack current=player!=null ? player.getInventory().getItem(slot) : nbt.slots().containsKey(slot) ? ItemStack.deserializeBytes(nbt.itemBytes(nbt.slots().get(slot))) : null;
-                String expected=task.get("fingerprint").getAsString();
-                if(current==null || current.isEmpty() || current.getAmount()<quantity || !expected.equals(InventoryNbt.fingerprint(current.serializeAsBytes()))) {
-                    result.addProperty("status","conflict");
-                } else {
-                    ItemStack escrow=current.clone(); escrow.setAmount(quantity);
-                    String bytes=java.util.Base64.getEncoder().encodeToString(escrow.serializeAsBytes());
-                    // NBT strings have a 65535-byte encoding limit, including
-                    // our receipt. Fail before changing an oversized stack.
-                    if(bytes.length()>60000) result.addProperty("status","conflict");
-                    else {
-                        result.addProperty("item_bytes",bytes);
-                        ItemStack left=current.clone(); left.setAmount(current.getAmount()-quantity);
-                        if(player!=null) player.getInventory().setItem(slot,left.isEmpty()?null:left);
-                        else nbt.replaceMarketItem(slot,left.isEmpty()?null:InventoryNbt.read(left.serializeAsBytes()).root);
-                    }
-                }
-            } else {
-                final ItemStack current;
-                com.google.gson.JsonObject spec=task.has("spec") && task.get("spec").isJsonObject() ? task.getAsJsonObject("spec") : null;
-                if(spec!=null) {
-                    // Only built for someone who is there: names and lore follow their language.
-                    if(player==null) return null;
-                    current=handedOverBefore(player,spec) ? null : buildDelivery(player,spec);
-                } else {
-                    String bytes=task.get("item_bytes").getAsString();
-                    if(bytes.length()>60000) throw new IOException("Market item too large");
-                    current=ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(bytes));
-                    if(current.isEmpty() || current.getMaxStackSize()<1) throw new IOException("Invalid market stack");
-                }
-                if(current!=null) {
-                    var offlineSlots=nbt==null?null:nbt.slots();
-                    var stored=new ItemStack[36];
-                    for(int i=0;i<36;i++) {
-                        stored[i]=player!=null ? player.getInventory().getItem(i)
-                            : offlineSlots.containsKey(i) ? ItemStack.deserializeBytes(nbt.itemBytes(offlineSlots.get(i))) : null;
-                    }
-                    // Never drop or overwrite items. Find room for all of it before
-                    // making the first change, then save one receipt.
-                    int max=current.getMaxStackSize();
-                    int[] added=DeliveryRules.place(quantity,max,i -> stored[i]==null || stored[i].isEmpty() ? 0
-                        : max>1 && stored[i].isSimilar(current) ? stored[i].getAmount() : -1);
-                    if(added==null) return null;
-                    for(int i=0;i<36;i++) {
-                        if(added[i]==0) continue;
-                        boolean empty=stored[i]==null || stored[i].isEmpty();
-                        ItemStack part=empty ? current.clone() : stored[i].clone();
-                        part.setAmount(added[i]+(empty ? 0 : stored[i].getAmount()));
-                        if(player!=null) player.getInventory().setItem(i,part);
-                        else nbt.replaceMarketItem(i,InventoryNbt.read(part.serializeAsBytes()).root);
-                    }
-                }
-                if(spec!=null) delivered=spec;
-            }
-            if(player!=null) player.getPersistentDataContainer().set(key,org.bukkit.persistence.PersistentDataType.STRING,result.toString());
-            else { nbt.marketReceipt(result.toString()); nbt.save(file); }
-        }
-        String snapshot;
-        if(player!=null) {
-            player.saveData();
-            if(!result.toString().equals(InventoryNbt.read(Files.readAllBytes(file)).marketReceipt())) throw new IOException("Market receipt not saved");
-            snapshot=inventorySnapshot(player);
-            if(delivered!=null) announceDelivery(player,delivered,quantity);
-        } else {
-            String[] slots=new String[41]; java.util.Arrays.fill(slots,"null");
-            // Build from the committed file, retaining every unrelated item.
-            for(var entry:nbt.slots().entrySet()) slots[entry.getKey()]=slotJson(ItemStack.deserializeBytes(nbt.itemBytes(entry.getValue())));
-            snapshot="{\"slots\":["+String.join(",",slots)+"]}";
-        }
-        inventoryPending.remove(uuid); inventoryAccepted.remove(uuid); inventoryAcceptedAt.remove(uuid);
-        result.add("slots",com.google.gson.JsonParser.parseString(snapshot).getAsJsonObject().get("slots"));
-        return result.toString();
-    }
-
-    private void sendInventories() {
-        if (!inventoryUrl.isBlank()) {
-            drainQueuedIcons(requestTimeout);
-            Map<UUID, String> pending = new LinkedHashMap<>();
-            for (Map.Entry<UUID, String> entry : inventoryPending.entrySet()) {
-                pending.put(entry.getKey(), entry.getValue());
-                if (pending.size() >= 25) {
-                    break;
-                }
-            }
-            for (Map.Entry<UUID, String> entry : pending.entrySet()) {
-                HttpResponse<String> response = post(inventoryUrl, entry.getValue(), requestTimeout);
-                if (response != null && response.statusCode() == 200) {
-                    inventoryPending.remove(entry.getKey(), entry.getValue());
-                    inventoryAccepted.put(entry.getKey(), entry.getValue());
-                    inventoryAcceptedAt.put(entry.getKey(), System.currentTimeMillis());
-                } else if (response == null) {
-                    // The panel is unreachable; keep everything for the next pass.
-                    break;
-                }
-            }
-        }
-    }
-
-    /**
-     * Queues all pre-rendered item/block icons bundled inside the plugin jar
-     * and uploads them in batches so offline inventories, marketplace listings,
-     * and shulkers never miss textures after a cache refresh.
-     */
-    private void seedBundledIcons() {
-        if (iconsUrl.isBlank() || pluginShuttingDown) {
-            return;
-        }
-        java.io.File pluginFile = jarFile();
-        if (pluginFile == null || !pluginFile.isFile()) {
-            return;
-        }
-        String prefix = "assets/minecraft/rendered/";
-        int queued = 0;
-        try (java.util.jar.JarFile jar = new java.util.jar.JarFile(pluginFile)) {
-            java.util.Enumeration<java.util.jar.JarEntry> entries = jar.entries();
-            while (entries.hasMoreElements()) {
-                String entryName = entries.nextElement().getName();
-                if (!entryName.startsWith(prefix) || !entryName.endsWith(".png")) {
-                    continue;
-                }
-                String base = entryName.substring(prefix.length(), entryName.length() - 4).toLowerCase(Locale.ROOT);
-                if (base.isEmpty() || base.contains("/") || base.length() > 54 || !base.matches("[a-z0-9_.-]+")) {
-                    continue;
-                }
-                String key = "minecraft:" + base;
-                if (!iconsAccepted.contains(key) && iconsQueued.add(key)) {
-                    queued++;
-                }
-            }
-        } catch (IOException error) {
-            getLogger().warning("Could not scan bundled item icons: " + error.getMessage());
-        }
-        if (queued > 0) {
-            drainQueuedIcons(requestTimeout);
-        }
-    }
-
-    private void drainQueuedIcons(Duration timeout) {
-        if (iconsUrl.isBlank() || iconsQueued.isEmpty()) {
-            return;
-        }
-        synchronized (iconUploadLock) {
-            while (!iconsQueued.isEmpty() && !pluginShuttingDown) {
-                if (!sendIconBatch(new ArrayList<>(iconsQueued), timeout)) {
-                    break;
-                }
-            }
-        }
-    }
-
-    /**
-     * Uploads one batch of item textures from the official version-matched
-     * client PNGs packaged in this plugin, so an icon always matches the version that produced
-     * the snapshot. Keys without a texture file are marked accepted so they
-     * are never retried; the panel then answers no icon and the website shows
-     * its fallback artwork with the item name. Failed batches stay in
-     * {@code iconsQueued} so the next flush pass retries them, and keys beyond the
-     * 40-item batch cap remain queued instead of being dropped.
-     */
-    private boolean sendIconBatch(List<String> keys, Duration timeout) {
-        Map<String, String> encoded = new LinkedHashMap<>();
-        List<String> missing = new ArrayList<>();
-        for (String key : keys) {
-            if (encoded.size() >= 40) {
-                break;
-            }
-            byte[] bytes = iconBytes(key);
-            if (bytes == null || bytes.length == 0 || bytes.length > 48 * 1024) {
-                missing.add(key);
-            } else {
-                encoded.put(key, java.util.Base64.getEncoder().encodeToString(bytes));
-            }
-        }
-        if (!missing.isEmpty()) {
-            iconsAccepted.addAll(missing);
-            iconsQueued.removeAll(missing);
-        }
-        if (encoded.isEmpty()) {
-            return true;
-        }
-        StringBuilder body = new StringBuilder("{\"items\":[");
-        boolean first = true;
-        for (Map.Entry<String, String> entry : encoded.entrySet()) {
-            if (!first) body.append(',');
-            first = false;
-            body.append("{\"key\":\"").append(jsonEscape(entry.getKey()))
-                .append("\",\"icon\":\"").append(entry.getValue()).append("\"}");
-        }
-        body.append("]}");
-        HttpResponse<String> response = post(iconsUrl, body.toString(), timeout);
-        if (response != null && response.statusCode() == 200) {
-            iconsAccepted.addAll(encoded.keySet());
-            iconsQueued.removeAll(encoded.keySet());
-            return true;
-        }
-        if (response != null) {
-            getLogger().warning("Panel rejected item icon batch (" + encoded.size() + " items) with HTTP " + response.statusCode());
-        }
-        return false;
-    }
-
-    /**
-     * The item's texture from the version-matched client assets in this plugin jar: most items live under
-     * {@code textures/item}, most blocks under {@code textures/block}, and
-     * armor under {@code textures/item/armor}. The first readable PNG wins;
-     * nothing here is generated or substituted.
-     */
-    private byte[] iconBytes(String key) {
-        String name = key.startsWith("minecraft:") ? key.substring("minecraft:".length()) : key;
-        for (String path : List.of(
-            "assets/minecraft/rendered/" + name + ".png",
-            "assets/minecraft/textures/item/" + name + ".png",
-            "assets/minecraft/textures/block/" + name + ".png",
-            "assets/minecraft/textures/block/" + name + "_top.png",
-            "assets/minecraft/textures/block/" + name + "_side.png",
-            "assets/minecraft/textures/block/" + name + "_front.png",
-            "assets/minecraft/textures/block/" + name + "_side0.png",
-            "assets/minecraft/textures/item/armor/" + name + ".png")) {
-            try (InputStream stream = getResource(path)) {
-                if (stream == null) {
-                    continue;
-                }
-                byte[] bytes = stream.readAllBytes();
-                if (bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
-                    return bytes;
-                }
-            } catch (IOException error) {
-                // Try the next candidate path.
-            }
-        }
-        return null;
-    }
-
     /**
      * POSTs a JSON body and returns the response, or null when the panel could not
      * be reached. Everything is inside the try so that a malformed URL, a bad header
@@ -4649,167 +2905,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     static String jsonEscape(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    public ItemStack createProtectionCoreItem(int blockIndex) {
-        return createProtectionCoreItem(blockIndex, null, null, "ru");
-    }
-
-    public ItemStack createProtectionCoreItem(int blockIndex, UUID ownerUuid, String ownerName) {
-        return createProtectionCoreItem(blockIndex, ownerUuid, ownerName, "ru");
-    }
-
-    public ItemStack createProtectionCoreItem(int blockIndex, UUID ownerUuid, String ownerName, String lang) {
-        boolean en = Languages.isEnglish(lang);
-        ItemStack item = new ItemStack(Material.LODESTONE, 1);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(en ? "§6§l[Protection Core]" : "§6§l[Ядро привата]"));
-        List<Component> lore = new ArrayList<>();
-        lore.add(Component.text((en ? "§7Private Block #" : "§7Приватный блок №") + blockIndex));
-        if (ownerName != null && !ownerName.isBlank()) {
-            lore.add(Component.text(en
-                ? "§7Owner: §f" + ownerName + " §8(Soulbound)"
-                : "§7Владелец: §f" + ownerName + " §8(Привязан к аккаунту)"));
-        }
-        lore.add(Component.text(en
-            ? "§ePlace on the ground to establish a private zone."
-            : "§eПоставьте на землю, чтобы создать приватную зону."));
-        lore.add(Component.text(en
-            ? "§7Deposit fuel crystals to power and expand (1x1 up to 30x30 chunks)."
-            : "§7Загружайте кристаллы топлива для питания и расширения (до 30×30 чанков)."));
-        meta.lore(lore);
-        var pdc = meta.getPersistentDataContainer();
-        pdc.set(new NamespacedKey(this, "private_core"), org.bukkit.persistence.PersistentDataType.INTEGER, blockIndex);
-        if (ownerUuid != null) {
-            pdc.set(new NamespacedKey(this, "private_core_owner"), org.bukkit.persistence.PersistentDataType.STRING, ownerUuid.toString());
-        }
-        meta.setEnchantmentGlintOverride(true);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    boolean isProtectionCoreItem(ItemStack item) {
-        return getProtectionCoreIndex(item) > 0;
-    }
-
-    private int getProtectionCoreIndex(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) return 0;
-        var pdc = item.getItemMeta().getPersistentDataContainer();
-        var key = new NamespacedKey(this, "private_core");
-        if (pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-            Integer val = pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER);
-            return val != null ? val : 0;
-        }
-        return 0;
-    }
-
-    private UUID getProtectionCoreOwner(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) return null;
-        var pdc = item.getItemMeta().getPersistentDataContainer();
-        var key = new NamespacedKey(this, "private_core_owner");
-        if (pdc.has(key, org.bukkit.persistence.PersistentDataType.STRING)) {
-            String raw = pdc.get(key, org.bukkit.persistence.PersistentDataType.STRING);
-            if (raw != null && !raw.isBlank()) {
-                try { return UUID.fromString(raw); } catch (IllegalArgumentException ignored) {}
-            }
-        }
-        return null;
-    }
-
-    public ItemStack createFuelCrystalItem(int tier) {
-        return createFuelCrystalItem(tier, "ru");
-    }
-
-    public ItemStack createFuelCrystalItem(int tier, String lang) {
-        boolean en = Languages.isEnglish(lang);
-        Material mat = switch (tier) {
-            case 1 -> Material.RAW_COPPER;
-            case 2 -> Material.PRISMARINE_CRYSTALS;
-            case 3 -> Material.REDSTONE;
-            case 4 -> Material.ECHO_SHARD;
-            default -> Material.COAL;
-        };
-        String name = en
-            ? switch (tier) {
-                case 1 -> "§6[Tier 1 Fuel: Ember Shard]";
-                case 2 -> "§b[Tier 2 Fuel: Cobalt Crystal]";
-                case 3 -> "§c[Tier 3 Fuel: Crimson Core]";
-                case 4 -> "§d[Tier 4 Fuel: Astral Void Crystal]";
-                default -> "§f[Fuel Crystal]";
-            }
-            : switch (tier) {
-                case 1 -> "§6[Топливо 1 ур.: Угольный осколок]";
-                case 2 -> "§b[Топливо 2 ур.: Кобальтовый кристалл]";
-                case 3 -> "§c[Топливо 3 ур.: Багровое ядро]";
-                case 4 -> "§d[Топливо 4 ур.: Астральный кристалл пустоты]";
-                default -> "§f[Кристалл топлива]";
-            };
-        List<Component> lore = en
-            ? switch (tier) {
-                case 1 -> List.of(Component.text("§7Deposit in Protection Core:"), Component.text("§a+2 Hours Fuel (2x2 chunks / 32x32)"), Component.text("§8Exclusive Private Fuel"));
-                case 2 -> List.of(Component.text("§7Deposit in Protection Core:"), Component.text("§a+3 Hours Fuel (5x5 chunks / 80x80)"), Component.text("§8Exclusive Private Fuel"));
-                case 3 -> List.of(Component.text("§7Deposit in Protection Core:"), Component.text("§a+4 Hours Fuel (10x10 chunks / 160x160)"), Component.text("§8Exclusive Private Fuel"));
-                case 4 -> List.of(Component.text("§7Deposit in Protection Core:"), Component.text("§a+6 Hours Fuel (16x16 chunks / 256x256 - MAX)"), Component.text("§8Exclusive Private Fuel"));
-                default -> List.of(Component.text("§7Deposit in Protection Core for fuel"));
-            }
-            : switch (tier) {
-                case 1 -> List.of(Component.text("§7Загрузите в Ядро привата:"), Component.text("§a+2 ч топлива (2×2 чанка / 32×32)"), Component.text("§8Топливо для приватов"));
-                case 2 -> List.of(Component.text("§7Загрузите в Ядро привата:"), Component.text("§a+3 ч топлива (5×5 чанков / 80×80)"), Component.text("§8Топливо для приватов"));
-                case 3 -> List.of(Component.text("§7Загрузите в Ядро привата:"), Component.text("§a+4 ч топлива (10×10 чанков / 160×160)"), Component.text("§8Топливо для приватов"));
-                case 4 -> List.of(Component.text("§7Загрузите в Ядро привата:"), Component.text("§a+6 ч топлива (16×16 чанков / 256×256 — МАКС)"), Component.text("§8Топливо для приватов"));
-                default -> List.of(Component.text("§7Загрузите в Ядро привата как топливо"));
-            };
-        ItemStack item = new ItemStack(mat, 1);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(name));
-        meta.lore(lore);
-        var pdc = meta.getPersistentDataContainer();
-        pdc.set(new NamespacedKey(this, "fuel_tier"), org.bukkit.persistence.PersistentDataType.INTEGER, tier);
-        meta.setEnchantmentGlintOverride(true);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    public ItemStack createProspectorPickaxeItem(int tier) {
-        return createProspectorPickaxeItem(tier, "ru", null);
-    }
-
-    public ItemStack createProspectorPickaxeItem(int tier, String lang) {
-        return createProspectorPickaxeItem(tier, lang, null);
-    }
-
-    public ItemStack createProspectorPickaxeItem(int tier, String lang, UUID ownerUuid) {
-        boolean en = Languages.isEnglish(lang);
-        Material mat = switch (tier) {
-            case 1 -> Material.GOLDEN_PICKAXE;
-            case 2 -> Material.IRON_PICKAXE;
-            case 3 -> Material.DIAMOND_PICKAXE;
-            case 4 -> Material.NETHERITE_PICKAXE;
-            default -> Material.IRON_PICKAXE;
-        };
-        String name = PickaxeRules.pickaxeName(tier, en);
-        ItemStack item = new ItemStack(mat, 1);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(name));
-        meta.lore(en
-            ? List.of(
-                Component.text("§7Prospector Mining Tool"),
-                Component.text("§eCan harvest up to Tier " + tier + " fuel crystals."),
-                Component.text("§8Exclusive Mining Dimension Tool")
-            )
-            : List.of(
-                Component.text("§7Инструмент шахтёрской вылазки"),
-                Component.text("§eДобывает кристаллы топлива до " + tier + " ур."),
-                Component.text("§8Только для шахты (/mine)")
-            ));
-        var pdc = meta.getPersistentDataContainer();
-        pdc.set(new NamespacedKey(this, "prospector_tier"), org.bukkit.persistence.PersistentDataType.INTEGER, tier);
-        if (ownerUuid != null) {
-            pdc.set(new NamespacedKey(this, "prospector_owner"), org.bukkit.persistence.PersistentDataType.STRING, ownerUuid.toString());
-        }
-        meta.setEnchantmentGlintOverride(true);
-        item.setItemMeta(meta);
-        return item;
     }
 
     private void initializePrivateAndMining() {
@@ -5107,7 +3202,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             updateOwnedMetaFromBlock(nextPrimary);
         }
         syncPrivatePlacementAsync(core, "dismantle");
-        var leftovers = player.getInventory().addItem(createProtectionCoreItem(core.blockIndex, player.getUniqueId(), player.getName(), languages.getPlayerLang(player)));
+        var leftovers = player.getInventory().addItem(customItems.createProtectionCoreItem(core.blockIndex, player.getUniqueId(), player.getName(), languages.getPlayerLang(player)));
         if (!leftovers.isEmpty()) {
             for (ItemStack leftover : leftovers.values()) {
                 loc.getWorld().dropItemNaturally(loc.clone().add(0.5, 0.5, 0.5), leftover);
@@ -5260,7 +3355,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return null;
     }
 
-    private boolean hasCoreItemInInventory(Player player, int blockIndex) {
+    boolean hasCoreItemInInventory(Player player, int blockIndex) {
         UUID playerUuid = player.getUniqueId();
         ItemStack[] invContents = player.getInventory().getContents();
         for (ItemStack item : invContents) {
@@ -5276,13 +3371,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     }
 
     private boolean matchesPlayerCoreItem(ItemStack item, int blockIndex, UUID playerUuid) {
-        int idx = getProtectionCoreIndex(item);
+        int idx = customItems.getProtectionCoreIndex(item);
         if (idx != blockIndex) return false;
-        UUID owner = getProtectionCoreOwner(item);
+        UUID owner = customItems.getProtectionCoreOwner(item);
         return owner == null || owner.equals(playerUuid);
     }
 
-    private void loadAllPlacedPrivateBlocks() {
+    void loadAllPlacedPrivateBlocks() {
         if (serviceToken.isBlank() || serviceToken.contains("${")) return;
         Map<String, Long> genSnapshot = new HashMap<>();
         for (Map.Entry<String, PlacedPrivateBlock> entry : placedPrivateBlocks.entrySet()) {
@@ -6921,64 +5016,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final Map<UUID, Long> cachedBalances = new ConcurrentHashMap<>();
     final Set<UUID> scoreboardDisabled = ConcurrentHashMap.newKeySet();
 
-    void refreshCustomItemsForPlayer(Player player) {
-        if (player == null || !player.isOnline()) return;
-        String lang = languages.getPlayerLang(player);
-        var inv = player.getInventory();
-        ItemStack[] contents = inv.getContents();
-        boolean changed = false;
-        NamespacedKey coreKey = new NamespacedKey(this, "private_core");
-        NamespacedKey coreOwnerKey = new NamespacedKey(this, "private_core_owner");
-        NamespacedKey fuelKey = new NamespacedKey(this, "fuel_tier");
-        NamespacedKey pickKey = new NamespacedKey(this, "prospector_tier");
-        NamespacedKey chargeKey = new NamespacedKey(this, "breach_charge");
-        NamespacedKey tntKey = new NamespacedKey(this, "raid_tnt");
-
-        for (int i = 0; i < contents.length; i++) {
-            ItemStack item = contents[i];
-            if (item == null || item.isEmpty() || !item.hasItemMeta()) continue;
-            ItemMeta meta = item.getItemMeta();
-            var pdc = meta.getPersistentDataContainer();
-            ItemStack proto = null;
-            if (pdc.has(coreKey, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-                Integer idx = pdc.get(coreKey, org.bukkit.persistence.PersistentDataType.INTEGER);
-                if (idx != null && idx > 0) {
-                    String ownerRaw = pdc.get(coreOwnerKey, org.bukkit.persistence.PersistentDataType.STRING);
-                    UUID ownerUuid = null;
-                    if (ownerRaw != null && !ownerRaw.isBlank()) {
-                        try { ownerUuid = UUID.fromString(ownerRaw); } catch (IllegalArgumentException ignored) {}
-                    }
-                    String ownerName = ownerUuid != null ? names.getOrDefault(ownerUuid, player.getName()) : player.getName();
-                    proto = createProtectionCoreItem(idx, ownerUuid, ownerName, lang);
-                }
-            } else if (pdc.has(fuelKey, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-                Integer tier = pdc.get(fuelKey, org.bukkit.persistence.PersistentDataType.INTEGER);
-                if (tier != null && tier >= 1 && tier <= 4) {
-                    proto = createFuelCrystalItem(tier, lang);
-                }
-            } else if (pdc.has(pickKey, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-                Integer tier = pdc.get(pickKey, org.bukkit.persistence.PersistentDataType.INTEGER);
-                if (tier != null && tier >= 1 && tier <= 4) {
-                    proto = createProspectorPickaxeItem(tier, lang);
-                }
-            } else if (pdc.has(chargeKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
-                proto = createBreachChargeItem(1, lang);
-            } else if (pdc.has(tntKey, org.bukkit.persistence.PersistentDataType.BYTE)) {
-                proto = createRaidTntItem(1, lang);
-            }
-            if (proto != null && proto.hasItemMeta()) {
-                ItemMeta protoMeta = proto.getItemMeta();
-                meta.displayName(protoMeta.displayName());
-                meta.lore(protoMeta.lore());
-                item.setItemMeta(meta);
-                changed = true;
-            }
-        }
-        if (changed) {
-            player.updateInventory();
-        }
-    }
-
     private void reclaimPrivateBlocks(Player player) {
         UUID uuid = player.getUniqueId();
         boolean en = languages.isEnglish(player);
@@ -7045,7 +5082,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                         if (!placed) {
                             if (!hasCoreItemInInventory(player, blockIndex)) {
-                                var leftovers = player.getInventory().addItem(createProtectionCoreItem(blockIndex, uuid, player.getName(), languages.getPlayerLang(player)));
+                                var leftovers = player.getInventory().addItem(customItems.createProtectionCoreItem(blockIndex, uuid, player.getName(), languages.getPlayerLang(player)));
                                 if (!leftovers.isEmpty()) {
                                     for (ItemStack leftover : leftovers.values()) {
                                         player.getWorld().dropItemNaturally(player.getLocation(), leftover);
@@ -7285,7 +5322,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         "§e[Private] Protection Core #" + targetIdx + " is already in your inventory! Place it on the ground."));
                 } else {
                     player.closeInventory();
-                    player.getInventory().addItem(createProtectionCoreItem(targetIdx, player.getUniqueId(), player.getName(), languages.getPlayerLang(player)));
+                    player.getInventory().addItem(customItems.createProtectionCoreItem(targetIdx, player.getUniqueId(), player.getName(), languages.getPlayerLang(player)));
                     player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                     player.sendMessage(languages.isEnglish(player)
                         ? String.format(Locale.ROOT, "§a[Private] Recovered Protection Core #%d for free into your inventory!", targetIdx)
@@ -7379,7 +5416,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                                 int idx = obj.get("block_index").getAsInt();
                                 boolean placed = obj.get("placed").getAsBoolean();
                                 if (!placed && !hasCoreItemInInventory(player, idx)) {
-                                    var leftovers = player.getInventory().addItem(createProtectionCoreItem(idx, uuid, username, languages.getPlayerLang(player)));
+                                    var leftovers = player.getInventory().addItem(customItems.createProtectionCoreItem(idx, uuid, username, languages.getPlayerLang(player)));
                                     for (ItemStack leftover : leftovers.values()) {
                                         player.getWorld().dropItemNaturally(player.getLocation(), leftover);
                                     }
@@ -7400,7 +5437,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                         } catch (Exception ignored) {}
                     }
 
-                    startPurchase(player, "private", 0, null);
+                    shopPurchases.startPurchase(player, "private", 0, null);
                 });
             });
             return;
@@ -7791,134 +5828,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (ticksElapsed >= 60) {
                     activeTeleportWarmups.remove(player.getUniqueId());
                     cancel();
-                    executeTeleportAsync(player, targetIndex, landingLoc);
+                    shopPurchases.executeTeleportAsync(player, targetIndex, landingLoc);
                 }
             }
         }.runTaskTimer(this, 5L, 5L);
 
         activeTeleportWarmups.put(player.getUniqueId(), warmupTask);
-    }
-
-    private void sendMailNotification(Player player, int count) {
-        Component msg = Component.text(languages.tr(player,
-            "§b[Почта] §fУ вас есть непрочитанные посылки (" + count + "). ",
-            "§b[Mail] §fYou have " + count + " pending parcel(s). "))
-            .append(Component.text(languages.tr(player, "[Открыть почту]", "[Open Mail]"), NamedTextColor.GREEN, TextDecoration.BOLD)
-                .clickEvent(ClickEvent.runCommand("/mail"))
-                .hoverEvent(HoverEvent.showText(Component.text(languages.tr(player, "Нажмите, чтобы открыть /mail", "Click to open /mail")))));
-        player.sendMessage(msg);
-        player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.2f);
-    }
-
-    private void pollMailNotifications() {
-        if (!isEnabled()) return;
-        for (Player p : getServer().getOnlinePlayers()) {
-            if (!isAuthenticated(p)) continue;
-            UUID uuid = p.getUniqueId();
-            var resp = post(internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
-            if (resp != null && resp.statusCode() == 200) {
-                try {
-                    var root = com.google.gson.JsonParser.parseString(resp.body());
-                    int count;
-                    if (root.isJsonArray()) {
-                        count = root.getAsJsonArray().size();
-                    } else {
-                        var obj = root.getAsJsonObject();
-                        count = obj.has("count") && !obj.get("count").isJsonNull()
-                            ? obj.get("count").getAsInt()
-                            : (obj.has("parcels") && obj.get("parcels").isJsonArray() ? obj.getAsJsonArray("parcels").size() : 0);
-                    }
-                    Integer prev = lastKnownPendingMailCount.put(uuid, count);
-                    if (count > 0 && (prev == null || count > prev)) {
-                        getServer().getScheduler().runTask(this, () -> {
-                            if (p.isOnline()) sendMailNotification(p, count);
-                        });
-                    }
-                } catch (Exception ignored) {}
-            }
-        }
-    }
-
-    private void mailCommand(Player player) {
-        UUID uuid = player.getUniqueId();
-        player.sendMessage(languages.tr(player, "§7[Почта] Загрузка посылок...", "§7[Mail] Loading parcels..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var resp = post(internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) return;
-                if (resp == null || resp.statusCode() != 200) {
-                    player.sendMessage(languages.tr(player, "§c[Почта] Не удалось загрузить посылки.", "§c[Mail] Failed to load parcels."));
-                    return;
-                }
-                try {
-                    var root = com.google.gson.JsonParser.parseString(resp.body());
-                    com.google.gson.JsonArray arr;
-                    if (root.isJsonArray()) {
-                        arr = root.getAsJsonArray();
-                    } else if (root.isJsonObject() && root.getAsJsonObject().has("parcels") && root.getAsJsonObject().get("parcels").isJsonArray()) {
-                        arr = root.getAsJsonObject().getAsJsonArray("parcels");
-                    } else {
-                        arr = new com.google.gson.JsonArray();
-                    }
-                    lastKnownPendingMailCount.put(uuid, arr.size());
-                    if (arr.isEmpty()) {
-                        player.sendMessage(languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending parcels."));
-                        return;
-                    }
-                    var inv = getServer().createInventory(null, 54, Component.text(MAIL_GUI_TITLE));
-                    NamespacedKey parcelKey = new NamespacedKey(this, "mail_parcel_id");
-                    int slot = 0;
-                    for (var elem : arr) {
-                        if (slot >= 45) break;
-                        var obj = elem.getAsJsonObject();
-                        String id = obj.get("id").getAsString();
-                        String sender = obj.has("sender_username") && !obj.get("sender_username").isJsonNull()
-                            ? obj.get("sender_username").getAsString() : "Server";
-                        String message = obj.has("message") && !obj.get("message").isJsonNull()
-                            ? obj.get("message").getAsString() : "";
-                        int qty = obj.has("quantity") && !obj.get("quantity").isJsonNull() ? obj.get("quantity").getAsInt() : 1;
-
-                        ItemStack icon = new ItemStack(Material.CHEST);
-                        var meta = icon.getItemMeta();
-                        meta.displayName(Component.text("§eПосылка от " + sender));
-                        List<Component> lore = new ArrayList<>();
-                        lore.add(Component.text("§7Количество: §f" + qty));
-                        if (!message.isBlank()) {
-                            lore.add(Component.text("§7Сообщение: §f" + message));
-                        }
-                        lore.add(Component.text("§aНажмите, чтобы забрать"));
-                        meta.lore(lore);
-                        meta.getPersistentDataContainer().set(parcelKey, org.bukkit.persistence.PersistentDataType.STRING, id);
-                        icon.setItemMeta(meta);
-                        inv.setItem(slot++, icon);
-                    }
-                    ItemStack claimAll = new ItemStack(Material.EMERALD_BLOCK);
-                    var allMeta = claimAll.getItemMeta();
-                    allMeta.displayName(Component.text("§a§lЗабрать все посылки"));
-                    allMeta.getPersistentDataContainer().set(parcelKey, org.bukkit.persistence.PersistentDataType.STRING, "__ALL__");
-                    claimAll.setItemMeta(allMeta);
-                    inv.setItem(49, claimAll);
-                    player.openInventory(inv);
-                } catch (Exception e) {
-                    player.sendMessage(languages.tr(player, "§c[Почта] Ошибка при открытии почты.", "§c[Mail] Error opening mailbox."));
-                }
-            });
-        });
-    }
-
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onMailGuiClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        if (!event.getView().title().equals(Component.text(MAIL_GUI_TITLE))) return;
-        event.setCancelled(true);
-        ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || clicked.getType().isAir() || !clicked.hasItemMeta()) return;
-        NamespacedKey parcelKey = new NamespacedKey(this, "mail_parcel_id");
-        String parcelId = clicked.getItemMeta().getPersistentDataContainer().get(parcelKey, org.bukkit.persistence.PersistentDataType.STRING);
-        if (parcelId == null || parcelId.isBlank()) return;
-
-        player.closeInventory();
-        claimMail(player, "__ALL__".equals(parcelId) ? null : parcelId);
     }
 
     void cancelTeleportWarmup(Player player, String reason) {
@@ -7928,284 +5843,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage(languages.tr(player, "§c[Приват] ", "§c[Private] ") + reason);
             player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 0.8f);
         }
-    }
-
-    private final Map<UUID, Purchase> purchases = new ConcurrentHashMap<>();
-
-    /** Written by builds that handed purchases over by themselves. */
-    private Path purchaseFile(UUID uuid) {
-        return getDataFolder().toPath().resolve("pending-purchases").resolve(uuid + ".json");
-    }
-
-    /** Unfinished purchases of an earlier build: settling moves each one to the queue. */
-    private void loadPendingPurchases() {
-        Path directory = getDataFolder().toPath().resolve("pending-purchases");
-        try {
-            if (!Files.isDirectory(directory)) return;
-            try (var files = Files.list(directory)) {
-                for (Path file : files.filter(f -> f.toString().endsWith(".json")).toList()) {
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-                        UUID uuid = UUID.fromString(json.get("uuid").getAsString());
-                        Purchase purchase = new Purchase(json.get("id").getAsString(), uuid,
-                            json.get("kind").getAsString(), json.get("param").getAsInt(), null);
-                        purchase.delayed = true;
-                        purchases.put(uuid, purchase);
-                    } catch (Exception error) {
-                        getLogger().severe("[Shop] Unreadable pending purchase " + file + ": " + error);
-                    }
-                }
-            }
-        } catch (IOException error) {
-            getLogger().severe("[Shop] Cannot read pending purchases: " + error);
-        }
-    }
-
-    private String purchaseTag(Player player, String kind) {
-        return switch (kind) {
-            case "tnt", "breach" -> languages.tr(player, "§e[Рейд] ", "§e[Raid] ");
-            case "pickaxe" -> languages.tr(player, "§e[Шахтёры] ", "§e[Miners] ");
-            default -> languages.tr(player, "§e[Приват] ", "§e[Private] ");
-        };
-    }
-
-    /** Server thread only. */
-    private void startPurchase(Player player, String kind, int param, Location destination) {
-        UUID uuid = player.getUniqueId();
-        if (purchases.containsKey(uuid)) {
-            player.sendMessage(purchaseTag(player, kind) + languages.tr(player,
-                "Ещё проверяем вашу прошлую покупку. Подождите немного.",
-                "Still checking your previous purchase. Please wait a moment."));
-            return;
-        }
-        Purchase purchase = new Purchase(UUID.randomUUID().toString(), uuid, kind, param, destination);
-        purchases.put(uuid, purchase);
-        purchase.busy = true;
-
-        var body = new com.google.gson.JsonObject();
-        body.addProperty("uuid", uuid.toString());
-        body.addProperty("username", player.getName());
-        body.addProperty("request_id", purchase.id);
-        body.addProperty("queue", destination == null);
-        String route = switch (kind) {
-            case "private" -> "/private/buy";
-            case "teleport" -> { body.addProperty("block_index", param); yield "/private/teleport"; }
-            case "pickaxe" -> { body.addProperty("tier", param); yield "/minershop/buy"; }
-            case "tnt" -> { body.addProperty("amount", param); yield "/raid/tnt"; }
-            case "breach" -> "/raid/buy";
-            default -> throw new IllegalArgumentException(kind);
-        };
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var response = post(internalBase + route, body.toString(), requestTimeout);
-            if (!isEnabled()) return;
-            getServer().getScheduler().runTask(this, () -> {
-                purchase.busy = false;
-                int status = response == null ? 0 : response.statusCode();
-                if (status == 200) {
-                    purchase.receipt = response.body();
-                    deliverPurchase(purchase);
-                } else if (status >= 400 && status < 500) {
-                    forgetPurchase(purchase);
-                    if (player.isOnline()) player.sendMessage(purchaseRefusal(player, purchase, status));
-                } else {
-                    // No clear answer: the coins may or may not be gone. Never guess.
-                    purchase.delayed = true;
-                    if (player.isOnline()) player.sendMessage(purchaseTag(player, kind) + languages.tr(player,
-                        "Проверяем вашу покупку… Не повторяйте её: монеты не спишутся дважды.",
-                        "Checking your purchase… No need to repeat it: you will not be charged twice."));
-                    settlePurchase(purchase);
-                }
-            });
-        });
-    }
-
-    /** Asks the panel for the final word. Only 200 and 410 settle it; anything else is retried. */
-    private void settlePurchase(Purchase purchase) {
-        if (purchase.busy) return;
-        purchase.busy = true;
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var response = post(internalBase + "/purchases/settle",
-                "{\"request_id\":\"" + purchase.id + "\",\"uuid\":\"" + purchase.uuid + "\",\"queue\":"
-                    + (purchase.destination == null) + "}", requestTimeout);
-            if (!isEnabled()) return;
-            getServer().getScheduler().runTask(this, () -> {
-                purchase.busy = false;
-                int status = response == null ? 0 : response.statusCode();
-                if (status == 200) {
-                    purchase.receipt = response.body();
-                    deliverPurchase(purchase);
-                } else if (status == 410) {
-                    forgetPurchase(purchase);
-                    Player player = getServer().getPlayer(purchase.uuid);
-                    if (player != null) player.sendMessage(purchaseTag(player, purchase.kind) + languages.tr(player,
-                        "Покупка не прошла. Монеты не списаны, можно попробовать ещё раз.",
-                        "The purchase did not go through. No coins were charged; you can try again."));
-                }
-            });
-        });
-    }
-
-    private void tickPurchases() {
-        for (Purchase purchase : purchases.values()) {
-            if (purchase.receipt != null) deliverPurchase(purchase);
-            else settlePurchase(purchase);
-        }
-    }
-
-    private void forgetPurchase(Purchase purchase) {
-        purchases.remove(purchase.uuid, purchase);
-        if (purchase.destination != null) return;
-        try {
-            Files.deleteIfExists(purchaseFile(purchase.uuid));
-        } catch (IOException error) {
-            getLogger().warning("[Shop] Cannot remove a finished purchase: " + error);
-        }
-    }
-
-    private String purchaseRefusal(Player player, Purchase purchase, int status) {
-        boolean en = languages.isEnglish(player);
-        String tag = purchaseTag(player, purchase.kind);
-        if (status == 429) return tag + (en
-            ? "Earlier deliveries are still waiting for space. Free some inventory slots first. No coins were charged."
-            : "Прошлые доставки ещё ждут места. Сначала освободите слоты в инвентаре. Монеты не списаны.");
-        if (status == 402) {
-            long needed = switch (purchase.kind) {
-                case "tnt" -> purchase.param * RaidRules.tntPrice();
-                case "breach" -> RaidRules.chargePrice();
-                default -> 0L;
-            };
-            boolean reserve = !purchase.kind.equals("pickaxe") || PickaxeRules.requiredReserve(purchase.param) > 0;
-            return "§c" + tag.substring(2)
-                + (en ? "Insufficient coins!" : "Недостаточно монет!")
-                + (needed > 0 ? String.format(Locale.ROOT, en ? " The price is %,d coins." : " Цена: %,d монет.", needed) : "")
-                + (reserve ? (en ? " Keep at least " + ServerRules.reserve(true) + " coins in reserve." : " Необходим неснижаемый резерв " + ServerRules.reserve(false) + " монет.") : "");
-        }
-        if (purchase.kind.equals("private") && status == 409) {
-            return tag + (en ? "You already own the maximum of 3 private blocks!" : "Вы уже владеете максимумом из 3 ядер привата!");
-        }
-        if (purchase.kind.equals("teleport")) {
-            if (status == 403) return tag + (en
-                ? "Fast travel failed: Protection Core #" + purchase.param + " is dormant (out of fuel)!"
-                : "Телепорт невозможен: Ядро привата №" + purchase.param + " без топлива!");
-            if (status == 404 || status == 400) return tag + (en
-                ? "Fast travel failed: Protection Core #" + purchase.param + " is not placed in the world."
-                : "Телепорт невозможен: Ядро привата №" + purchase.param + " не установлено.");
-        }
-        return tag + (en
-            ? "This is not available right now (" + status + "). No coins were charged."
-            : "Сейчас это недоступно (" + status + "). Монеты не списаны.");
-    }
-
-    /** The coins are taken. Items already wait in the delivery queue; travel happens here. */
-    private void deliverPurchase(Purchase purchase) {
-        if (purchases.get(purchase.uuid) != purchase) return;
-        Player player = getServer().getPlayer(purchase.uuid);
-        if (purchase.destination == null) {
-            forgetPurchase(purchase);
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                boolean arrived = deliverNow(purchase.uuid);
-                if (!isEnabled()) return;
-                getServer().getScheduler().runTask(this, () -> {
-                    if (player == null || !player.isOnline()) return;
-                    if (!arrived) player.sendMessage(purchaseTag(player, purchase.kind) + languages.tr(player,
-                        "Покупка оплачена. Освободите слот в инвентаре, и она придёт сама.",
-                        "Your purchase is paid. Free an inventory slot and it will arrive on its own."));
-                    if (player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
-                        openRaidShopGui(player, true);
-                    }
-                });
-            });
-            return;
-        }
-        if (player == null) {
-            forgetPurchase(purchase); // Travel cannot be saved for a later visit.
-            return;
-        }
-        if (player.isDead() || !isAuthenticated(player)) return;
-        // A late answer must not become an escape from a fight.
-        if (purchase.delayed && pvpCombat.isInPvpCombat(player)) return;
-        forgetPurchase(purchase);
-        var receipt = com.google.gson.JsonParser.parseString(purchase.receipt).getAsJsonObject();
-        Location target = purchase.destination;
-        player.teleport(target);
-        target.getWorld().spawnParticle(Particle.REVERSE_PORTAL, target.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
-        player.playSound(target, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
-        teleportCooldowns.put(purchase.uuid, System.currentTimeMillis() + 30_000L);
-        player.sendMessage(String.format(Locale.ROOT, languages.isEnglish(player)
-            ? "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)"
-            : "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)",
-            purchase.param, receipt.get("price").getAsLong(), receipt.get("remaining_coins").getAsLong()));
-    }
-
-    private void executeTeleportAsync(Player player, int targetIndex, Location targetLoc) {
-        player.sendMessage(languages.tr(player,
-            "§b[Приват] §7Подтверждаем телепорт на сервере...",
-            "[Private] Confirming fast travel with economy ledger..."));
-
-        startPurchase(player, "teleport", targetIndex, targetLoc);
-    }
-
-    public ItemStack createBreachChargeItem(int amount) {
-        return createBreachChargeItem(amount, "ru");
-    }
-
-    public ItemStack createBreachChargeItem(int amount, String lang) {
-        boolean en = Languages.isEnglish(lang);
-        ItemStack item = new ItemStack(Material.TNT, amount);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(en ? "§c§lBreach Charge" : "§c§lПробивной заряд"));
-        meta.lore(en
-            ? List.of(
-                Component.text("§7Tactical breaching explosive."),
-                Component.text("§7Right-click on an enemy private zone to arm."),
-                Component.text("§7Detonates after 10s fuse:"),
-                Component.text("§7• Blasts an entry breach (3-block radius)"),
-                Component.text("§7• Unlocks containers for 5 minutes"),
-                Component.text("§a• 100% Auto-Regeneration when breach expires!")
-            )
-            : List.of(
-                Component.text("§7Тактический штурмовой заряд."),
-                Component.text("§7ПКМ в чужом привате для установки."),
-                Component.text("§7Детонирует через 10 сек.:"),
-                Component.text("§7• Пробивает проход (радиус 3 блока)"),
-                Component.text("§7• Открывает доступ к сундукам на 5 минут"),
-                Component.text("§a• 100% автовосстановление после окончания рейда!")
-            ));
-        meta.getPersistentDataContainer().set(new NamespacedKey(this, "breach_charge"), org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-        meta.setEnchantmentGlintOverride(true);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    public ItemStack createRaidTntItem(int amount) {
-        return createRaidTntItem(amount, "ru");
-    }
-
-    public ItemStack createRaidTntItem(int amount, String lang) {
-        boolean en = Languages.isEnglish(lang);
-        ItemStack item = new ItemStack(Material.TNT, amount);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text(en ? "§c§lRaid TNT" : "§c§lРейдовый динамит"));
-        meta.lore(en
-            ? List.of(
-                Component.text("§7Tactical breaching explosive."),
-                Component.text("§7Place inside an active raid zone to blast open inner walls & doors!"),
-                Component.text("§a• 100% Auto-Regeneration after raid expires.")
-            )
-            : List.of(
-                Component.text("§7Тактический взрывпакет для рейда."),
-                Component.text("§7Ставьте внутри активной зоны прорыва, чтобы взорвать стены и двери!"),
-                Component.text("§a• 100% автовосстановление после окончания рейда.")
-            ));
-        meta.getPersistentDataContainer().set(new NamespacedKey(this, "raid_tnt"), org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-        meta.setEnchantmentGlintOverride(true);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    public boolean isRaidTnt(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) return false;
-        return item.getItemMeta().getPersistentDataContainer().has(new NamespacedKey(this, "raid_tnt"), org.bukkit.persistence.PersistentDataType.BYTE);
     }
 
     private static boolean isProtectedContainerOrCoreMaterial(Material type) {
@@ -9409,7 +7046,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         openRaidShopGui(player, false);
     }
 
-    private void openRaidShopGui(Player player, boolean silent) {
+    void openRaidShopGui(Player player, boolean silent) {
         UUID uuid = player.getUniqueId();
         String lang = languages.getPlayerLang(player);
         boolean en = Languages.isEnglish(lang);
@@ -9461,7 +7098,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 inv.setItem(4, bal);
 
                 // Slot 11: Breach Charge (10,000c)
-                ItemStack charge = createBreachChargeItem(1, lang);
+                ItemStack charge = customItems.createBreachChargeItem(1, lang);
                 ItemMeta cm = charge.getItemMeta();
                 if (cm != null) {
                     List<Component> lore = new ArrayList<>();
@@ -9483,7 +7120,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 inv.setItem(11, charge);
 
                 // Slot 13: 1x Raid TNT (4,000c)
-                ItemStack tnt1 = createRaidTntItem(1, lang);
+                ItemStack tnt1 = customItems.createRaidTntItem(1, lang);
                 ItemMeta t1m = tnt1.getItemMeta();
                 if (t1m != null) {
                     List<Component> lore = new ArrayList<>();
@@ -9505,7 +7142,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 inv.setItem(13, tnt1);
 
                 // Slot 15: 5x Raid TNT (75,000c)
-                ItemStack tnt5 = createRaidTntItem(5, lang);
+                ItemStack tnt5 = customItems.createRaidTntItem(5, lang);
                 ItemMeta t5m = tnt5.getItemMeta();
                 if (t5m != null) {
                     List<Component> lore = new ArrayList<>();
@@ -9618,12 +7255,12 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             int finalAmount = amount;
             long expectedPrice = finalAmount * RaidRules.tntPrice();
             player.sendMessage(String.format(Locale.ROOT, en ? "[Raid] Purchasing %dx TNT for %,d coins..." : "[Рейд] Покупаем %d шт. Рейдового динамита за %,d монет...", finalAmount, expectedPrice));
-            startPurchase(player, "tnt", finalAmount, null);
+            shopPurchases.startPurchase(player, "tnt", finalAmount, null);
             return;
         }
         if (args[0].equalsIgnoreCase("buy")) {
             player.sendMessage(en ? "[Raid] Purchasing Breach Charge..." : "[Рейд] Покупаем Пробивной заряд...");
-            startPurchase(player, "breach", 1, null);
+            shopPurchases.startPurchase(player, "breach", 1, null);
             return;
         }
         player.sendMessage(en ? "[Raid] Usage: /raid [buy|tnt|help]" : "[Рейд] Использование: /raid [buy|tnt|help]");
@@ -9895,7 +7532,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 int[] slots = {10, 12, 14, 16};
                 for (int tier = 1; tier <= 4; tier++) {
                     int slot = slots[tier - 1];
-                    ItemStack pickaxe = createProspectorPickaxeItem(tier, lang);
+                    ItemStack pickaxe = customItems.createProspectorPickaxeItem(tier, lang);
                     long price = PickaxeRules.pickaxePrice(tier);
                     long reserve = PickaxeRules.requiredReserve(tier);
                     boolean canReclaim = destroyedPickaxes.getOrDefault(uuid, java.util.Set.of()).contains(tier);
@@ -9948,7 +7585,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (lost != null && lost.remove(tier)) {
             saveDestroyedPickaxes();
             player.closeInventory();
-            ItemStack reclaimed = createProspectorPickaxeItem(tier, languages.getPlayerLang(player), player.getUniqueId());
+            ItemStack reclaimed = customItems.createProspectorPickaxeItem(tier, languages.getPlayerLang(player), player.getUniqueId());
             var leftovers = player.getInventory().addItem(reclaimed);
             for (ItemStack leftover : leftovers.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), leftover);
@@ -9996,7 +7633,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.sendMessage(en
                 ? "[Miners] Purchasing Tier " + tier + " Prospector Pickaxe..."
                 : "[Шахтёры] Покупаем кирку старателя " + tier + " ур....");
-            startPurchase(player, "pickaxe", tier, null);
+            shopPurchases.startPurchase(player, "pickaxe", tier, null);
             return;
         }
         player.sendMessage(en ? "[Miners] Usage: /minershop or /minershop buy <1-4>" : "[Шахтёры] Использование: /minershop или /minershop buy <1-4>");
@@ -10179,17 +7816,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         ));
         dismantle.setItemMeta(dm);
         inv.setItem(22, dismantle);
-    }
-
-    private int getFuelCrystalTier(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) return 0;
-        var pdc = item.getItemMeta().getPersistentDataContainer();
-        var key = new NamespacedKey(this, "fuel_tier");
-        if (pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-            Integer val = pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER);
-            return val != null ? val : 0;
-        }
-        return 0;
     }
 
     private boolean isInsideAnyClusterCore(int x, int z, PlacedPrivateBlock zonePrimary) {
@@ -10599,7 +8225,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 event.setCancelled(true);
                 Material orig = block.getType();
                 block.setType(Material.BEDROCK);
-                block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), createFuelCrystalItem(oreTier, languages.getPlayerLang(player)));
+                block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), customItems.createFuelCrystalItem(oreTier, languages.getPlayerLang(player)));
                 block.getWorld().playSound(block.getLocation(), org.bukkit.Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 1.0f, 1.0f);
                 long cooldownMs = switch (oreTier) {
                     case 1 -> 30_000L;
@@ -10655,7 +8281,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (player.getGameMode() != GameMode.CREATIVE) {
                 block.getWorld().dropItemNaturally(
                     block.getLocation().clone().add(0.5, 0.5, 0.5),
-                    createRaidTntItem(1, languages.getPlayerLang(player))
+                    customItems.createRaidTntItem(1, languages.getPlayerLang(player))
                 );
             }
             return;
@@ -10732,9 +8358,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 resyncBlockNextTick(player, block);
                 return;
             }
-            int blockIndex = getProtectionCoreIndex(item);
+            int blockIndex = customItems.getProtectionCoreIndex(item);
             if (blockIndex > 0) {
-                UUID itemOwner = getProtectionCoreOwner(item);
+                UUID itemOwner = customItems.getProtectionCoreOwner(item);
                 if (itemOwner != null && !itemOwner.equals(player.getUniqueId())) {
                     event.setCancelled(true);
                     resyncBlockNextTick(player, block);
@@ -10853,7 +8479,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         PlacedPrivateBlock pb = getProtectingBlock(block.getLocation());
-        if (isRaidTnt(item)) {
+        if (customItems.isRaidTnt(item)) {
             boolean inZone = pb != null;
             boolean isMember = pb != null && canAccessZone(player.getUniqueId(), pb);
             boolean underRaid = pb != null && activeBreaches.containsKey(pb.id);
@@ -11203,7 +8829,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (clickedInv == bottomInv) {
             if (event.isShiftClick()) {
                 ItemStack item = event.getCurrentItem();
-                int fuelTier = getFuelCrystalTier(item);
+                int fuelTier = customItems.getFuelCrystalTier(item);
                 if (fuelTier > 0) {
                     event.setCancelled(true);
                     PlacedPrivateBlock liveCore = core.effectivePrimary();
@@ -11245,7 +8871,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     syncPrivateFuelDeltaAsync(liveCore, tier, -(duration * count));
                     String lang = languages.getPlayerLang(player);
                     for (int i = 0; i < count; i++) {
-                        var leftovers = player.getInventory().addItem(createFuelCrystalItem(tier, lang));
+                        var leftovers = player.getInventory().addItem(customItems.createFuelCrystalItem(tier, lang));
                         for (ItemStack leftover : leftovers.values()) {
                             player.getWorld().dropItemNaturally(player.getLocation(), leftover);
                         }
@@ -11263,7 +8889,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
             if (slot == 15) {
                 ItemStack cursor = event.getCursor();
-                int fuelTier = getFuelCrystalTier(cursor);
+                int fuelTier = customItems.getFuelCrystalTier(cursor);
                 if (fuelTier > 0) {
                     if (!liveCore.canDepositCrystal(fuelTier)) {
                         player.sendMessage(languages.tr(player,
@@ -11281,7 +8907,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 boolean foundFullOnly = false;
                 for (int i = 0; i < inv.getSize(); i++) {
                     ItemStack it = inv.getItem(i);
-                    int itTier = getFuelCrystalTier(it);
+                    int itTier = customItems.getFuelCrystalTier(it);
                     if (itTier > 0) {
                         if (!liveCore.canDepositCrystal(itTier)) {
                             foundFullOnly = true;
@@ -11553,7 +9179,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Entity target = event.getRightClicked();
         if (target instanceof ItemFrame || target instanceof ArmorStand || target instanceof org.bukkit.entity.Allay) {
             ItemStack item = event.getPlayer().getInventory().getItem(event.getHand());
-            if (isProtectionCoreItem(item)) {
+            if (customItems.isProtectionCoreItem(item)) {
                 event.setCancelled(true);
                 event.getPlayer().sendActionBar(Component.text(languages.tr(event.getPlayer(),
                     "§c[Приват] Ядро привата нельзя помещать в рамки или на стойки.",
@@ -13248,715 +10874,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 if (player.isOnline()) player.sendMessage(languages.tr(player, "§c[Клан] Не удалось связаться с сервером.", "§c[Clan] Failed to communicate with server."));
             });
         }
-    }
-
-    // --- Offline Mail & Delivery Parcels --------------------------------------
-
-    void checkPendingMail(Player player) {
-        if (!isEnabled() || player == null || !player.isOnline()) return;
-        String uuid = player.getUniqueId().toString();
-        getServer().getScheduler().runTaskLaterAsynchronously(this, () -> {
-            if (!player.isOnline() || !isAuthenticated(player)) return;
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid);
-                var resp = post(internalBase + "/mail/pending", body.toString(), requestTimeout);
-                if (resp != null && resp.statusCode() == 200) {
-                    var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    if (json.has("has_pending") && json.get("has_pending").getAsBoolean()) {
-                        var senders = json.getAsJsonArray("senders");
-                        String sender = senders.size() > 0 ? senders.get(0).getAsString() : "someone";
-                        getServer().getScheduler().runTask(this, () -> {
-                            if (!player.isOnline() || !isAuthenticated(player)) return;
-                            player.sendMessage(String.format(Locale.ROOT,
-                                languages.tr(player,
-                                    "§6§l[Почта] §eВам пришла посылка от §b%s§e! Напишите §a/mail claim§e.",
-                                    "§6§l[Mail] §eYou received a delivery from §b%s§e! Type §a/mail claim§e."),
-                                sender));
-                            player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
-                        });
-                    }
-                }
-            } catch (Exception e) {
-                getLogger().warning("Failed to check pending mail on login: " + e.getMessage());
-            }
-        }, 30L);
-    }
-
-    private void openMailboxGui(Player player) {
-        UUID uuid = player.getUniqueId();
-        String uuidStr = uuid.toString();
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        player.sendMessage(en ? "§e[Mail] Opening your postal inbox..." : "§e[Почта] Открытие почтового ящика...");
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuidStr);
-                var resp = post(internalBase + "/mail/pending", body.toString(), requestTimeout);
-                com.google.gson.JsonArray senders = new com.google.gson.JsonArray();
-                int count = 0;
-                if (resp != null && resp.statusCode() == 200) {
-                    var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    count = json.get("count").getAsInt();
-                    if (json.has("senders") && json.get("senders").isJsonArray()) {
-                        senders = json.getAsJsonArray("senders");
-                    }
-                }
-                int finalCount = count;
-                com.google.gson.JsonArray finalSenders = senders;
-
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!player.isOnline()) return;
-                    boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-
-                    MailboxHolder holder = new MailboxHolder(finalSenders);
-                    Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-                        Component.text(enNow ? "§8Postal Mailbox & Deliveries" : "§8Почтовый ящик и посылки"));
-                    holder.setInventory(inv);
-
-                    ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-                    ItemMeta pm = pane.getItemMeta();
-                    if (pm != null) {
-                        pm.displayName(Component.text(" "));
-                        pane.setItemMeta(pm);
-                    }
-                    for (int i = 0; i < 27; i++) {
-                        inv.setItem(i, pane.clone());
-                    }
-
-                    // Slot 4: Mail status overview
-                    ItemStack letter = new ItemStack(finalCount > 0 ? Material.WRITTEN_BOOK : Material.BOOK);
-                    ItemMeta lm = letter.getItemMeta();
-                    if (lm != null) {
-                        lm.displayName(Component.text(finalCount > 0
-                            ? (enNow ? "§6§l📬 Incoming Deliveries (" + finalCount + ")" : "§6§l📬 Входящие посылки (" + finalCount + ")")
-                            : (enNow ? "§7📭 Mailbox is Empty" : "§7📭 Почтовый ящик пуст")));
-                        List<Component> lore = new ArrayList<>();
-                        lore.add(Component.text((enNow ? "§7Player: §f" : "§7Игрок: §f") + player.getName()));
-                        lore.add(Component.text((enNow ? "§7Pending deliveries: §e" : "§7Ожидает посылок: §e") + finalCount));
-                        if (finalCount > 0 && finalSenders.size() > 0) {
-                            lore.add(Component.text(enNow ? "§7From:" : "§7Отправители:"));
-                            for (int s = 0; s < Math.min(finalSenders.size(), 3); s++) {
-                                lore.add(Component.text("  §b• " + finalSenders.get(s).getAsString()));
-                            }
-                            if (finalSenders.size() > 3) {
-                                lore.add(Component.text(enNow ? "  §7...and " + (finalSenders.size() - 3) + " more" : "  §7...и ещё " + (finalSenders.size() - 3)));
-                            }
-                        } else {
-                            lore.add(Component.text(enNow ? "§8No parcels waiting right now." : "§8Сейчас нет ожидающих посылок."));
-                        }
-                        lm.lore(lore);
-                        letter.setItemMeta(lm);
-                    }
-                    inv.setItem(4, letter);
-
-                    // Slot 13: Main action button (Claim All or Refresh)
-                    if (finalCount > 0) {
-                        ItemStack claimBox = new ItemStack(Material.CHEST);
-                        ItemMeta cbm = claimBox.getItemMeta();
-                        if (cbm != null) {
-                            cbm.displayName(Component.text(enNow ? "§a§l▶ Claim All Deliveries (" + finalCount + ")" : "§a§l▶ Забрать все посылки (" + finalCount + ")"));
-                            cbm.lore(enNow ? List.of(
-                                Component.text("§7Click to collect all pending parcels,"),
-                                Component.text("§7items, and coins into your inventory."),
-                                Component.text(""),
-                                Component.text("§a§l[Click to Claim All]")
-                            ) : List.of(
-                                Component.text("§7Нажмите, чтобы забрать все посылки,"),
-                                Component.text("§7предметы и монеты себе."),
-                                Component.text(""),
-                                Component.text("§a§l[Нажмите, чтобы забрать всё]")
-                            ));
-                            claimBox.setItemMeta(cbm);
-                        }
-                        inv.setItem(13, claimBox);
-                    } else {
-                        ItemStack emptyBox = new ItemStack(Material.BARRIER);
-                        ItemMeta ebm = emptyBox.getItemMeta();
-                        if (ebm != null) {
-                            ebm.displayName(Component.text(enNow ? "§cNo Deliveries to Claim" : "§cПосылок пока нет"));
-                            ebm.lore(enNow ? List.of(
-                                Component.text("§7You can receive parcels and gifts"),
-                                Component.text("§7sent from the website or other players."),
-                                Component.text(""),
-                                Component.text("§e[Click to Refresh]")
-                            ) : List.of(
-                                Component.text("§7Сюда приходят посылки и подарки"),
-                                Component.text("§7с сайта или от других игроков."),
-                                Component.text(""),
-                                Component.text("§e[Нажмите для обновления]")
-                            ));
-                            emptyBox.setItemMeta(ebm);
-                        }
-                        inv.setItem(13, emptyBox);
-                    }
-
-                    player.openInventory(inv);
-                    player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_GENERIC, 0.8f, 1.2f);
-                });
-            } catch (Exception e) {
-                getLogger().warning("[Mail] Failed to load mailbox GUI: " + e.getMessage());
-            }
-        });
-    }
-
-    private void handleMailboxClick(Player player, MailboxHolder holder, int slot) {
-        if (slot == 13) {
-            player.closeInventory();
-            if (holder.getPendingList().size() > 0) {
-                handleMailCommand(player, new String[]{"claim"});
-            } else {
-                openMailboxGui(player);
-            }
-        }
-    }
-
-    private ItemStack buildStaffMailItem(com.google.gson.JsonObject it) {
-        String key = it.has("key") ? it.get("key").getAsString() : "minecraft:chest";
-        Material mat = Material.matchMaterial(key);
-        if (mat == null || !mat.isItem() || mat.isAir()) mat = Material.CHEST;
-        ItemStack stack = new ItemStack(mat, 1);
-        var meta = stack.getItemMeta();
-        if (meta != null) {
-            if (it.has("display_name") && !it.get("display_name").isJsonNull()) {
-                meta.displayName(Component.text(it.get("display_name").getAsString()));
-            }
-            if (it.has("enchantments") && it.get("enchantments").isJsonObject()) {
-                var enchRegistry = io.papermc.paper.registry.RegistryAccess
-                    .registryAccess()
-                    .getRegistry(io.papermc.paper.registry.RegistryKey.ENCHANTMENT);
-                var enchObj = it.getAsJsonObject("enchantments");
-                for (var enchEntry : enchObj.entrySet()) {
-                    String rawKey = enchEntry.getKey().trim().toLowerCase(Locale.ROOT);
-                    if (rawKey.startsWith("minecraft:")) {
-                        rawKey = rawKey.substring("minecraft:".length());
-                    }
-                    NamespacedKey enchKey = NamespacedKey.minecraft(rawKey);
-                    Enchantment ench = enchRegistry.get(enchKey);
-                    int level = Math.max(1, Math.min(10, enchEntry.getValue().getAsInt()));
-                    if (ench != null) {
-                        if (meta instanceof EnchantmentStorageMeta storageMeta) {
-                            storageMeta.addStoredEnchant(ench, level, true);
-                        } else {
-                            meta.addEnchant(ench, level, true);
-                        }
-                    }
-                }
-            }
-            stack.setItemMeta(meta);
-        }
-        return stack;
-    }
-
-    private void handleMailCommand(Player player, String[] args) {
-        if (args.length == 0 || (args.length == 1 && (args[0].equalsIgnoreCase("gui") || args[0].equalsIgnoreCase("menu")))) {
-            openMailboxGui(player);
-            return;
-        }
-        boolean claim = (args.length == 1 && args[0].equalsIgnoreCase("claim"));
-        boolean list = (args.length == 1 && args[0].equalsIgnoreCase("list"));
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-
-        if (!claim && !list) {
-            player.sendMessage(en
-                ? "§6§l[Mail] §eUsage: §a/mail (opens visual inbox), §a/mail claim§e, or §a/mail list"
-                : "§6§l[Почта] §eИспользование: §a/mail§e (ящик), §a/mail claim§e или §a/mail list");
-            return;
-        }
-
-        UUID uuid = player.getUniqueId();
-        String uuidStr = uuid.toString();
-
-        if (list) {
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                try {
-                    var body = new com.google.gson.JsonObject();
-                    body.addProperty("uuid", uuidStr);
-                    var resp = post(internalBase + "/mail/pending", body.toString(), requestTimeout);
-                    if (resp != null && resp.statusCode() == 200) {
-                        var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                        int count = json.get("count").getAsInt();
-                        getServer().getScheduler().runTask(this, () -> {
-                            if (!player.isOnline()) return;
-                            boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                            if (count > 0) {
-                                player.sendMessage(String.format(Locale.ROOT,
-                                    enNow ? "§6§l[Mail] §eYou have §b%d§e pending delivery(ies). Type §a/mail claim§e to collect them."
-                                          : "§6§l[Почта] §eУ вас §b%d§e ожидающих посылок. Напишите §a/mail claim§e, чтобы забрать.", count));
-                            } else {
-                                player.sendMessage(enNow ? "§e[Mail] You have no pending deliveries." : "§e[Почта] У вас нет ожидающих посылок.");
-                            }
-                        });
-                    } else {
-                        getServer().getScheduler().runTask(this, () -> {
-                            if (player.isOnline()) player.sendMessage(languages.tr(player, "§c[Почта] Не удалось проверить посылки. Попробуйте позже.", "§c[Mail] Could not check deliveries. Try again shortly."));
-                        });
-                    }
-                } catch (Exception e) {
-                    getLogger().warning("Mail check failed: " + e.getMessage());
-                }
-            });
-            return;
-        }
-
-        player.sendMessage(en ? "§6§l[Mail] §eChecking for pending deliveries..." : "§6§l[Почта] §eПроверяем входящие посылки...");
-        claimMail(player, null);
-    }
-
-    /** Claims one parcel, or every pending one when {@code parcelId} is null.
-     *
-     * Items never travel in this response. The panel queues them as deliveries,
-     * which write the item and a receipt into the player's file together, so a
-     * lost answer, a disconnect or a full inventory can neither lose nor repeat
-     * them. Staff parcels only describe an item; they are built here and handed
-     * back, and stay pending until the panel has accepted the built stacks. */
-    private void claimMail(Player player, String parcelId) {
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var lines = new ArrayList<String[]>();
-            int claimed = 0;
-            boolean failed = false, items = false;
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                body.addProperty("can_pack", true);
-                if (parcelId != null) body.addProperty("parcel_id", parcelId);
-                var resp = post(internalBase + "/mail/claim", body.toString(), requestTimeout);
-                if (resp == null || resp.statusCode() != 200) {
-                    failed = true;
-                } else {
-                    for (var el : com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray()) {
-                        var parcel = el.getAsJsonObject();
-                        String delivery = parcel.get("delivery").getAsString();
-                        if (delivery.equals("pack") && !packStaffParcel(uuid, parcel)) {
-                            failed = true;
-                            continue;
-                        }
-                        claimed++;
-                        items |= !delivery.equals("none");
-                        String sender = parcel.get("sender_username").getAsString();
-                        long coins = parcel.get("coins").getAsLong();
-                        String message = parcel.get("message").getAsString();
-                        if (coins > 0) {
-                            lines.add(new String[] {
-                                "§a§l[Почта] §eПолучено §6" + coins + " монет§e от §b" + sender + "§e!",
-                                "§a§l[Mail] §eClaimed §6" + coins + " coins§e from §b" + sender + "§e!"});
-                        }
-                        if (!message.isBlank()) lines.add(new String[] {"§7«" + message + "»", "§7«" + message + "»"});
-                    }
-                }
-            } catch (Exception e) {
-                failed = true;
-                getLogger().warning("Mail claim failed: " + e);
-            }
-            // Hand the queued items over now instead of on the next timed pass.
-            if (items) deliverNow(uuid);
-
-            int count = claimed;
-            boolean anyFailed = failed, anyItems = items;
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) return;
-                for (String[] line : lines) player.sendMessage(languages.tr(player, line[0], line[1]));
-                if (count > 0) {
-                    lastKnownPendingMailCount.remove(uuid);
-                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                    player.sendMessage(languages.tr(player,
-                        "§a§l[Почта] §fПолучено посылок: " + count + ".",
-                        "§a§l[Mail] §fClaimed " + count + " parcel(s)."));
-                    if (anyItems) player.sendMessage(languages.tr(player,
-                        "§7Если предметов ещё нет, освободите место в инвентаре: они придут сами.",
-                        "§7If an item is missing, free some inventory slots and it will arrive on its own."));
-                }
-                if (anyFailed) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Почта] Не удалось забрать часть посылок. Они сохранены, попробуйте позже.",
-                        "§c[Mail] Some parcels could not be claimed. They are safe; try again shortly."));
-                } else if (count == 0) {
-                    player.sendMessage(languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending deliveries."));
-                }
-            });
-        });
-    }
-
-    /** Builds a staff parcel's items on the server thread and gives them to the
-     * panel to queue. Returns false when the parcel is still unclaimed. */
-    private boolean packStaffParcel(UUID uuid, com.google.gson.JsonObject parcel) throws Exception {
-        var item = parcel.getAsJsonObject("item");
-        var specs = item.has("items") && item.get("items").isJsonArray() && !item.getAsJsonArray("items").isEmpty()
-            ? item.getAsJsonArray("items") : new com.google.gson.JsonArray();
-        if (specs.isEmpty()) specs.add(item);
-        var stacks = getServer().getScheduler().callSyncMethod(this, () -> {
-            var built = new com.google.gson.JsonArray();
-            for (var el : specs) {
-                var spec = el.getAsJsonObject();
-                ItemStack stack = buildStaffMailItem(spec);
-                var out = new com.google.gson.JsonObject();
-                out.addProperty("item_bytes", java.util.Base64.getEncoder().encodeToString(stack.serializeAsBytes()));
-                out.addProperty("quantity", spec.has("amount") ? spec.get("amount").getAsInt() : parcel.get("quantity").getAsInt());
-                out.addProperty("max_stack", Math.clamp(stack.getMaxStackSize(), 1, 99));
-                built.add(out);
-            }
-            return built;
-        }).get();
-        var body = new com.google.gson.JsonObject();
-        body.addProperty("uuid", uuid.toString());
-        body.addProperty("parcel_id", parcel.get("id").getAsString());
-        body.add("stacks", stacks);
-        var resp = post(internalBase + "/mail/pack", body.toString(), requestTimeout);
-        if (resp != null && resp.statusCode() == 200) return true;
-        getLogger().warning("Staff parcel " + parcel.get("id").getAsString() + " was not packed: "
-            + (resp == null ? "no answer" : "HTTP " + resp.statusCode()));
-        return false;
-    }
-
-    @EventHandler
-    public void onBankGuiClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        org.bukkit.inventory.InventoryHolder holder = event.getInventory().getHolder();
-        if (!(holder instanceof BankGuiHolder bankHolder)) return;
-
-        event.setCancelled(true);
-        if (event.getClickedInventory() != event.getInventory()) return;
-
-        int slot = event.getSlot();
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        if (!bankHolder.isLinked()) {
-            player.sendMessage(en
-                ? "§c[Bank] Your Minecraft account is not linked to the web! Use /website link <code> first."
-                : "§c[Банк] Ваш аккаунт не привязан к сайту! Сначала введите /website link <код>.");
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-            player.closeInventory();
-            return;
-        }
-
-        if (slot == 10) {
-            performBankAction(player, "deposit", 100);
-        } else if (slot == 11) {
-            performBankAction(player, "deposit", 1000);
-        } else if (slot == 12) {
-            if (bankHolder.getPocketCoins() > 0) {
-                performBankAction(player, "deposit", bankHolder.getPocketCoins());
-            } else {
-                player.sendMessage(en ? "§c[Bank] You have no pocket coins to deposit." : "§c[Банк] В кармане нет монет для внесения.");
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-            }
-        } else if (slot == 14) {
-            performBankAction(player, "withdraw", 100);
-        } else if (slot == 15) {
-            performBankAction(player, "withdraw", 1000);
-        } else if (slot == 16) {
-            if (bankHolder.getBankCoins() > 0) {
-                performBankAction(player, "withdraw", bankHolder.getBankCoins());
-            } else {
-                player.sendMessage(en ? "§c[Bank] You have no web bank coins to withdraw." : "§c[Банк] На счёте в веб-банке нет монет для снятия.");
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-            }
-        }
-    }
-
-    private void handleBankCommand(Player player, String[] args) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        if (args.length == 0 || (args.length == 1 && (args[0].equalsIgnoreCase("gui") || args[0].equalsIgnoreCase("menu")))) {
-            openBankGui(player);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("bal") || args[0].equalsIgnoreCase("balance") || args[0].equalsIgnoreCase("info")) {
-            showBankBalance(player);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("deposit")) {
-            if (args.length < 2) {
-                player.sendMessage(en ? "§e[Bank] Usage: /bank deposit <amount|all>" : "§e[Банк] Использование: /bank deposit <сумма|all>");
-                return;
-            }
-            if (args[1].equalsIgnoreCase("all")) {
-                openBankGui(player);
-                return;
-            }
-            try {
-                long amount = Long.parseLong(args[1].trim());
-                if (amount <= 0) throw new NumberFormatException();
-                performBankAction(player, "deposit", amount);
-            } catch (NumberFormatException e) {
-                player.sendMessage(en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
-            }
-            return;
-        }
-        if (args[0].equalsIgnoreCase("withdraw")) {
-            if (args.length < 2) {
-                player.sendMessage(en ? "§e[Bank] Usage: /bank withdraw <amount|all>" : "§e[Банк] Использование: /bank withdraw <сумма|all>");
-                return;
-            }
-            if (args[1].equalsIgnoreCase("all")) {
-                openBankGui(player);
-                return;
-            }
-            try {
-                long amount = Long.parseLong(args[1].trim());
-                if (amount <= 0) throw new NumberFormatException();
-                performBankAction(player, "withdraw", amount);
-            } catch (NumberFormatException e) {
-                player.sendMessage(en ? "§c[Bank] Please provide a valid positive amount." : "§c[Банк] Введите положительное число.");
-            }
-            return;
-        }
-        player.sendMessage(en ? "§e[Bank] Usage: /bank (opens GUI) or /bank [deposit <amount>|withdraw <amount>|bal]" : "§e[Банк] Использование: /bank (меню) или /bank [deposit <сумма>|withdraw <сумма>|bal]");
-    }
-
-    private void showBankBalance(Player player) {
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                var resp = post(bankStatusUrl, body.toString(), requestTimeout);
-                if (resp != null && resp.statusCode() == 200) {
-                    var obj = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    boolean linked = obj.has("linked") && obj.get("linked").getAsBoolean();
-                    long pocket = obj.has("pocket_coins") ? obj.get("pocket_coins").getAsLong() : 0;
-                    long bank = obj.has("bank_coins") ? obj.get("bank_coins").getAsLong() : 0;
-                    String username = obj.has("username") && !obj.get("username").isJsonNull() ? obj.get("username").getAsString() : "";
-
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (!player.isOnline()) return;
-                        boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                        if (enNow) {
-                            player.sendMessage("§6§l═══════════════════[ §eWeb Bank §6§l]═══════════════════");
-                            player.sendMessage("§7 Pocket Coins: §a" + pocket + " §7(in-game trading & shops)");
-                            player.sendMessage("§7 Web Bank: §b" + bank + " §7(web minigames & staking)");
-                            if (linked) {
-                                player.sendMessage("§7 Web Account: §f" + username + " §a(Linked)");
-                            } else {
-                                player.sendMessage("§7 Web Account: §cNot Linked §7(Link via /website link <code>)");
-                            }
-                            player.sendMessage("§6§l═════════════════════════════════════════════════");
-                        } else {
-                            player.sendMessage("§6§l═══════════════════[ §eВеб-банк §6§l]═══════════════════");
-                            player.sendMessage("§7 В кармане: §a" + pocket + " §7(торговля и магазины в игре)");
-                            player.sendMessage("§7 Веб-банк: §b" + bank + " §7(мини-игры и ставки на сайте)");
-                            if (linked) {
-                                player.sendMessage("§7 Веб-аккаунт: §f" + username + " §a(Привязан)");
-                            } else {
-                                player.sendMessage("§7 Веб-аккаунт: §cНе привязан §7(Привязка: /website link <код>)");
-                            }
-                            player.sendMessage("§6§l═════════════════════════════════════════════════");
-                        }
-                    });
-                } else {
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (player.isOnline()) player.sendMessage(languages.tr(player, "§c[Банк] Статус банка сейчас недоступен.", "§c[Bank] Bank status is currently unavailable."));
-                    });
-                }
-            } catch (Exception e) {
-                getLogger().warning("Failed to show bank balance: " + e.getMessage());
-            }
-        });
-    }
-
-    private void openBankGui(Player player) {
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                var resp = post(bankStatusUrl, body.toString(), requestTimeout);
-                if (resp != null && resp.statusCode() == 200) {
-                    var obj = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    boolean linked = obj.has("linked") && obj.get("linked").getAsBoolean();
-                    long pocket = obj.has("pocket_coins") ? obj.get("pocket_coins").getAsLong() : 0;
-                    long bank = obj.has("bank_coins") ? obj.get("bank_coins").getAsLong() : 0;
-                    String username = obj.has("username") && !obj.get("username").isJsonNull() ? obj.get("username").getAsString() : "";
-
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (!player.isOnline()) return;
-                        boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                        BankGuiHolder holder = new BankGuiHolder(pocket, bank, linked, username);
-                        org.bukkit.inventory.Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-                            net.kyori.adventure.text.Component.text(enNow ? "§1§lWeb Bank & Pocket" : "§1§lВеб-банк и карман"));
-                        holder.setInventory(inv);
-
-                        ItemStack bg = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-                        ItemMeta bgMeta = bg.getItemMeta();
-                        if (bgMeta != null) {
-                            bgMeta.displayName(net.kyori.adventure.text.Component.text(" "));
-                            bg.setItemMeta(bgMeta);
-                        }
-                        for (int i = 0; i < 27; i++) {
-                            inv.setItem(i, bg);
-                        }
-
-                        // Slot 13: Overview
-                        ItemStack overview = new ItemStack(Material.NETHER_STAR);
-                        ItemMeta ovm = overview.getItemMeta();
-                        if (ovm != null) {
-                            ovm.displayName(net.kyori.adventure.text.Component.text(enNow ? "§e§lBank & Pocket Overview" : "§e§lСводка банка и кармана"));
-                            List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
-                            lore.add(net.kyori.adventure.text.Component.text(enNow
-                                ? ("§7Pocket Money: §a" + pocket + " coins §8(in-game)")
-                                : ("§7В кармане: §a" + pocket + " монет §8(в игре)")));
-                            lore.add(net.kyori.adventure.text.Component.text(enNow
-                                ? ("§7Web Bank: §b" + bank + " coins §8(minigames)")
-                                : ("§7Веб-банк: §b" + bank + " монет §8(мини-игры)")));
-                            lore.add(net.kyori.adventure.text.Component.text(linked
-                                ? ((enNow ? "§7Linked Account: §f" : "§7Привязанный аккаунт: §f") + username)
-                                : (enNow ? "§cAccount Not Linked (/website link)" : "§cАккаунт не привязан (/website link)")));
-                            ovm.lore(lore);
-                            overview.setItemMeta(ovm);
-                        }
-                        inv.setItem(13, overview);
-
-                        // Slot 10: Deposit 100
-                        ItemStack dep100 = new ItemStack(Material.GOLD_NUGGET);
-                        ItemMeta d100m = dep100.getItemMeta();
-                        if (d100m != null) {
-                            d100m.displayName(net.kyori.adventure.text.Component.text(enNow ? "§a§lDeposit 100 Coins" : "§a§lВнести 100 монет"));
-                            d100m.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move §f100 coins §7from pocket"),
-                                net.kyori.adventure.text.Component.text("§7into your Web Bank account.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести §f100 монет §7из кармана"),
-                                net.kyori.adventure.text.Component.text("§7на счёт в Веб-банке.")
-                            ));
-                            dep100.setItemMeta(d100m);
-                        }
-                        inv.setItem(10, dep100);
-
-                        // Slot 11: Deposit 1,000
-                        ItemStack dep1k = new ItemStack(Material.GOLD_INGOT);
-                        ItemMeta d1km = dep1k.getItemMeta();
-                        if (d1km != null) {
-                            d1km.displayName(net.kyori.adventure.text.Component.text(enNow ? "§a§lDeposit 1,000 Coins" : "§a§lВнести 1,000 монет"));
-                            d1km.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move §f1,000 coins §7from pocket"),
-                                net.kyori.adventure.text.Component.text("§7into your Web Bank account.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести §f1,000 монет §7из кармана"),
-                                net.kyori.adventure.text.Component.text("§7на счёт в Веб-банке.")
-                            ));
-                            dep1k.setItemMeta(d1km);
-                        }
-                        inv.setItem(11, dep1k);
-
-                        // Slot 12: Deposit All
-                        ItemStack depAll = new ItemStack(Material.CHEST);
-                        ItemMeta dallm = depAll.getItemMeta();
-                        if (dallm != null) {
-                            dallm.displayName(net.kyori.adventure.text.Component.text(enNow ? "§2§lDeposit ALL Coins" : "§2§lВнести ВСЕ монеты"));
-                            dallm.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move all §a" + pocket + " coins §7from"),
-                                net.kyori.adventure.text.Component.text("§7pocket into your Web Bank account.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести все §a" + pocket + " монет §7из"),
-                                net.kyori.adventure.text.Component.text("§7кармана в Веб-банк.")
-                            ));
-                            depAll.setItemMeta(dallm);
-                        }
-                        inv.setItem(12, depAll);
-
-                        // Slot 14: Withdraw 100
-                        ItemStack with100 = new ItemStack(Material.EMERALD);
-                        ItemMeta w100m = with100.getItemMeta();
-                        if (w100m != null) {
-                            w100m.displayName(net.kyori.adventure.text.Component.text(enNow ? "§b§lWithdraw 100 Coins" : "§b§lСнять 100 монет"));
-                            w100m.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move §f100 coins §7from Web Bank"),
-                                net.kyori.adventure.text.Component.text("§7into your pocket money.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести §f100 монет §7из Веб-банка"),
-                                net.kyori.adventure.text.Component.text("§7в карман.")
-                            ));
-                            with100.setItemMeta(w100m);
-                        }
-                        inv.setItem(14, with100);
-
-                        // Slot 15: Withdraw 1,000
-                        ItemStack with1k = new ItemStack(Material.EMERALD_BLOCK);
-                        ItemMeta w1km = with1k.getItemMeta();
-                        if (w1km != null) {
-                            w1km.displayName(net.kyori.adventure.text.Component.text(enNow ? "§b§lWithdraw 1,000 Coins" : "§b§lСнять 1,000 монет"));
-                            w1km.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move §f1,000 coins §7from Web Bank"),
-                                net.kyori.adventure.text.Component.text("§7into your pocket money.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести §f1,000 монет §7из Веб-банка"),
-                                net.kyori.adventure.text.Component.text("§7в карман.")
-                            ));
-                            with1k.setItemMeta(w1km);
-                        }
-                        inv.setItem(15, with1k);
-
-                        // Slot 16: Withdraw All
-                        ItemStack withAll = new ItemStack(Material.DISPENSER);
-                        ItemMeta wallm = withAll.getItemMeta();
-                        if (wallm != null) {
-                            wallm.displayName(net.kyori.adventure.text.Component.text(enNow ? "§3§lWithdraw ALL Coins" : "§3§lСнять ВСЕ монеты"));
-                            wallm.lore(enNow ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Move all §b" + bank + " coins §7from"),
-                                net.kyori.adventure.text.Component.text("§7Web Bank into your pocket.")
-                            ) : List.of(
-                                net.kyori.adventure.text.Component.text("§7Перевести все §b" + bank + " монет §7из"),
-                                net.kyori.adventure.text.Component.text("§7Веб-банка в карман.")
-                            ));
-                            withAll.setItemMeta(wallm);
-                        }
-                        inv.setItem(16, withAll);
-
-                        player.openInventory(inv);
-                        player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.8f, 1.2f);
-                    });
-                }
-            } catch (Exception e) {
-                getLogger().warning("Failed to open bank GUI: " + e.getMessage());
-            }
-        });
-    }
-
-    private void performBankAction(Player player, String action, long amount) {
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            try {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                body.addProperty("action", action);
-                body.addProperty("amount", amount);
-                var resp = post(bankActionUrl, body.toString(), requestTimeout);
-                if (resp != null && resp.statusCode() == 200) {
-                    var obj = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    boolean success = obj.has("success") && obj.get("success").getAsBoolean();
-                    String msg = obj.has("message") ? obj.get("message").getAsString() : "";
-                    long pocket = obj.has("pocket_coins") ? obj.get("pocket_coins").getAsLong() : 0;
-                    long bank = obj.has("bank_coins") ? obj.get("bank_coins").getAsLong() : 0;
-
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (!player.isOnline()) return;
-                        boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                        if (success) {
-                            player.sendMessage((enNow ? "§a[Bank] " : "§a[Банк] ") + msg);
-                            player.sendMessage(String.format(Locale.ROOT,
-                                enNow ? "§7 Pocket: §a%d coins §7| Web Bank: §b%d coins" : "§7 Карман: §a%d монет §7| Веб-банк: §b%d монет",
-                                pocket, bank));
-                            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
-                            // Refresh GUI if open
-                            if (player.getOpenInventory().getTopInventory().getHolder() instanceof BankGuiHolder) {
-                                openBankGui(player);
-                            }
-                        } else {
-                            player.sendMessage((enNow ? "§c[Bank] " : "§c[Банк] ") + msg);
-                            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                        }
-                    });
-                } else {
-                    getServer().getScheduler().runTask(this, () -> {
-                        if (player.isOnline()) {
-                            player.sendMessage(languages.tr(player, "§c[Банк] Сервис банка сейчас недоступен. Попробуйте позже.", "§c[Bank] Bank service unavailable. Try again shortly."));
-                            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                        }
-                    });
-                }
-            } catch (Exception e) {
-                getLogger().warning("Failed bank action: " + e.getMessage());
-            }
-        });
     }
 
     private void reportTerritoryAlertAsync(UUID uuid, String kind, String title, String message, int blockIndex, String world, int x, int y, int z, String actor) {

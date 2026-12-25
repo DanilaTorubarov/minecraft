@@ -206,7 +206,7 @@ final class Statistics implements Listener {
         if (plugin.isAuthenticated(player)) {
             addCapped(countersFor(player).deaths, 1);
         }
-        event.getDrops().removeIf(plugin::isProtectionCoreItem);
+        event.getDrops().removeIf(plugin.customItems::isProtectionCoreItem);
 
         if (player.getWorld().getName().equals("mine_world") || plugin.activeMineExpeditions.containsKey(player.getUniqueId())) {
             UUID u = player.getUniqueId();
