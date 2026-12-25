@@ -142,9 +142,9 @@ final class Menus implements Listener {
             : null;
         if (plugin.customItems.isProtectionCoreItem(current) || plugin.customItems.isProtectionCoreItem(cursor) || plugin.customItems.isProtectionCoreItem(hotbar)) {
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Приват] Ядро привата нельзя перекладывать в контейнеры!",
-                "§c[Private] Protection Cores cannot be stored in containers!")));
+                "§c[Private] Protection Cores cannot be stored in containers!"));
         }
     }
 
@@ -153,9 +153,9 @@ final class Menus implements Listener {
         ItemStack dropped = event.getItemDrop().getItemStack();
         if (plugin.customItems.isProtectionCoreItem(dropped)) {
             event.setCancelled(true);
-            event.getPlayer().sendActionBar(Component.text(plugin.languages.tr(event.getPlayer(),
+            plugin.hud.notice(event.getPlayer(), plugin.languages.tr(event.getPlayer(),
                 "§c[Приват] Ядро привата нельзя выбросить — оно привязано к вашему аккаунту.",
-                "§c[Private] Protection Cores are soulbound and cannot be dropped.")));
+                "§c[Private] Protection Cores are soulbound and cannot be dropped."));
         }
     }
 }

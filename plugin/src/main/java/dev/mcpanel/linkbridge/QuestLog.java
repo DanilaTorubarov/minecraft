@@ -86,7 +86,7 @@ final class QuestLog implements Listener {
 
             if (starterCompleted || starterStep > stageClicked) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_YES, 0.8f, 1.0f);
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§a[Квесты] Вы уже прошли этап " + stageClicked + " (" + sq.title(false) + ")!",
                     "[Quests] You have already completed Stage " + stageClicked + " (" + sq.title() + ")!"));
                 return;
@@ -96,7 +96,7 @@ final class QuestLog implements Listener {
                     ? overview.getAsJsonObject("active_contract") : null;
                 if (active != null && sq.kind().equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString())) {
                     player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Квесты] Этот квест уже активен! Следите за прогрессом по компасу внизу.",
                         "[Quests] This quest is already active! Track it with the compass below."));
                     return;
@@ -106,7 +106,7 @@ final class QuestLog implements Listener {
                 return;
             }
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Квесты] Недоступно! Сначала выполните этап " + starterStep + ".",
                 "[Quests] §cLocked! Complete Stage " + starterStep + " first."));
             return;
@@ -115,14 +115,14 @@ final class QuestLog implements Listener {
         if (slot >= 28 && slot <= 34) {
             if (!starterCompleted) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(plugin.languages.tr(player,
-                    "§c[Квесты] Недоступно! Пройдите все " + QuestRules.STARTER_QUESTS.size() + " стартовых этапов, чтобы открыть ежедневные контракты.",
+                plugin.hud.notice(player, plugin.languages.tr(player,
+                    "§c[Квесты] Недоступно! Пройдите все " + QuestRules.STARTER_QUESTS.size() + " стартовых этапов, чтобы открыть контракты.",
                     "[Quests] §cLocked! Complete all " + QuestRules.STARTER_QUESTS.size() + " Starter Stages to unlock Daily Contracts."));
                 return;
             }
             if (completedToday >= dailyLimit) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Квесты] Дневной лимит исчерпан: не более 2 контрактов в сутки (UTC).",
                     "[Quests] §cDaily limit reached: two contracts per UTC day."));
                 return;
@@ -175,6 +175,68 @@ final class QuestLog implements Listener {
             }
         }
         checkAndNotifyQuestReady(player);
+    }
+
+    /** Answers can arrive out of order: an older one must not take progress back. */
+    void remember(UUID uuid, com.google.gson.JsonObject contract) {
+        plugin.contracts.merge(uuid, contract, (old, fresh) -> {
+            if (old.has("id") && fresh.has("id") && old.get("id").equals(fresh.get("id"))) {
+                for (String field : List.of("progress", "secondary_progress")) {
+                    if (old.has(field) && fresh.has(field) && old.get(field).getAsLong() > fresh.get(field).getAsLong()) {
+                        fresh.add(field, old.get(field));
+                    }
+                }
+            }
+            return fresh;
+        });
+    }
+
+    /** Every ten seconds: adds what the player did before this quest came up. */
+    void countEarlierWork(Player player) {
+        long version = plugin.economy.reportVersion();
+        var contract = plugin.contracts.get(player.getUniqueId());
+        if (version % 2 != 0 || contract == null || !contract.has("kind") || !contract.has("id")) return;
+        String kind = contract.get("kind").getAsString();
+        var quest = QuestRules.starterByKind(kind);
+        if (quest == null || !questAccepts(player, kind)) return;
+        long total = doneEver(player, kind);
+        if (total <= 0) return;
+        long counted = (contract.has("progress") ? contract.get("progress").getAsLong() : 0L)
+            + getPendingQuestDelta(player.getUniqueId(), contract.get("id").getAsString(), kind, false);
+        // A report that was accepted between the two reads would be counted twice.
+        if (version != plugin.economy.reportVersion()) return;
+        int missing = QuestRules.missingProgress(contract.get("target").getAsInt(), total, counted);
+        if (missing > 0) questProgress(player, kind, switch (kind) { case "starter_private" -> 8; case "starter_bed" -> 7; default -> 11; }, missing);
+    }
+
+    /** How often the player did this in their whole life here; 0 for quests that ask for new work. */
+    private long doneEver(Player player, String kind) {
+        return switch (kind) {
+            case "starter_private" -> plugin.placedPrivateBlocks.values().stream()
+                .anyMatch(core -> core.placed && player.getUniqueId().equals(core.ownerUuid)) ? 1 : 0;
+            case "starter_bed" -> player.getStatistic(org.bukkit.Statistic.SLEEP_IN_BED) > 0
+                || org.bukkit.Tag.BEDS.getValues().stream().anyMatch(bed -> player.getStatistic(org.bukkit.Statistic.USE_ITEM, bed) > 0) ? 1 : 0;
+            case "starter_06" -> crafted(player, Material.TORCH, Material.SOUL_TORCH);
+            case "starter_07" -> crafted(player, Material.CHEST, Material.TRAPPED_CHEST);
+            case "starter_08" -> crafted(player, Material.FURNACE, Material.BLAST_FURNACE, Material.SMOKER);
+            case "starter_10" -> crafted(player, Material.BREAD);
+            case "starter_14" -> crafted(player, Material.SHIELD);
+            case "starter_15" -> crafted(player, Material.IRON_HELMET, Material.IRON_CHESTPLATE, Material.IRON_LEGGINGS, Material.IRON_BOOTS);
+            case "starter_23" -> crafted(player, Material.ARROW);
+            case "starter_30" -> crafted(player, Material.DIAMOND_PICKAXE, Material.DIAMOND_AXE, Material.DIAMOND_SHOVEL, Material.DIAMOND_HOE, Material.DIAMOND_SWORD);
+            case "starter_31" -> player.getStatistic(org.bukkit.Statistic.ITEM_ENCHANTED);
+            case "starter_24" -> {
+                var tamed = org.bukkit.Bukkit.getAdvancement(org.bukkit.NamespacedKey.minecraft("husbandry/tame_an_animal"));
+                yield tamed != null && player.getAdvancementProgress(tamed).isDone() ? 1 : 0;
+            }
+            default -> 0;
+        };
+    }
+
+    private static long crafted(Player player, Material... items) {
+        long total = 0;
+        for (Material item : items) total += player.getStatistic(org.bukkit.Statistic.CRAFT_ITEM, item);
+        return total;
     }
 
     private long getPendingQuestDelta(UUID uuid, String contractId, String kind, boolean secondary) {
@@ -334,7 +396,7 @@ final class QuestLog implements Listener {
                 if (overview.has("active_contract") && !overview.get("active_contract").isJsonNull()) {
                     var active = overview.getAsJsonObject("active_contract");
                     if (active.has("status") && "active".equals(active.get("status").getAsString())) {
-                        plugin.contracts.put(uuid, active);
+                        remember(uuid, active);
                         return;
                     }
                 }
@@ -352,7 +414,7 @@ final class QuestLog implements Listener {
                 var startResp = plugin.post(plugin.economyBase + "/contract", startBody.toString(), plugin.requestTimeout);
                 if (startResp == null || startResp.statusCode() != 200) return;
                 var contractJson = com.google.gson.JsonParser.parseString(startResp.body()).getAsJsonObject();
-                plugin.contracts.put(uuid, contractJson);
+                remember(uuid, contractJson);
                 String acceptedKind = contractJson.has("kind") ? contractJson.get("kind").getAsString() : nextKind;
                 int target = contractJson.has("target") ? contractJson.get("target").getAsInt() : 1;
                 long reward = contractJson.has("reward") ? contractJson.get("reward").getAsLong() : 0L;
@@ -404,7 +466,7 @@ final class QuestLog implements Listener {
                                 ? "[Quests] Use /quests to open the Quests Board and begin your Starter Journey."
                                 : "§b[Квесты] §7Откройте доску квестов через §f/quests§7, чтобы начать путь новичка!";
                         } else {
-                            var contract=json.getAsJsonObject(); plugin.contracts.put(uuid,contract);
+                            var contract=json.getAsJsonObject(); remember(uuid,contract);
                             if (!contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
                                 autoAcceptAvailableQuestAsync(player);
                             } else {
@@ -503,7 +565,7 @@ final class QuestLog implements Listener {
     void openQuestsGui(Player player, int requestedChapter) {
         UUID uuid = player.getUniqueId();
         String username = player.getName();
-        player.sendMessage(plugin.languages.tr(player, "§b[Квесты] §7Загружаем доску квестов...", "[Quests] Loading quest board..."));
+        plugin.hud.notice(player, plugin.languages.tr(player, "§b[Квесты] §7Загружаем доску квестов...", "[Quests] Loading quest board..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             plugin.economy.flushEconomy(plugin.requestTimeout);
             String url = plugin.internalBase + "/economy/quests/overview";
@@ -514,7 +576,7 @@ final class QuestLog implements Listener {
             if (response == null || response.statusCode() != 200) {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     if (player.isOnline() && plugin.isAuthenticated(player)) {
-                        player.sendMessage(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§c[Квесты] Доска квестов временно недоступна. Попробуйте снова.",
                             "[Quests] The quest board is unavailable. Please try again."));
                     }
@@ -536,7 +598,7 @@ final class QuestLog implements Listener {
     private void startContractFromGui(Player player, String kind) {
         UUID uuid = player.getUniqueId();
         String username = player.getName();
-        player.sendMessage(plugin.languages.tr(player, "§b[Квесты] §7Активируем контракт: " + kind + "...", "[Quests] Starting contract: " + kind + "..."));
+        plugin.hud.notice(player, plugin.languages.tr(player, "§b[Квесты] §7Активируем контракт: " + kind + "...", "[Quests] Starting contract: " + kind + "..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             plugin.economy.flushEconomy(plugin.requestTimeout);
             var body = new com.google.gson.JsonObject();
@@ -549,21 +611,21 @@ final class QuestLog implements Listener {
                 if (!player.isOnline() || !plugin.isAuthenticated(player)) return;
                 boolean en = plugin.languages.isEnglish(player);
                 if (response == null) {
-                    player.sendMessage(en ? "[Quests] The panel is unavailable. Try again." : "§c[Квесты] Сайт временно недоступен. Попробуйте снова.");
+                    plugin.hud.notice(player, en ? "[Quests] The panel is unavailable. Try again." : "§c[Квесты] Сайт временно недоступен. Попробуйте снова.");
                     player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                 } else if (response.statusCode() == 429) {
-                    player.sendMessage(en ? "[Quests] Daily limit reached: two contracts per UTC day." : "§e[Квесты] Дневной лимит исчерпан: 2 контракта в сутки (UTC).");
+                    plugin.hud.notice(player, en ? "[Quests] Daily limit reached: two contracts per UTC day." : "§e[Квесты] Дневной лимит исчерпан: 2 контракта в сутки (UTC).");
                     player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                 } else if (response.statusCode() == 402) {
-                    player.sendMessage(en ? "[Quests] No funded coin reward is available. Coin shares renew at UTC midnight." : "§e[Квесты] Фонд монет на сегодня пуст. Обновление в 00:00 UTC.");
+                    plugin.hud.notice(player, en ? "[Quests] No coins left for quests today. New ones at 00:00 UTC." : "§e[Квесты] Фонд монет на сегодня пуст. Обновление в 00:00 UTC.");
                     player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                 } else if (response.statusCode() != 200) {
-                    player.sendMessage(en ? "[Quests] Cannot start this contract. Try again." : "§c[Квесты] Не удалось взять этот контракт. Попробуйте снова.");
+                    plugin.hud.notice(player, en ? "[Quests] Cannot start this contract. Try again." : "§c[Квесты] Не удалось взять этот контракт. Попробуйте снова.");
                     player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
                 } else {
                     try {
                         var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                        plugin.contracts.put(uuid, json);
+                        remember(uuid, json);
                         String startedKind = json.has("kind") ? json.get("kind").getAsString() : kind;
                         int target = json.get("target").getAsInt();
                         long reward = json.get("reward").getAsLong();
@@ -621,7 +683,7 @@ final class QuestLog implements Listener {
         com.google.gson.JsonObject active = overview.has("active_contract") && !overview.get("active_contract").isJsonNull()
             ? overview.getAsJsonObject("active_contract") : null;
         if (active != null) {
-            plugin.contracts.put(player.getUniqueId(), active);
+            remember(player.getUniqueId(), active);
         } else {
             plugin.contracts.remove(player.getUniqueId());
         }

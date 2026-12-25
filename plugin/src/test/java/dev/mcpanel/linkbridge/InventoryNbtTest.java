@@ -177,7 +177,22 @@ public final class InventoryNbtTest {
     }
     public static void main(String[] args) throws Exception {
         guide();
+        check(new AdminConsole.GrimAlert("weloeyes","MultiActionsC",8).equals(AdminConsole.grimAlert("Grim » weloeyes нарушил MultiActionsC (x8) sprinting=true")),"Russian anti-cheat alert is read");
+        check(new AdminConsole.GrimAlert(".Bed_1","Reach",3).equals(AdminConsole.grimAlert("§bGrim §8» §f.Bed_1 §bfailed §fReach* §f(x§c3§f) 3.2")),"English anti-cheat alert is read");
+        check(AdminConsole.grimAlert("[GrimAC] LuckPerms detected")==null&&AdminConsole.grimAlert("Steve нарушил правила")==null,"Other lines are not alerts");
+        try { check(java.nio.file.Files.readString(java.nio.file.Path.of("../mc-config/purpur/plugins/GrimAC/messages.yml")).contains("%player% &bнарушил"),"The alert wording matches GrimAC/messages.yml");
+            for(String line:java.nio.file.Files.readAllLines(java.nio.file.Path.of("../mc-config/purpur/plugins/GrimAC/punishments.yml"))) if(line.contains(" kick %player% ")) check(line.contains(" kick %player% "+AdminConsole.GRIM_KICK),"Every Grim kick is recognised");
+        } catch(java.io.IOException e){ throw new java.io.UncheckedIOException(e); }
+        check(Hud.noticeText("§c[Рейд] Нельзя").equals("§cНельзя")&&Hud.noticeText("[Mine] Wait").equals("Wait")&&Hud.noticeText("§aHi [x]").equals("§aHi [x]"),"A notice loses its tag");
+        check(Hud.fitsAboveHotbar("§c"+"a".repeat(80))&&!Hud.fitsAboveHotbar("a".repeat(81))&&!Hud.fitsAboveHotbar("a\nb"),"Long notices go to the chat");
+        check(QuestRules.missingProgress(1,3,0)==1,"A core placed before its quest completes it");
+        check(QuestRules.missingProgress(4,2,0)==2&&QuestRules.missingProgress(4,2,2)==0,"Earlier work is counted once");
+        check(QuestRules.missingProgress(4,3,2)==1&&QuestRules.missingProgress(4,0,1)==0,"Only what is missing is added");
         zones();
+        var ores=List.of(new MineOres.Mined(-1200,-20,33,1766000000000L,"minecraft:amethyst_cluster[facing=up,waterlogged=false]"),
+            new MineOres.Mined(5,40,-7,1766000000001L,"minecraft:copper_ore"));
+        check(ores.equals(MineOres.Mined.decode(MineOres.Mined.encode(ores))),"Mined ores survive a restart");
+        check(MineOres.Mined.decode("x|y|z;"+ores.get(1).encode()).equals(List.of(ores.get(1)))&&MineOres.Mined.decode(null).isEmpty(),"A broken ore does not cost the others");
         var trip=new MineTrip(125,"world",-10.5,64,1234.25,90,-12.5f);
         check(trip.equals(MineTrip.decode(trip.encode())),"A mine trip survives a restart");
         check(MineTrip.decode(null)==null&&MineTrip.decode("soon")==null&&MineTrip.decode("a|b|c|d|e|f|g")==null,"A broken mine trip is ignored");

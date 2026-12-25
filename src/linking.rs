@@ -107,14 +107,14 @@ pub(crate) fn audit_category(event: &str) -> &'static str {
         e if e.starts_with("anticheat") => "anticheat",
         "server_error" | "game_error" | "mail_failed" => "errors",
         e if e.starts_with("backup_") || e.starts_with("game_server_") => "server",
-        "player_joined" | "player_left" | "mine_entered" | "skin_uploaded" | "private_teleport"
+        "player_joined" | "player_left" | "mine_entered" | "mine_entry_cancelled" | "skin_uploaded" | "private_teleport"
         | "private_members_changed" | "territory_alert" | "chat_conversation_created"
         | "chat_members_added" => "activity",
         e if e.starts_with("clan_") => "activity",
         e if e.starts_with("market_") || e.starts_with("bank_") || e.starts_with("mail_")
             || e.starts_with("shop_") || e.starts_with("private_") || e.starts_with("admin_balance")
             || e.starts_with("admin_bank") || e.starts_with("admin_mail") || e.starts_with("admin_market")
-            || e == "quest_taken" => "economy",
+            || e.starts_with("head_money_") || e == "quest_taken" => "economy",
         e if e.starts_with("login_") || e.contains("password") || e.starts_with("email_")
             || e.contains("session") || e.contains("elevation") || e == "logout"
             || e == "account_registered" || e == "admin_login_unlocked" => "auth",

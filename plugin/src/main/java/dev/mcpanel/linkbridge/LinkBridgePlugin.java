@@ -101,6 +101,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final Languages languages = new Languages(this);
     final HelpMenu helpMenu = new HelpMenu(this);
     final ServerMenu serverMenu = new ServerMenu(this);
+    final MineOres mineOres = new MineOres(this);
+    final HeadMoney headMoney = new HeadMoney(this);
+    final MineLandings mineLandings = new MineLandings(this);
     final StaffMode staffMode = new StaffMode(this);
 
     static final String PREFIX = "[Link] ";
@@ -351,6 +354,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getPluginManager().registerEvents(menus, this);
         getServer().getPluginManager().registerEvents(economy, this);
         getServer().getPluginManager().registerEvents(mining, this);
+        getServer().getPluginManager().registerEvents(mineOres, this);
+        getServer().getPluginManager().registerEvents(headMoney, this);
         getServer().getPluginManager().registerEvents(bankMenu, this);
         getServer().getPluginManager().registerEvents(marketMenu, this);
         getServer().getPluginManager().registerEvents(mailbox, this);
@@ -579,7 +584,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
             if (overworld == null) {
-                player.sendMessage(languages.tr(player, "§c[RTP] Основной мир не найден.", "§c[RTP] Overworld not found."));
+                hud.notice(player, languages.tr(player, "§c[RTP] Основной мир не найден.", "§c[RTP] Overworld not found."));
                 return true;
             }
             boolean far = args.length >= 1 && args[0].equalsIgnoreCase("far");
@@ -587,10 +592,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             teleports.startTeleportWarmup(player, far ? "RTP Far" : "RTP", () -> {
                 rtpCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 3600_000L);
                 if (far) {
-                    player.sendMessage(languages.tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
+                    hud.notice(player, languages.tr(player, "§b[RTP] §7Ищу безопасную точку за пределами карты (1100–4800 блоков)...", "§b[RTP] §7Searching for a safe spot outside the map (1100-4800 blocks)..."));
                     teleports.teleportRandom(player, targetWorld, 1100.0, 4800.0, 10);
                 } else {
-                    player.sendMessage(languages.tr(player, "§b[RTP] §7Ищу безопасную точку в пределах карты (200–950 блоков)...", "§b[RTP] §7Searching for a safe spot inside the map (200-950 blocks)..."));
+                    hud.notice(player, languages.tr(player, "§b[RTP] §7Ищу безопасную точку в пределах карты (200–950 блоков)...", "§b[RTP] §7Searching for a safe spot inside the map (200-950 blocks)..."));
                     teleports.teleportRandom(player, targetWorld, 200.0, 950.0, 10);
                 }
             });
@@ -608,7 +613,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
             }
             if (overworld == null) {
-                player.sendMessage(languages.tr(player, "§c[Спавн] Мир спавна не найден.", "§c[Spawn] Spawn world not found."));
+                hud.notice(player, languages.tr(player, "§c[Спавн] Мир спавна не найден.", "§c[Spawn] Spawn world not found."));
                 return true;
             }
             org.bukkit.Location spawn = overworld.getSpawnLocation().clone();
@@ -625,10 +630,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     spawnBackLocations.put(player.getUniqueId(), origin);
                 }
                 player.playSound(spawn, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
-                player.sendMessage(canReturn
+                hud.notice(player, canReturn
                     ? languages.tr(player,
-                        "§b[Спавн] §7Вы телепортированы на спавн. Вернуться обратно: §f/back§7 (пока вы на спавне).",
-                        "§b[Spawn] §7Teleported to spawn. Return with §f/back§7 while inside spawn.")
+                        "§b[Спавн] §7Вы на спавне. Вернуться обратно: §f/back",
+                        "§b[Spawn] §7You are at spawn. Go back with §f/back")
                     : languages.tr(player, "§b[Спавн] §7Вы телепортированы на спавн.", "§b[Spawn] §7Teleported to spawn."));
             });
             return true;
@@ -636,14 +641,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (command.getName().equalsIgnoreCase("back")) {
             UUID backId = player.getUniqueId();
             if (pvpCombat.isInPvpCombat(player)) {
-                player.sendMessage(languages.tr(player,
+                hud.notice(player, languages.tr(player,
                     "§c[Назад] §7Нельзя телепортироваться в режиме PvP!",
                     "§c[Back] §7You cannot teleport while in PvP combat!"));
                 return true;
             }
             if (!spawnArea.isInSpawnZone(player.getWorld(), player.getLocation().getBlockX(), player.getLocation().getBlockZ())) {
                 spawnBackLocations.remove(backId);
-                player.sendMessage(languages.tr(player,
+                hud.notice(player, languages.tr(player,
                     "§e[Назад] §7Команда /back работает только пока вы на спавне после /spawn.",
                     "§e[Back] §7/back only works while you are still at spawn after /spawn."));
                 return true;
@@ -651,7 +656,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             org.bukkit.Location saved = spawnBackLocations.get(backId);
             if (saved == null || saved.getWorld() == null) {
                 spawnBackLocations.remove(backId);
-                player.sendMessage(languages.tr(player,
+                hud.notice(player, languages.tr(player,
                     "§e[Назад] §7Некуда возвращаться — сначала используйте /spawn из мира.",
                     "§e[Back] §7No previous location saved — use /spawn from outside spawn first."));
                 return true;
@@ -663,7 +668,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 if (!spawnArea.isInSpawnZone(player.getWorld(), player.getLocation().getBlockX(), player.getLocation().getBlockZ())) {
                     spawnBackLocations.remove(backId);
-                    player.sendMessage(languages.tr(player,
+                    hud.notice(player, languages.tr(player,
                         "§e[Назад] §7Вы покинули спавн — возврат отменён.",
                         "§e[Back] §7You left spawn — return cancelled."));
                     return;
@@ -671,7 +676,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 spawnBackLocations.remove(backId);
                 player.teleport(backTarget);
                 player.playSound(backTarget, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
-                player.sendMessage(languages.tr(player,
+                hud.notice(player, languages.tr(player,
                     "§a[Назад] §7Вы вернулись на прежнюю точку.",
                     "§a[Back] §7Returned to your previous location."));
             });
@@ -683,9 +688,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             org.bukkit.Location respawn = player.getRespawnLocation();
             if (respawn == null || respawn.getWorld() == null) {
-                player.sendMessage(languages.tr(player,
-                    "§e[Кровать] §7У вас не установлена точка возрождения (поспите в кровати или зарядите якорь).",
-                    "§e[Bed] §7You have no respawn point set (sleep in a bed or charge a respawn anchor)."));
+                hud.notice(player, languages.tr(player,
+                    "§e[Кровать] §7Точки возрождения нет: поспите в кровати или зарядите якорь.",
+                    "§e[Bed] §7No respawn point: sleep in a bed or charge a respawn anchor."));
                 return true;
             }
             org.bukkit.Location target = respawn.clone();
@@ -693,7 +698,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 spawnBedCooldownUntil.put(player.getUniqueId(), System.currentTimeMillis() + 60_000L);
                 player.teleport(target);
                 player.playSound(target, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.0f);
-                player.sendMessage(languages.tr(player, "§a[Кровать] §7Вы телепортированы к точке возрождения.", "§a[Bed] §7Teleported to your respawn point."));
+                hud.notice(player, languages.tr(player, "§a[Кровать] §7Вы телепортированы к точке возрождения.", "§a[Bed] §7Teleported to your respawn point."));
             });
             return true;
         }
@@ -720,7 +725,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         if(command.getName().equalsIgnoreCase("services")) {
             if(!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Услуги] Подождите пару секунд и повторите.", "[Economy] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Услуги] Подождите пару секунд и повторите.", "[Economy] Wait a few seconds and try again."));
                 return true;
             }
             economy.serviceCommand(player,args);return true;
@@ -733,7 +738,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Квесты] Подождите пару секунд и повторите.", "[Quests] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Квесты] Подождите пару секунд и повторите.", "[Quests] Wait a few seconds and try again."));
                 return true;
             }
             if (args.length == 0) {
@@ -785,7 +790,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("sell")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
                 return true;
             }
             marketMenu.sellCommand(player, args);
@@ -793,7 +798,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("market") || command.getName().equalsIgnoreCase("ah")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Маркет] Подождите пару секунд и повторите.", "[Market] Wait a few seconds and try again."));
                 return true;
             }
             marketMenu.marketCommand(player, args);
@@ -801,7 +806,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("ps") || command.getName().equalsIgnoreCase("private") || command.getName().equalsIgnoreCase("protection")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Приват] Подождите пару секунд и повторите.", "[Private] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Приват] Подождите пару секунд и повторите.", "[Private] Wait a few seconds and try again."));
                 return true;
             }
             privateCommands.psCommand(player, args);
@@ -809,7 +814,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("home")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Приват] Подождите пару секунд и повторите.", "[Private] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Приват] Подождите пару секунд и повторите.", "[Private] Wait a few seconds and try again."));
                 return true;
             }
             String targetIndex = (args.length >= 1) ? args[0] : "1";
@@ -818,7 +823,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("mine")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Mine] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Mine] Wait a few seconds and try again."));
                 return true;
             }
             mining.mineCommand(player, args);
@@ -826,7 +831,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("minershop")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Miners] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Miners] Wait a few seconds and try again."));
                 return true;
             }
             mining.minershopCommand(player, args);
@@ -834,7 +839,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("raid")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Рейд] Подождите пару секунд и повторите.", "[Raid] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Рейд] Подождите пару секунд и повторите.", "[Raid] Wait a few seconds and try again."));
                 return true;
             }
             raidShop.raidCommand(player, args);
@@ -842,7 +847,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("mail")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Почта] Подождите пару секунд и повторите.", "[Mail] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Почта] Подождите пару секунд и повторите.", "[Mail] Wait a few seconds and try again."));
                 return true;
             }
             mailbox.handleMailCommand(player, args);
@@ -850,7 +855,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("clan") || command.getName().equalsIgnoreCase("f") || command.getName().equalsIgnoreCase("faction") || command.getName().equalsIgnoreCase("clans")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Кланы] Подождите пару секунд и повторите.", "[Clan] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Кланы] Подождите пару секунд и повторите.", "[Clan] Wait a few seconds and try again."));
                 return true;
             }
             clans.handleClanCommand(player, args);
@@ -858,7 +863,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
         if (command.getName().equalsIgnoreCase("bank") || command.getName().equalsIgnoreCase("ebank") || command.getName().equalsIgnoreCase("webbank")) {
             if (!accounts.allowAttempt(player.getUniqueId())) {
-                player.sendMessage(languages.tr(player, "§e[Веб-банк] Подождите пару секунд и повторите.", "[Bank] Wait a few seconds and try again."));
+                hud.notice(player, languages.tr(player, "§e[Веб-банк] Подождите пару секунд и повторите.", "[Bank] Wait a few seconds and try again."));
                 return true;
             }
             bankMenu.handleBankCommand(player, args);
@@ -894,7 +899,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
         UUID uuid = player.getUniqueId();
         if (!accounts.allowAttempt(uuid)) {
-            player.sendMessage(languages.tr(player,
+            hud.notice(player, languages.tr(player,
                 "§e[Привязка] Слишком много попыток. Подождите пару секунд и повторите.",
                 PREFIX + "Too many attempts. Wait a few seconds and try again."));
             return true;
@@ -903,7 +908,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         String uuidText = uuid.toString();
         String username = player.getName();
 
-        player.sendMessage(languages.tr(player,
+        hud.notice(player, languages.tr(player,
             emailRequest ? "§b[Привязка] §7Проверяем привязанную почту..." : "§b[Привязка] §7Проверяем код привязки...",
             PREFIX + (emailRequest ? "Checking your linked website email..." : "Checking that code...")));
 
@@ -947,7 +952,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final Map<UUID, Long> activeMineExpeditions = new ConcurrentHashMap<>();
     final Map<UUID, Location> mineReturnLocations = new ConcurrentHashMap<>();
     final Map<UUID, net.kyori.adventure.bossbar.BossBar> expeditionBossBars = new ConcurrentHashMap<>();
-    final Map<Location, RegeneratingOreNode> regeneratingNodes = new ConcurrentHashMap<>();
     final Map<UUID, PlacedPrivateBlock> activeCoreGuis = new ConcurrentHashMap<>();
     final Map<UUID, PlacedPrivateBlock> activeGuiClickedCores = new ConcurrentHashMap<>();
     final Map<String, ActiveBreach> activeBreaches = new ConcurrentHashMap<>();

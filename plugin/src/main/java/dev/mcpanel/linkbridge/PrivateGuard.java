@@ -82,15 +82,13 @@ final class PrivateGuard implements Listener {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockForClient(player, block);
                     boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
-                    player.sendMessage(en
+                    plugin.hud.notice(player, en
                         ? "§c[Mine] You need a " + PickaxeRules.pickaxeName(oreTier, true) + " to extract this fuel crystal!"
                         : "§c[Шахта] Для добычи этого кристалла нужна «" + PickaxeRules.pickaxeName(oreTier, false) + "»!");
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_ANVIL_LAND, 0.5f, 0.5f);
                     return;
                 }
                 event.setCancelled(true);
-                Material orig = block.getType();
-                block.setType(Material.BEDROCK);
                 block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), plugin.customItems.createFuelCrystalItem(oreTier, plugin.languages.getPlayerLang(player)));
                 block.getWorld().playSound(block.getLocation(), org.bukkit.Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 1.0f, 1.0f);
                 long cooldownMs = switch (oreTier) {
@@ -100,7 +98,7 @@ final class PrivateGuard implements Listener {
                     case 4 -> 120_000L;
                     default -> 30_000L;
                 };
-                plugin.regeneratingNodes.put(block.getLocation(), new RegeneratingOreNode(orig, System.currentTimeMillis() + cooldownMs));
+                plugin.mineOres.mined(block, cooldownMs);
                 return;
             }
             if (block.getType() == Material.BEDROCK) {
@@ -118,9 +116,9 @@ final class PrivateGuard implements Listener {
         if (!PickaxeRules.canUseInWorld(heldProspectorTier, worldName)) {
             event.setCancelled(true);
             plugin.mining.resyncBlockForClient(player, block);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
-                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
+                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
             return;
         }
 
@@ -129,7 +127,7 @@ final class PrivateGuard implements Listener {
             if (!core.ownerUuid.equals(player.getUniqueId())) {
                 event.setCancelled(true);
                 plugin.mining.resyncBlockForClient(player, block);
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Приват] Только владелец (" + core.ownerName + ") может снять это ядро привата!",
                     "§c[Protected] Only the owner (" + core.ownerName + ") can dismantle this protection core!"));
                 return;
@@ -190,13 +188,13 @@ final class PrivateGuard implements Listener {
             event.setCancelled(true);
             plugin.mining.resyncBlockForClient(player, block);
             if (breach != null) {
-                player.sendActionBar(Component.text(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Рейд] Можно ломать только блоки, которые вы сами поставили во время рейда!",
-                    "§c[Raid] You can only break blocks you placed during the raid!")));
+                    "§c[Raid] You can only break blocks you placed during the raid!"));
             } else {
-                player.sendActionBar(Component.text(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+                    "§c[Protected] Zone owned by " + pb.ownerName + "!"));
             }
         }
     }
@@ -215,7 +213,7 @@ final class PrivateGuard implements Listener {
         if (worldName.equals("mine_world")) {
             event.setCancelled(true);
             plugin.mining.resyncBlockNextTick(player, block);
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Шахта] Нельзя ставить блоки в измерении шахты!",
                 "§c[Mine] You cannot place blocks in the Mining Dimension!"));
             return;
@@ -236,7 +234,7 @@ final class PrivateGuard implements Listener {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
                     item.setAmount(0);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Это чужое Ядро привата — оно привязано к владельцу.",
                         "§c[Private] That Protection Core belongs to another player and cannot be placed."));
                     return;
@@ -246,7 +244,7 @@ final class PrivateGuard implements Listener {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
                     plugin.privateBlocks.loadAllPlacedPrivateBlocks();
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Приват] Данные приватов загружаются, повторите установку через пару секунд.",
                         "§e[Private] Syncing ownership data, please try placing again in a moment."));
                     return;
@@ -257,7 +255,7 @@ final class PrivateGuard implements Listener {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
                     item.setAmount(0);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] У вас не куплено Ядро привата #" + blockIndex + "! Купите его через /ps buy.",
                         "§c[Private] You do not own Protection Core #" + blockIndex + "! Purchase one with /ps buy."));
                     return;
@@ -268,9 +266,9 @@ final class PrivateGuard implements Listener {
                 if (plugin.spawnArea.zoneTouchesSpawn(loc.getWorld(), loc.getBlockX(), loc.getBlockZ(), 8)) {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
-                    player.sendMessage(plugin.languages.tr(player,
-                        "§c[Приват] Слишком близко к спавну: зона привата не может заходить на спавн. Отойдите ещё на несколько блоков.",
-                        "§c[Private] Too close to spawn: a private zone cannot cover the spawn. Move a few blocks further away."));
+                    plugin.hud.notice(player, plugin.languages.tr(player,
+                        "§c[Приват] Слишком близко к спавну. Отойдите ещё на несколько блоков.",
+                        "§c[Private] Too close to spawn. Move a few blocks further away."));
                     return;
                 }
 
@@ -285,8 +283,8 @@ final class PrivateGuard implements Listener {
                 if (overlapping != null) {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
-                    player.sendMessage(plugin.languages.tr(player,
-                        "§c[Приват] Нельзя ставить ядро так близко к привату игрока " + overlapping.ownerName + " (зоны пересекаются)!",
+                    plugin.hud.notice(player, plugin.languages.tr(player,
+                        "§c[Приват] Слишком близко к привату игрока " + overlapping.ownerName + " (зоны пересекаются)!",
                         "§c[Private] You cannot place a core whose protection zone overlaps " + overlapping.ownerName + "'s territory!"));
                     return;
                 }
@@ -297,10 +295,10 @@ final class PrivateGuard implements Listener {
                     if (oldW != null && oldW.getBlockAt(alreadyPlaced.x, alreadyPlaced.y, alreadyPlaced.z).getType() == Material.LODESTONE) {
                         event.setCancelled(true);
                         plugin.mining.resyncBlockNextTick(player, block);
-                        player.sendMessage(String.format(Locale.ROOT,
+                        plugin.hud.notice(player, String.format(Locale.ROOT,
                             plugin.languages.tr(player,
-                                "§c[Приват] Ваше Ядро привата #%d уже стоит в %s (%d, %d, %d)! Сначала снимите его.",
-                                "§c[Private] Your Protection Core #%d is already placed at %s (%d, %d, %d)! Dismantle it first before placing another."),
+                                "§c[Приват] Ядро #%d уже стоит: %s (%d, %d, %d). Сначала снимите его.",
+                                "§c[Private] Core #%d is already placed: %s (%d, %d, %d). Remove it first."),
                             blockIndex, alreadyPlaced.world, alreadyPlaced.x, alreadyPlaced.y, alreadyPlaced.z));
                         return;
                     } else {
@@ -367,15 +365,15 @@ final class PrivateGuard implements Listener {
                 event.setCancelled(true);
                 plugin.mining.resyncBlockNextTick(player, block);
                 if (!inZone) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Рейдовый динамит можно ставить только в чужом привате во время рейда!",
                         "§c[Raid] Raid TNT can only be placed inside an enemy private zone during a raid!"));
                 } else if (isMember) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Нельзя ставить Рейдовый динамит в своём или союзном привате!",
                         "§c[Raid] You cannot place Raid TNT inside your own or allied territory!"));
                 } else {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Сначала начните рейд с помощью Пробивного заряда!",
                         "§c[Raid] Start the raid with a Breach Charge first!"));
                 }
@@ -403,7 +401,7 @@ final class PrivateGuard implements Listener {
                 if (block.getType() == Material.TNT) {
                     event.setCancelled(true);
                     plugin.mining.resyncBlockNextTick(player, block);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Для рейда используйте Рейдовый динамит (/raid)!",
                         "§c[Raid] Use Raid TNT (/raid) during a raid!"));
                     return;
@@ -445,16 +443,16 @@ final class PrivateGuard implements Listener {
                 }
                 event.setCancelled(true);
                 plugin.mining.resyncBlockNextTick(player, block);
-                player.sendActionBar(Component.text(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Рейд] Этот блок нельзя ставить во время рейда!",
-                    "§c[Raid] This block cannot be placed during a raid!")));
+                    "§c[Raid] This block cannot be placed during a raid!"));
                 return;
             }
             event.setCancelled(true);
             plugin.mining.resyncBlockNextTick(player, block);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Приват] Территория игрока " + pb.ownerName + "! Строить нельзя без рейда.",
-                "§c[Protected] Zone owned by " + pb.ownerName + "! Cannot build or place blocks without a raid.")));
+                "§c[Protected] Zone owned by " + pb.ownerName + "! Cannot build or place blocks without a raid."));
         }
     }
 
@@ -582,9 +580,9 @@ final class PrivateGuard implements Listener {
                 if (vehiclePb == null) vehiclePb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
                 if (vehiclePb != null && !plugin.clans.canAccessZone(player.getUniqueId(), vehiclePb)) {
                     event.setCancelled(true);
-                    player.sendActionBar(Component.text(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Нельзя ставить транспорт в чужом привате!",
-                        "§c[Protected] You cannot place vehicles inside someone else's territory!")));
+                        "§c[Protected] You cannot place vehicles inside someone else's territory!"));
                     return;
                 }
             }
@@ -597,26 +595,26 @@ final class PrivateGuard implements Listener {
                 event.setCancelled(true);
                 PlacedPrivateBlock targetZone = plugin.privateBlocks.getProtectingBlock(block.getLocation());
                 if (targetZone == null || targetZone.effectiveFuelSeconds() <= 0) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Пробивной заряд можно ставить только в активном чужом привате!",
                         "§c[Raid] Breach Charges can only be armed inside an active enemy territory!"));
                     return;
                 }
                 if (plugin.clans.canAccessZone(player.getUniqueId(), targetZone)) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Нельзя начать рейд на свой или союзный приват!",
                         "§c[Raid] You cannot raid your own or allied territory!"));
                     return;
                 }
                 if (plugin.activeBreaches.containsKey(targetZone.id)) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] Этот приват уже под рейдом!",
                         "§c[Raid] This zone is already breached!"));
                     return;
                 }
                 boolean alreadyPrimed = plugin.primedCharges.stream().anyMatch(pc -> pc.zoneId.equals(targetZone.id));
                 if (alreadyPrimed) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Рейд] На этом привате уже тикает Пробивной заряд!",
                         "§c[Raid] A breach charge is already ticking on this zone!"));
                     return;
@@ -626,7 +624,7 @@ final class PrivateGuard implements Listener {
                 Location armLoc = block.getLocation().clone().add(0.5, 0.5, 0.5);
                 plugin.primedCharges.add(new PrimedCharge(targetZone.id, armLoc, player.getUniqueId(), player.getName(), RaidRules.FUSE_SECONDS));
                 block.getWorld().playSound(armLoc, Sound.ENTITY_TNT_PRIMED, 1.0f, 1.0f);
-                player.sendMessage(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c§l[Рейд] Пробивной заряд установлен! Взрыв через " + RaidRules.FUSE_SECONDS + " сек. Отойдите!",
                     "§c§l[Raid] Breach Charge armed! Detonation in " + RaidRules.FUSE_SECONDS + " seconds! Stand back!"));
 
@@ -683,13 +681,13 @@ final class PrivateGuard implements Listener {
                 if (!PrivateRules.canStrangerInteract(typeName, underRaid)) {
                     event.setCancelled(true);
                     if (!underRaid && PrivateRules.canOpenInRaid(typeName)) {
-                        player.sendActionBar(Component.text(plugin.languages.tr(player,
-                            "§c[Приват] Сундуки закрыты! Начните рейд с помощью Пробивного заряда, чтобы их открыть.",
-                            "§c[Protected] Containers are locked! Arm a Breach Charge to raid them.")));
+                        plugin.hud.notice(player, plugin.languages.tr(player,
+                            "§c[Приват] Сундуки закрыты! Их открывает только Пробивной заряд.",
+                            "§c[Protected] Containers are locked! Arm a Breach Charge to raid them."));
                     } else {
-                        player.sendActionBar(Component.text(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§c[Приват] Нельзя использовать этот блок в чужом привате!",
-                            "§c[Protected] You cannot use this block inside someone else's territory!")));
+                            "§c[Protected] You cannot use this block inside someone else's territory!"));
                     }
                 }
             }
@@ -714,7 +712,7 @@ final class PrivateGuard implements Listener {
                     event.setCancelled(true);
                     PlacedPrivateBlock liveCore = core.effectivePrimary();
                     if (!liveCore.canDepositCrystal(fuelTier)) {
-                        player.sendMessage(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§c[Приват] Бак топлива Tier " + fuelTier + " уже заполнен до максимума (" + FuelRules.maxStoredFuel() / 3600L + "ч)!",
                             "§c[Private] Tier " + fuelTier + " fuel tank is already at maximum capacity (" + FuelRules.maxStoredFuel() / 3600L + "h)!"));
                         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
@@ -738,7 +736,7 @@ final class PrivateGuard implements Listener {
                 long duration = FuelRules.fuelDuration(tier);
                 long currentSeconds = liveCore.getTierSeconds(tier);
                 if (currentSeconds < duration) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Недостаточно топлива " + tier + " ур., чтобы забрать кристалл (нужно " + ExpeditionRules.formatDuration(duration) + ").",
                         "§c[Private] Not enough Tier " + tier + " fuel to withdraw a crystal (requires " + ExpeditionRules.formatDuration(duration) + ")."));
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
@@ -757,7 +755,7 @@ final class PrivateGuard implements Listener {
                         }
                     }
                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_ITEM_PICKUP, 1.0f, 1.2f);
-                    player.sendMessage(String.format(Locale.ROOT,
+                    plugin.hud.notice(player, String.format(Locale.ROOT,
                         plugin.languages.tr(player,
                             "§a[Приват] Выдано кристаллов %2$d ур.: %1$d шт.! Осталось этого уровня: %4$s",
                             "§a[Private] Withdrew %d Tier %d crystal%s! Remaining tier fuel: %s"),
@@ -772,7 +770,7 @@ final class PrivateGuard implements Listener {
                 int fuelTier = plugin.customItems.getFuelCrystalTier(cursor);
                 if (fuelTier > 0) {
                     if (!liveCore.canDepositCrystal(fuelTier)) {
-                        player.sendMessage(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§c[Приват] Бак топлива Tier " + fuelTier + " уже заполнен до максимума (" + FuelRules.maxStoredFuel() / 3600L + "ч)!",
                             "§c[Private] Tier " + fuelTier + " fuel tank is already at maximum capacity (" + FuelRules.maxStoredFuel() / 3600L + "h)!"));
                         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
@@ -799,16 +797,16 @@ final class PrivateGuard implements Listener {
                     }
                 }
                 if (foundFullOnly) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Приват] Все найденные кристаллы относятся к тирам, которые уже заполнены до " + FuelRules.maxStoredFuel() / 3600L + "ч!",
                         "§c[Private] Available crystals belong to tiers already at the " + FuelRules.maxStoredFuel() / 3600L + "h cap!"));
                     player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
                     return;
                 }
 
-                player.sendMessage(plugin.languages.tr(player,
-                    "§e[Приват] Возьмите топливный кристалл (Угольный, Кобальтовый, Багровый, Астральный) или держите его в инвентаре и нажмите на воронку!",
-                    "§e[Private] Pick up a fuel crystal (Ember, Cobalt, Crimson, Void) or have one in inventory, then click the hopper!"));
+                plugin.hud.notice(player, plugin.languages.tr(player,
+                    "§e[Приват] Нужен топливный кристалл из шахты: возьмите его и нажмите на воронку.",
+                    "§e[Private] You need a fuel crystal from the mine: take it and click the hopper."));
                 player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
             } else if (slot == 22) {
                 PlacedPrivateBlock clicked = plugin.activeGuiClickedCores.getOrDefault(player.getUniqueId(), liveCore);
@@ -848,9 +846,9 @@ final class PrivateGuard implements Listener {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             if (breach == null) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+                    "§c[Protected] Zone owned by " + pb.ownerName + "!"));
                 return;
             }
             if (plugin.privateBlocks.getPlacedCoreAt(targetBlock.getLocation()) != null) {
@@ -1005,9 +1003,9 @@ final class PrivateGuard implements Listener {
             ItemStack item = event.getPlayer().getInventory().getItem(event.getHand());
             if (plugin.customItems.isProtectionCoreItem(item)) {
                 event.setCancelled(true);
-                event.getPlayer().sendActionBar(Component.text(plugin.languages.tr(event.getPlayer(),
+                plugin.hud.notice(event.getPlayer(), plugin.languages.tr(event.getPlayer(),
                     "§c[Приват] Ядро привата нельзя помещать в рамки или на стойки.",
-                    "§c[Private] Protection Cores cannot be placed into item frames or armor stands.")));
+                    "§c[Private] Protection Cores cannot be placed into item frames or armor stands."));
             }
         }
     }

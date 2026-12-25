@@ -83,6 +83,65 @@ final class Hud {
         player.sendActionBar(Component.text(message));
     }
 
+    /** Longest text that still fits above the hotbar on a usual screen. */
+    static final int NOTICE_LENGTH = 80;
+    private static final java.util.regex.Pattern NOTICE_TAG = java.util.regex.Pattern.compile("^((?:§.)*)\\[[^\\]]+\\]\\s*");
+    private final Map<UUID, ActionBarEntry> chatNotices = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The text without its [Tag]: above the hotbar every letter counts. */
+    static String noticeText(String message) {
+        return NOTICE_TAG.matcher(message).replaceFirst("$1");
+    }
+
+    static boolean fitsAboveHotbar(String text) {
+        return text.indexOf('\n') < 0 && text.replaceAll("§.", "").length() <= NOTICE_LENGTH;
+    }
+
+    /**
+     * A short answer to what the player just did: a refusal, "wait", "teleporting". It is shown
+     * above the hotbar, so the chat stays free for people. With a menu open that line is hidden
+     * behind it, and a long text does not fit there; both go to the chat.
+     */
+    void notice(Player player, String message) {
+        if (player == null || message == null || message.isBlank()) return;
+        if (!plugin.getServer().isPrimaryThread()) {
+            if (plugin.isEnabled()) plugin.getServer().getScheduler().runTask(plugin, () -> notice(player, message));
+            return;
+        }
+        if (!player.isOnline()) return;
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        String text = noticeText(message);
+        var open = player.getOpenInventory().getType();
+        boolean menuOpen = open != org.bukkit.event.inventory.InventoryType.CRAFTING && open != org.bukkit.event.inventory.InventoryType.CREATIVE;
+        if (menuOpen || !fitsAboveHotbar(text)) {
+            var last = chatNotices.get(uuid);
+            if (last != null && now < last.expiresAtMs() && last.message().equals(message)) return;
+            chatNotices.put(uuid, new ActionBarEntry(0, now + 3000L, message));
+            player.sendMessage(message);
+            return;
+        }
+        long shownMs = Math.clamp(2000L + 45L * text.length(), 2500L, 5000L);
+        var entry = new ActionBarEntry(LinkBridgePlugin.AB_PRIO_CRITICAL, now + shownMs, text);
+        plugin.activeActionBars.put(uuid, entry);
+        player.sendActionBar(Component.text(text));
+        // The game fades the line after two seconds; a longer text needs more time to read.
+        new org.bukkit.scheduler.BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!player.isOnline() || plugin.activeActionBars.get(uuid) != entry || System.currentTimeMillis() + 1000L > entry.expiresAtMs()) {
+                    cancel();
+                    return;
+                }
+                player.sendActionBar(Component.text(text));
+            }
+        }.runTaskTimer(plugin, 20L, 20L);
+    }
+
+    void forgetNotices(UUID uuid) {
+        chatNotices.remove(uuid);
+    }
+
     void actionBarCommand(Player player, String[] args) {
         UUID uuid = player.getUniqueId();
         boolean currentlyDisabled = isActionBarDisabled(player);
@@ -115,8 +174,8 @@ final class Hud {
                 player.getPersistentDataContainer().set(plugin.actionBarOffKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
             }
             player.sendMessage(plugin.languages.tr(player,
-                "§b[ActionBar] §eПодсказки скрыты (PvP и таймер телепорта останутся). §7Вернуть: §f/ab",
-                "§b[ActionBar] §eHints hidden (PvP and teleport timers remain). §7Restore: §f/ab"));
+                "§b[ActionBar] §eПодсказки скрыты (ответы на действия, PvP и таймер телепорта останутся). §7Вернуть: §f/ab",
+                "§b[ActionBar] §eHints hidden (answers to your actions, PvP and teleport timers remain). §7Restore: §f/ab"));
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
         }
     }

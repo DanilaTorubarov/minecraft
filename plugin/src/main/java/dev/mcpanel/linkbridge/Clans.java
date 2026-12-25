@@ -263,7 +263,7 @@ final class Clans {
             case "sethome" -> {
                 Location loc = player.getLocation();
                 if ("mine_world".equals(loc.getWorld().getName())) {
-                    player.sendMessage(en ? "§c[Clan] You cannot set a clan home inside the Mining Dimension." : "§c[Клан] Нельзя устанавливать точку дома клана в измерении шахты.");
+                    plugin.hud.notice(player, en ? "§c[Clan] You cannot set a clan home inside the Mining Dimension." : "§c[Клан] Нельзя устанавливать точку дома клана в измерении шахты.");
                     return;
                 }
                 var body = new com.google.gson.JsonObject();
@@ -286,11 +286,11 @@ final class Clans {
 
             case "home" -> {
                 if ("mine_world".equals(player.getWorld().getName())) {
-                    player.sendMessage(en ? "§c[Clan] You cannot use /clan home inside the Mining Dimension. Leave first or use /mine leave." : "§c[Клан] Нельзя использовать /clan home в шахте. Сначала выйдите (/mine leave).");
+                    plugin.hud.notice(player, en ? "§c[Clan] /clan home does not work in the mine. Leave first: /mine leave" : "§c[Клан] В шахте /clan home не работает. Сначала выйдите: /mine leave");
                     return;
                 }
                 if (plugin.pvpCombat.isInPvpCombat(player)) {
-                    player.sendMessage(en
+                    plugin.hud.notice(player, en
                         ? "§c[Clan] You cannot teleport to clan home while in PvP combat!"
                         : "§c[Клан] Нельзя телепортироваться на базу клана в режиме PvP!");
                     return;
@@ -299,37 +299,37 @@ final class Clans {
                 long now = System.currentTimeMillis();
                 if (now - lastCombat < 10_000L) {
                     long waitSec = (10_000L - (now - lastCombat) + 999) / 1000;
-                    player.sendMessage(en
+                    plugin.hud.notice(player, en
                         ? "§c[Clan] You cannot teleport to clan home while in combat! Wait " + waitSec + "s."
                         : "§c[Клан] Нельзя телепортироваться на базу клана во время боя! Подождите " + waitSec + " с.");
                     return;
                 }
                 if (plugin.activeTeleportWarmups.containsKey(playerUuid)) {
-                    player.sendMessage(en ? "§e[Clan] You already have an active teleport warmup in progress." : "§e[Клан] У вас уже идёт отсчёт телепортации.");
+                    plugin.hud.notice(player, en ? "§e[Clan] You already have an active teleport warmup in progress." : "§e[Клан] У вас уже идёт отсчёт телепортации.");
                     return;
                 }
                 UUID clanId = playerToClanId.get(playerUuid);
                 if (clanId == null) {
-                    player.sendMessage(en ? "§c[Clan] You are not in a clan." : "§c[Клан] Вы не состоите в клане.");
+                    plugin.hud.notice(player, en ? "§c[Clan] You are not in a clan." : "§c[Клан] Вы не состоите в клане.");
                     return;
                 }
                 ClanCacheEntry clan = clansById.get(clanId);
                 if (clan == null || clan.home() == null) {
-                    player.sendMessage(en ? "§c[Clan] Your clan has not set a home point yet! Leaders can use /clan sethome." : "§c[Клан] Точка дома клана ещё не задана! Лидер может поставить её через /clan sethome.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Your clan has no home yet. The leader sets it: /clan sethome" : "§c[Клан] У клана ещё нет дома. Лидер ставит его: /clan sethome");
                     return;
                 }
                 ClanHome h = clan.home();
                 if ("mine_world".equals(h.world())) {
-                    player.sendMessage(en ? "§c[Clan] Invalid clan home world." : "§c[Клан] Некорректный мир точки дома клана.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Invalid clan home world." : "§c[Клан] Некорректный мир точки дома клана.");
                     return;
                 }
                 World w = plugin.getServer().getWorld(h.world());
                 if (w == null) {
-                    player.sendMessage(en ? "§c[Clan] Home world is currently unavailable." : "§c[Клан] Мир базы клана сейчас недоступен.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Home world is currently unavailable." : "§c[Клан] Мир базы клана сейчас недоступен.");
                     return;
                 }
                 Location targetLoc = new Location(w, h.x(), h.y(), h.z(), h.yaw(), h.pitch());
-                player.sendMessage(en ? "§a[Clan] Teleporting to clan home..." : "§a[Клан] Телепортация на базу клана...");
+                plugin.hud.notice(player, en ? "§a[Clan] Teleporting to clan home..." : "§a[Клан] Телепортация на базу клана...");
                 player.teleport(targetLoc);
                 player.playSound(targetLoc, Sound.ITEM_CHORUS_FRUIT_TELEPORT, 1.0f, 1.0f);
                 player.spawnParticle(Particle.PORTAL, targetLoc.clone().add(0, 1, 0), 30);
@@ -338,7 +338,7 @@ final class Clans {
             case "bank", "bal", "balance" -> {
                 UUID clanId = playerToClanId.get(playerUuid);
                 if (clanId == null) {
-                    player.sendMessage(en ? "§c[Clan] You are not in a clan." : "§c[Клан] Вы не состоите в клане.");
+                    plugin.hud.notice(player, en ? "§c[Clan] You are not in a clan." : "§c[Клан] Вы не состоите в клане.");
                     return;
                 }
                 if (args.length >= 3 && (args[1].equalsIgnoreCase("deposit") || args[1].equalsIgnoreCase("withdraw"))) {
@@ -347,7 +347,7 @@ final class Clans {
                     try {
                         amount = Long.parseLong(args[2].trim());
                     } catch (NumberFormatException e) {
-                        player.sendMessage(en ? "§c[Clan] Please enter a valid number of coins." : "§c[Клан] Введите корректное число монет.");
+                        plugin.hud.notice(player, en ? "§c[Clan] Please enter a valid number of coins." : "§c[Клан] Введите корректное число монет.");
                         return;
                     }
                     var body = new com.google.gson.JsonObject();
@@ -370,7 +370,7 @@ final class Clans {
                            : "§6[Казна клана] §eКлан §b[%s]§e: §6%s монет§e. Используйте §a/clan bank deposit <сумма> §eили §a/clan bank withdraw <сумма>§e.",
                         clan.tag(), String.format(Locale.ROOT, "%,d", clan.coins())));
                 } else {
-                    player.sendMessage(en ? "§c[Clan] Clan information is refreshing, try again in a moment." : "§c[Клан] Данные клана обновляются, попробуйте через секунду.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Clan information is refreshing, try again in a moment." : "§c[Клан] Данные клана обновляются, попробуйте через секунду.");
                 }
             }
 
@@ -382,12 +382,12 @@ final class Clans {
                     targetClanId = playerToClanId.get(playerUuid);
                 }
                 if (targetClanId == null) {
-                    player.sendMessage(en ? "§c[Clan] Clan not found." : "§c[Клан] Клан не найден.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Clan not found." : "§c[Клан] Клан не найден.");
                     return;
                 }
                 ClanCacheEntry clan = clansById.get(targetClanId);
                 if (clan == null) {
-                    player.sendMessage(en ? "§c[Clan] Clan not found." : "§c[Клан] Клан не найден.");
+                    plugin.hud.notice(player, en ? "§c[Clan] Clan not found." : "§c[Клан] Клан не найден.");
                     return;
                 }
                 player.sendMessage(String.format(Locale.ROOT, en ? "§6§l==== [Clan: [%s] %s] ====" : "§6§l==== [Клан: [%s] %s] ====", clan.tag(), clan.name()));
@@ -454,12 +454,12 @@ final class Clans {
                 });
             } catch (Exception e) {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    if (player.isOnline()) player.sendMessage(plugin.languages.tr(player, "§c[Клан] Ошибка разбора ответа сервера.", "§c[Clan] Error parsing server response."));
+                    if (player.isOnline()) plugin.hud.notice(player, plugin.languages.tr(player, "§c[Клан] Ошибка разбора ответа сервера.", "§c[Clan] Error parsing server response."));
                 });
             }
         } else {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (player.isOnline()) player.sendMessage(plugin.languages.tr(player, "§c[Клан] Не удалось связаться с сервером.", "§c[Clan] Failed to communicate with server."));
+                if (player.isOnline()) plugin.hud.notice(player, plugin.languages.tr(player, "§c[Клан] Не удалось связаться с сервером.", "§c[Clan] Failed to communicate with server."));
             });
         }
     }

@@ -33,9 +33,9 @@ final class Casino {
         if (loc.getWorld() == null || !CasinoRules.isInsideCasinoZone(
                 loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ())) {
             player.playSound(loc, Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-            player.sendMessage(plugin.languages.tr(player,
-                "§c[Казино] §7Игры доступны только в игровой зоне на спавне: §e(-7, 156, -57) .. (7, 162, -35)§7!",
-                "§c[Casino] §7Games are only available inside the spawn casino zone: §e(-7, 156, -57) .. (7, 162, -35)§7!"));
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§c[Казино] §7Играть можно только в казино на спавне: §e(-7, 156, -57) .. (7, 162, -35)§7!",
+                "§c[Casino] §7Games only work in the casino at spawn: §e(-7, 156, -57) .. (7, 162, -35)§7!"));
             return;
         }
         String lowerLabel = label != null ? label.toLowerCase(Locale.ROOT) : "";
@@ -51,6 +51,28 @@ final class Casino {
         openCasinoMenuAsync(player, mode);
     }
 
+    /** The highest bet the casino pool allows right now; it can be lower than the rules say. */
+    private volatile long maxBetNow = Long.MAX_VALUE;
+
+    /** Says why a bet was refused. Games are played with web bank coins, not pocket ones. */
+    private void tellRefusal(Player player, java.net.http.HttpResponse<String> response, long bet, long balance) {
+        boolean en = plugin.languages.isEnglish(player);
+        int status = response == null ? 0 : response.statusCode();
+        String text = switch (status) {
+            case 409 -> balance < bet
+                ? (en ? "Not enough coins in the web bank: " + ServerRules.number(balance, true) + ". Add some: §f/bank deposit <amount>"
+                      : "В веб-банке не хватает монет: " + ServerRules.number(balance, false) + ". Пополнить: §f/bank deposit <сумма>")
+                : (en ? "The balance has changed. Open the game again." : "Баланс изменился. Откройте игру ещё раз.");
+            case 400 -> bet > maxBetNow
+                ? (en ? "The highest bet now is " + ServerRules.number(maxBetNow, true) + " coins."
+                      : "Сейчас ставка не может быть больше " + ServerRules.number(maxBetNow, false) + " монет.")
+                : (en ? "This bet is too high right now. Lower it." : "Сейчас такая ставка слишком большая. Уменьшите её.");
+            case 404 -> en ? "Link your account first: §f/website link <code>" : "Сначала привяжите аккаунт: §f/website link <код>";
+            default -> en ? "The game server is not answering. Try again." : "Сервер игр не отвечает. Попробуйте ещё раз.";
+        };
+        plugin.hud.notice(player, "§c" + text);
+    }
+
     private void openCasinoMenuAsync(Player player, String mode) {
         UUID uuid = player.getUniqueId();
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -60,7 +82,7 @@ final class Casino {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (!player.isOnline() || !plugin.isAuthenticated(player)) return;
                 if (resp == null) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Казино] §7Сервер панели недоступен. Попробуйте позже.",
                         "§c[Casino] §7Panel server is unavailable. Try again later."));
                     return;
@@ -72,7 +94,7 @@ final class Casino {
                     return;
                 }
                 if (resp.statusCode() != 200) {
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§c[Казино] §7Не удалось открыть игры (" + resp.statusCode() + ").",
                         "§c[Casino] §7Could not open games (" + resp.statusCode() + ")."));
                     return;
@@ -80,6 +102,7 @@ final class Casino {
                 try {
                     var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
                     long balance = json.has("balance") ? json.get("balance").getAsLong() : 0L;
+                    if (json.has("max_bet")) maxBetNow = json.get("max_bet").getAsLong();
                     com.google.gson.JsonObject activeMines = (json.has("active_mines") && json.get("active_mines").isJsonObject())
                         ? json.getAsJsonObject("active_mines") : null;
                     if ("roulette".equals(mode)) {
@@ -266,7 +289,9 @@ final class Casino {
             renderLuckyChestGui(player, holder);
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.0f);
             UUID uuid = player.getUniqueId();
-            String clientId = UUID.randomUUID().toString();
+            // A spin whose answer was lost is shown on the next click, not paid for again.
+            if (holder.unansweredSpin == null) holder.unansweredSpin = UUID.randomUUID().toString();
+            String clientId = holder.unansweredSpin;
             plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
                 var body = new com.google.gson.JsonObject();
                 body.addProperty("uuid", uuid.toString());
@@ -274,24 +299,13 @@ final class Casino {
                 body.addProperty("client_id", clientId);
                 var resp = plugin.post(plugin.internalBase + "/minigames/chest/spin", body.toString(), plugin.requestTimeout);
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    if (resp != null && resp.statusCode() < 500) holder.unansweredSpin = null;
                     if (!player.isOnline()) return;
                     if (resp == null || resp.statusCode() != 200) {
                         holder.spinning = false;
                         renderLuckyChestGui(player, holder);
                         player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-                        if (resp != null && resp.statusCode() == 402) {
-                            player.sendMessage(plugin.languages.tr(player,
-                                "§c[Казино] §7Недостаточно монет в Веб-банке! Пополните через /bank deposit.",
-                                "§c[Casino] §7Insufficient Web Bank balance! Use /bank deposit."));
-                        } else if (resp != null && resp.statusCode() == 404) {
-                            player.sendMessage(plugin.languages.tr(player,
-                                "§e[Казино] §7Привяжите аккаунт к сайту: /website link <код>.",
-                                "§e[Casino] §7Link your account first: /website link <code>."));
-                        } else {
-                            player.sendMessage(plugin.languages.tr(player,
-                                "§c[Казино] §7Не удалось сделать спин.",
-                                "§c[Casino] §7Spin failed."));
-                        }
+                        tellRefusal(player, resp, bet, holder.balance);
                         return;
                     }
                     try {
@@ -455,6 +469,13 @@ final class Casino {
         inv.setItem(52, casinoItem(Material.ARROW, en ? "§7← Back to Casino" : "§7← В меню казино", List.of()));
     }
 
+    private void moveFailed(Player player) {
+        player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
+        plugin.hud.notice(player, plugin.languages.tr(player,
+            "§cХод не прошёл. Показываем поле заново.", "§cThe move did not go through. Showing the field again."));
+        openCasinoMenuAsync(player, "mines");
+    }
+
     void handleMinesweeperClick(Player player, MinesweeperHolder holder, int slot) {
         if (holder.busy) return;
         if (slot == 52) {
@@ -493,15 +514,7 @@ final class Casino {
                         if (!player.isOnline()) return;
                         if (resp == null || resp.statusCode() != 200) {
                             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-                            if (resp != null && resp.statusCode() == 402) {
-                                player.sendMessage(plugin.languages.tr(player,
-                                    "§c[Сапёр] §7Недостаточно монет в Веб-банке!",
-                                    "§c[Minesweeper] §7Insufficient Web Bank balance!"));
-                            } else {
-                                player.sendMessage(plugin.languages.tr(player,
-                                    "§c[Сапёр] §7Не удалось начать игру.",
-                                    "§c[Minesweeper] §7Failed to start game."));
-                            }
+                            tellRefusal(player, resp, bet, holder.balance);
                             return;
                         }
                         try {
@@ -544,6 +557,8 @@ final class Casino {
                                 "§a[Minesweeper] §fCashed out §6+" + ScoreboardRules.formatCoins(payout) + " coins!"));
                             renderMinesweeperGui(player, holder);
                         } catch (Exception ignored) {}
+                    } else {
+                        moveFailed(player);
                     }
                 });
             });
@@ -589,6 +604,8 @@ final class Casino {
                         }
                         renderMinesweeperGui(player, holder);
                     } catch (Exception ignored) {}
+                } else {
+                    moveFailed(player);
                 }
             });
         });

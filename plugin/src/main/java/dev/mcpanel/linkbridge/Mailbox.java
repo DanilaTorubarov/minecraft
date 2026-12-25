@@ -80,13 +80,13 @@ final class Mailbox implements Listener {
 
     void mailCommand(Player player) {
         UUID uuid = player.getUniqueId();
-        player.sendMessage(plugin.languages.tr(player, "§7[Почта] Загрузка посылок...", "§7[Mail] Loading parcels..."));
+        plugin.hud.notice(player, plugin.languages.tr(player, "§7[Почта] Загрузка посылок...", "§7[Mail] Loading parcels..."));
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             var resp = plugin.post(plugin.internalBase + "/mail/pending", "{\"uuid\":\"" + uuid + "\"}", plugin.requestTimeout);
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (!player.isOnline()) return;
                 if (resp == null || resp.statusCode() != 200) {
-                    player.sendMessage(plugin.languages.tr(player, "§c[Почта] Не удалось загрузить посылки.", "§c[Mail] Failed to load parcels."));
+                    plugin.hud.notice(player, plugin.languages.tr(player, "§c[Почта] Не удалось загрузить посылки.", "§c[Mail] Failed to load parcels."));
                     return;
                 }
                 try {
@@ -101,7 +101,7 @@ final class Mailbox implements Listener {
                     }
                     lastKnownPendingMailCount.put(uuid, arr.size());
                     if (arr.isEmpty()) {
-                        player.sendMessage(plugin.languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending parcels."));
+                        plugin.hud.notice(player, plugin.languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending parcels."));
                         return;
                     }
                     var inv = plugin.getServer().createInventory(null, 54, Component.text(MAIL_GUI_TITLE));
@@ -139,7 +139,7 @@ final class Mailbox implements Listener {
                     inv.setItem(49, claimAll);
                     player.openInventory(inv);
                 } catch (Exception e) {
-                    player.sendMessage(plugin.languages.tr(player, "§c[Почта] Ошибка при открытии почты.", "§c[Mail] Error opening mailbox."));
+                    plugin.hud.notice(player, plugin.languages.tr(player, "§c[Почта] Ошибка при открытии почты.", "§c[Mail] Error opening mailbox."));
                 }
             });
         });
@@ -195,7 +195,7 @@ final class Mailbox implements Listener {
         UUID uuid = player.getUniqueId();
         String uuidStr = uuid.toString();
         boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
-        player.sendMessage(en ? "§e[Mail] Opening your postal inbox..." : "§e[Почта] Открытие почтового ящика...");
+        plugin.hud.notice(player, en ? "§e[Mail] Opening your postal inbox..." : "§e[Почта] Открытие почтового ящика...");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 var body = new com.google.gson.JsonObject();
@@ -392,12 +392,12 @@ final class Mailbox implements Listener {
                                     enNow ? "§6§l[Mail] §eYou have §b%d§e pending delivery(ies). Type §a/mail claim§e to collect them."
                                           : "§6§l[Почта] §eУ вас §b%d§e ожидающих посылок. Напишите §a/mail claim§e, чтобы забрать.", count));
                             } else {
-                                player.sendMessage(enNow ? "§e[Mail] You have no pending deliveries." : "§e[Почта] У вас нет ожидающих посылок.");
+                                plugin.hud.notice(player, enNow ? "§e[Mail] You have no pending deliveries." : "§e[Почта] У вас нет ожидающих посылок.");
                             }
                         });
                     } else {
                         plugin.getServer().getScheduler().runTask(plugin, () -> {
-                            if (player.isOnline()) player.sendMessage(plugin.languages.tr(player, "§c[Почта] Не удалось проверить посылки. Попробуйте позже.", "§c[Mail] Could not check deliveries. Try again shortly."));
+                            if (player.isOnline()) plugin.hud.notice(player, plugin.languages.tr(player, "§c[Почта] Не удалось проверить посылки. Попробуйте позже.", "§c[Mail] Could not check deliveries. Try again shortly."));
                         });
                     }
                 } catch (Exception e) {
@@ -407,7 +407,7 @@ final class Mailbox implements Listener {
             return;
         }
 
-        player.sendMessage(en ? "§6§l[Mail] §eChecking for pending deliveries..." : "§6§l[Почта] §eПроверяем входящие посылки...");
+        plugin.hud.notice(player, en ? "§6§l[Mail] §eChecking for pending deliveries..." : "§6§l[Почта] §eПроверяем входящие посылки...");
         claimMail(player, null);
     }
 
@@ -480,7 +480,7 @@ final class Mailbox implements Listener {
                         "§c[Почта] Не удалось забрать часть посылок. Они сохранены, попробуйте позже.",
                         "§c[Mail] Some parcels could not be claimed. They are safe; try again shortly."));
                 } else if (count == 0) {
-                    player.sendMessage(plugin.languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending deliveries."));
+                    plugin.hud.notice(player, plugin.languages.tr(player, "§e[Почта] У вас нет ожидающих посылок.", "§e[Mail] You have no pending deliveries."));
                 }
             });
         });

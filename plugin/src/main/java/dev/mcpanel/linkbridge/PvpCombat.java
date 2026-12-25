@@ -99,7 +99,7 @@ final class PvpCombat implements Listener {
                 Player oppPlayer = plugin.getServer().getPlayer(opponentUuid);
                 if (oppPlayer != null && oppPlayer.isOnline()) {
                     hidePvpBossBar(oppPlayer);
-                    oppPlayer.sendActionBar(Component.text(plugin.languages.tr(oppPlayer, ruMessage, enMessage)));
+                    plugin.hud.notice(oppPlayer, plugin.languages.tr(oppPlayer, ruMessage, enMessage));
                     oppPlayer.playSound(oppPlayer.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.35f);
                 } else {
                     pvpBossBars.remove(opponentUuid);
@@ -165,11 +165,9 @@ final class PvpCombat implements Listener {
         }
 
         if (freshEntry) {
-            player.sendMessage(plugin.languages.tr(player,
-                "§c⚔ Вы вошли в PvP режим с §f" + opponent.getName()
-                    + " §cна 30 секунд! Выход из игры приведёт к смерти и потере вещей.",
-                "§c⚔ You entered PvP combat with §f" + opponent.getName()
-                    + " §cfor 30 seconds! Logging out will kill you and drop your items."));
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§c⚔ Бой с §f" + opponent.getName() + "§c: не выходите из игры 30 секунд!",
+                "§c⚔ Fighting §f" + opponent.getName() + "§c: do not leave the game for 30 seconds!"));
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 0.7f);
         }
     }
@@ -185,9 +183,9 @@ final class PvpCombat implements Listener {
                 if (plugin.pvpCombatTags.remove(uuid, tag)) {
                     if (player != null && player.isOnline()) {
                         hidePvpBossBar(player);
-                        player.sendActionBar(Component.text(plugin.languages.tr(player,
+                        plugin.hud.notice(player, plugin.languages.tr(player,
                             "§a✔ PvP режим окончен — можно безопасно выходить.",
-                            "§a✔ PvP combat ended — you may safely log out.")));
+                            "§a✔ PvP combat ended — you may safely log out."));
                         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.4f);
                     } else {
                         pvpBossBars.remove(uuid);
@@ -322,6 +320,7 @@ final class PvpCombat implements Listener {
         clearOpponentPvpIfSoleTarget(tag.opponentUuid(), uuid,
             "§a⚔ Противник вышел и погиб — PvP режим снят!",
             "§a⚔ Opponent logged out and died — PvP combat ended!");
+        plugin.headMoney.leftDuringFight(uuid, tag.opponentUuid());
         player.setHealth(0.0);
         for (Player recipient : plugin.getServer().getOnlinePlayers()) {
             recipient.sendMessage(Component.text(plugin.languages.tr(recipient,
@@ -390,12 +389,9 @@ final class PvpCombat implements Listener {
         if (PvpCombatRules.isBlockedCommand(event.getMessage())) {
             long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c⚔ Команда заблокирована в PvP (" + secs + "с)!",
-                "§c⚔ Command blocked during PvP (" + secs + "s)!")));
-            player.sendMessage(plugin.languages.tr(player,
-                "§c⚔ Нельзя использовать эту команду в PvP режиме! Осталось: §f" + secs + "с§c.",
-                "§c⚔ You cannot use that command during PvP combat! Remaining: §f" + secs + "s§c."));
+                "§c⚔ Command blocked during PvP (" + secs + "s)!"));
         }
     }
 
@@ -408,9 +404,9 @@ final class PvpCombat implements Listener {
         if (tag != null) {
             long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c⚔ Элитры отключены в PvP режиме (" + secs + "с)!",
-                "§c⚔ Elytra gliding is disabled during PvP (" + secs + "s)!")));
+                "§c⚔ Elytra gliding is disabled during PvP (" + secs + "s)!"));
         }
     }
 
@@ -421,9 +417,9 @@ final class PvpCombat implements Listener {
         if (tag != null) {
             long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c⚔ Порталы недоступны в PvP режиме (" + secs + "с)!",
-                "§c⚔ Portals are disabled during PvP (" + secs + "s)!")));
+                "§c⚔ Portals are disabled during PvP (" + secs + "s)!"));
         }
     }
 
@@ -439,9 +435,9 @@ final class PvpCombat implements Listener {
         if (tag != null) {
             long secs = PvpCombatRules.remainingSecondsCeil(tag.expiresAtMs(), System.currentTimeMillis());
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c⚔ Эндер-сундук недоступен в PvP режиме (" + secs + "с)!",
-                "§c⚔ Ender Chest is disabled during PvP (" + secs + "s)!")));
+                "§c⚔ Ender Chest is disabled during PvP (" + secs + "s)!"));
         }
     }
 

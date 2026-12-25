@@ -7,6 +7,8 @@ public final class LuckyChestHolder implements InventoryHolder {
     long balance;
     int betIndex;
     boolean spinning;
+    /** Id of a spin the panel has not answered yet. */
+    String unansweredSpin;
     String[] lastReels = new String[]{"diamond", "heart_of_the_sea", "trident"};
     long lastPayout = -1L;
     long lastMultX100 = 0L;

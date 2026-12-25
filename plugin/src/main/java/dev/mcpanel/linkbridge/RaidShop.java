@@ -32,7 +32,7 @@ final class RaidShop {
         String lang = plugin.languages.getPlayerLang(player);
         boolean en = Languages.isEnglish(lang);
         if (!silent) {
-            player.sendMessage(en ? "§e[Raid] Opening Siege & Armory Depot..." : "§e[Рейд] Открытие оружейной...");
+            plugin.hud.notice(player, en ? "§e[Raid] Opening Siege & Armory Depot..." : "§e[Рейд] Открытие оружейной...");
         }
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             long coins = 0L;
@@ -155,7 +155,7 @@ final class RaidShop {
         if (slot == 11) {
             if (holder.getCoinBalance() < RaidRules.chargePrice() + ServerRules.current().serviceReserve()) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
+                plugin.hud.notice(player, String.format(Locale.ROOT,
                     en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase a Breach Charge!"
                        : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки Пробивного заряда!",
                     RaidRules.chargePrice() + ServerRules.current().serviceReserve()));
@@ -169,7 +169,7 @@ final class RaidShop {
             long price = RaidRules.tntPrice();
             if (holder.getCoinBalance() < price + ServerRules.current().serviceReserve()) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
+                plugin.hud.notice(player, String.format(Locale.ROOT,
                     en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase Raid TNT!"
                        : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки Рейдового динамита!",
                     price + ServerRules.current().serviceReserve()));
@@ -183,7 +183,7 @@ final class RaidShop {
             long price = RaidRules.tntPrice() * 5;
             if (holder.getCoinBalance() < price + ServerRules.current().serviceReserve()) {
                 player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
+                plugin.hud.notice(player, String.format(Locale.ROOT,
                     en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase 5x Raid TNT bundle!"
                        : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки набора из 5 Рейдовых динамитов!",
                     price + ServerRules.current().serviceReserve()));
@@ -230,17 +230,17 @@ final class RaidShop {
                 }
             }
             if (amount < 1 || amount > 64) {
-                player.sendMessage(en ? "[Raid] Amount must be between 1 and 64." : "[Рейд] Количество должно быть от 1 до 64.");
+                plugin.hud.notice(player, en ? "[Raid] Amount must be between 1 and 64." : "[Рейд] Количество должно быть от 1 до 64.");
                 return;
             }
             int finalAmount = amount;
             long expectedPrice = finalAmount * RaidRules.tntPrice();
-            player.sendMessage(String.format(Locale.ROOT, en ? "[Raid] Purchasing %dx TNT for %,d coins..." : "[Рейд] Покупаем %d шт. Рейдового динамита за %,d монет...", finalAmount, expectedPrice));
+            plugin.hud.notice(player, String.format(Locale.ROOT, en ? "[Raid] Purchasing %dx TNT for %,d coins..." : "[Рейд] Покупаем %d шт. Рейдового динамита за %,d монет...", finalAmount, expectedPrice));
             plugin.shopPurchases.startPurchase(player, "tnt", finalAmount, null);
             return;
         }
         if (args[0].equalsIgnoreCase("buy")) {
-            player.sendMessage(en ? "[Raid] Purchasing Breach Charge..." : "[Рейд] Покупаем Пробивной заряд...");
+            plugin.hud.notice(player, en ? "[Raid] Purchasing Breach Charge..." : "[Рейд] Покупаем Пробивной заряд...");
             plugin.shopPurchases.startPurchase(player, "breach", 1, null);
             return;
         }

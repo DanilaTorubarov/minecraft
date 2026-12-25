@@ -37,6 +37,8 @@ final class Mining implements Listener {
 
     private final LinkBridgePlugin plugin;
     private final org.bukkit.NamespacedKey tripKey;
+    private final java.util.Map<UUID, Long> lastEntry = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<UUID> entering = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final Map<UUID, java.util.Set<Integer>> destroyedPickaxes = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -126,7 +128,7 @@ final class Mining implements Listener {
         }
         player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_CHEST_CLOSE, 1.0f, 1.0f);
         if (message != null && !message.isBlank()) {
-            player.sendMessage(plugin.languages.tr(player, "§e[Шахта] ", "§e[Mine] ") + message);
+            plugin.hud.notice(player, plugin.languages.tr(player, "§e[Шахта] ", "§e[Mine] ") + message);
         }
     }
 
@@ -192,13 +194,13 @@ final class Mining implements Listener {
         boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
         if (args.length == 0 || args[0].equalsIgnoreCase("enter")) {
             if (plugin.pvpCombat.isInPvpCombat(player)) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
                     : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
                 return;
             }
             if (plugin.activeMineExpeditions.containsKey(player.getUniqueId())) {
-                player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
+                plugin.hud.notice(player, en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
                 return;
             }
             openMineConfirmGui(player);
@@ -215,74 +217,103 @@ final class Mining implements Listener {
         boolean en = Languages.isEnglish(plugin.languages.getPlayerLang(player));
         {
             if (plugin.pvpCombat.isInPvpCombat(player)) {
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
                     : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
                 return;
             }
             UUID uuid = player.getUniqueId();
             if (plugin.activeMineExpeditions.containsKey(uuid)) {
-                player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
+                plugin.hud.notice(player, en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
                 return;
             }
-            String username = player.getName();
-            player.sendMessage(en ? "[Mine] Checking expedition clearance..." : "[Шахта] Проверяем допуск к вылазке...");
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
-                var response = plugin.post(plugin.internalBase + "/mine/enter",
-                    "{\"uuid\":\"" + uuid + "\",\"username\":\"" + LinkBridgePlugin.jsonEscape(username) + "\"}", plugin.requestTimeout);
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    boolean enNow = Languages.isEnglish(plugin.languages.getPlayerLang(player));
-                    if (!player.isOnline() || plugin.pvpCombat.isInPvpCombat(player)) {
-                        if (player.isOnline()) {
-                            player.sendMessage(enNow
-                                ? "§c[Mine] Teleport cancelled: you entered PvP combat!"
-                                : "§c[Шахта] Телепорт отменён: вы вступили в PvP-бой!");
-                        }
-                        return;
-                    }
-                    if (response == null || response.statusCode() != 200) {
-                        player.sendMessage(enNow ? "[Mine] Cannot enter the mine right now. Try again shortly." : "[Шахта] Сейчас не удаётся войти в шахту. Попробуйте чуть позже.");
-                        return;
-                    }
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                        boolean allowed = json.get("allowed").getAsBoolean();
-                        if (!allowed) {
-                            long remaining = json.get("cooldown_remaining").getAsLong();
-                            player.sendMessage(enNow
-                                ? "§c[Mine] The Mining Dimension is on cooldown! Available in: §e" + ExpeditionRules.formatDuration(remaining) + "§c."
-                                : "§c[Шахта] Вылазка в шахту на перезарядке! Доступно через: §e" + ExpeditionRules.formatDuration(remaining) + "§c.");
-                            return;
-                        }
-                        World mineWorld = plugin.getServer().getWorld("mine_world");
-                        if (mineWorld == null) {
-                            player.sendMessage(enNow ? "[Mine] Mining world is not loaded. Contact operator." : "[Шахта] Мир шахты не загружен. Сообщите администратору.");
-                            return;
-                        }
-                        Location spawn = getSafeCaveSpawn(mineWorld);
-                        int spawnChunkX = spawn.getBlockX() >> 4;
-                        int spawnChunkZ = spawn.getBlockZ() >> 4;
-                        for (int cx = spawnChunkX - 1; cx <= spawnChunkX + 1; cx++) {
-                            for (int cz = spawnChunkZ - 1; cz <= spawnChunkZ + 1; cz++) {
-                                sanitizeMineChunk(mineWorld.getChunkAt(cx, cz));
-                            }
-                        }
-                        lightMineSpawnArea(mineWorld, spawn);
-                        clearHostileMobsNear(spawn, 30.0);
-                        Location returnTo = player.getLocation().clone();
-                        player.teleport(spawn);
-                        startTrip(player, returnTo, ServerRules.current().mineDuration());
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-                        player.sendMessage(enNow ? "§a[Mine] Welcome to the Mining Caverns!" : "§a[Шахта] Добро пожаловать в добывающие пещеры!");
-                        player.sendMessage(enNow ? "§eYou have " + ExpeditionRules.minutes() + " minutes to harvest fuel crystals. Watch out for cave monsters!" : "§eУ вас есть " + ExpeditionRules.minutes() + " мин на добычу топливных кристаллов. Остерегайтесь монстров!");
-                        player.sendMessage(enNow ? "§7Type /mine leave at any time to return safely." : "§7Напишите /mine leave в любой момент, чтобы вернуться на поверхность.");
-                    } catch (Exception e) {
-                        player.sendMessage(enNow ? "[Mine] Error reading expedition clearance." : "[Шахта] Ошибка чтения ответа сервера.");
-                    }
-                });
+            World mineWorld = plugin.getServer().getWorld("mine_world");
+            if (mineWorld == null) {
+                plugin.hud.notice(player, en ? "[Mine] Mining world is not loaded. Contact operator." : "[Шахта] Мир шахты не загружен. Сообщите администратору.");
+                return;
+            }
+            if (!entering.add(uuid)) return;
+            plugin.hud.notice(player, en ? "[Mine] Checking expedition clearance..." : "[Шахта] Проверяем допуск к вылазке...");
+            // The place comes first: the attempt is only spent when there is somewhere to go.
+            plugin.mineLandings.take(mineWorld, place -> askToEnter(player, place));
+        }
+    }
+
+    private void askToEnter(Player player, Location place) {
+        UUID uuid = player.getUniqueId();
+        String body = "{\"uuid\":\"" + uuid + "\",\"username\":\"" + LinkBridgePlugin.jsonEscape(player.getName()) + "\"}";
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            var response = plugin.post(plugin.internalBase + "/mine/enter", body, plugin.requestTimeout);
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                entering.remove(uuid);
+                boolean en = plugin.languages.isEnglish(player);
+                boolean allowed;
+                long wait;
+                try {
+                    if (response == null || response.statusCode() != 200) throw new IllegalStateException("no answer");
+                    var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+                    allowed = json.get("allowed").getAsBoolean();
+                    wait = json.get("cooldown_remaining").getAsLong();
+                } catch (RuntimeException unclear) {
+                    plugin.mineLandings.giveBack(place);
+                    // The attempt may have been counted without an answer. A trip made just now stays counted.
+                    if (System.currentTimeMillis() - lastEntry.getOrDefault(uuid, 0L) > 180_000L) returnAttempt(body);
+                    plugin.hud.notice(player, en ? "[Mine] Cannot enter the mine right now. Try again shortly." : "[Шахта] Сейчас не удаётся войти в шахту. Попробуйте чуть позже.");
+                    return;
+                }
+                if (!allowed) {
+                    plugin.mineLandings.giveBack(place);
+                    plugin.hud.notice(player, en
+                        ? "§c[Mine] The Mining Dimension is on cooldown! Available in: §e" + ExpeditionRules.formatDuration(wait) + "§c."
+                        : "§c[Шахта] Вылазка в шахту на перезарядке! Доступно через: §e" + ExpeditionRules.formatDuration(wait) + "§c.");
+                    return;
+                }
+                boolean fighting = plugin.pvpCombat.isInPvpCombat(player);
+                Location returnTo = player.getLocation().clone();
+                if (!player.isOnline() || player.isDead() || fighting || !enterMine(player, place)) {
+                    plugin.mineLandings.giveBack(place);
+                    returnAttempt(body);
+                    plugin.hud.notice(player, en
+                        ? "§c[Mine] Teleport cancelled" + (fighting ? ": you entered PvP combat" : "") + ". Your attempt was not used."
+                        : "§c[Шахта] Телепорт отменён" + (fighting ? ": вы вступили в PvP-бой" : "") + ". Попытка не потрачена.");
+                    return;
+                }
+                lastEntry.put(uuid, System.currentTimeMillis());
+                startTrip(player, returnTo, ServerRules.current().mineDuration());
+                player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+                plugin.hud.notice(player, en
+                    ? "§aThe mine is yours for " + ExpeditionRules.minutes() + " minutes. Leave earlier: §f/mine leave"
+                    : "§aШахта ваша на " + ExpeditionRules.minutes() + " мин. Выйти раньше: §f/mine leave");
             });
+        });
+    }
+
+    private boolean enterMine(Player player, Location place) {
+        plugin.mineLandings.makeSafe(place);
+        return player.teleport(place);
+    }
+
+    /** The panel counts the attempt before the teleport, so one that failed is given back. */
+    private void returnAttempt(String body) {
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () ->
+            plugin.post(plugin.internalBase + "/mine/cancel", body, plugin.requestTimeout));
+    }
+
+    /** Leaving by /spawn, /home or any other teleport ends the trip where the player went. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onLeaveMine(org.bukkit.event.player.PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        if (!event.getFrom().getName().equals("mine_world")
+                || plugin.activeMineExpeditions.remove(player.getUniqueId()) == null) {
             return;
         }
+        var bar = plugin.expeditionBossBars.remove(player.getUniqueId());
+        if (bar != null) player.hideBossBar(bar);
+        plugin.mineReturnLocations.remove(player.getUniqueId());
+        forgetTrip(player);
+        plugin.hud.notice(player, plugin.languages.tr(player,
+            "§e[Шахта] Вы покинули шахту, вылазка завершена.",
+            "§e[Mine] You left the mine, the trip is over."));
     }
 
     private void mineCommandRest(Player player, String[] args, boolean en) {
@@ -291,7 +322,7 @@ final class Mining implements Listener {
             Long expires = plugin.activeMineExpeditions.get(uuid);
             if (expires != null) {
                 long left = Math.max(0, (expires - System.currentTimeMillis()) / 1000L);
-                player.sendMessage(en
+                plugin.hud.notice(player, en
                     ? "§e[Mine] Expedition time remaining: §a" + ExpeditionRules.formatDuration(left)
                     : "§e[Шахта] До конца вылазки осталось: §a" + ExpeditionRules.formatDuration(left));
             } else {
@@ -300,17 +331,17 @@ final class Mining implements Listener {
                     plugin.getServer().getScheduler().runTask(plugin, () -> {
                         boolean enNow = Languages.isEnglish(plugin.languages.getPlayerLang(player));
                         if (response == null || response.statusCode() != 200) {
-                            player.sendMessage(enNow ? "[Mine] Cannot check status right now." : "[Шахта] Не удалось проверить статус вылазки.");
+                            plugin.hud.notice(player, enNow ? "[Mine] Cannot check status right now." : "[Шахта] Не удалось проверить статус вылазки.");
                             return;
                         }
                         try {
                             var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
                             boolean allowed = json.get("allowed").getAsBoolean();
                             if (allowed) {
-                                player.sendMessage(enNow ? "§a[Mine] Expedition is ready! Type /mine enter to start." : "§a[Шахта] Вылазка готова! Введите /mine enter, чтобы начать.");
+                                plugin.hud.notice(player, enNow ? "§a[Mine] Expedition is ready! Type /mine enter to start." : "§a[Шахта] Вылазка готова! Введите /mine enter, чтобы начать.");
                             } else {
                                 long rem = json.get("cooldown_remaining").getAsLong();
-                                player.sendMessage(enNow ? "§e[Mine] Cooldown remaining: §c" + ExpeditionRules.formatDuration(rem) : "§e[Шахта] До следующей вылазки: §c" + ExpeditionRules.formatDuration(rem));
+                                plugin.hud.notice(player, enNow ? "§e[Mine] Cooldown remaining: §c" + ExpeditionRules.formatDuration(rem) : "§e[Шахта] До следующей вылазки: §c" + ExpeditionRules.formatDuration(rem));
                             }
                         } catch (Exception ignored) {}
                     });
@@ -321,7 +352,7 @@ final class Mining implements Listener {
         if (args[0].equalsIgnoreCase("leave")) {
             UUID uuid = player.getUniqueId();
             if (!plugin.activeMineExpeditions.containsKey(uuid)) {
-                player.sendMessage(en ? "[Mine] You are not currently in the Mining Dimension." : "[Шахта] Вы сейчас не в измерении шахты.");
+                plugin.hud.notice(player, en ? "[Mine] You are not currently in the Mining Dimension." : "[Шахта] Вы сейчас не в измерении шахты.");
                 return;
             }
             endMineExpedition(player, en ? "You returned safely to the surface." : "Вы благополучно вернулись на поверхность.");
@@ -338,7 +369,7 @@ final class Mining implements Listener {
         UUID uuid = player.getUniqueId();
         String lang = plugin.languages.getPlayerLang(player);
         boolean en = Languages.isEnglish(lang);
-        player.sendMessage(en ? "§e[Miners] Opening Prospector Equipment shop..." : "§e[Шахтёры] Открытие мастерской старателя...");
+        plugin.hud.notice(player, en ? "§e[Miners] Opening Prospector Equipment shop..." : "§e[Шахтёры] Открытие мастерской старателя...");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             long coins = 0L;
             var balResp = plugin.post(plugin.internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", plugin.requestTimeout);
@@ -456,7 +487,7 @@ final class Mining implements Listener {
         long reserve = PickaxeRules.requiredReserve(tier);
         if (holder.getCoinBalance() < price + reserve) {
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-            player.sendMessage(String.format(Locale.ROOT,
+            plugin.hud.notice(player, String.format(Locale.ROOT,
                 reserve > 0
                     ? (en ? "§c[Miners] You need at least %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase %s!"
                           : "§c[Шахтёры] Нужно минимум %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м), чтобы купить «%s»!")
@@ -482,171 +513,16 @@ final class Mining implements Listener {
                 tier = Integer.parseInt(args[1].trim());
                 if (tier < 1 || tier > 4) throw new NumberFormatException();
             } catch (Exception e) {
-                player.sendMessage(en ? "[Miners] Tier must be between 1 and 4." : "[Шахтёры] Уровень должен быть от 1 до 4.");
+                plugin.hud.notice(player, en ? "[Miners] Tier must be between 1 and 4." : "[Шахтёры] Уровень должен быть от 1 до 4.");
                 return;
             }
-            player.sendMessage(en
+            plugin.hud.notice(player, en
                 ? "[Miners] Purchasing Tier " + tier + " Prospector Pickaxe..."
                 : "[Шахтёры] Покупаем кирку старателя " + tier + " ур....");
             plugin.shopPurchases.startPurchase(player, "pickaxe", tier, null);
             return;
         }
         player.sendMessage(en ? "[Miners] Usage: /minershop or /minershop buy <1-4>" : "[Шахтёры] Использование: /minershop или /minershop buy <1-4>");
-    }
-
-    Location getSafeCaveSpawn(World world) {
-        return getRandomCaveSpawn(world);
-    }
-
-    private Location getRandomCaveSpawn(World world) {
-        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
-
-        for (int attempt = 0; attempt < 12; attempt++) {
-            // Pick a random direction and distance (250 to 4000 blocks from origin)
-            double angle = rng.nextDouble() * 2.0 * Math.PI;
-            double distance = 250.0 + rng.nextDouble() * 3750.0;
-            int centerX = (int) (distance * Math.cos(angle));
-            int centerZ = (int) (distance * Math.sin(angle));
-
-            // Sample random positions in this area
-            for (int sample = 0; sample < 16; sample++) {
-                int testX = centerX + rng.nextInt(-48, 49);
-                int testZ = centerZ + rng.nextInt(-48, 49);
-
-                world.getChunkAt(testX >> 4, testZ >> 4);
-
-                int surfaceY = world.getHighestBlockYAt(testX, testZ);
-                int startY = Math.min(surfaceY - 14, 45);
-                int endY = Math.max(world.getMinHeight() + 8, -55);
-
-                for (int y = startY; y >= endY; y--) {
-                    Location candidate = new Location(world, testX + 0.5, y, testZ + 0.5);
-                    if (isSafeCaveSpot(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-        }
-
-        // Fallback: If no open cavern was found after 12 attempts across the world,
-        // carve out a safe underground grotto at a new random location.
-        double angle = rng.nextDouble() * 2.0 * Math.PI;
-        double distance = 400.0 + rng.nextDouble() * 2600.0;
-        int cx = (int) (distance * Math.cos(angle));
-        int cz = (int) (distance * Math.sin(angle));
-        int cy = 12;
-
-        world.getChunkAt(cx >> 4, cz >> 4);
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
-                world.getBlockAt(cx + dx, cy - 1, cz + dz).setType(Material.DEEPSLATE);
-                for (int dy = 0; dy <= 3; dy++) {
-                    world.getBlockAt(cx + dx, cy + dy, cz + dz).setType(Material.CAVE_AIR);
-                }
-                world.getBlockAt(cx + dx, cy + 4, cz + dz).setType(Material.STONE);
-            }
-        }
-        world.getBlockAt(cx - 2, cy + 1, cz).setType(Material.TORCH);
-        world.getBlockAt(cx + 2, cy + 1, cz).setType(Material.TORCH);
-        world.getBlockAt(cx, cy + 1, cz - 2).setType(Material.TORCH);
-        world.getBlockAt(cx, cy + 1, cz + 2).setType(Material.TORCH);
-
-        return new Location(world, cx + 0.5, cy, cz + 0.5);
-    }
-
-    private boolean isSafeCaveSpot(Location loc) {
-        if (loc == null || loc.getWorld() == null) return false;
-        World w = loc.getWorld();
-        int x = loc.getBlockX();
-        int y = loc.getBlockY();
-        int z = loc.getBlockZ();
-        if (y <= w.getMinHeight() + 5 || y >= w.getMaxHeight() - 10) return false;
-
-        Block feet = w.getBlockAt(x, y, z);
-        Block head = w.getBlockAt(x, y + 1, z);
-        Block ground = w.getBlockAt(x, y - 1, z);
-
-        boolean feetAir = feet.getType().isAir() || feet.getType() == Material.CAVE_AIR;
-        boolean headAir = head.getType().isAir() || head.getType() == Material.CAVE_AIR;
-        if (!feetAir || !headAir) return false;
-
-        Material gType = ground.getType();
-        if (!gType.isSolid() || gType == Material.LAVA || gType == Material.WATER || gType == Material.BEDROCK || gType == Material.FIRE) {
-            return false;
-        }
-
-        // Check 1 block perimeter for lava or fire hazards
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                Material m = w.getBlockAt(x + dx, y, z + dz).getType();
-                Material below = w.getBlockAt(x + dx, y - 1, z + dz).getType();
-                if (m == Material.LAVA || below == Material.LAVA || m == Material.FIRE) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private void lightMineSpawnArea(World world, Location spawn) {
-        if (world == null || spawn == null) return;
-        int sx = spawn.getBlockX();
-        int sy = spawn.getBlockY();
-        int sz = spawn.getBlockZ();
-
-        for (int dx = -5; dx <= 5; dx += 2) {
-            for (int dz = -5; dz <= 5; dz += 2) {
-                int x = sx + dx;
-                int z = sz + dz;
-                for (int y = sy - 2; y <= sy + 4; y++) {
-                    Block block = world.getBlockAt(x, y, z);
-                    Block below = world.getBlockAt(x, y - 1, z);
-                    if ((block.getType().isAir() || block.getType() == Material.CAVE_AIR)
-                        && below.getType().isSolid()
-                        && below.getType() != Material.LAVA
-                        && below.getType() != Material.TORCH
-                        && below.getType() != Material.LANTERN) {
-                        block.setType(Material.TORCH);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    private void clearHostileMobsNear(Location loc, double radius) {
-        if (loc == null || loc.getWorld() == null) return;
-        for (org.bukkit.entity.Entity entity : loc.getWorld().getNearbyEntities(loc, radius, radius, radius)) {
-            if (entity instanceof org.bukkit.entity.Monster || entity instanceof org.bukkit.entity.Slime || entity instanceof org.bukkit.entity.Phantom) {
-                entity.remove();
-            }
-        }
-    }
-
-    void sanitizeMineChunk(Chunk chunk) {
-        if (chunk == null || !chunk.getWorld().getName().equals("mine_world")) return;
-        var pdc = chunk.getPersistentDataContainer();
-        var key = new NamespacedKey(plugin, "ores_sanitized");
-        if (pdc.has(key, org.bukkit.persistence.PersistentDataType.BYTE)) {
-            return;
-        }
-        pdc.set(key, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-
-        int minHeight = Math.max(chunk.getWorld().getMinHeight(), -64);
-        int maxHeight = Math.min(chunk.getWorld().getMaxHeight(), 80);
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                for (int y = minHeight; y <= maxHeight; y++) {
-                    Block b = chunk.getBlock(x, y, z);
-                    Material type = b.getType();
-                    if (FuelRules.isNonFuelOre(type.name())) {
-                        boolean deep = type.name().contains("DEEPSLATE") || y < 0;
-                        b.setType(deep ? Material.DEEPSLATE : Material.STONE, false);
-                    }
-                }
-            }
-        }
     }
 
     /**
@@ -770,9 +646,9 @@ final class Mining implements Listener {
         int tier = getProspectorPickaxeTier(event.getItemInHand());
         if (!PickaxeRules.canUseInWorld(tier, event.getBlock().getWorld().getName())) {
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
-                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
+                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
         }
     }
 
@@ -782,9 +658,9 @@ final class Mining implements Listener {
         int tier = getProspectorPickaxeTier(attacker.getInventory().getItemInMainHand());
         if (!PickaxeRules.canUseInWorld(tier, attacker.getWorld().getName())) {
             event.setCancelled(true);
-            attacker.sendActionBar(Component.text(plugin.languages.tr(attacker,
+            plugin.hud.notice(attacker, plugin.languages.tr(attacker,
                 "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
-                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
+                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!"));
         }
     }
 
@@ -792,7 +668,7 @@ final class Mining implements Listener {
     public void onProspectorEnchant(EnchantItemEvent event) {
         if (getProspectorPickaxeTier(event.getItem()) > 0) {
             event.setCancelled(true);
-            event.getEnchanter().sendMessage(plugin.languages.tr(event.getEnchanter(),
+            plugin.hud.notice(event.getEnchanter(), plugin.languages.tr(event.getEnchanter(),
                 "§c[Шахта] Кирки старателя нельзя зачаровывать!",
                 "§c[Mine] Prospector pickaxes cannot be enchanted!"));
         }
@@ -838,13 +714,6 @@ final class Mining implements Listener {
         }
     }
 
-    @EventHandler
-    public void onMineChunkLoad(org.bukkit.event.world.ChunkLoadEvent event) {
-        if (event.getWorld().getName().equals("mine_world")) {
-            sanitizeMineChunk(event.getChunk());
-        }
-    }
-
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onMineBucketEmpty(PlayerBucketEmptyEvent event) {
         Player player = event.getPlayer();
@@ -854,9 +723,9 @@ final class Mining implements Listener {
         }
         if (event.getBlock().getWorld().getName().equals("mine_world")) {
             event.setCancelled(true);
-            player.sendActionBar(Component.text(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Шахта] Нельзя разливать жидкости в измерении шахты!",
-                "§c[Mine] You cannot place liquids in the Mining Dimension!")));
+                "§c[Mine] You cannot place liquids in the Mining Dimension!"));
             return;
         }
         Block targetBlock = event.getBlock();
@@ -868,9 +737,9 @@ final class Mining implements Listener {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             if (breach == null) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text(plugin.languages.tr(player,
+                plugin.hud.notice(player, plugin.languages.tr(player,
                     "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
+                    "§c[Protected] Zone owned by " + pb.ownerName + "!"));
                 return;
             }
             if (plugin.privateBlocks.getPlacedCoreAt(targetBlock.getLocation()) != null

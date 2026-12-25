@@ -141,6 +141,18 @@ async fn private_blocks_and_mine_expedition_workflow() -> TestResult {
     assert_eq!(status2["allowed"], false);
     assert!(status2["cooldown_remaining"].as_i64().unwrap() > 0);
 
+    // A teleport that failed gives the attempt back; an old trip cannot be taken back.
+    let who = serde_json::json!({"uuid": uuid, "username": "MinerPro"});
+    assert_eq!(post_internal(&pool, "/internal/mine/cancel", None, who.clone(), &ip).await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(post_internal(&pool, "/internal/mine/cancel", Some(&token), who.clone(), &ip).await?.status(), StatusCode::NO_CONTENT);
+    let enter3 = body_json(post_internal(&pool, "/internal/mine/enter", Some(&token), who.clone(), &ip).await?).await?;
+    assert_eq!(enter3["allowed"], true);
+    sqlx::query("UPDATE mine_expeditions SET last_entered_at = now() - interval '2 minutes' WHERE uuid=$1")
+        .bind(&uuid).execute(&pool).await?;
+    post_internal(&pool, "/internal/mine/cancel", Some(&token), who.clone(), &ip).await?;
+    let enter4 = body_json(post_internal(&pool, "/internal/mine/enter", Some(&token), who, &ip).await?).await?;
+    assert_eq!(enter4["allowed"], false);
+
     let (email, cookie) = fresh_user(&pool).await?;
     let user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email=$1")
         .bind(&email).fetch_one(&pool).await?;

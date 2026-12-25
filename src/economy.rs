@@ -602,6 +602,9 @@ pub(crate) async fn economy_worker(pool: sqlx::PgPool) {
         if let Err(error) = review_economy(&pool).await {
             eprintln!("Economy review failed: {error}");
         }
+        if let Err(error) = return_unclaimed_heads(&pool).await {
+            eprintln!("Returning unclaimed head money failed: {error}");
+        }
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }

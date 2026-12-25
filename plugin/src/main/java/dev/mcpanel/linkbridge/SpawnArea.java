@@ -91,9 +91,9 @@ final class SpawnArea implements Listener {
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
-            event.getPlayer().sendActionBar(Component.text(plugin.languages.tr(event.getPlayer(),
+            plugin.hud.notice(event.getPlayer(), plugin.languages.tr(event.getPlayer(),
                 "§b[Спавн] §cНельзя ломать блоки на спавне",
-                "§b[Spawn] §cYou cannot break blocks at spawn")));
+                "§b[Spawn] §cYou cannot break blocks at spawn"));
         }
     }
 
@@ -105,9 +105,9 @@ final class SpawnArea implements Listener {
         Block block = event.getBlock();
         if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
             event.setCancelled(true);
-            event.getPlayer().sendActionBar(Component.text(plugin.languages.tr(event.getPlayer(),
+            plugin.hud.notice(event.getPlayer(), plugin.languages.tr(event.getPlayer(),
                 "§b[Спавн] §cНельзя строить на спавне",
-                "§b[Spawn] §cYou cannot build at spawn")));
+                "§b[Spawn] §cYou cannot build at spawn"));
         }
     }
 
@@ -226,6 +226,7 @@ final class SpawnArea implements Listener {
         insideSpawnArenaPlayers.remove(id);
         plugin.spawnBackLocations.remove(id);
         plugin.activeActionBars.remove(id);
+        plugin.hud.forgetNotices(id);
         lastPrivateZoneByPlayer.remove(id);
         insideSpawnZonePlayers.remove(id);
         plugin.actionBarDisabled.remove(id);
@@ -553,7 +554,7 @@ final class SpawnArea implements Listener {
         Long until = spawnPvpBarrierMsgCooldown.get(player.getUniqueId());
         if (until == null || now >= until) {
             spawnPvpBarrierMsgCooldown.put(player.getUniqueId(), now + 2000L);
-            player.sendMessage(plugin.languages.tr(player,
+            plugin.hud.notice(player, plugin.languages.tr(player,
                 "§c[Спавн] §7Нельзя зайти на спавн в режиме PvP!",
                 "§c[Spawn] §7You cannot enter spawn while in PvP combat!"));
         }

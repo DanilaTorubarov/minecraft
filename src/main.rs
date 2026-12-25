@@ -23,6 +23,7 @@ mod admin_market;
 mod admin_server;
 mod audit;
 mod bank;
+mod head_money;
 mod chat;
 mod clans;
 mod discord;
@@ -58,6 +59,7 @@ use admin_market::*;
 use admin_server::*;
 use audit::*;
 use bank::*;
+use head_money::*;
 use chat::*;
 use clans::*;
 use discord::*;
@@ -305,6 +307,9 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/raid/buy", post(buy_breach_charge))
         .route("/internal/raid/tnt", post(buy_raid_tnt))
         .route("/internal/mine/enter", post(enter_mine))
+        .route("/internal/mine/cancel", post(cancel_mine_entry))
+        .route("/internal/heads/drop", post(drop_head_money))
+        .route("/internal/heads/claim", post(claim_head_money))
         .route("/internal/mine/status", get(mine_status))
         .route("/api/minigames/config", get(minigame_config))
         .route("/api/minigames/state", get(minigame_state))

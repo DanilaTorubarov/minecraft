@@ -208,7 +208,7 @@ final class Statistics implements Listener {
         }
         event.getDrops().removeIf(plugin.customItems::isProtectionCoreItem);
 
-        if (player.getWorld().getName().equals("mine_world") || plugin.activeMineExpeditions.containsKey(player.getUniqueId())) {
+        if (player.getWorld().getName().equals("mine_world")) {
             UUID u = player.getUniqueId();
             // Retain mineReturnLocations so onPlayerRespawn can return the player to where they were before the expedition
             plugin.activeMineExpeditions.remove(u);
@@ -237,7 +237,7 @@ final class Statistics implements Listener {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (player.isOnline()) {
                     player.teleport(target);
-                    player.sendMessage(plugin.languages.tr(player,
+                    plugin.hud.notice(player, plugin.languages.tr(player,
                         "§e[Шахта] Вы возвращены на прежнее место.",
                         "§e[Mine] Returned to your previous location."));
                 }
