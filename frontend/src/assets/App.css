@@ -5079,9 +5079,14 @@ ul.aero-list,
 .game-card-aero { gap: 0; padding: 0; overflow: hidden; border: 1px solid var(--group-edge); border-radius: 7px; background: var(--well); box-shadow: 0 2px 6px rgb(10 45 70 / 22%); }
 .game-card-aero:hover { transform: none; border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus), 0 4px 14px rgb(10 45 70 / 30%); }
 .game-card-top { position: relative; align-items: center; justify-content: center; height: 128px; background: radial-gradient(60% 45% at 50% 104%, rgb(255 255 255 / 75%), transparent), linear-gradient(#0f78b8, #35abe0 55%, #a5e2f6); }
-.game-card-aero:nth-child(2) .game-card-top { background: radial-gradient(60% 45% at 50% 104%, rgb(255 255 255 / 70%), transparent), linear-gradient(#26343f, #587181 55%, #b9cdd8); }
-.game-card-aero:nth-child(3) .game-card-top { background: radial-gradient(60% 45% at 50% 104%, rgb(255 255 255 / 70%), transparent), linear-gradient(#2c7a2f, #66b13c 55%, #d2ec9a); }
+.game-card-aero[data-volatility='high'] .game-card-top { background: radial-gradient(60% 45% at 50% 104%, rgb(255 255 255 / 70%), transparent), linear-gradient(#26343f, #587181 55%, #b9cdd8); }
+.game-card-aero[data-volatility='low'] .game-card-top { background: radial-gradient(60% 45% at 50% 104%, rgb(255 255 255 / 70%), transparent), linear-gradient(#2c7a2f, #66b13c 55%, #d2ec9a); }
 .game-card-top::after { content: ''; position: absolute; inset: 0; background: linear-gradient(174deg, rgb(255 255 255 / 48%), rgb(255 255 255 / 10%) 45%, transparent 45.5%); pointer-events: none; }
+/* The same three scenes at night. */
+:root[data-theme='dark'] .game-card-top { background: radial-gradient(70% 55% at 50% 108%, rgb(80 190 235 / 42%), transparent), linear-gradient(#061a2b, #0b3a57 60%, #125a7c); }
+:root[data-theme='dark'] .game-card-aero[data-volatility='high'] .game-card-top { background: radial-gradient(70% 55% at 50% 108%, rgb(150 180 200 / 32%), transparent), linear-gradient(#0b1218, #1d2b36 60%, #334855); }
+:root[data-theme='dark'] .game-card-aero[data-volatility='low'] .game-card-top { background: radial-gradient(70% 55% at 50% 108%, rgb(130 210 90 / 32%), transparent), linear-gradient(#08201a, #14432a 60%, #27622f); }
+:root[data-theme='dark'] .game-card-top::after { background: linear-gradient(174deg, rgb(255 255 255 / 16%), rgb(255 255 255 / 3%) 45%, transparent 45.5%); }
 .game-card-icon-wrap { width: auto; height: auto; border: 0; background: none; box-shadow: none; }
 .game-card-icon-wrap img { width: 76px; height: 76px; filter: drop-shadow(0 7px 6px rgb(0 25 45 / 45%)); }
 .game-card-top .game-risk-badge { position: absolute; top: 9px; right: 9px; z-index: 1; background: var(--well); box-shadow: 0 1px 3px rgb(0 25 45 / 40%); }
@@ -5090,6 +5095,9 @@ ul.aero-list,
 .game-card-body h2 { font-size: 15px; }
 .game-card-footer { flex-direction: column; align-items: stretch; gap: 8px; padding: 0 14px 14px; border-top: 0; }
 .games-demo-bar { margin: 0; border-color: var(--group-edge); border-radius: var(--radius-control); background: var(--group); }
+.games-hub .games-demo-text { white-space: normal; }
+.games-hub > :not(.window-toolbar) + .scope-bar { margin-top: 0; }
+.games-hub .game-rules { max-width: 110ch; }
 .games-demo-pill { border-radius: 3px; letter-spacing: 0; text-transform: none; background: var(--select); }
 .game-stake-presets { gap: 5px; }
 
@@ -5149,6 +5157,22 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .lb-search { display: flex; flex-direction: row; align-items: center; gap: 8px; width: 260px; margin: 0; }
 .lb-search input { flex: 1 1 auto; min-width: 0; }
 .clan-coins { font-size: 28px; }
+
+/* No clan yet: the form on the left, what a clan gives and who is here on the right. */
+.clan-start { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); align-items: start; gap: 14px; }
+.clan-start-side { display: grid; gap: 14px; min-width: 0; }
+.clan-start-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+.clan-perks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px 22px; margin: 14px 0 0; padding: 0; list-style: none; }
+.clan-perks li { display: flex; gap: 12px; min-width: 0; }
+.clan-perks img { flex: none; width: 32px; height: 32px; object-fit: contain; }
+.clan-perks strong { font-size: 13px; color: var(--text); }
+.clan-perks p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.clan-start-list { margin: 10px 0 0; padding: 0; border: 1px solid var(--well-edge); border-radius: 6px; background: var(--well); list-style: none; }
+.clan-start-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 12px; font-size: 13px; }
+.clan-start-list li:nth-child(even) { background: var(--well-stripe); }
+.clan-start-name { min-width: 0; overflow-wrap: anywhere; }
+.clan-start-name b { color: var(--link); }
+.clan-start-empty { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 
 /* News: one sheet of paper, stories divided by a hairline. */
 .news-feed { gap: 0; border: 1px solid var(--well-edge); background: var(--well); box-shadow: 0 2px 8px rgb(10 45 70 / 22%); }
@@ -5875,6 +5899,7 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   .game-stake-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .lb-search { width: 100%; }
   .clan-coins { font-size: 22px; }
+  .clan-start { grid-template-columns: minmax(0, 1fr); }
   .prefs-tab { padding-inline: 1px; }
   .games-pocket-wrap .chest-balance-label { display: none; }
   .chat-sidebar > div:first-child { flex-direction: row !important; }
