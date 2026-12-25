@@ -12840,6 +12840,37 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         recordBreachedBlockWithPartners(breach, b, clearBlock, false);
     }
 
+    private final Set<Block> raidClearedBlocks = new java.util.LinkedHashSet<>();
+
+    /**
+     * Removes a block during a raid explosion. No block event fires for it, so
+     * Orebfuscator would keep showing fake ores on the opened wall; everything
+     * cleared in this tick is handed to it once, on the next tick.
+     */
+    private void clearRaidBlock(Block block) {
+        block.setType(Material.AIR, false);
+        if (!isEnabled()) return;
+        if (raidClearedBlocks.isEmpty()) {
+            getServer().getScheduler().runTask(this, this::revealRaidWalls);
+        }
+        raidClearedBlocks.add(block);
+    }
+
+    private void revealRaidWalls() {
+        Map<World, List<Block>> byWorld = new HashMap<>();
+        for (Block block : raidClearedBlocks) {
+            byWorld.computeIfAbsent(block.getWorld(), w -> new ArrayList<>()).add(block);
+        }
+        raidClearedBlocks.clear();
+        for (List<Block> blocks : byWorld.values()) {
+            try {
+                OrebfuscatorBridge.reveal(getServer().getServicesManager(), blocks);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                getLogger().log(java.util.logging.Level.WARNING, "Could not refresh raid walls through Orebfuscator", e);
+            }
+        }
+    }
+
     private void recordBreachedBlockWithPartners(ActiveBreach breach, Block b, boolean clearBlock, boolean includeContainers) {
         if (breach == null || b == null) return;
         Material type = b.getType();
@@ -12859,7 +12890,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 } else if (cs instanceof InventoryHolder holder) {
                     holder.getInventory().clear();
                 }
-                b.setType(Material.AIR, false);
+                clearRaidBlock(b);
             }
             return;
         }
@@ -12909,7 +12940,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
 
         if (clearBlock) {
-            b.setType(Material.AIR, false);
+            clearRaidBlock(b);
         }
     }
 
@@ -12952,7 +12983,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (isRaiderOwned) {
             breach.raiderPlacedBlocks.remove(key);
             breach.raiderPlacedBy.remove(key);
-            b.setType(Material.AIR, false);
+            clearRaidBlock(b);
         } else {
             breach.explodedContainerLocations.put(key, b.getLocation().clone());
             recordBreachedBlockWithPartners(breach, b, true, true);
@@ -16291,7 +16322,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     targets.remove(b);
                     event.blockList().remove(b);
                     Location chainLoc = b.getLocation().clone().add(0.5, 0.0, 0.5);
-                    b.setType(Material.AIR, false);
+                    clearRaidBlock(b);
                     TNTPrimed chainTnt = (TNTPrimed) b.getWorld().spawn(chainLoc, TNTPrimed.class);
                     chainTnt.setFuseTicks(15);
                     chainTnt.getPersistentDataContainer().set(raidTntKey, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);

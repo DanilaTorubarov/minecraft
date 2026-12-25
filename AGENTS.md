@@ -140,6 +140,7 @@
 - Paper's built-in Anti-Xray does **not** work on Purpur `26.4.1`. Do not rely on `paper-world-defaults.yml` `anti-xray` on `26.4.1`.
 - Production uses **`Orebfuscator-5.6.2-26.4.1.jar`** (patched `Chunk.skipBiomePalettedContainer()` for `26.4.1` 4096-entry / ≤8-bit biome containers) + **`ProtocolLib` (build 776)** + **`MinerTrack 2.1.2.0`**, installed directly in `mc/purpur/plugins/` (because `ci.dmulloy2.net` blocks datacenter IPs on startup).
 - Configured for `minecraft:overworld` and `minecraft:the_nether`; `mine_world` and `the_end` remain un-obfuscated.
+- Orebfuscator follows Bukkit block events only. Raid explosions clear blocks with `setType`, so they go through `clearRaidBlock`, which calls Orebfuscator's service (`OrebfuscatorBridge`) one tick later. Use it for any new raid block removal, or fake ores stay on the opened wall.
 - `NullSight 1.0.0` (corrupted chunk palettes on `26.4.1`) and `NeoAntiXray 5.0` (behavioral only) were removed.
 - Spawn protection is disabled in vanilla (`spawn-protection=0`, `SPAWN_PROTECTION: "0"`); **LinkBridge** provides the custom 200×200 spawn protection.
 

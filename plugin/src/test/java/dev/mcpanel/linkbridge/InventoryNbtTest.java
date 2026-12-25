@@ -762,6 +762,7 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.CasinoRules.isInsideCasinoZone("world_nether", 0, 159, -46), "Nether is outside casino zone");
 
         RaidRestoreTest.runChecks();
+        OrebfuscatorBridgeTest.runChecks();
 
         System.out.println("Inventory NBT regression checks passed");
     }
