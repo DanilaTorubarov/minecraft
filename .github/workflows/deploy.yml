@@ -146,8 +146,21 @@ jobs:
           cache-from: type=gha,scope=app-image
           cache-to: type=gha,mode=max,scope=app-image
 
-  deploy:
+  # "Deploy-At: 2026-12-26T03:00+03:00" in the commit message holds the tested release.
+  deploy-time:
     needs: [frontend-and-scripts, plugin, bots, backend, docker-image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - name: Wait for the release time
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: python3 scripts/wait-for-deploy-time.py
+
+  deploy:
+    needs: [deploy-time]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -8,6 +8,18 @@ GitHub-hosted runner and its own database, never the Ubuntu production database.
 Only a successful run deploys its exact commit over SSH and checks
 `https://oasisaero.ru/`. Manual runs deploy only when run against `main`.
 
+### Release at a chosen time
+
+A line in the message of the commit pushed to `main` holds the tested release until then,
+at most 5.5 hours ahead:
+
+```text
+Deploy-At: 2026-12-26T03:00+03:00
+```
+
+Cancel the run on GitHub to call it off; run the workflow by hand on `main` to release at
+once. Later pushes wait in the queue behind it.
+
 ## Prepare Ubuntu once
 
 Use a normal SSH user that owns the production Git checkout (for example,
