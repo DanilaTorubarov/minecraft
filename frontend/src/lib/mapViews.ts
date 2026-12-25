@@ -13,14 +13,17 @@ export interface MapFocusTarget {
 // BlueMap addresses are map:x:y:z:distance:rotation:angle:tilt:ortho:controls.
 // A 2D map is the same terrain on an orthographic, top-down camera (ortho 1, angle and tilt 0);
 // a 3D map keeps the perspective camera (ortho 0).
+// The query makes browsers drop a map page they saved with the old security policy.
+const MAP_PAGE = '/map/?v=2'
+
 const MAP_URLS: Record<MapViewMode, Record<MapCamera, string>> = {
   '2d': {
-    perspective: '/map/#world:0:70:0:1200:0:0:0:1:flat',
-    free: '/map/#world:0:70:0:1200:0:0:0:1:flat',
+    perspective: `${MAP_PAGE}#world:0:70:0:1200:0:0:0:1:flat`,
+    free: `${MAP_PAGE}#world:0:70:0:1200:0:0:0:1:flat`,
   },
   '3d': {
-    perspective: '/map/#world:0:70:0:450:0:0.45:0:0:perspective',
-    free: '/map/#world:0:40:0:300:0:0:0:0:free',
+    perspective: `${MAP_PAGE}#world:0:70:0:450:0:0.45:0:0:perspective`,
+    free: `${MAP_PAGE}#world:0:40:0:300:0:0:0:0:free`,
   },
 }
 
@@ -48,11 +51,11 @@ export function mapTargetUrl(
   const ry = Math.round(target.y ?? 70)
   const rz = Math.round(target.z)
   if (view === '2d') {
-    return `/map/#${mapId}:${rx}:${ry}:${rz}:360:0:0:0:1:flat`
+    return `${MAP_PAGE}#${mapId}:${rx}:${ry}:${rz}:360:0:0:0:1:flat`
   }
   const angle = camera === 'free' ? 0 : 0.45
   const controls = camera === 'free' ? 'free' : 'perspective'
-  return `/map/#${mapId}:${rx}:${ry}:${rz}:220:0:${angle}:0:0:${controls}`
+  return `${MAP_PAGE}#${mapId}:${rx}:${ry}:${rz}:220:0:${angle}:0:0:${controls}`
 }
 
 /** Format integer world coordinates suitable for chat, /tp, or notes. */

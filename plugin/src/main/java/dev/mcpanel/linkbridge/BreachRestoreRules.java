@@ -16,6 +16,10 @@ public final class BreachRestoreRules {
             || materialName.equals("PITCHER_PLANT");
     }
 
+    public static boolean leavesWaterWhenBroken(String materialName, boolean waterlogged) {
+        return waterlogged || "ICE".equals(materialName) || "FROSTED_ICE".equals(materialName);
+    }
+
     public static boolean isWallAttachable(String materialName) {
         if (materialName == null) return false;
         return materialName.contains("WALL_TORCH")

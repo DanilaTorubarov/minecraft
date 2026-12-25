@@ -296,6 +296,7 @@ final class Raids implements Listener {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
+                    if (plugin.spawnArea.isInSpawnZone(world, cx + dx, cz + dz)) continue;
                     Block b = world.getBlockAt(cx + dx, cy + dy, cz + dz);
                     if (PrivateRules.isRaidLootContainer(b.getType().name())) {
                         explodeRaidContainer(breach, b);
@@ -496,6 +497,9 @@ final class Raids implements Listener {
             }
         }
 
+        List<Location> touched = new ArrayList<>(breach.raiderPlacedBlocks.values());
+        for (BreachedBlock bb : breach.restoredBlocksByKey.values()) touched.add(bb.location);
+
         // Pass 0b: remove all temporary blocks/liquids placed or formed during the raid
         for (Location rLoc : breach.raiderPlacedBlocks.values()) {
             if (rLoc == null || rLoc.getWorld() == null) continue;
@@ -619,6 +623,10 @@ final class Raids implements Listener {
         }
         breach.explodedContainerLocations.clear();
 
+        // After the breach is over, so that water outside the zone cannot run back in.
+        if (shutdown || !plugin.isEnabled()) settleLiquids(touched);
+        else plugin.getServer().getScheduler().runTask(plugin, () -> settleLiquids(touched));
+
         // Pass 3: evacuate raiders outside perimeter and lift any suffocating zone members
         PlacedPrivateBlock pb = plugin.privateBlocks.getPlacedBlockById(breach.coreKey);
         if (!shutdown) {
@@ -669,6 +677,26 @@ final class Raids implements Listener {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * The clean-up above changes blocks without telling their neighbours. Liquid next to
+     * them would hang in the air until somebody touches it, so it is told to flow or drain.
+     */
+    private void settleLiquids(List<Location> touched) {
+        Set<Block> liquids = new java.util.LinkedHashSet<>();
+        for (Location loc : touched) {
+            if (loc == null || loc.getWorld() == null) continue;
+            Block block = loc.getBlock();
+            if (block.isLiquid()) liquids.add(block);
+            for (BlockFace face : new BlockFace[] { BlockFace.UP, BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST }) {
+                Block near = block.getRelative(face);
+                if (near.isLiquid()) liquids.add(near);
+            }
+        }
+        for (Block block : liquids) {
+            if (block.isLiquid()) block.fluidTick();
         }
     }
 

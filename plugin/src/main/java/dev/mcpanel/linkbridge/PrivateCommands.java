@@ -720,6 +720,11 @@ final class PrivateCommands {
         final World world = player.getWorld();
         final Particle.DustOptions dust = new Particle.DustOptions(Color.fromRGB(0, 229, 255), 1.4f);
         final int[] remainingTicks = {40};
+        if (plugin.spawnArea.zoneTouchesSpawn(world, pb.x, pb.z, effectiveRadius)) {
+            player.sendMessage(plugin.languages.tr(player,
+                "§7[Приват] Спавн в вашу зону не входит: она заканчивается на его границе.",
+                "§7[Private] The spawn is not part of your zone: it ends at the spawn border."));
+        }
         plugin.getServer().getScheduler().runTaskTimer(plugin, task -> {
             if (!plugin.isEnabled() || !player.isOnline() || !player.getWorld().equals(world) || remainingTicks[0]-- <= 0) {
                 task.cancel();
@@ -733,20 +738,20 @@ final class PrivateCommands {
 
             for (int x = minX; x <= maxX; x += 2) {
                 if (Math.abs(x - px) <= maxDist) {
-                    if (Math.abs(minZ - pz) <= maxDist) {
+                    if (Math.abs(minZ - pz) <= maxDist && !plugin.spawnArea.isInSpawnZone(world, x, minZ)) {
                         player.spawnParticle(Particle.DUST, x + 0.5, py, minZ + 0.5, 1, 0, 0.25, 0, 0, dust);
                     }
-                    if (Math.abs(maxZ - pz) <= maxDist) {
+                    if (Math.abs(maxZ - pz) <= maxDist && !plugin.spawnArea.isInSpawnZone(world, x, maxZ)) {
                         player.spawnParticle(Particle.DUST, x + 0.5, py, maxZ + 0.5, 1, 0, 0.25, 0, 0, dust);
                     }
                 }
             }
             for (int z = minZ; z <= maxZ; z += 2) {
                 if (Math.abs(z - pz) <= maxDist) {
-                    if (Math.abs(minX - px) <= maxDist) {
+                    if (Math.abs(minX - px) <= maxDist && !plugin.spawnArea.isInSpawnZone(world, minX, z)) {
                         player.spawnParticle(Particle.DUST, minX + 0.5, py, z + 0.5, 1, 0, 0.25, 0, 0, dust);
                     }
-                    if (Math.abs(maxX - px) <= maxDist) {
+                    if (Math.abs(maxX - px) <= maxDist && !plugin.spawnArea.isInSpawnZone(world, maxX, z)) {
                         player.spawnParticle(Particle.DUST, maxX + 0.5, py, z + 0.5, 1, 0, 0.25, 0, 0, dust);
                     }
                 }

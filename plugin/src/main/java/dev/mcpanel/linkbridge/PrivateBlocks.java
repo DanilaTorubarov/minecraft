@@ -241,6 +241,8 @@ final class PrivateBlocks {
 
     PlacedPrivateBlock getProtectingBlock(Location loc) {
         if (loc == null || loc.getWorld() == null) return null;
+        // The spawn belongs to nobody, however far fuel stretches a zone.
+        if (plugin.spawnArea.isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) return null;
         return PrivateClusterRules.resolveProtectingBlock(
             plugin.placedPrivateBlocks.values(),
             loc.getWorld().getName(),

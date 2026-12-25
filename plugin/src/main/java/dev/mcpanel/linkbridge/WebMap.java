@@ -59,14 +59,14 @@ final class WebMap {
         try {
             de.bluecolored.bluemap.api.BlueMapAPI.getInstance().ifPresent(api -> {
                 de.bluecolored.bluemap.api.markers.MarkerSet markerSet = de.bluecolored.bluemap.api.markers.MarkerSet.builder()
-                        .label("Private Territories")
+                        .label("Приваты / Privates")
                         .toggleable(true)
                         .defaultHidden(false)
                         .build();
 
                 for (PlacedPrivateBlock pb : plugin.placedPrivateBlocks.values()) {
                     if (!pb.placed) continue;
-                    if (Math.abs(pb.x) > 1000 || Math.abs(pb.z) > 1000) continue;
+                    if (!FuelRules.isInsideRenderedMap(pb.world, pb.x, pb.z)) continue;
                     PlacedPrivateBlock primary = pb.effectivePrimary();
                     int effRadius = Math.max(8, primary.radius);
                     long effFuel = primary.fuelSeconds;
@@ -75,18 +75,20 @@ final class WebMap {
 
                     int size = PrivateRules.radiusToSize(effRadius);
                     int chunks = PrivateRules.radiusToChunks(effRadius);
-                    String fuelText = effFuel > 0 ? "<span style='color:#16a34a'>ACTIVE</span>" : "<span style='color:#ef4444'>DEPLETED</span>";
+                    String fuelText = effFuel > 0
+                            ? "<b style='color:#16a34a'>" + PrivateRules.timeLeft(effFuel, false) + " / " + PrivateRules.timeLeft(effFuel, true) + "</b>"
+                            : "<b style='color:#ef4444'>закончилось / ran out</b>";
 
                     String detail = "<div style='font-family:sans-serif;padding:6px;min-width:180px;'>"
-                            + "<b style='color:#0284c7;font-size:1.1em;'>Protection Core #" + pb.blockIndex + " (" + primary.clusterCoreCount + "/3 cores)</b><br>"
-                            + "<b>Owner:</b> " + pb.ownerName + "<br>"
-                            + "<b>Shield Area:</b> " + size + "×" + size + " (" + chunks + "×" + chunks + " chunks, Full Height)<br>"
-                            + "<b>Shield Status:</b> " + fuelText + "<br>"
-                            + "<b>Coordinates:</b> " + pb.x + ", " + pb.y + ", " + pb.z
+                            + "<b style='color:#0284c7;font-size:1.1em;'>Приват / Private #" + pb.blockIndex + "</b><br>"
+                            + "<b>Владелец / Owner:</b> " + pb.ownerName + "<br>"
+                            + "<b>Размер / Size:</b> " + size + "×" + size + " (" + chunks + "×" + chunks + " чанков / chunks)<br>"
+                            + "<b>Топлива хватит на / Fuel left:</b> " + fuelText + "<br>"
+                            + "<b>Координаты / Coordinates:</b> " + pb.x + ", " + pb.y + ", " + pb.z
                             + "</div>";
 
                     de.bluecolored.bluemap.api.markers.POIMarker poi = de.bluecolored.bluemap.api.markers.POIMarker.builder()
-                            .label("Core #" + pb.blockIndex + " (" + pb.ownerName + ")")
+                            .label(pb.ownerName + " · #" + pb.blockIndex)
                             .position(new com.flowpowered.math.vector.Vector3d(pb.x + 0.5, pb.y + 1.2, pb.z + 0.5))
                             .detail(detail)
                             .build();
@@ -105,7 +107,7 @@ final class WebMap {
                                 : new de.bluecolored.bluemap.api.math.Color(239, 68, 68, 0.2f);
 
                         de.bluecolored.bluemap.api.markers.ShapeMarker zone = de.bluecolored.bluemap.api.markers.ShapeMarker.builder()
-                                .label("Territory: " + pb.ownerName + " (" + chunks + "×" + chunks + " chunks)")
+                                .label(pb.ownerName + " · " + size + "×" + size)
                                 .shape(shape, pb.y)
                                 .lineColor(lineColor)
                                 .fillColor(fillColor)
@@ -113,6 +115,14 @@ final class WebMap {
                                 .depthTestEnabled(false)
                                 .detail(detail)
                                 .build();
+                        if (plugin.spawnArea.zoneTouchesSpawn(plugin.getServer().getWorld(pb.world), pb.x, pb.z, effRadius)) {
+                            int spawn = PrivateRules.SPAWN_RADIUS;
+                            zone.getHoles().add(de.bluecolored.bluemap.api.math.Shape.createRect(
+                                Math.max(-spawn, PrivateRules.minCoord(pb.x, effRadius)), Math.max(-spawn, PrivateRules.minCoord(pb.z, effRadius)),
+                                Math.min(spawn, PrivateRules.maxCoord(pb.x, effRadius)) + 1, Math.min(spawn, PrivateRules.maxCoord(pb.z, effRadius)) + 1));
+                            // The outline would still run around the part that was cut away.
+                            zone.setLineColor(new de.bluecolored.bluemap.api.math.Color(0, 0, 0, 0f));
+                        }
                         markerSet.getMarkers().put(shapeId, zone);
                     }
                 }

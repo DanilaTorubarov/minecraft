@@ -40,6 +40,8 @@ public final class ActiveBreach {
     }
     public boolean recordIfAbsent(String key, BreachedBlock block) {
         if (key == null || block == null) return false;
+        // What a raider put here, their water above all, is not part of the base.
+        if (raiderPlacedBlocks.containsKey(key)) return false;
         return restoredBlocksByKey.putIfAbsent(key, block) == null;
     }
 }

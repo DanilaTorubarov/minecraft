@@ -203,6 +203,7 @@ final class CoreMenu {
     boolean isInsideAnyClusterCore(int x, int z, PlacedPrivateBlock zonePrimary) {
         if (zonePrimary == null) return false;
         PlacedPrivateBlock primary = zonePrimary.effectivePrimary();
+        if (plugin.spawnArea.isInSpawnZone(plugin.getServer().getWorld(primary.world), x, z)) return false;
         int effRadius = Math.max(8, primary.radius);
         for (PlacedPrivateBlock cand : plugin.placedPrivateBlocks.values()) {
             if (!cand.placed || !cand.world.equals(primary.world)) continue;

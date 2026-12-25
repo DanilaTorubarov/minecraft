@@ -43,6 +43,26 @@ public final class PrivateRules {
             && z >= minCoord(coreZ, radius) && z <= maxCoord(coreZ, radius);
     }
 
+    /** Rough time left for the web map, for example "1 d 3 h" or "12 min". */
+    static String timeLeft(long seconds, boolean english) {
+        long minutes = Math.max(1, seconds / 60);
+        long days = minutes / 1440, hours = minutes / 60 % 24;
+        String d = english ? " d" : " д", h = english ? " h" : " ч", m = english ? " min" : " мин";
+        if (days > 0) return days + d + (hours > 0 ? " " + hours + h : "");
+        if (hours > 0) return hours + h + (minutes % 60 > 0 ? " " + minutes % 60 + m : "");
+        return minutes + m;
+    }
+
+    /** The spawn is the square from -SPAWN_RADIUS to SPAWN_RADIUS around 0, 0. */
+    static final int SPAWN_RADIUS = 100;
+
+    /** A core whose basic zone reaches the spawn cannot be placed. A zone that fuel makes
+     * larger later just stops at the spawn: see {@code PrivateBlocks.getProtectingBlock}. */
+    static boolean zoneTouchesSpawn(int coreX, int coreZ, int radius) {
+        return minCoord(coreX, radius) <= SPAWN_RADIUS && maxCoord(coreX, radius) >= -SPAWN_RADIUS
+            && minCoord(coreZ, radius) <= SPAWN_RADIUS && maxCoord(coreZ, radius) >= -SPAWN_RADIUS;
+    }
+
     public static boolean isInsideDormantCoreBuffer(int x, int z, int coreX, int coreZ) {
         return Math.abs(x - coreX) <= 1 && Math.abs(z - coreZ) <= 1;
     }

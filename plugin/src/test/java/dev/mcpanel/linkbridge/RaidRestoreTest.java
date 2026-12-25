@@ -9,6 +9,14 @@ public final class RaidRestoreTest {
     }
 
     public static void runChecks() {
+        ActiveBreach raid = new ActiveBreach("zone", 0L);
+        BreachedBlock any = new BreachedBlock(null, null);
+        check(raid.recordIfAbsent("world:1:2:3", any), "A block of the base is remembered");
+        raid.raiderPlacedBlocks.put("world:4:5:6", new org.bukkit.Location(null, 4, 5, 6));
+        check(!raid.recordIfAbsent("world:4:5:6", any), "Raider water is never restored as part of the base");
+        check(BreachRestoreRules.leavesWaterWhenBroken("OAK_SLAB", true), "A waterlogged block leaves water");
+        check(BreachRestoreRules.leavesWaterWhenBroken("ICE", false), "Ice leaves water");
+        check(!BreachRestoreRules.leavesWaterWhenBroken("COBBLESTONE", false), "Cobblestone leaves nothing");
         List<String> protectedCores = List.of(
             "LODESTONE",
             "BEDROCK",

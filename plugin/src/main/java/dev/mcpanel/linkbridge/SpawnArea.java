@@ -46,7 +46,7 @@ final class SpawnArea implements Listener {
     private final java.util.Set<java.util.UUID> insideSpawnArenaPlayers =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    private static final int SPAWN_PROTECT_RADIUS = 100;
+    private static final int SPAWN_PROTECT_RADIUS = PrivateRules.SPAWN_RADIUS;
 
     private final java.util.Set<java.util.UUID> spawnSnowPlayers =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -72,6 +72,11 @@ final class SpawnArea implements Listener {
                 && !world.getName().contains("mine")
                 && Math.abs(x) <= SPAWN_PROTECT_RADIUS
                 && Math.abs(z) <= SPAWN_PROTECT_RADIUS;
+    }
+
+    /** Whether a private zone of this size around the block would reach the protected spawn. */
+    boolean zoneTouchesSpawn(org.bukkit.World world, int x, int z, int radius) {
+        return isInSpawnZone(world, 0, 0) && PrivateRules.zoneTouchesSpawn(x, z, radius);
     }
 
     private boolean canBypassSpawnProtection(Player player) {

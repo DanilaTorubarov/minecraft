@@ -9,7 +9,7 @@ import {
 } from '../src/lib/mapViews.ts'
 
 function fields(url: string): string[] {
-  return url.slice('/map/#'.length).split(':')
+  return url.slice('/map/?v=2#'.length).split(':')
 }
 
 test('the 2D map asks BlueMap for an orthographic top-down camera', () => {
@@ -49,11 +49,11 @@ test('normalizeBlueMapId validates safe world names and falls back to world', ()
 test('mapTargetUrl focuses BlueMap coordinates in both 2D and 3D', () => {
   assert.equal(
     mapTargetUrl({ world: 'world', x: 124.7, y: 64.2, z: -310.4 }, '3d', 'perspective'),
-    '/map/#world:125:64:-310:220:0:0.45:0:0:perspective',
+    '/map/?v=2#world:125:64:-310:220:0:0.45:0:0:perspective',
   )
   assert.equal(
     mapTargetUrl({ world: null, x: -42, z: 88 }, '2d', 'free'),
-    '/map/#world:-42:70:88:360:0:0:0:1:flat',
+    '/map/?v=2#world:-42:70:88:360:0:0:0:1:flat',
   )
 })
 

@@ -158,9 +158,14 @@ final class PrivateGuard implements Listener {
             ActiveBreach breach = plugin.activeBreaches.get(pb.id);
             String key = plugin.privateBlocks.blockKey(block.getLocation());
             if (breach != null && breach.raiderPlacedBlocks.containsKey(key)) {
+                org.bukkit.block.data.BlockData bData = block.getBlockData();
+                // Breaking these leaves water, which still has to go when the raid ends.
+                if (BreachRestoreRules.leavesWaterWhenBroken(block.getType().name(),
+                        bData instanceof org.bukkit.block.data.Waterlogged wl && wl.isWaterlogged())) {
+                    return;
+                }
                 breach.raiderPlacedBlocks.remove(key);
                 breach.raiderPlacedBy.remove(key);
-                org.bukkit.block.data.BlockData bData = block.getBlockData();
                 if (bData instanceof Door door) {
                     BlockFace pFace = door.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP;
                     Block partner = block.getRelative(pFace);
@@ -259,6 +264,15 @@ final class PrivateGuard implements Listener {
                 }
 
                 Location loc = block.getLocation();
+
+                if (plugin.spawnArea.zoneTouchesSpawn(loc.getWorld(), loc.getBlockX(), loc.getBlockZ(), 8)) {
+                    event.setCancelled(true);
+                    plugin.mining.resyncBlockNextTick(player, block);
+                    player.sendMessage(plugin.languages.tr(player,
+                        "§c[Приват] Слишком близко к спавну: зона привата не может заходить на спавн. Отойдите ещё на несколько блоков.",
+                        "§c[Private] Too close to spawn: a private zone cannot cover the spawn. Move a few blocks further away."));
+                    return;
+                }
 
                 PlacedPrivateBlock overlapping = plugin.privateBlocks.findForeignOverlapAtPlacement(player.getUniqueId(), loc, 8);
                 if (overlapping == null) {
