@@ -323,8 +323,8 @@ html, body { max-width: 100%; overflow-x: clip; }
 /* Authentic Vista artwork from the user-selected archive, with explicit text retained. */
 .note[data-tone] { position: relative; padding-left: 52px; }
 .note[data-tone]::before { content: ''; position: absolute; left: 14px; top: 12px; width: 25px; height: 25px; background: center / contain no-repeat; }
-.note[data-tone='error']::before { background-image: url('./icons/vista-firewall-warning.png'); }
-.note[data-tone='ok']::before { background-image: url('./icons/vista-firewall-on.png'); }
+.note[data-tone='error']::before { background-image: url('./icons/vista-firewall-warning.webp'); }
+.note[data-tone='ok']::before { background-image: url('./icons/vista-firewall-on.webp'); }
 
 .desktop-window .window-resize:not(:disabled) { cursor: nwse-resize; }
 
@@ -4712,7 +4712,7 @@ ul.aero-list,
 .inv-hero, .admin-inv-hero { padding: 0; border: 0; background: none; box-shadow: none; }
 
 /* Notices: the shield sits beside one line of text. */
-.note[data-tone='success']::before { background-image: url('./icons/vista-firewall-on.png'); }
+.note[data-tone='success']::before { background-image: url('./icons/vista-firewall-on.webp'); }
 
 .inv-shell { gap: 14px; }
 .inv-hero-title-row h1 { font-size: 18px; letter-spacing: 0; text-shadow: var(--engrave); }

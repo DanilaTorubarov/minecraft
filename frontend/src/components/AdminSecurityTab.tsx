@@ -23,10 +23,10 @@ import { formatDateTime } from '../lib/i18n'
 import { displayPlayerName } from '../lib/playerName'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
-import bookIcon from '../assets/icons/vista-book-3.png'
-import collabIcon from '../assets/icons/vista-collab.png'
-import firewallIcon from '../assets/icons/vista-firewall-1.png'
-import netcenterIcon from '../assets/icons/vista-netcenter.png'
+import bookIcon from '../assets/icons/vista-book-3.webp'
+import collabIcon from '../assets/icons/vista-collab.webp'
+import firewallIcon from '../assets/icons/vista-firewall-1.webp'
+import netcenterIcon from '../assets/icons/vista-netcenter.webp'
 
 type Props = {
   visible: boolean

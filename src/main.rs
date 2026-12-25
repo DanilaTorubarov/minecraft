@@ -21,6 +21,9 @@ const MARKET_MAX_PENDING_DELIVERIES: i64 = 5;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        std::process::exit(if container_healthcheck().await { 0 } else { 1 });
+    }
     dotenvy::dotenv().ok();
     let listener = TcpListener::bind("0.0.0.0:8080").await?;
     let pool = connect().await?;
@@ -31,8 +34,65 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(economy_worker(pool.clone()));
     tokio::spawn(health_watch_worker(pool.clone()));
     println!("Server running: http://127.0.0.1:8080");
-    axum::serve(listener, app(pool)).await?;
+    let (stop, mut stopping) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        println!("Stopping: finishing the requests already running");
+        let _ = stop.send(true);
+    });
+    let mut drained = stopping.clone();
+    let server = axum::serve(listener, app(pool.clone())).with_graceful_shutdown(async move {
+        let _ = drained.wait_for(|stop| *stop).await;
+    });
+    tokio::select! {
+        result = server => result?,
+        // A client that never finishes must not hold the restart up.
+        _ = async {
+            let _ = stopping.wait_for(|stop| *stop).await;
+            tokio::time::sleep(SHUTDOWN_DRAIN).await;
+        } => eprintln!("[warning] some requests were still running after {} seconds", SHUTDOWN_DRAIN.as_secs()),
+    }
+    // A sign-in code whose request was already answered may still be on its way.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(4), MAIL_IN_PROGRESS.write()).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), pool.close()).await;
+    println!("Stopped");
     Ok(())
+}
+
+/// Every background mail holds a read guard, taken before its task starts, so shutdown
+/// waits for the ones being sent by asking for the write guard.
+static MAIL_IN_PROGRESS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// With the waits after it, shorter than `stop_grace_period` in compose.yaml, after which Docker kills the process.
+const SHUTDOWN_DRAIN: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Docker stops a container with SIGTERM. As process 1 the app gets no default handler,
+/// so without this it would ignore the signal until it is killed mid-request.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{ SignalKind, signal };
+    let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}
+
+/// `./project healthcheck`, run by Docker: the runtime image has no curl.
+async fn container_healthcheck() -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(4)).no_proxy().build() else {
+        return false;
+    };
+    matches!(client.get("http://127.0.0.1:8080/internal/health").send().await, Ok(answer) if answer.status().is_success())
+}
+
+/// Healthy means the app answers and the database does too. Needs no token: it reveals
+/// nothing, and Caddy blocks `/internal/*` from the internet.
+async fn internal_health(State(pool): State<sqlx::PgPool>) -> StatusCode {
+    let query = sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&pool);
+    match tokio::time::timeout(std::time::Duration::from_secs(2), query).await {
+        Ok(Ok(_)) => StatusCode::OK,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -364,6 +424,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/easter/trout/leaderboard", get(get_trout_leaderboard))
         // An unmatched API path answers 404 instead of falling through to the SPA
         // shell, so a wrong endpoint never returns an HTML page with a 200.
+        .route("/internal/health", get(internal_health))
         .route("/api/{*rest}", any(not_found))
         .route("/internal/{*rest}", any(not_found))
         // Serve the built frontend, and hand back the SPA shell for any path that is
@@ -375,6 +436,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         // status to 404, which would serve the shell with a 404 and break the promise
         // that this route exists.
         .fallback_service(ServeDir::new("frontend/dist").fallback(get(spa_fallback)))
+        .layer(middleware::from_fn(cache_hashed_assets))
         .layer(middleware::from_fn_with_state(pool.clone(), record_activity))
         .layer(middleware::from_fn_with_state(pool.clone(), log_server_errors))
         .layer(middleware::from_fn(rate_limit_global_api))
@@ -384,6 +446,21 @@ fn app(pool: sqlx::PgPool) -> Router {
 
 async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// Vite puts a content hash in every name under `/assets/`, so those files never change
+/// and a returning visitor need not ask about them again. A missing one must stay
+/// uncached: it may exist after the next deploy.
+async fn cache_hashed_assets(request: Request, next: Next) -> Response {
+    let hashed = request.uri().path().starts_with("/assets/");
+    let mut response = next.run(request).await;
+    if hashed && (response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED) {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    response
 }
 
 /// The built frontend's shell. Every client-side route lives in this one file.
@@ -1015,7 +1092,9 @@ async fn start_password_reset(
             // Not awaited: the time the mail server takes would give the account away.
             // A failed delivery is reported to the admins by `send_code_mail`.
             let (pool, ip, challenge_hash) = (pool.clone(), client_ip(&headers), hash_token(&challenge));
+            let sending = MAIL_IN_PROGRESS.try_read();
             tokio::spawn(async move {
+                let _sending = sending;
                 let _ = audit(&pool, "password_reset_requested", None, Some(&format!("account={login}")), Some(&ip)).await;
                 let _ = send_code_mail(&pool, vec![(email, mail_recovery(&user_locale, &code))],
                     "DELETE FROM password_reset_codes WHERE challenge_hash = $1", challenge_hash).await;
@@ -2144,7 +2223,9 @@ async fn send_code_mail(
     key: String,
 ) -> Result<(), StatusCode> {
     let pool = pool.clone();
+    let sending = MAIL_IN_PROGRESS.try_read();
     tokio::spawn(async move {
+        let _sending = sending;
         for (to, (subject, text, html)) in mails {
             if let Err(status) = send_account_mail(&to, &subject, text, html).await {
                 let _ = audit(&pool, "mail_failed", None, Some(&subject), None).await;
@@ -2200,7 +2281,9 @@ async fn change_password(
         .unwrap_or_else(|| "ru".to_owned());
     if smtp_mode() != "unavailable" {
         // The password is already changed; the notice must not delay the answer.
+        let sending = MAIL_IN_PROGRESS.try_read();
         tokio::spawn(async move {
+            let _sending = sending;
             let (subject, text, html) = mail_password_changed(&user_locale);
             let _ = send_account_mail(&email, &subject, text, html).await;
         });
@@ -8683,7 +8766,71 @@ struct MarketQuery {
     #[serde(default)]
     q: String,
     cursor: Option<String>,
+    #[serde(default)]
+    category: MarketCategory,
+    #[serde(default)]
+    sort: MarketSort,
 }
+
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MarketCategory {
+    #[default]
+    All,
+    Fuel,
+    Tools,
+    Armor,
+    Blocks,
+    Other,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MarketSort {
+    #[default]
+    Newest,
+    PriceAsc,
+    PriceDesc,
+}
+
+impl MarketCategory {
+    fn key(self) -> Option<&'static str> {
+        Some(match self {
+            Self::All => return None,
+            Self::Fuel => "fuel",
+            Self::Tools => "tools",
+            Self::Armor => "armor",
+            Self::Blocks => "blocks",
+            Self::Other => "other",
+        })
+    }
+}
+
+/// The market category of listing `l`. The realm's own items (cores, fuel, raid charges)
+/// are ordinary Minecraft items with a custom name, so the name is checked first.
+const MARKET_CATEGORY_SQL: &str = r"CASE
+    WHEN lower(l.item->>'display_name') ~ 'protection core|ember shard|cobalt crystal|crimson core|astral void crystal|tier [1-4] fuel|raid tnt|breach charge|ядро привата|угольный осколок|кобальтовый кристалл|багровое ядро|кристалл пустоты|топливо [1-4] ур|рейдовый динамит|пробивной заряд'
+        OR l.item->>'key' IN ('minecraft:lodestone','minecraft:echo_shard','minecraft:prismarine_crystals','minecraft:tnt') THEN 'fuel'
+    WHEN l.item->>'key' ~ '_(sword|pickaxe|axe|shovel|hoe)$'
+        OR l.item->>'key' IN ('minecraft:bow','minecraft:crossbow','minecraft:trident','minecraft:mace','minecraft:fishing_rod','minecraft:shears','minecraft:flint_and_steel') THEN 'tools'
+    WHEN l.item->>'key' ~ '_(helmet|chestplate|leggings|boots)$'
+        OR l.item->>'key' IN ('minecraft:shield','minecraft:elytra') THEN 'armor'
+    WHEN l.item->>'key' ~ '_ore|_(ingot|log|planks)$|^minecraft:raw_'
+        OR l.item->>'key' IN ('minecraft:diamond','minecraft:emerald','minecraft:coal','minecraft:charcoal','minecraft:redstone','minecraft:lapis_lazuli','minecraft:quartz','minecraft:amethyst_shard','minecraft:obsidian','minecraft:crying_obsidian','minecraft:stone','minecraft:cobblestone','minecraft:deepslate','minecraft:netherite_scrap','minecraft:ancient_debris') THEN 'blocks'
+    ELSE 'other' END";
+
+/// The price a buyer sees first: per item, else for the whole remaining lot. Must match
+/// `market_lot_price`.
+const MARKET_PRICE_SQL: &str =
+    "coalesce(l.unit_price, (l.lot_price * l.remaining + l.quantity - 1) / l.quantity)";
+
+/// Price pages continue from "price:id". The price is part of the cursor because a
+/// listing's lot price drops as parts of it sell, which would repeat or skip others.
+fn market_price_cursor(cursor: &str) -> Option<(i64, &str)> {
+    let (price, id) = cursor.split_once(':')?;
+    Some((price.parse().ok()?, id))
+}
+
 async fn marketplace(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -8693,19 +8840,37 @@ async fn marketplace(
     if query.q.len() > 128 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut rows = sqlx::query("SELECT l.id,l.user_id,l.username,l.item,l.quantity,l.remaining,l.unit_price,l.lot_price,l.commission_bps,l.gross_sold,l.fee_paid,l.status,i.data_url AS icon FROM market_listings l LEFT JOIN item_icons i ON i.key=l.item->>'key'
+    let by_price = query.sort != MarketSort::Newest;
+    let (cursor_price, cursor_id) = match query.cursor.as_deref() {
+        None => (None, None),
+        Some(cursor) if by_price => {
+            let (price, id) = market_price_cursor(cursor).ok_or(StatusCode::BAD_REQUEST)?;
+            (Some(price), Some(id))
+        }
+        Some(cursor) => (None, Some(cursor)),
+    };
+    let (after, order) = match query.sort {
+        MarketSort::Newest => ("(l.created_at,l.id)<(SELECT created_at,id FROM market_listings WHERE id=$4) AND $6::bigint IS NULL", "l.created_at DESC,l.id DESC"),
+        MarketSort::PriceAsc => ("(p.price,l.id)>($6,$4)", "p.price,l.id"),
+        MarketSort::PriceDesc => ("(p.price,l.id)<($6,$4)", "p.price DESC,l.id DESC"),
+    };
+    // Only constants are formatted in; everything the visitor sent is bound.
+    let mut rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT l.id,l.user_id,l.username,l.item,l.quantity,l.remaining,l.unit_price,l.lot_price,l.commission_bps,l.gross_sold,l.fee_paid,l.status,p.price,i.data_url AS icon
+        FROM market_listings l CROSS JOIN LATERAL (SELECT {MARKET_PRICE_SQL} AS price) p LEFT JOIN item_icons i ON i.key=l.item->>'key'
         WHERE (CASE WHEN $2 THEN l.user_id=$1 ELSE l.status='active' AND l.remaining>0 END)
         AND position(lower($3) in lower(coalesce(l.item->>'display_name','') || ' ' || replace(l.item->>'key','_',' ') || ' ' || (l.item->>'key') || ' ' || l.username))>0
-        AND ($4::text IS NULL OR (l.created_at,l.id)<(SELECT created_at,id FROM market_listings WHERE id=$4))
-        ORDER BY l.created_at DESC,l.id DESC LIMIT 51")
-        .bind(user_id).bind(query.mine).bind(query.q.trim()).bind(query.cursor).fetch_all(&pool).await.map_err(|e| market_db(e))?;
+        AND ($5::text IS NULL OR {MARKET_CATEGORY_SQL}=$5)
+        AND ($4::text IS NULL OR ({after}))
+        ORDER BY {order} LIMIT 51")))
+        .bind(user_id).bind(query.mine).bind(query.q.trim()).bind(cursor_id).bind(query.category.key()).bind(cursor_price)
+        .fetch_all(&pool).await.map_err(|e| market_db(e))?;
     let more = rows.len() > 50;
     rows.truncate(50);
-    let next_cursor = if more {
-        rows.last().map(|r| r.get::<String, _>("id"))
-    } else {
-        None
-    };
+    let next_cursor = rows.last().filter(|_| more).map(|r| {
+        let id: String = r.get("id");
+        if by_price { format!("{}:{id}", r.get::<i64, _>("price")) } else { id }
+    });
     let listings: Vec<serde_json::Value> = rows.into_iter().map(|r| {
         let remaining: i32 = r.get("remaining");
         let quantity: i32 = r.get("quantity");
@@ -32053,6 +32218,93 @@ mod test {
     fn market_input(quantity: i32) -> serde_json::Value {
         serde_json::json!({"slot":0,"fingerprint":"a".repeat(64),"quantity":quantity,"unit_price":10,"lot_price":15,"expected_commission_bps":200})
     }
+    #[tokio::test]
+    async fn health_answers_without_a_token_and_reports_a_lost_database() -> TestResult {
+        let pool = connect().await?;
+        let ask = |pool: sqlx::PgPool| async move {
+            app(pool).oneshot(Request::builder().uri("/internal/health").body(Body::empty())?).await
+                .map(|r| r.status()).map_err(|e| Box::<dyn std::error::Error>::from(e))
+        };
+        assert_eq!(ask(pool.clone()).await?, StatusCode::OK);
+        pool.close().await;
+        assert_eq!(ask(pool).await?, StatusCode::SERVICE_UNAVAILABLE);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_found_hashed_assets_are_cached_forever() -> TestResult {
+        let pool = connect().await?;
+        for path in ["/assets/no-such-file.js", "/", "/api/no-such-route"] {
+            let answer = app(pool.clone()).oneshot(Request::builder().uri(path).body(Body::empty())?).await?;
+            let cache = answer.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).unwrap_or("");
+            assert!(!cache.contains("immutable"), "{path} answered {cache}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn marketplace_sorts_and_filters_every_page() -> TestResult {
+        let pool = connect().await?;
+        let (email, cookie) = fresh_user(&pool).await?;
+        let seller = test_uuid(&email);
+        let tag = new_round_id().map_err(|_| "randomness unavailable")?;
+        let outcome: TestResult = async {
+            // Old, so they stay off the first page that tests running beside this one read.
+            // 60 swords, two pages. Every third is sold only as a lot, partly sold already:
+            // 7 coins for 3 items, 2 left, is 5 coins (rounded up).
+            for n in 0..60i64 {
+                let lot = n % 3 == 0;
+                sqlx::query("INSERT INTO market_listings(id,user_id,uuid,username,item,quantity,remaining,unit_price,lot_price,status,created_at) SELECT $1,id,$2,$3,$4,3,2,$5,$6,'active',now()-interval '1 year' FROM users WHERE email=$7")
+                    .bind(new_session_token().map_err(|_| "randomness unavailable")?).bind(&seller).bind(&tag)
+                    .bind(serde_json::json!({"key":"minecraft:iron_sword","display_name":null}))
+                    .bind((!lot).then_some(1 + (n * 37) % 20)).bind(lot.then_some(7i64)).bind(&email).execute(&pool).await?;
+            }
+            for (key, name) in [("minecraft:raw_copper", Some("§6[Tier 1 Fuel: Ember Shard]")), ("minecraft:lodestone", None),
+                ("minecraft:tnt", Some("Рейдовый динамит")), ("minecraft:netherite_chestplate", None), ("minecraft:diamond", None),
+                ("minecraft:deepslate_iron_ore", None), ("minecraft:golden_apple", None)] {
+                sqlx::query("INSERT INTO market_listings(id,user_id,uuid,username,item,quantity,remaining,unit_price,status,created_at) SELECT $1,id,$2,$3,$4,1,1,500,'active',now()-interval '1 year' FROM users WHERE email=$5")
+                    .bind(new_session_token().map_err(|_| "randomness unavailable")?).bind(&seller).bind(&tag)
+                    .bind(serde_json::json!({"key":key,"display_name":name})).bind(&email).execute(&pool).await?;
+            }
+            let page = |query: String| {
+                let (pool, cookie, tag) = (pool.clone(), cookie.clone(), tag.clone());
+                async move { send(&pool, "GET", &format!("/api/marketplace?q={tag}{query}"), Some(&cookie), None).await }
+            };
+            for (category, expected) in [("all", 50), ("tools", 50), ("fuel", 3), ("armor", 1), ("blocks", 2), ("other", 1)] {
+                let found = body_json(page(format!("&category={category}")).await?).await?;
+                assert_eq!(found["listings"].as_array().map(Vec::len), Some(expected), "{category}");
+            }
+            for sort in ["price_asc", "price_desc", "newest"] {
+                let (mut ids, mut prices, mut cursor) = (std::collections::HashSet::new(), Vec::new(), String::new());
+                loop {
+                    let found = body_json(page(format!("&category=tools&sort={sort}{cursor}")).await?).await?;
+                    for listing in found["listings"].as_array().ok_or("listings missing")? {
+                        assert!(ids.insert(listing["id"].as_str().ok_or("id missing")?.to_owned()), "a listing repeated in {sort}");
+                        prices.push(listing["unit_price"].as_i64().or(listing["lot_price"].as_i64()).ok_or("price missing")?);
+                    }
+                    match found["next_cursor"].as_str() {
+                        Some(next) => cursor = format!("&cursor={next}"),
+                        None => break,
+                    }
+                }
+                assert_eq!(ids.len(), 60, "{sort} must reach every listing once");
+                assert!(prices.contains(&5));
+                match sort {
+                    "price_asc" => assert!(prices.is_sorted(), "{prices:?}"),
+                    "price_desc" => assert!(prices.iter().rev().is_sorted(), "{prices:?}"),
+                    _ => {}
+                }
+            }
+            for bad in ["&sort=price", "&category=x", "&sort=price_asc&cursor=abc", "&sort=price_asc&cursor=x:abc"] {
+                assert_eq!(page(bad.into()).await?.status(), StatusCode::BAD_REQUEST, "{bad}");
+            }
+            Ok(())
+        }.await;
+        clear_market(&pool, &[seller]).await?;
+        delete_user(&pool, &email).await?;
+        outcome
+    }
+
     #[tokio::test]
     async fn marketplace_rotates_blocked_players_without_skipping_their_fifo() -> TestResult {
         let pool=connect().await?;

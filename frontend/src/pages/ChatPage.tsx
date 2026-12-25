@@ -31,9 +31,9 @@ import { bridgedSenderName, nameInitials, readableChatText } from '../lib/chatTe
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
-import messengerIcon from '../assets/icons/vista-messenger.png'
-import globeIcon from '../assets/icons/vista-search-globe.png'
-import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
+import messengerIcon from '../assets/icons/vista-messenger.webp'
+import globeIcon from '../assets/icons/vista-search-globe.webp'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
 
 interface Props {
   visible: boolean

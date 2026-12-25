@@ -36,11 +36,11 @@ import { localizeTerritoryAlert } from '../lib/territoryAlerts'
 import { useI18n } from '../lib/useI18n'
 import { PROTECTION_CORE_ICON, getFuelTierIcon } from '../lib/customIconSources'
 import { formatCoordinates, type MapFocusTarget } from '../lib/mapViews'
-import firewallWarningIcon from '../assets/icons/vista-firewall-warning.png'
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
-import firewallOffIcon from '../assets/icons/vista-firewall-off.png'
-import marketplaceIcon from '../assets/icons/vista-marketplace.png'
-import globeIcon from '../assets/icons/vista-search-globe.png'
+import firewallWarningIcon from '../assets/icons/vista-firewall-warning.webp'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
+import firewallOffIcon from '../assets/icons/vista-firewall-off.webp'
+import marketplaceIcon from '../assets/icons/vista-marketplace.webp'
+import globeIcon from '../assets/icons/vista-search-globe.webp'
 
 interface Props {
   uuid: string

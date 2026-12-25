@@ -10,7 +10,7 @@ import {
 import { getCustomItemIcon } from '../lib/customIconSources'
 import { useI18n } from '../lib/useI18n'
 import type { InventorySlot } from '../lib/api'
-import sidebarIcon from '../assets/icons/vista-sidebar-1.png'
+import sidebarIcon from '../assets/icons/vista-sidebar-1.webp'
 
 export type ArmorSlotKind = 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'offhand'
 

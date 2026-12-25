@@ -68,6 +68,11 @@
 
 	handle {
 		reverse_proxy app:8080 {
+			# While a new version starts, hold requests for a moment instead of
+			# answering 502. A request that changes something is retried only when the
+			# connection itself failed, so nothing runs twice.
+			lb_try_duration 12s
+			lb_try_interval 250ms
 			# Overwrite any client-supplied value so the app can trust X-Real-IP for
 			# rate limiting. Caddy replaces X-Forwarded-For too, but this is explicit.
 			header_up X-Real-IP {http.request.remote.host}

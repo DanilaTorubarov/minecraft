@@ -16,8 +16,8 @@ import { invalidateServerData } from '../lib/serverData'
 import { useI18n } from '../lib/useI18n'
 import ItemBubble from '../components/ItemBubble'
 import { playSound } from '../lib/sounds'
-import stickyNotesIcon from '../assets/icons/vista-sticky-notes.png'
-import coinIcon from '../assets/icons/coin.png'
+import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
+import coinIcon from '../assets/icons/coin.webp'
 
 interface Props {
   uuid: string

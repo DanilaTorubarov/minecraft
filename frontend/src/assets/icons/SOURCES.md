@@ -8,31 +8,31 @@ Catalog: https://frutigeraeroarchive.org/icons
 
 | Local PNG | Original resource |
 | --- | --- |
-| vista-search-globe.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_search_globe.ico |
-| vista-firewall-on.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_1.ico |
-| vista-firewall-off.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_2.ico |
-| vista-firewall-warning.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_3.ico |
-| vista-personalization.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_personalization.ico |
-| vista-perf-center.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_perf_center.ico |
-| minigames-gamepad.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_console.ico |
-| vista-get-started.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_get_started.ico |
-| vista-book-3.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_book_3.ico |
-| vista-collab.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_collab.ico |
-| vista-marketplace.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_marketplace.ico |
-| vista-messenger.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_messenger.ico |
-| vista-warning.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_warning.ico |
-| vista-netcenter.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_netcenter.ico |
-| vista-pc-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_1.ico |
-| vista-firewall-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_1.ico |
-| vista-sticky-notes.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sticky_notes.ico |
-| vista-movie.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_movie.ico |
-| vista-pc-2.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_2.ico |
-| vista-sidebar-1.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sidebar_1.ico |
-| vista-accessibility.png | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_accessibility.ico |
-| game-lucky-chest.png | https://icons.iconarchive.com/icons/iconarchive/seaside/256/Treasure-Chest-icon.png |
+| vista-search-globe.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_search_globe.ico |
+| vista-firewall-on.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_1.ico |
+| vista-firewall-off.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_2.ico |
+| vista-firewall-warning.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_status_3.ico |
+| vista-personalization.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_personalization.ico |
+| vista-perf-center.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_perf_center.ico |
+| minigames-gamepad.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_console.ico |
+| vista-get-started.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_get_started.ico |
+| vista-book-3.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_book_3.ico |
+| vista-collab.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_collab.ico |
+| vista-marketplace.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_marketplace.ico |
+| vista-messenger.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_messenger.ico |
+| vista-warning.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_warning.ico |
+| vista-netcenter.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_netcenter.ico |
+| vista-pc-1.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_1.ico |
+| vista-firewall-1.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_firewall_1.ico |
+| vista-sticky-notes.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sticky_notes.ico |
+| vista-movie.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_movie.ico |
+| vista-pc-2.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_pc_2.ico |
+| vista-sidebar-1.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_sidebar_1.ico |
+| vista-accessibility.webp | https://frutigeraeroarchive.org/images/icons/windows_vista/vista_accessibility.ico |
+| game-lucky-chest.webp | https://icons.iconarchive.com/icons/iconarchive/seaside/256/Treasure-Chest-icon.png |
 | game-minesweeper.png | https://icons.iconarchive.com/icons/everaldo/crystal-clear/128/App-core-bomb-icon.png |
-| game-minefall.png | https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Pick/3D/pick_3d.png (Microsoft Fluent UI Emoji 3D, MIT, 256×256) |
-| coin.png | https://icons.iconarchive.com/icons/hopstarter/soft-scraps/256/Coin-icon.png |
+| game-minefall.webp | https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Pick/3D/pick_3d.png (Microsoft Fluent UI Emoji 3D, MIT, 256×256) |
+| coin.webp | https://icons.iconarchive.com/icons/hopstarter/soft-scraps/256/Coin-icon.png |
 | oxygen-settings.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/categories/preferences-system.png (KDE Oxygen Icons, LGPL-3.0) |
 | oxygen-profile.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/preferences-desktop-user.png (KDE Oxygen Icons, LGPL-3.0) |
 | oxygen-profiles-manage.png | https://raw.githubusercontent.com/KDE/oxygen-icons/master/128x128/apps/system-users.png (KDE Oxygen Icons, LGPL-3.0) |
@@ -92,7 +92,7 @@ rights remain with their owners.
 
 Many items are assembled from a model rather than one flat PNG (heads, potions,
 some blocks). When no texture file is readable for an item key, the bubble shows
-the sourced `vista-sidebar-1.png` above with the item's name; offline, unknown,
+the sourced `vista-sidebar-1.webp` above with the item's name; offline, unknown,
 or failing icons never invent a picture. The item's name, amount, wear and
 enchantments are always stated in text.
 
@@ -105,4 +105,4 @@ The Minesweeper mini-game uses the official Minecraft textures from client asset
 
 The Minefall mini-game uses the official Minecraft tool and block textures from client assets (`wooden_pickaxe.png`, `stone_pickaxe.png`, `iron_pickaxe.png`, `golden_pickaxe.png`, `diamond_pickaxe.png`, `netherite_pickaxe.png`, `stone.png`, `deepslate.png`, `obsidian.png`, `bedrock.png`, `crafting_table_front.png`, `tnt_side.png`, `coal_ore.png`, `copper_ore.png`, `iron_ore.png`, `gold_ore.png`, `redstone_ore.png`, `lapis_ore.png`, `diamond_ore.png`, `emerald_ore.png`, `ancient_debris_side.png`). Mojang's texture artwork rights remain with their owners.
 
-`frontend/public/mail-logo.png` is `vista-search-globe.png` scaled to 72px. Account emails load it from the site.
+`frontend/public/mail-logo.png` is `vista-search-globe.webp` scaled to 72px. Account emails load it from the site.

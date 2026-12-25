@@ -418,7 +418,7 @@ Open **Settings → Appearance** for **Light, Dark, and System**. Fresh browsers
 
 | Asset | Source | Notes |
 | --- | --- | --- |
-| `frontend/src/assets/fonts/open-sans.ttf` | Open Sans, SIL Open Font License | Self-hosted variable font; license in `fonts/open-sans-LICENSE.txt`. |
+| `frontend/src/assets/fonts/open-sans.woff2`, `open-sans-ext.woff2` | Open Sans, SIL Open Font License | Self-hosted variable font (weight axis, WOFF2; Greek, Hebrew and Vietnamese in the second file); license in `fonts/open-sans-LICENSE.txt`. |
 | `frontend/src/assets/asadal-stock-18.webp` | User-supplied Asadal image, from [Frutiger Aero Archive](https://frutigeraeroarchive.org/wallpapers) | Shared Light/Dark wallpaper; the adjacent `.webp.json` records its source, conversion, and archive rights notice. |
 
 See `frontend/src/assets/ARTWORK.md` for artwork provenance and the archive’s rights notice. The previous generated day/night scenery has been removed from project assets. The former Minecraft font, dirt, and wood files remain as unused historical assets.

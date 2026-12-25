@@ -3,7 +3,17 @@
   font-style: normal;
   font-weight: 300 800;
   font-display: swap;
-  src: url('./assets/fonts/open-sans.ttf') format('truetype');
+  src: url('./assets/fonts/open-sans.woff2') format('woff2');
+}
+
+/* Greek, Hebrew and Vietnamese: fetched only when a page shows such a letter. */
+@font-face {
+  font-family: 'Open Sans';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('./assets/fonts/open-sans-ext.woff2') format('woff2');
+  unicode-range: U+0384-03D6, U+05B0-05EA, U+1E00-1EF9, U+1F4D, U+1FDE, U+A7B3-A7B5, U+AB53, U+FB2A-FB4B;
 }
 
 :root {

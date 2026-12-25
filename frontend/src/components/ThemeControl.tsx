@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import personalizationIcon from '../assets/icons/vista-personalization.png'
+import personalizationIcon from '../assets/icons/vista-personalization.webp'
 import { parseTheme, readTheme, resolveTheme, THEME_KEY, type ThemePreference } from '../lib/theme'
 import { useI18n } from '../lib/useI18n'
 

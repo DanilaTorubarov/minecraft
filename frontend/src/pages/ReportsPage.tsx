@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import warningIcon from '../assets/icons/vista-warning.png'
+import warningIcon from '../assets/icons/vista-warning.webp'
 import { useAuth } from '../lib/auth-context'
 import { getMyReports, replyToMyReport, submitReport, type Report } from '../lib/api'
 import { formatDateTime, type Locale } from '../lib/i18n'

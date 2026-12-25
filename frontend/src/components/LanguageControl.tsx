@@ -1,4 +1,4 @@
-import globeIcon from '../assets/icons/vista-search-globe.png'
+import globeIcon from '../assets/icons/vista-search-globe.webp'
 import { setMyLocale } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { type Locale } from '../lib/i18n'

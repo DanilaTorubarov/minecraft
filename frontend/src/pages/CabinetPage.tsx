@@ -1,5 +1,5 @@
-import firewallOnIcon from '../assets/icons/vista-firewall-on.png'
-import firewallOffIcon from '../assets/icons/vista-firewall-off.png'
+import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
+import firewallOffIcon from '../assets/icons/vista-firewall-off.webp'
 import { useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router'
 import {
