@@ -24,3 +24,12 @@ test('pages do not set button sizes inline', () => {
   }
   assert.deepEqual(offenders, [])
 })
+
+test('low-performance mode keeps the materials instead of painting surfaces flat', () => {
+  const css = read('../src/assets/App.css')
+  const flat = [...css.matchAll(/([^{}]*data-low-performance[^{}]*)\{([^}]*)\}/g)]
+    .filter(([, , body]) => /background[^;]*var\(--(surface|surface-soft|field)\)/.test(body))
+    .map(([, selector]) => selector.trim())
+  assert.deepEqual(flat, [])
+  assert.match(css, /data-low-performance='true'\][^{]*\{[^}]*--glass: var\(--pane-solid\)/)
+})

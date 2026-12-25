@@ -1221,9 +1221,13 @@ td:has(> .player-meta) { width: 100%; max-width: 0; }
 .territory-alert-title img { width: 18px; height: 18px; flex: none; }
 .territory-alert-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
-/* Low Performance Mode (Optimized for Gaming & Low CPU/GPU Footprint) */
-html[data-low-performance='true'] {
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+/* Low-performance mode drops blur, motion and the live wallpaper. It keeps every gradient and edge:
+   the glass colours turn opaque here, so any surface built from them stays solid and readable. */
+:root[data-low-performance='true'][data-low-performance] {
+  --shadow: 0 4px 16px rgb(0 0 0 / 28%);
+  --glass: var(--pane-solid);
+  --content-glass: var(--content-solid);
+  --pane: var(--pane-solid);
 }
 
 html[data-low-performance='true'] *,
@@ -1249,14 +1253,19 @@ html[data-low-performance='true'] .desktop-window::before {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Blur is what costs time here. Gradients stay, so the materials do not turn into flat white. */
 html[data-low-performance='true'] .desktop-menubar {
   background: linear-gradient(var(--bar-a), var(--bar-b) 48%, var(--bar-c) 50%, var(--bar-b)) var(--pane-solid) !important;
 }
 
 html[data-low-performance='true'] :is(.desktop-dock, .mobile-bottom-bar) {
   background: var(--shelf-solid) !important;
-  box-shadow: inset 0 1px 0 var(--gloss), 0 4px 12px rgb(0 0 0 / 28%) !important;
+  box-shadow: inset 0 1px 0 var(--gloss), inset 0 -10px 16px -10px rgb(120 215 255 / 60%), 0 4px 12px rgb(0 0 0 / 28%) !important;
+}
+
+/* Popups: the light that blur would have given them, painted instead. */
+html[data-low-performance='true'] :is(.notification-dropdown, .menu-profiles-dropdown, .territory-alert-toast, .inv-tooltip, .aero-modal) {
+  background: linear-gradient(var(--bar-a), var(--pane-solid) 44px) !important;
+  border-color: var(--window-edge) !important;
 }
 
 html[data-low-performance='true'] .dock-app {
@@ -1265,16 +1274,6 @@ html[data-low-performance='true'] .dock-app {
 
 html[data-low-performance='true'] .dock-app:hover {
   transform: none !important;
-}
-
-html[data-low-performance='true'] .window-body {
-  background: var(--pane-solid) !important;
-}
-
-html[data-low-performance='true'] .territory-alert-toast {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background: var(--surface-soft) !important;
 }
 
 html[data-low-performance='true'] .live-wallpaper-bubbles,
@@ -2446,12 +2445,7 @@ html[data-low-performance='true'] .entry:hover {
   animation: rise-in 160ms ease-out;
 }
 
-html[data-low-performance='true'] .notification-dropdown {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background: var(--pane-solid) !important;
-  animation: none !important;
-}
+html[data-low-performance='true'] .notification-dropdown { animation: none !important; }
 
 .notification-dropdown-header {
   display: flex;
@@ -5850,12 +5844,9 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
     gap: 10px;
   }
 
-  .bank-quick-amounts {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
-    width: 100%;
-  }
+  .games-bank-drawer .section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .bank-quick-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .bank-quick-amounts > .btn:nth-child(4) { grid-column: 1 / -1; }
 
   .bank-quick-amounts .btn {
     padding-inline: 4px;
@@ -6088,6 +6079,7 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 @media (prefers-reduced-motion: reduce), (forced-colors: active) { .cursor-click-waves { display: none; } }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:root { --glass: var(--pane-solid); --content-glass: var(--content-solid); --pane: var(--pane-solid); }
   .desktop-window::before, .music-player::before, .workspace, .window-body { background: var(--pane-solid); }
   .desktop-menubar { background: linear-gradient(var(--bar-a), var(--bar-b) 48%, var(--bar-c) 50%, var(--bar-b)) var(--pane-solid); }
   :is(.desktop-dock, .mobile-bottom-bar) { background: var(--shelf-solid); }

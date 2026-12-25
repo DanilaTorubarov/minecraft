@@ -22,6 +22,7 @@
   --glass: rgb(243 250 255 / 75%);
   --workspace-glass: rgb(235 247 255 / 25%);
   --content-glass: rgb(248 252 255 / 88%);
+  --content-solid: #f6fafc;
   --panel-glass: rgb(244 251 255 / 70%);
   --glass-edge: rgb(255 255 255 / 72%);
   --reflection: rgb(255 255 255 / 44%);
@@ -111,6 +112,7 @@
   --glass: rgb(12 35 53 / 78%);
   --workspace-glass: rgb(12 31 48 / 24%);
   --content-glass: rgb(14 34 51 / 90%);
+  --content-solid: #102638;
   --panel-glass: rgb(38 65 84 / 54%);
   --glass-edge: rgb(185 226 255 / 28%);
   --reflection: rgb(205 238 255 / 12%);
