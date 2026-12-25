@@ -9,6 +9,23 @@ import java.util.zip.GZIPOutputStream;
 /** Runs without a Minecraft server; fixtures use the pinned server's save layout. */
 public final class InventoryNbtTest {
     static void check(boolean value, String message) { if(!value) throw new AssertionError(message); }
+    static void deliveries() {
+        int[] bag=new int[36]; java.util.Arrays.fill(bag,-1);
+        check(LinkBridgePlugin.DeliveryRules.place(1,64,i->bag[i])==null,"A full inventory makes a delivery wait");
+        bag[7]=60;
+        check(LinkBridgePlugin.DeliveryRules.place(5,64,i->bag[i])==null,"A delivery is never split into what fits and what does not");
+        int[] merged=LinkBridgePlugin.DeliveryRules.place(4,64,i->bag[i]);
+        check(merged[7]==4 && java.util.Arrays.stream(merged).sum()==4,"The same item is stacked without needing an empty slot");
+        bag[0]=0; bag[30]=0;
+        int[] spread=LinkBridgePlugin.DeliveryRules.place(70,64,i->bag[i]);
+        check(spread[7]==4 && spread[0]==64 && spread[30]==2,"The rest goes to empty slots");
+        int[] tools=LinkBridgePlugin.DeliveryRules.place(2,1,i->bag[i]);
+        check(tools[0]==1 && tools[30]==1 && tools[7]==0,"Tools take one slot each");
+        check(LinkBridgePlugin.DeliveryRules.place(3,1,i->bag[i])==null,"Three tools do not fit two slots");
+        for(int i=0;i<36;i++) bag[i]=64;
+        check(LinkBridgePlugin.DeliveryRules.place(1,64,i->bag[i])==null,"Full stacks take nothing more");
+    }
+
     static void serverRules() throws IOException {
         String json;
         try(var in=LinkBridgePlugin.class.getResourceAsStream("/game-rules.json")) { json=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8); }
@@ -145,6 +162,7 @@ public final class InventoryNbtTest {
         check(!LinkBridgePlugin.QuestRules.harvest("WHEAT",6,7)&&!LinkBridgePlugin.QuestRules.harvest("WHEAT",0,7)&&!LinkBridgePlugin.QuestRules.harvest("COCOA",2,2),"Young replanted and unsupported crops cannot farm progress");
         check(LinkBridgePlugin.QuestRules.STARTER_QUESTS.size()==36,"Starter journey defines 36 quests");
         serverRules();
+        deliveries();
         check(LinkBridgePlugin.QuestRules.starterByStage(1).kind().equals("starter_wood"),"Starter stage 1 is starter_wood");
         check(LinkBridgePlugin.QuestRules.starterByStage(18).kind().equals("starter_36"),"Starter stage 18 is starter_36");
         check(LinkBridgePlugin.QuestRules.starterByStage(36).kind().equals("starter_35"),"Starter stage 36 is starter_35");

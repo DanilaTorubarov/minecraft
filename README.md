@@ -10,8 +10,8 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 
 | Path | What it is |
 | --- | --- |
-| `src/main.rs` | The entire Rust API (`244` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, news, reports (with two-way replies), minigames, admin, Discord/Telegram internal APIs |
-| `migrations/` | SQL schema (`0001_users.sql` – `0066_audit_levels_and_staff_guards.sql`), applied automatically by sqlx on startup |
+| `src/main.rs` | The entire Rust API (`245` routes) — auth, security, linking, stats, inventory, skins, economy, marketplace, privates, clans, chat, mail, news, reports (with two-way replies), minigames, admin, Discord/Telegram internal APIs |
+| `migrations/` | SQL schema (`0001_users.sql` – `0067_shared_deliveries.sql`), applied automatically by sqlx on startup |
 | `frontend/` | React 19 + Vite 8 desktop UI (`22` pages) — Aero Light/Dark themes, RU/EN localization, Account, Stats, Inventory, Skin, Marketplace, Privates, Clans, Chat, Mail, News, Reports, Minigames (`Lucky Chest`, `Minesweeper`, `Minefall`), Map, Guide, Admin |
 | `bot/` | Companion Discord bot (account linking, realm chat bridge, news syndication, notifications, audit polling, unified reports & replies) |
 | `tg-bot/` | Companion Telegram bot (account linking, `/stats`, balance, privates, clan, mail, market search, news channel syndication, chat bridge, unified reports & replies) |

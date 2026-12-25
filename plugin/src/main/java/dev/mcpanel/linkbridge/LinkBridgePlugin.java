@@ -7744,101 +7744,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (!inventoryFlushRunning.compareAndSet(false, true)) return;
         try {
             syncInventoryDeletions();
-            syncFuelDeliveries();
             syncMarketplace();
             loadAllPlacedPrivateBlocks();
             sendInventories();
         } finally { inventoryFlushRunning.set(false); }
-    }
-
-    private void syncFuelDeliveries() {
-        if (internalBase == null || internalBase.isBlank() || serviceToken == null || serviceToken.isBlank()) return;
-        try {
-            List<String> onlineUuids = getServer().getScheduler().callSyncMethod(this, () -> {
-                List<String> list = new ArrayList<>();
-                for (Player p : getServer().getOnlinePlayers()) {
-                    if (p.isOnline() && isAuthenticated(p)) {
-                        list.add(p.getUniqueId().toString());
-                    }
-                }
-                return list;
-            }).get();
-            if (onlineUuids.isEmpty()) return;
-
-            var reqBody = new com.google.gson.JsonObject();
-            var uuidArr = new com.google.gson.JsonArray();
-            for (String u : onlineUuids) uuidArr.add(u);
-            reqBody.add("uuids", uuidArr);
-
-            var resp = post(internalBase + "/private/fuel-deliveries", reqBody.toString(), requestTimeout);
-            if (resp == null || resp.statusCode() != 200) return;
-            var arr = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonArray();
-            if (arr.isEmpty()) return;
-
-            List<String> ackIds = getServer().getScheduler().callSyncMethod(this, () -> {
-                List<String> delivered = new ArrayList<>();
-                for (var el : arr) {
-                    var obj = el.getAsJsonObject();
-                    String id = obj.get("id").getAsString();
-                    UUID uuid = UUID.fromString(obj.get("uuid").getAsString());
-                    int tier = obj.get("tier").getAsInt();
-                    int amount = obj.get("amount").getAsInt();
-                    if (tier < 1 || tier > 4 || amount < 1 || amount > 64) continue;
-                    Player player = getServer().getPlayer(uuid);
-                    if (player == null || !player.isOnline() || !isAuthenticated(player)) continue;
-
-                    // The receipt is saved in the same player file as the crystals. A
-                    // delivery whose confirmation got lost is confirmed again, not given again.
-                    var pdc = player.getPersistentDataContainer();
-                    var receiptKey = new NamespacedKey(this, "fuel_deliveries");
-                    List<String> receipts = new ArrayList<>(List.of(pdc.getOrDefault(receiptKey,
-                        org.bukkit.persistence.PersistentDataType.STRING, "").split(",")));
-                    receipts.removeIf(String::isEmpty);
-                    if (receipts.contains(id)) {
-                        delivered.add(id);
-                        continue;
-                    }
-
-                    ItemStack proto = createFuelCrystalItem(tier, getPlayerLang(player));
-                    int maxStack = Math.max(1, proto.getMaxStackSize());
-                    int remaining = amount;
-                    while (remaining > 0) {
-                        ItemStack chunk = proto.clone();
-                        int take = Math.min(maxStack, remaining);
-                        chunk.setAmount(take);
-                        remaining -= take;
-                        var leftovers = player.getInventory().addItem(chunk);
-                        for (ItemStack drop : leftovers.values()) {
-                            player.getWorld().dropItemNaturally(player.getLocation(), drop);
-                        }
-                    }
-                    receipts.add(id);
-                    // The panel offers at most 50 unconfirmed deliveries at once.
-                    if (receipts.size() > 100) receipts = receipts.subList(receipts.size() - 100, receipts.size());
-                    pdc.set(receiptKey, org.bukkit.persistence.PersistentDataType.STRING, String.join(",", receipts));
-                    player.saveData();
-                    player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 1.0f, 1.2f);
-                    player.sendMessage(isEnglish(player)
-                        ? String.format(Locale.ROOT, "§a[Private] Received %dx Tier %d Fuel Crystal(s) withdrawn from the web panel!", amount, tier)
-                        : String.format(Locale.ROOT, "§a[Приват] Получен кристалл топлива %d ур. (%dx) с сайта!", tier, amount));
-                    delivered.add(id);
-                }
-                return delivered;
-            }).get();
-
-            if (!ackIds.isEmpty()) {
-                var ackBody = new com.google.gson.JsonObject();
-                var idArr = new com.google.gson.JsonArray();
-                for (String id : ackIds) idArr.add(id);
-                ackBody.add("ids", idArr);
-                var acked = post(internalBase + "/private/fuel-deliveries/ack", ackBody.toString(), requestTimeout);
-                if (acked == null || acked.statusCode() != 200) {
-                    getLogger().warning("Fuel delivery confirmation was not accepted; it is repeated on the next pass.");
-                }
-            }
-        } catch (Exception error) {
-            getLogger().warning("Fuel delivery sync failed: " + error.getClass().getSimpleName());
-        }
     }
 
     /** HTTP stays off-thread; live and offline changes run on the server thread,
@@ -8015,32 +7924,49 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getServer().getScheduler().runTaskAsynchronously(this, this::syncMarketplace);
             return;
         }
-        syncMarketplaceOnce();
+        syncMarketplaceOnce(null);
     }
 
     private final Object marketSyncLock = new Object();
 
-    /** One pass over the queue; true when something was applied. Passes must not
+    private enum Pass { EMPTY, APPLIED, WAITING }
+
+    /** One pass over the queue, for everyone or for one player. Passes must not
      * overlap: the player keeps only the latest receipt, so a second pass holding
      * an already finished task would not recognise it and deliver it again. */
-    private boolean syncMarketplaceOnce() {
-        synchronized (marketSyncLock) { return runMarketplacePass(); }
+    private Pass syncMarketplaceOnce(UUID only) {
+        synchronized (marketSyncLock) { return runMarketplacePass(only); }
     }
 
-    private boolean runMarketplacePass() {
-        boolean progressed = false;
+    /** Hands a waiting player everything queued for them now, not on the next timed
+     * pass. False while something still waits, for example for a free slot. */
+    private boolean deliverNow(UUID uuid) {
+        Pass pass = Pass.EMPTY;
+        for (int i = 0; i < 45; i++) {
+            pass = syncMarketplaceOnce(uuid);
+            if (pass != Pass.APPLIED) break;
+        }
+        return pass != Pass.WAITING;
+    }
+
+    private Pass runMarketplacePass(UUID only) {
+        Pass pass = Pass.EMPTY;
         try {
-            var response = post(marketplaceUrl + "/sync", "{}", requestTimeout);
-            if(response == null || response.statusCode()!=200 || response.body().length()>40_000_000) return false;
+            var response = post(marketplaceUrl + "/sync",
+                only == null ? "{}" : "{\"uuid\":\"" + only + "\"}", requestTimeout);
+            if(response == null || response.statusCode()!=200 || response.body().length()>40_000_000) return Pass.WAITING;
             for(var element:com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray()) {
                 try {
                     var result = getServer().getScheduler().callSyncMethod(this, () -> applyMarketTask(element.getAsJsonObject())).get();
-                    if(result != null) {
+                    if(result == null) {
+                        if(pass == Pass.EMPTY) pass = Pass.WAITING;
+                    } else {
                         var accepted = post(marketplaceUrl + "/report", result, requestTimeout);
-                        if(accepted == null || accepted.statusCode()!=200) return false;
-                        progressed = true;
+                        if(accepted == null || accepted.statusCode()!=200) return Pass.WAITING;
+                        pass = Pass.APPLIED;
                     }
                 } catch(Exception error) {
+                    if(pass == Pass.EMPTY) pass = Pass.WAITING;
                     Throwable cause = (error instanceof java.util.concurrent.ExecutionException && error.getCause() != null)
                         ? error.getCause() : error;
                     getLogger().warning("Marketplace synchronization deferred: " + cause.getClass().getSimpleName()
@@ -8049,8 +7975,106 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
         } catch(Exception error) {
             getLogger().warning("Marketplace unavailable: " + error.getClass().getSimpleName());
+            return Pass.WAITING;
         }
-        return progressed;
+        return pass;
+    }
+
+    /** Where a delivery goes. */
+    static final class DeliveryRules {
+        /** How many items each of the 36 storage slots receives: stacks of the same item
+         * are filled up first, then empty slots. {@code stored} gives 0 for an empty slot,
+         * the amount for the same item and -1 for anything else. Null when not everything
+         * fits, because a delivery is never split. */
+        static int[] place(int quantity, int max, java.util.function.IntUnaryOperator stored) {
+            int[] added = new int[36];
+            int left = quantity;
+            for (int round = 0; round < 2; round++) {
+                for (int i = 0; i < 36 && left > 0; i++) {
+                    int has = stored.applyAsInt(i);
+                    if (round == 0 ? has <= 0 || has >= max : has != 0) continue;
+                    added[i] = Math.min(left, max - has);
+                    left -= added[i];
+                }
+            }
+            return left == 0 ? added : null;
+        }
+    }
+
+    /** Before the shared queue, fuel and purchases kept receipts of their own. A delivery
+     * that moved over while only its confirmation was missing must not be repeated. */
+    private boolean handedOverBefore(Player player, com.google.gson.JsonObject spec) {
+        var data = player.getPersistentDataContainer();
+        var string = org.bukkit.persistence.PersistentDataType.STRING;
+        if (spec.has("purchase") && spec.get("purchase").getAsString().equals(
+            data.get(new NamespacedKey(this, "last_purchase"), string))) return true;
+        return spec.has("fuel_delivery") && List.of(data.getOrDefault(
+            new NamespacedKey(this, "fuel_deliveries"), string, "").split(",")).contains(spec.get("fuel_delivery").getAsString());
+    }
+
+    /** Builds one piece of what the panel described; null when the player already has it. */
+    private ItemStack buildDelivery(Player player, com.google.gson.JsonObject spec) throws IOException {
+        String lang = getPlayerLang(player);
+        UUID uuid = player.getUniqueId();
+        return switch (spec.get("kind").getAsString()) {
+            case "fuel" -> createFuelCrystalItem(spec.get("tier").getAsInt(), lang);
+            case "pickaxe" -> createProspectorPickaxeItem(spec.get("tier").getAsInt(), lang, uuid);
+            case "tnt" -> createRaidTntItem(1, lang);
+            case "breach" -> createBreachChargeItem(1, lang);
+            case "core" -> {
+                int index = spec.get("block_index").getAsInt();
+                var owned = ownedPrivateBlocks.putIfAbsent(uuid + ":" + index, new OwnedPrivateMeta(
+                    spec.get("private_id").getAsString(), uuid, player.getName(), index, false,
+                    "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()));
+                privateOwnershipLoaded = true;
+                // "/ps claim" may already have handed over this core.
+                yield (owned != null && owned.placed()) || hasCoreItemInInventory(player, index) ? null
+                    : createProtectionCoreItem(index, uuid, player.getName(), lang);
+            }
+            default -> throw new IOException("Unknown delivery kind");
+        };
+    }
+
+    private void announceDelivery(Player player, com.google.gson.JsonObject spec, int quantity) {
+        boolean en = isEnglish(player);
+        long price = spec.has("price") ? spec.get("price").getAsLong() : 0;
+        int tier = spec.has("tier") ? spec.get("tier").getAsInt() : 0;
+        String message;
+        Sound sound;
+        switch (spec.get("kind").getAsString()) {
+            case "fuel" -> {
+                sound = Sound.ENTITY_ITEM_PICKUP;
+                message = en
+                    ? String.format(Locale.ROOT, "§a[Private] Received %dx Tier %d Fuel Crystal(s) withdrawn from the web panel!", quantity, tier)
+                    : String.format(Locale.ROOT, "§a[Приват] Получен кристалл топлива %d ур. (%dx) с сайта!", tier, quantity);
+            }
+            case "core" -> {
+                sound = Sound.ENTITY_PLAYER_LEVELUP;
+                message = String.format(Locale.ROOT, en
+                    ? "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone."
+                    : "§a[Приват] Куплено Ядро привата №%d за %,d монет! Поставьте его на землю для создания зоны.",
+                    spec.get("block_index").getAsInt(), price);
+            }
+            case "pickaxe" -> {
+                sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
+                message = String.format(Locale.ROOT, en ? "§a[Miners] Purchased %s for %,d coins!" : "§a[Шахтёры] Куплено «%s» за %,d монет!",
+                    PickaxeRules.pickaxeName(tier, en), price);
+            }
+            case "tnt" -> {
+                sound = Sound.ENTITY_TNT_PRIMED;
+                message = String.format(Locale.ROOT, en
+                    ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
+                    : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!", quantity, price);
+            }
+            default -> {
+                sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
+                message = String.format(Locale.ROOT, en
+                    ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
+                    : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.", price);
+            }
+        }
+        player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
+        player.sendMessage(message);
     }
 
     private String applyMarketTask(com.google.gson.JsonObject task) throws Exception {
@@ -8070,18 +8094,19 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             nbt=InventoryNbt.read(Files.readAllBytes(file));
             receipt=nbt.marketReceipt();
         }
-        com.google.gson.JsonObject result;
+        com.google.gson.JsonObject result, delivered=null;
         if(!receipt.isEmpty() && com.google.gson.JsonParser.parseString(receipt).getAsJsonObject().get("id").getAsString().equals(id)) {
             result=com.google.gson.JsonParser.parseString(receipt).getAsJsonObject();
         } else {
+            // On the death screen the inventory is thrown away at respawn: wait for it.
+            if(player!=null ? player.isDead() : nbt.dead()) return null;
             result=new com.google.gson.JsonObject(); result.addProperty("id",id); result.addProperty("uuid",uuid.toString());
             result.addProperty("status","done");
             int slot;
-            ItemStack current;
             if(kind.equals("withdraw")) {
                 slot=task.get("slot").getAsInt();
                 if(slot<0 || slot>40) throw new IOException("Invalid market slot");
-                current=player!=null ? player.getInventory().getItem(slot) : nbt.slots().containsKey(slot) ? ItemStack.deserializeBytes(nbt.itemBytes(nbt.slots().get(slot))) : null;
+                ItemStack current=player!=null ? player.getInventory().getItem(slot) : nbt.slots().containsKey(slot) ? ItemStack.deserializeBytes(nbt.itemBytes(nbt.slots().get(slot))) : null;
                 String expected=task.get("fingerprint").getAsString();
                 if(current==null || current.isEmpty() || current.getAmount()<quantity || !expected.equals(InventoryNbt.fingerprint(current.serializeAsBytes()))) {
                     result.addProperty("status","conflict");
@@ -8099,27 +8124,41 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     }
                 }
             } else {
-                String bytes=task.get("item_bytes").getAsString();
-                if(bytes.length()>60000) throw new IOException("Market item too large");
-                current=ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(bytes));
-                if(current.isEmpty() || current.getMaxStackSize()<1) throw new IOException("Invalid market stack");
-                var empty=new ArrayList<Integer>();
-                var offlineSlots=nbt==null?null:nbt.slots();
-                int needed=(quantity+current.getMaxStackSize()-1)/current.getMaxStackSize();
-                for(int i=0;i<36;i++) {
-                    ItemStack existing=player!=null ? player.getInventory().getItem(i) : null;
-                    if(player!=null ? existing==null || existing.isEmpty() : !offlineSlots.containsKey(i)) empty.add(i);
+                final ItemStack current;
+                com.google.gson.JsonObject spec=task.has("spec") && task.get("spec").isJsonObject() ? task.getAsJsonObject("spec") : null;
+                if(spec!=null) {
+                    // Only built for someone who is there: names and lore follow their language.
+                    if(player==null) return null;
+                    current=handedOverBefore(player,spec) ? null : buildDelivery(player,spec);
+                } else {
+                    String bytes=task.get("item_bytes").getAsString();
+                    if(bytes.length()>60000) throw new IOException("Market item too large");
+                    current=ItemStack.deserializeBytes(java.util.Base64.getDecoder().decode(bytes));
+                    if(current.isEmpty() || current.getMaxStackSize()<1) throw new IOException("Invalid market stack");
                 }
-                // Never drop or overwrite items. Reserve all needed storage
-                // slots before making the first change, then save one receipt.
-                if(empty.size()<needed) return null;
-                int left=quantity;
-                for(int i=0;i<needed;i++) {
-                    ItemStack part=current.clone(); part.setAmount(Math.min(left,current.getMaxStackSize()));
-                    left-=part.getAmount(); slot=empty.get(i);
-                    if(player!=null) player.getInventory().setItem(slot,part);
-                    else nbt.replaceMarketItem(slot,InventoryNbt.read(part.serializeAsBytes()).root);
+                if(current!=null) {
+                    var offlineSlots=nbt==null?null:nbt.slots();
+                    var stored=new ItemStack[36];
+                    for(int i=0;i<36;i++) {
+                        stored[i]=player!=null ? player.getInventory().getItem(i)
+                            : offlineSlots.containsKey(i) ? ItemStack.deserializeBytes(nbt.itemBytes(offlineSlots.get(i))) : null;
+                    }
+                    // Never drop or overwrite items. Find room for all of it before
+                    // making the first change, then save one receipt.
+                    int max=current.getMaxStackSize();
+                    int[] added=DeliveryRules.place(quantity,max,i -> stored[i]==null || stored[i].isEmpty() ? 0
+                        : max>1 && stored[i].isSimilar(current) ? stored[i].getAmount() : -1);
+                    if(added==null) return null;
+                    for(int i=0;i<36;i++) {
+                        if(added[i]==0) continue;
+                        boolean empty=stored[i]==null || stored[i].isEmpty();
+                        ItemStack part=empty ? current.clone() : stored[i].clone();
+                        part.setAmount(added[i]+(empty ? 0 : stored[i].getAmount()));
+                        if(player!=null) player.getInventory().setItem(i,part);
+                        else nbt.replaceMarketItem(i,InventoryNbt.read(part.serializeAsBytes()).root);
+                    }
                 }
+                if(spec!=null) delivered=spec;
             }
             if(player!=null) player.getPersistentDataContainer().set(key,org.bukkit.persistence.PersistentDataType.STRING,result.toString());
             else { nbt.marketReceipt(result.toString()); nbt.save(file); }
@@ -8129,6 +8168,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             player.saveData();
             if(!result.toString().equals(InventoryNbt.read(Files.readAllBytes(file)).marketReceipt())) throw new IOException("Market receipt not saved");
             snapshot=inventorySnapshot(player);
+            if(delivered!=null) announceDelivery(player,delivered,quantity);
         } else {
             String[] slots=new String[41]; java.util.Arrays.fill(slots,"null");
             // Build from the committed file, retaining every unrelated item.
@@ -12533,11 +12573,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    // --- Shop purchases: charged at most once, delivered exactly once. ------
+    // --- Shop purchases: charged at most once, delivered by the shared queue. ------
 
-    /** One purchase from the first request until its item is in the player's hands.
-     *  {@code receipt} is the panel's proof of payment; until it is known, nobody can
-     *  say whether the coins were taken. */
+    /** One purchase from the first request until the panel's final word. The panel puts
+     *  the item into the delivery queue in the transaction that takes the coins, so
+     *  nothing here has to survive a restart. {@code receipt} is only kept for travel. */
     private static final class Purchase {
         final String id;
         final UUID uuid;
@@ -12559,14 +12599,16 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
     private final Map<UUID, Purchase> purchases = new ConcurrentHashMap<>();
 
+    /** Written by builds that handed purchases over by themselves. */
     private Path purchaseFile(UUID uuid) {
         return getDataFolder().toPath().resolve("pending-purchases").resolve(uuid + ".json");
     }
 
+    /** Unfinished purchases of an earlier build: settling moves each one to the queue. */
     private void loadPendingPurchases() {
         Path directory = getDataFolder().toPath().resolve("pending-purchases");
         try {
-            Files.createDirectories(directory);
+            if (!Files.isDirectory(directory)) return;
             try (var files = Files.list(directory)) {
                 for (Path file : files.filter(f -> f.toString().endsWith(".json")).toList()) {
                     try {
@@ -12604,27 +12646,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
         Purchase purchase = new Purchase(UUID.randomUUID().toString(), uuid, kind, param, destination);
-        if (destination == null) {
-            // Written before the request: a crash after payment must not lose the item.
-            var json = new com.google.gson.JsonObject();
-            json.addProperty("id", purchase.id);
-            json.addProperty("uuid", uuid.toString());
-            json.addProperty("kind", kind);
-            json.addProperty("param", param);
-            Path file = purchaseFile(uuid);
-            Path temporary = file.resolveSibling(uuid + ".tmp");
-            try {
-                Files.createDirectories(file.getParent());
-                Files.writeString(temporary, json.toString());
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException error) {
-                getLogger().severe("[Shop] Cannot save a purchase, so it was not started: " + error);
-                player.sendMessage(purchaseTag(player, kind) + tr(player,
-                    "Покупка сейчас недоступна. Монеты не списаны.",
-                    "Purchases are unavailable right now. No coins were charged."));
-                return;
-            }
-        }
         purchases.put(uuid, purchase);
         purchase.busy = true;
 
@@ -12632,6 +12653,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         body.addProperty("uuid", uuid.toString());
         body.addProperty("username", player.getName());
         body.addProperty("request_id", purchase.id);
+        body.addProperty("queue", destination == null);
         String route = switch (kind) {
             case "private" -> "/private/buy";
             case "teleport" -> { body.addProperty("block_index", param); yield "/private/teleport"; }
@@ -12670,7 +12692,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         purchase.busy = true;
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
             var response = post(internalBase + "/purchases/settle",
-                "{\"request_id\":\"" + purchase.id + "\",\"uuid\":\"" + purchase.uuid + "\"}", requestTimeout);
+                "{\"request_id\":\"" + purchase.id + "\",\"uuid\":\"" + purchase.uuid + "\",\"queue\":"
+                    + (purchase.destination == null) + "}", requestTimeout);
             if (!isEnabled()) return;
             getServer().getScheduler().runTask(this, () -> {
                 purchase.busy = false;
@@ -12709,6 +12732,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private String purchaseRefusal(Player player, Purchase purchase, int status) {
         boolean en = isEnglish(player);
         String tag = purchaseTag(player, purchase.kind);
+        if (status == 429) return tag + (en
+            ? "Earlier deliveries are still waiting for space. Free some inventory slots first. No coins were charged."
+            : "Прошлые доставки ещё ждут места. Сначала освободите слоты в инвентаре. Монеты не списаны.");
         if (status == 402) {
             long needed = switch (purchase.kind) {
                 case "tnt" -> purchase.param * RaidRules.tntPrice();
@@ -12737,108 +12763,45 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             : "Сейчас это недоступно (" + status + "). Монеты не списаны.");
     }
 
-    /** Hands over a paid purchase. Waits for a player who is away, dead or not logged in. */
+    /** The coins are taken. Items already wait in the delivery queue; travel happens here. */
     private void deliverPurchase(Purchase purchase) {
         if (purchases.get(purchase.uuid) != purchase) return;
         Player player = getServer().getPlayer(purchase.uuid);
-        if (purchase.destination != null && player == null) {
+        if (purchase.destination == null) {
+            forgetPurchase(purchase);
+            getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                boolean arrived = deliverNow(purchase.uuid);
+                if (!isEnabled()) return;
+                getServer().getScheduler().runTask(this, () -> {
+                    if (player == null || !player.isOnline()) return;
+                    if (!arrived) player.sendMessage(purchaseTag(player, purchase.kind) + tr(player,
+                        "Покупка оплачена. Освободите слот в инвентаре, и она придёт сама.",
+                        "Your purchase is paid. Free an inventory slot and it will arrive on its own."));
+                    if (player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
+                        openRaidShopGui(player, true);
+                    }
+                });
+            });
+            return;
+        }
+        if (player == null) {
             forgetPurchase(purchase); // Travel cannot be saved for a later visit.
             return;
         }
-        if (player == null || player.isDead() || !isAuthenticated(player)) return;
-        boolean en = isEnglish(player);
-        String lang = getPlayerLang(player);
-        try {
-            var receipt = com.google.gson.JsonParser.parseString(purchase.receipt).getAsJsonObject();
-            long price = receipt.get("price").getAsLong();
-            if (purchase.destination != null) {
-                // A late answer must not become an escape from a fight.
-                if (purchase.delayed && isInPvpCombat(player)) return;
-                forgetPurchase(purchase);
-                Location target = purchase.destination;
-                player.teleport(target);
-                target.getWorld().spawnParticle(Particle.REVERSE_PORTAL, target.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
-                player.playSound(target, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
-                teleportCooldowns.put(purchase.uuid, System.currentTimeMillis() + 30_000L);
-                player.sendMessage(String.format(Locale.ROOT, en
-                    ? "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)"
-                    : "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)",
-                    purchase.param, price, receipt.get("remaining_coins").getAsLong()));
-                return;
-            }
-
-            // Saved in the same player file as the item, so a crash between the save
-            // and removing our own file cannot hand the item out a second time.
-            NamespacedKey deliveredKey = new NamespacedKey(this, "last_purchase");
-            var data = player.getPersistentDataContainer();
-            var string = org.bukkit.persistence.PersistentDataType.STRING;
-            if (purchase.id.equals(data.get(deliveredKey, string))) {
-                forgetPurchase(purchase);
-                return;
-            }
-
-            ItemStack item;
-            String message;
-            Sound sound;
-            switch (purchase.kind) {
-                case "private" -> {
-                    int index = receipt.get("block_index").getAsInt();
-                    ownedPrivateBlocks.putIfAbsent(purchase.uuid + ":" + index, new OwnedPrivateMeta(
-                        receipt.get("id").getAsString(), purchase.uuid, player.getName(), index, false,
-                        "", 0, 0, 0, 8, 1, 0L, 0L, 0L, 0L, List.of()));
-                    privateOwnershipLoaded = true;
-                    // "/ps claim" may already have handed over this core.
-                    item = hasCoreItemInInventory(player, index) ? null
-                        : createProtectionCoreItem(index, purchase.uuid, player.getName(), lang);
-                    sound = Sound.ENTITY_PLAYER_LEVELUP;
-                    message = String.format(Locale.ROOT, en
-                        ? "§a[Private] Purchased Private Block #%d for %,d coins! Place it to establish your zone."
-                        : "§a[Приват] Куплено Ядро привата №%d за %,d монет! Поставьте его на землю для создания зоны.", index, price);
-                }
-                case "pickaxe" -> {
-                    item = createProspectorPickaxeItem(purchase.param, lang, purchase.uuid);
-                    sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
-                    message = String.format(Locale.ROOT, en ? "§a[Miners] Purchased %s for %,d coins!" : "§a[Шахтёры] Куплено «%s» за %,d монет!",
-                        PickaxeRules.pickaxeName(purchase.param, en), price);
-                }
-                case "tnt" -> {
-                    item = createRaidTntItem(purchase.param, lang);
-                    sound = Sound.ENTITY_TNT_PRIMED;
-                    message = String.format(Locale.ROOT, en
-                        ? "§a[Raid] Purchased %dx Raid TNT for %,d coins! Place against enemy walls during a raid to break the base further!"
-                        : "§a[Рейд] Куплено %d шт. Рейдового динамита за %,d монет! Ставьте у вражеских стен во время рейда!", purchase.param, price);
-                }
-                case "breach" -> {
-                    item = createBreachChargeItem(1, lang);
-                    sound = Sound.ITEM_ARMOR_EQUIP_NETHERITE;
-                    message = String.format(Locale.ROOT, en
-                        ? "§a[Raid] Purchased Breach Charge for %,d coins! Right-click on an enemy private zone to arm."
-                        : "§a[Рейд] Пробивной заряд куплен за %,d монет! Нажмите ПКМ на блок в чужом привате для активации.", price);
-                }
-                default -> throw new IllegalStateException("Unknown purchase kind " + purchase.kind);
-            }
-            data.set(deliveredKey, string, purchase.id);
-            if (item != null) {
-                for (ItemStack leftover : player.getInventory().addItem(item).values()) {
-                    player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-                }
-            }
-            player.saveData();
-            forgetPurchase(purchase);
-            player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
-            player.sendMessage(message);
-            if (player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
-                openRaidShopGui(player, true);
-            }
-        } catch (Exception error) {
-            // Paid but not handed over: keep the file so staff can see and fix it.
-            purchases.remove(purchase.uuid, purchase);
-            getLogger().severe("[Shop] Cannot deliver paid purchase " + purchase.id + " (" + purchase.kind + ") to "
-                + player.getName() + ": " + error);
-            player.sendMessage(purchaseTag(player, purchase.kind) + tr(player,
-                "Покупка оплачена, но не выдана. Напишите администрации: /report",
-                "Your purchase was paid but could not be delivered. Please contact staff: /report"));
-        }
+        if (player.isDead() || !isAuthenticated(player)) return;
+        // A late answer must not become an escape from a fight.
+        if (purchase.delayed && isInPvpCombat(player)) return;
+        forgetPurchase(purchase);
+        var receipt = com.google.gson.JsonParser.parseString(purchase.receipt).getAsJsonObject();
+        Location target = purchase.destination;
+        player.teleport(target);
+        target.getWorld().spawnParticle(Particle.REVERSE_PORTAL, target.clone().add(0, 1.0, 0), 50, 0.4, 0.8, 0.4, 0.1);
+        player.playSound(target, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+        teleportCooldowns.put(purchase.uuid, System.currentTimeMillis() + 30_000L);
+        player.sendMessage(String.format(Locale.ROOT, isEnglish(player)
+            ? "§a[Private] Successfully fast-traveled to Protection Core #%d! (-%,d coins, %,d coins remaining)"
+            : "§a[Приват] Вы телепортировались к Ядру привата №%d! (-%,d монет, осталось: %,d монет)",
+            purchase.param, receipt.get("price").getAsLong(), receipt.get("remaining_coins").getAsLong()));
     }
 
     private void executeTeleportAsync(Player player, int targetIndex, Location targetLoc) {
@@ -18309,7 +18272,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 getLogger().warning("Mail claim failed: " + e);
             }
             // Hand the queued items over now instead of on the next timed pass.
-            for (int pass = 0; items && pass < 45 && syncMarketplaceOnce(); pass++) { }
+            if (items) deliverNow(uuid);
 
             int count = claimed;
             boolean anyFailed = failed, anyItems = items;
@@ -18970,6 +18933,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             Tag values=root.get("BukkitValues");if(values==null)return "";
             Tag value=compound(values).get("linkbridge:economy_task");
             return value!=null&&value.type==8?(String)value.value:"";
+        }
+        /** Saved on the death screen: what is put in now is gone after respawning. */
+        boolean dead() {
+            Tag health = root.get("Health");
+            return health != null && health.value instanceof Number amount && amount.floatValue() <= 0f;
         }
         String marketReceipt() throws IOException {
             Tag values=root.get("BukkitValues");

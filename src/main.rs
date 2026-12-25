@@ -230,8 +230,6 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/private/list", get(list_private_blocks))
         .route("/internal/private/sync", post(sync_private_block))
         .route("/internal/private/teleport", post(teleport_private_block))
-        .route("/internal/private/fuel-deliveries", post(internal_private_fuel_deliveries))
-        .route("/internal/private/fuel-deliveries/ack", post(internal_private_fuel_deliveries_ack))
         .route("/internal/minershop/buy", post(buy_miner_pickaxe))
         .route("/internal/raid/buy", post(buy_breach_charge))
         .route("/internal/raid/tnt", post(buy_raid_tnt))
@@ -550,7 +548,7 @@ mod live {
         if within(&["/api/bank", "/internal/bank/action", "/api/admin/balance", "/api/admin/bank"]) {
             return &["stats"];
         }
-        if within(&["/internal/private/buy", "/internal/private/fuel-deliveries/ack"]) {
+        if within(&["/internal/private/buy"]) {
             return &["privates", "inventory", "stats"];
         }
         if within(&["/internal/inventory/deletions/report"]) {
@@ -7301,8 +7299,7 @@ async fn minecraft_account_is_busy(tx: &mut sqlx::PgConnection, uuid: &str) -> R
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM market_listings WHERE uuid=$1 AND status IN ('pending','active'))
              OR EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending')
-             OR EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')
-             OR EXISTS(SELECT 1 FROM private_fuel_deliveries WHERE uuid=$1 AND status='pending')",
+             OR EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')",
     )
     .bind(uuid).fetch_one(tx).await.map_err(|e| market_db(e))
 }
@@ -8845,16 +8842,7 @@ async fn in_game_marketplace_buy(
     let buyer_user_id: i64 = buyer_row.get("user_id");
     let buyer_username: String = buyer_row.get("username");
 
-    let pending_deliveries: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
-    )
-    .bind(&buyer_uuid)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| market_db(e))?;
-    if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
+    ensure_delivery_room(&mut tx, &buyer_uuid).await?;
 
     let listing = sqlx::query("SELECT * FROM market_listings WHERE id=$1 FOR UPDATE")
         .bind(&body.listing_id)
@@ -8972,16 +8960,7 @@ async fn in_game_marketplace_buy(
         .map_err(|e| market_db(e))?;
 
     let task_id = new_session_token()?;
-    sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(&task_id)
-        .bind(&body.listing_id)
-        .bind(&buyer_uuid)
-        .bind(&buyer_username)
-        .bind(body.quantity)
-        .bind(bytes)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| market_db(e))?;
+    queue_delivery(&mut tx, &task_id, Some(&body.listing_id), &buyer_uuid, &buyer_username, body.quantity, Parcel::Bytes(bytes)).await?;
 
     let remaining_coins: i64 = sqlx::query_scalar("SELECT coins FROM player_stats WHERE uuid=$1")
         .bind(&buyer_uuid)
@@ -9052,16 +9031,7 @@ async fn in_game_marketplace_cancel(
         return Err(StatusCode::CONFLICT);
     }
 
-    let pending_deliveries: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
-    )
-    .bind(&uuid)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| market_db(e))?;
-    if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
+    ensure_delivery_room(&mut tx, &uuid).await?;
 
     sqlx::query("UPDATE market_listings SET remaining=0, status='closed' WHERE id=$1")
         .bind(&body.listing_id)
@@ -9070,16 +9040,8 @@ async fn in_game_marketplace_cancel(
         .map_err(|e| market_db(e))?;
 
     let task_id = new_session_token()?;
-    sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(&task_id)
-        .bind(&body.listing_id)
-        .bind(&uuid)
-        .bind(listing.get::<String, _>("username"))
-        .bind(returning)
-        .bind(listing.get::<Option<String>, _>("item_bytes"))
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| market_db(e))?;
+    let bytes = listing.get::<Option<String>, _>("item_bytes").ok_or(StatusCode::CONFLICT)?;
+    queue_delivery(&mut tx, &task_id, Some(&body.listing_id), &uuid, &listing.get::<String, _>("username"), returning, Parcel::Bytes(bytes)).await?;
 
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok((
@@ -9559,16 +9521,7 @@ async fn buy_market_listing(
             Err(StatusCode::CONFLICT)
         };
     }
-    let pending_deliveries: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
-    )
-    .bind(&body.buyer_uuid)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| market_db(e))?;
-    if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
+    ensure_delivery_room(&mut tx, &body.buyer_uuid).await?;
     let listing = sqlx::query("SELECT * FROM market_listings WHERE id=$1 FOR UPDATE")
         .bind(&id)
         .fetch_optional(&mut *tx)
@@ -9667,9 +9620,7 @@ async fn buy_market_listing(
     sqlx::query("INSERT INTO market_orders(id,user_id,payload_hash,listing_id,buyer_uuid,quantity,total,commission) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(&body.request_id).bind(user_id).bind(hash).bind(&id).bind(&body.buyer_uuid).bind(body.quantity).bind(total).bind(commission)
         .execute(&mut *tx).await.map_err(|e| if e.as_database_error().is_some_and(|db| db.is_unique_violation()) { StatusCode::CONFLICT } else { market_db(e) })?;
-    sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(new_session_token()?).bind(id).bind(body.buyer_uuid).bind(&username).bind(body.quantity).bind(bytes)
-        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    queue_delivery(&mut tx, &new_session_token()?, Some(&id), &body.buyer_uuid, &username, body.quantity, Parcel::Bytes(bytes)).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
 
     let seller_loc = user_locale_or_ru(&pool, seller_user_id).await;
@@ -9715,47 +9666,86 @@ async fn cancel_market_listing(
         .ok_or(StatusCode::NOT_FOUND)?;
     let row = sqlx::query("SELECT item_bytes,username,remaining AS returning_quantity FROM market_listings WHERE id=$1 AND user_id=$2 AND status='active' FOR UPDATE")
         .bind(&id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| market_db(e))?.ok_or(StatusCode::CONFLICT)?;
-    let pending_deliveries: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
-    )
-    .bind(&uuid)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| market_db(e))?;
-    if pending_deliveries >= MARKET_MAX_PENDING_DELIVERIES {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
+    ensure_delivery_room(&mut tx, &uuid).await?;
     sqlx::query("UPDATE market_listings SET remaining=0,status='closed' WHERE id=$1")
         .bind(&id)
         .execute(&mut *tx)
         .await
         .map_err(|e| market_db(e))?;
-    sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes) VALUES($1,$2,$3,$4,'deliver',$5,$6)")
-        .bind(new_session_token()?).bind(id).bind(uuid).bind(row.get::<String,_>("username"))
-        .bind(row.get::<i32,_>("returning_quantity")).bind(row.get::<Option<String>,_>("item_bytes"))
-        .execute(&mut *tx).await.map_err(|e| market_db(e))?;
+    let bytes = row.get::<Option<String>, _>("item_bytes").ok_or(StatusCode::CONFLICT)?;
+    queue_delivery(&mut tx, &new_session_token()?, Some(&id), &uuid, &row.get::<String, _>("username"), row.get("returning_quantity"), Parcel::Bytes(bytes)).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// What a delivery consists of.
+enum Parcel {
+    /// An item the panel holds, exactly as the game server once serialized it.
+    Bytes(String),
+    /// An item only the game server can build, with whatever it needs to know.
+    Spec(serde_json::Value),
+}
+
+/// The one way anything reaches a player's inventory: purchases, fuel, mail and market
+/// goods all wait here. The game server writes the item and the receipt for `id` into the
+/// player's save together, so a lost answer, a crash or a full inventory can neither lose
+/// nor repeat it. Call it in the transaction that takes the coins, the fuel or the parcel.
+async fn queue_delivery(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    listing_id: Option<&str>,
+    uuid: &str,
+    username: &str,
+    quantity: i32,
+    parcel: Parcel,
+) -> Result<(), StatusCode> {
+    let (bytes, spec) = match parcel {
+        Parcel::Bytes(bytes) => (Some(bytes), None),
+        Parcel::Spec(spec) => (None, Some(spec)),
+    };
+    sqlx::query("INSERT INTO market_tasks(id,listing_id,uuid,username,kind,quantity,item_bytes,spec)
+        VALUES($1,$2,$3,$4,'deliver',$5,$6,$7) ON CONFLICT (id) DO NOTHING")
+        .bind(id).bind(listing_id).bind(uuid).bind(username).bind(quantity).bind(bytes).bind(spec)
+        .execute(&mut **tx).await.map_err(|e| market_db(e))?;
+    Ok(())
+}
+
+/// Refuses to sell more to someone whose earlier deliveries still wait for space.
+async fn ensure_delivery_room(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, uuid: &str) -> Result<(), StatusCode> {
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM market_tasks WHERE uuid=$1 AND kind='deliver' AND status='pending'",
+    )
+    .bind(uuid)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| market_db(e))?;
+    if waiting >= MARKET_MAX_PENDING_DELIVERIES { Err(StatusCode::TOO_MANY_REQUESTS) } else { Ok(()) }
 }
 
 async fn sync_market_tasks(
     State(pool): State<sqlx::PgPool>,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, StatusCode> {
     require_service_token(&headers)?;
+    // A player who is waiting for something asks for their own queue only.
+    let only: Option<String> = serde_json::from_slice::<serde_json::Value>(&body).ok()
+        .and_then(|body| body["uuid"].as_str().map(str::to_lowercase));
     // Rotate between players even when an old delivery is waiting for space.
     // Within each player's queue, only the oldest unacknowledged task is eligible.
     let rows = sqlx::query("WITH candidates AS (
         SELECT sequence FROM (SELECT DISTINCT ON(uuid) sequence,last_checked_at
-            FROM market_tasks WHERE status='pending' ORDER BY uuid,sequence) heads
+            FROM market_tasks WHERE status='pending' AND ($1::text IS NULL OR uuid=$1) ORDER BY uuid,sequence) heads
         ORDER BY last_checked_at NULLS FIRST,sequence LIMIT 25)
         UPDATE market_tasks t SET last_checked_at=clock_timestamp() FROM candidates c
         WHERE t.sequence=c.sequence RETURNING t.*")
+        .bind(only)
         .fetch_all(&pool).await.map_err(|e| market_db(e))?;
     let tasks: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
         "id":r.get::<String,_>("id"),"uuid":r.get::<String,_>("uuid"),"username":r.get::<String,_>("username"),
         "kind":r.get::<String,_>("kind"),"quantity":r.get::<i32,_>("quantity"),"slot":r.get::<Option<i32>,_>("slot"),
-        "fingerprint":r.get::<Option<String>,_>("fingerprint"),"item_bytes":r.get::<Option<String>,_>("item_bytes")
+        "fingerprint":r.get::<Option<String>,_>("fingerprint"),"item_bytes":r.get::<Option<String>,_>("item_bytes"),
+        "spec":r.get::<Option<serde_json::Value>,_>("spec")
     })).collect();
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(tasks)))
 }
@@ -14913,13 +14903,44 @@ async fn purchase_receipt(
     serde_json::from_str(&response).map(Some).map_err(|e| internal_error(e))
 }
 
+/// The bought item as a delivery, or `None` for travel, which cannot wait in a queue.
+fn purchased_item(kind: &str, request_id: &str, receipt: &serde_json::Value) -> Option<(i32, serde_json::Value)> {
+    let (name, parameter) = kind.split_once(':').unwrap_or((kind, "1"));
+    let number: i32 = parameter.parse().ok()?;
+    let (quantity, mut spec) = match name {
+        "private_block" => (1, serde_json::json!({
+            "kind": "core", "block_index": receipt["block_index"], "private_id": receipt["id"]
+        })),
+        "pickaxe" => (1, serde_json::json!({ "kind": "pickaxe", "tier": number })),
+        "raid_tnt" => (number, serde_json::json!({ "kind": "tnt" })),
+        "breach_charge" => (1, serde_json::json!({ "kind": "breach" })),
+        _ => return None,
+    };
+    spec["price"] = receipt["price"].clone();
+    spec["purchase"] = serde_json::json!(request_id);
+    Some((quantity, spec))
+}
+
+/// The same purchase always has the same delivery, however often it is asked for.
+fn purchase_task_id(request_id: &str) -> String {
+    hash_token(&format!("purchase:{}", request_id.to_lowercase()))
+}
+
 async fn save_purchase(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request_id: Option<&str>,
     uuid: &str,
+    username: &str,
+    queue: bool,
     kind: &str,
     response: &serde_json::Value,
 ) -> Result<(), StatusCode> {
+    if queue {
+        let request_id = request_id.ok_or(StatusCode::BAD_REQUEST)?;
+        if let Some((quantity, spec)) = purchased_item(kind, request_id, response) {
+            queue_delivery(tx, &purchase_task_id(request_id), None, uuid, username, quantity, Parcel::Spec(spec)).await?;
+        }
+    }
     if let Some(request_id) = request_id {
         sqlx::query("INSERT INTO purchase_receipts(request_id,uuid,kind,response) VALUES($1::uuid,$2,$3,$4)")
             .bind(request_id)
@@ -14937,6 +14958,9 @@ async fn save_purchase(
 struct SettlePurchaseRequest {
     request_id: String,
     uuid: String,
+    /// Also puts the bought item into the delivery queue, unless it already is.
+    #[serde(default)]
+    queue: bool,
 }
 
 /// Ends the doubt after a purchase got no clear answer: `200` with the receipt when
@@ -14958,8 +14982,8 @@ async fn settle_purchase(
         .execute(&mut *tx)
         .await
         .map_err(|e| market_db(e))?;
-    let response: Option<String> = sqlx::query_scalar(
-        "SELECT response FROM purchase_receipts WHERE request_id=$1::uuid AND uuid=$2",
+    let (kind, response): (String, Option<String>) = sqlx::query_as(
+        "SELECT kind, response FROM purchase_receipts WHERE request_id=$1::uuid AND uuid=$2",
     )
     .bind(&body.request_id)
     .bind(&body.uuid)
@@ -14967,6 +14991,14 @@ async fn settle_purchase(
     .await
     .map_err(|e| market_db(e))?
     .ok_or(StatusCode::BAD_REQUEST)?;
+    if body.queue && let Some(response) = &response {
+        let receipt = serde_json::from_str(response).map_err(|e| internal_error(e))?;
+        if let Some((quantity, spec)) = purchased_item(&kind, &body.request_id, &receipt) {
+            let username: String = sqlx::query_scalar("SELECT username FROM player_stats WHERE uuid=$1")
+                .bind(&body.uuid).fetch_optional(&mut *tx).await.map_err(|e| market_db(e))?.unwrap_or_default();
+            queue_delivery(&mut tx, &purchase_task_id(&body.request_id), None, &body.uuid, &username, quantity, Parcel::Spec(spec)).await?;
+        }
+    }
     tx.commit().await.map_err(|e| market_db(e))?;
     match response {
         Some(response) => Ok(Json(serde_json::from_str(&response).map_err(|e| internal_error(e))?)),
@@ -14980,6 +15012,9 @@ struct BuyPrivateBlockRequest {
     username: String,
     #[serde(default)]
     request_id: Option<String>,
+    /// Older plugin builds hand the item over by themselves.
+    #[serde(default)]
+    queue: bool,
 }
 
 async fn buy_private_block(
@@ -14997,6 +15032,9 @@ async fn buy_private_block(
     let kind = "private_block";
     if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
         return Ok(Json(receipt));
+    }
+    if body.queue {
+        ensure_delivery_room(&mut tx, &body.uuid).await?;
     }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -15043,7 +15081,7 @@ async fn buy_private_block(
         "price": price,
         "remaining_coins": balance.unwrap()
     });
-    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    save_purchase(&mut tx, request, &body.uuid, &body.username, body.queue, kind, &receipt).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(receipt))
 }
@@ -15140,7 +15178,7 @@ async fn teleport_private_block(
         "price": price,
         "remaining_coins": balance.unwrap()
     });
-    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    save_purchase(&mut tx, request, &body.uuid, "", false, kind, &receipt).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(receipt))
 }
@@ -15842,8 +15880,7 @@ async fn has_pending_inventory_op(
 ) -> Result<bool, StatusCode> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM inventory_deletions WHERE uuid=$1 AND status='pending')
-             OR EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending')
-             OR EXISTS(SELECT 1 FROM private_fuel_deliveries WHERE uuid=$1 AND status='pending')",
+             OR EXISTS(SELECT 1 FROM market_tasks WHERE uuid=$1 AND status='pending')",
     )
     .bind(uuid)
     .fetch_one(&mut **tx)
@@ -16472,15 +16509,10 @@ async fn withdraw_player_private_fuel(
     .await
     .map_err(|e| market_db(e))?;
 
-    sqlx::query(
-        "INSERT INTO private_fuel_deliveries (uuid, tier, amount, status) VALUES ($1, $2, $3, 'pending')",
-    )
-    .bind(&uuid)
-    .bind(body.tier)
-    .bind(body.amount)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| market_db(e))?;
+    let username: String = sqlx::query_scalar("SELECT username FROM minecraft_accounts WHERE uuid=$1")
+        .bind(&uuid).fetch_one(&mut *tx).await.map_err(|e| market_db(e))?;
+    let crystals = serde_json::json!({ "kind": "fuel", "tier": body.tier });
+    queue_delivery(&mut tx, &new_session_token()?, None, &uuid, &username, body.amount, Parcel::Spec(crystals)).await?;
 
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(serde_json::json!({
@@ -16499,92 +16531,14 @@ async fn withdraw_player_private_fuel(
 }
 
 #[derive(serde::Deserialize)]
-struct InternalFuelDeliveriesQuery {
-    uuids: Vec<String>,
-}
-
-async fn internal_private_fuel_deliveries(
-    State(pool): State<sqlx::PgPool>,
-    headers: HeaderMap,
-    Json(body): Json<InternalFuelDeliveriesQuery>,
-) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
-    require_service_token(&headers)?;
-    if body.uuids.len() > 200 {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let uuids: Vec<String> = body
-        .uuids
-        .into_iter()
-        .map(|u| u.trim().to_lowercase())
-        .filter(|u| is_uuid(u))
-        .collect();
-    if uuids.is_empty() {
-        return Ok(Json(Vec::new()));
-    }
-    let rows = sqlx::query(
-        "SELECT id::text AS id, uuid, tier, amount
-         FROM private_fuel_deliveries
-         WHERE status = 'pending' AND uuid = ANY($1::text[])
-         ORDER BY created_at ASC
-         LIMIT 50",
-    )
-    .bind(&uuids)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| market_db(e))?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| {
-                serde_json::json!({
-                    "id": r.get::<String, _>("id"),
-                    "uuid": r.get::<String, _>("uuid"),
-                    "tier": r.get::<i32, _>("tier"),
-                    "amount": r.get::<i32, _>("amount"),
-                })
-            })
-            .collect(),
-    ))
-}
-
-#[derive(serde::Deserialize)]
-struct InternalFuelDeliveriesAck {
-    ids: Vec<String>,
-}
-
-async fn internal_private_fuel_deliveries_ack(
-    State(pool): State<sqlx::PgPool>,
-    headers: HeaderMap,
-    Json(body): Json<InternalFuelDeliveriesAck>,
-) -> Result<StatusCode, StatusCode> {
-    require_service_token(&headers)?;
-    if body.ids.len() > 100 {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let valid_ids: Vec<String> = body
-        .ids
-        .into_iter()
-        .map(|id| id.trim().to_lowercase())
-        .filter(|id| is_uuid(id))
-        .collect();
-    if valid_ids.is_empty() {
-        return Ok(StatusCode::OK);
-    }
-    sqlx::query(
-        "UPDATE private_fuel_deliveries SET status = 'done' WHERE id::text = ANY($1::text[]) AND status = 'pending'",
-    )
-    .bind(&valid_ids)
-    .execute(&pool)
-    .await
-    .map_err(|e| market_db(e))?;
-    Ok(StatusCode::OK)
-}
-
-#[derive(serde::Deserialize)]
 struct BuyMinerPickaxeRequest {
     uuid: String,
     username: String,
     #[serde(default)]
     request_id: Option<String>,
+    /// Older plugin builds hand the item over by themselves.
+    #[serde(default)]
+    queue: bool,
     tier: i32,
 }
 
@@ -16607,6 +16561,9 @@ async fn buy_miner_pickaxe(
     let kind = &format!("pickaxe:{}", body.tier);
     if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
         return Ok(Json(receipt));
+    }
+    if body.queue {
+        ensure_delivery_room(&mut tx, &body.uuid).await?;
     }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -16638,7 +16595,7 @@ async fn buy_miner_pickaxe(
         "price": price,
         "remaining_coins": balance.unwrap()
     });
-    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    save_purchase(&mut tx, request, &body.uuid, &body.username, body.queue, kind, &receipt).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(receipt))
 }
@@ -16649,6 +16606,9 @@ struct BuyBreachChargeRequest {
     username: String,
     #[serde(default)]
     request_id: Option<String>,
+    /// Older plugin builds hand the item over by themselves.
+    #[serde(default)]
+    queue: bool,
 }
 
 async fn buy_breach_charge(
@@ -16667,6 +16627,9 @@ async fn buy_breach_charge(
     let kind = "breach_charge";
     if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
         return Ok(Json(receipt));
+    }
+    if body.queue {
+        ensure_delivery_room(&mut tx, &body.uuid).await?;
     }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
@@ -16689,7 +16652,7 @@ async fn buy_breach_charge(
         "price": price,
         "remaining_coins": balance.unwrap()
     });
-    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    save_purchase(&mut tx, request, &body.uuid, &body.username, body.queue, kind, &receipt).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(receipt))
 }
@@ -16700,6 +16663,9 @@ struct BuyRaidTntRequest {
     username: String,
     #[serde(default)]
     request_id: Option<String>,
+    /// Older plugin builds hand the item over by themselves.
+    #[serde(default)]
+    queue: bool,
     #[serde(default = "default_raid_tnt_amount")]
     amount: i32,
 }
@@ -16725,6 +16691,9 @@ async fn buy_raid_tnt(
     if let Some(receipt) = purchase_receipt(&mut tx, request, &body.uuid, kind).await? {
         return Ok(Json(receipt));
     }
+    if body.queue {
+        ensure_delivery_room(&mut tx, &body.uuid).await?;
+    }
     grant_starter(&mut tx, &body.uuid, &body.username).await?;
 
     coin_reason(&mut tx, "raid_tnt_buy", &format!("{}:raid_tnt:{}", body.uuid, body.amount)).await?;
@@ -16747,7 +16716,7 @@ async fn buy_raid_tnt(
         "price": price,
         "remaining_coins": balance.unwrap()
     });
-    save_purchase(&mut tx, request, &body.uuid, kind, &receipt).await?;
+    save_purchase(&mut tx, request, &body.uuid, &body.username, body.queue, kind, &receipt).await?;
     tx.commit().await.map_err(|e| market_db(e))?;
     Ok(Json(receipt))
 }
@@ -23688,18 +23657,7 @@ async fn execute_claim_parcels(
         if quantity > 0 {
             let bytes = item_bytes.ok_or(StatusCode::CONFLICT)?;
             let task_id = new_session_token()?;
-            sqlx::query(
-                "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
-                 VALUES($1, NULL, $2, $3, 'deliver', $4, $5)",
-            )
-            .bind(&task_id)
-            .bind(&recipient_uuid)
-            .bind(&recipient_username)
-            .bind(quantity)
-            .bind(&bytes)
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| market_db(e))?;
+            queue_delivery(tx, &task_id, None, &recipient_uuid, &recipient_username, quantity, Parcel::Bytes(bytes)).await?;
             items_queued += 1;
         }
 
@@ -24022,18 +23980,7 @@ async fn internal_mail_pack(
         while left > 0 {
             let part = left.min(stack.max_stack);
             left -= part;
-            sqlx::query(
-                "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
-                 VALUES($1, NULL, $2, $3, 'deliver', $4, $5)",
-            )
-            .bind(new_session_token()?)
-            .bind(&uuid)
-            .bind(&username)
-            .bind(part as i32)
-            .bind(&stack.item_bytes)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| market_db(e))?;
+            queue_delivery(&mut tx, &new_session_token()?, None, &uuid, &username, part as i32, Parcel::Bytes(stack.item_bytes.clone())).await?;
         }
     }
     let coins: i64 = row.get("coins");
@@ -27922,19 +27869,8 @@ async fn admin_remove_market_listing(
     let mut returned_quantity = 0;
     if mode == "return" {
         let task_id = new_session_token()?;
-        sqlx::query(
-            "INSERT INTO market_tasks(id, listing_id, uuid, username, kind, quantity, item_bytes)
-             VALUES($1, $2, $3, $4, 'deliver', $5, $6)",
-        )
-        .bind(&task_id)
-        .bind(&listing_id)
-        .bind(&seller_uuid)
-        .bind(&seller_username)
-        .bind(remaining)
-        .bind(item_bytes)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| internal_error(e))?;
+        let bytes = item_bytes.ok_or(StatusCode::CONFLICT)?;
+        queue_delivery(&mut tx, &task_id, Some(&listing_id), &seller_uuid, &seller_username, remaining, Parcel::Bytes(bytes)).await?;
         returned_quantity = remaining;
     }
 
@@ -35286,6 +35222,87 @@ mod test {
     }
 
     #[tokio::test]
+    async fn a_purchase_is_queued_once_with_its_payment_and_never_without() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let (_, _, uuid) = paid_player(&pool, 200_000).await?;
+        let token = test_service_token();
+        let ip = random_ip();
+        let ask = async |path: &str, body: serde_json::Value| post_internal(&pool, path, Some(&token), body, &ip).await;
+        let queue = async || -> Result<Vec<(i32, serde_json::Value)>, Box<dyn std::error::Error>> {
+            Ok(sqlx::query_as("SELECT quantity, spec FROM market_tasks WHERE uuid=$1 AND status='pending' ORDER BY sequence")
+                .bind(&uuid).fetch_all(&pool).await?)
+        };
+
+        for (path, extra, quantity, kind) in [
+            ("/internal/raid/tnt", serde_json::json!({"amount": 3}), 3, "tnt"),
+            ("/internal/private/buy", serde_json::json!({}), 1, "core"),
+            ("/internal/minershop/buy", serde_json::json!({"tier": 2}), 1, "pickaxe"),
+            ("/internal/raid/buy", serde_json::json!({}), 1, "breach"),
+        ] {
+            let before = queue().await?.len();
+            let id = test_uuid(&random_ip());
+            let mut body = serde_json::json!({"uuid": uuid, "username": "Buyer", "request_id": id, "queue": true});
+            for (key, value) in extra.as_object().unwrap() { body[key] = value.clone(); }
+            // Asked again after a lost answer, and settled: still one delivery.
+            for _ in 0..2 {
+                assert_eq!(ask(path, body.clone()).await?.status(), StatusCode::OK, "{path}");
+            }
+            assert_eq!(ask("/internal/purchases/settle", serde_json::json!({"request_id": id, "uuid": uuid, "queue": true})).await?.status(), StatusCode::OK);
+            let waiting = queue().await?;
+            assert_eq!(waiting.len(), before + 1, "{path}");
+            let (amount, spec) = waiting.last().unwrap();
+            assert_eq!((*amount, spec["kind"].as_str(), spec["purchase"].as_str()), (quantity, Some(kind), Some(id.as_str())));
+        }
+
+        // An older plugin hands the item over by itself; its unfinished purchase moves here once.
+        let id = test_uuid(&random_ip());
+        let old = serde_json::json!({"uuid": uuid, "username": "Buyer", "request_id": id, "tier": 1});
+        assert_eq!(ask("/internal/minershop/buy", old).await?.status(), StatusCode::OK);
+        assert_eq!(queue().await?.len(), 4);
+        for _ in 0..2 {
+            assert_eq!(ask("/internal/purchases/settle", serde_json::json!({"request_id": id, "uuid": uuid, "queue": true})).await?.status(), StatusCode::OK);
+        }
+        assert_eq!(queue().await?.len(), 5);
+
+        // Nothing more is sold while five deliveries wait, and nothing is charged.
+        let coins = coins_of(&pool, &uuid).await?;
+        let full = serde_json::json!({"uuid": uuid, "username": "Buyer", "request_id": test_uuid(&random_ip()), "tier": 1, "queue": true});
+        assert_eq!(ask("/internal/minershop/buy", full).await?.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(coins_of(&pool, &uuid).await?, coins);
+
+        // Refused for lack of coins: no delivery either.
+        sqlx::query("DELETE FROM market_tasks WHERE uuid=$1").bind(&uuid).execute(&pool).await?;
+        let poor = serde_json::json!({"uuid": uuid, "username": "Buyer", "request_id": test_uuid(&random_ip()), "amount": 64, "queue": true});
+        assert_eq!(ask("/internal/raid/tnt", poor).await?.status(), StatusCode::PAYMENT_REQUIRED);
+        assert!(queue().await?.is_empty());
+
+        // A cancelled purchase can never be queued.
+        let lost = serde_json::json!({"request_id": test_uuid(&random_ip()), "uuid": uuid, "queue": true});
+        assert_eq!(ask("/internal/purchases/settle", lost).await?.status(), StatusCode::GONE);
+        assert!(queue().await?.is_empty());
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
+    async fn fuel_waiting_in_the_old_queue_moves_over_once() -> TestResult {
+        let (admin, pool, schema) = isolated_budget_pool().await?;
+        let uuid = test_uuid(&random_ip());
+        // Back to the state before the migration, with one crystal waiting and one done.
+        sqlx::raw_sql("ALTER TABLE market_tasks DROP COLUMN spec").execute(&pool).await?;
+        sqlx::query("INSERT INTO private_fuel_deliveries(uuid,tier,amount,status) VALUES($1,3,2,'pending'),($1,1,1,'done')")
+            .bind(&uuid).execute(&pool).await?;
+        sqlx::raw_sql(include_str!("../migrations/0067_shared_deliveries.sql")).execute(&pool).await?;
+        let moved: Vec<(String, i32, serde_json::Value)> = sqlx::query_as("SELECT id, quantity, spec FROM market_tasks WHERE uuid=$1")
+            .bind(&uuid).fetch_all(&pool).await?;
+        assert_eq!(moved.len(), 1);
+        assert!(valid_item_fingerprint(&moved[0].0));
+        assert_eq!((moved[0].1, moved[0].2["tier"].as_i64()), (2, Some(3)));
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE status='pending'").fetch_one(&pool).await?;
+        assert_eq!(waiting, 0);
+        drop_budget_pool(admin, pool, schema).await
+    }
+
+    #[tokio::test]
     async fn sending_a_code_never_needs_a_second_connection_and_cleans_up_on_failure() -> TestResult {
         // With a single connection, any code that holds one while it asks for
         // another (or while it talks to the mail server) would hang here.
@@ -36920,9 +36937,13 @@ mod test {
         .await?;
         assert_eq!(withdraw_busy.status(), StatusCode::CONFLICT);
 
-        let deliveries = body_json(post_internal(&pool, "/internal/private/fuel-deliveries", Some(&token), serde_json::json!({"uuids": [uuid]}), &ip).await?).await?;
-        let delivery_id = deliveries[0]["id"].as_str().unwrap().to_owned();
-        let ack_res = post_internal(&pool, "/internal/private/fuel-deliveries/ack", Some(&token), serde_json::json!({"ids": [delivery_id]}), &ip).await?;
+        // The crystal waits in the same queue as every other delivery.
+        let deliveries = body_json(post_internal(&pool, "/internal/marketplace/sync", Some(&token), serde_json::json!({"uuid": uuid}), &ip).await?).await?;
+        assert_eq!(deliveries.as_array().map(Vec::len), Some(1));
+        assert_eq!(deliveries[0]["spec"], serde_json::json!({"kind": "fuel", "tier": 2}));
+        assert_eq!(deliveries[0]["quantity"], 1);
+        let done = serde_json::json!({"id": deliveries[0]["id"], "uuid": uuid, "status": "done", "slots": vec![serde_json::Value::Null; 41]});
+        let ack_res = post_internal(&pool, "/internal/marketplace/report", Some(&token), done, &ip).await?;
         assert_eq!(ack_res.status(), StatusCode::OK);
 
         // Trying to withdraw more crystals than available fails
@@ -37859,7 +37880,7 @@ mod test {
                 || (wst_b == StatusCode::OK && loser_ok(wst_a)),
             "exactly one concurrent fuel withdraw may succeed: {wst_a} vs {wst_b}"
         );
-        let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM private_fuel_deliveries WHERE uuid = $1")
+        let deliveries: i64 = sqlx::query_scalar("SELECT count(*) FROM market_tasks WHERE uuid = $1 AND spec->>'kind' = 'fuel'")
             .bind(&player_uuid).fetch_one(&pool).await?;
         assert_eq!(deliveries, 1);
 
