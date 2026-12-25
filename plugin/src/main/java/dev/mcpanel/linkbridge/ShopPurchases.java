@@ -203,7 +203,7 @@ final class ShopPurchases {
                         "Покупка оплачена. Освободите слот в инвентаре, и она придёт сама.",
                         "Your purchase is paid. Free an inventory slot and it will arrive on its own."));
                     if (player.getOpenInventory().getTopInventory().getHolder() instanceof RaidShopHolder) {
-                        plugin.openRaidShopGui(player, true);
+                        plugin.raidShop.openRaidShopGui(player, true);
                     }
                 });
             });

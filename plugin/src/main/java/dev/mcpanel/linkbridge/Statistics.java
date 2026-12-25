@@ -188,7 +188,7 @@ final class Statistics implements Listener {
         Player killer = event.getEntity().getKiller();
         if (killer != null && plugin.isAuthenticated(killer)) {
             addCapped(countersFor(killer).mobsKilled, 1);
-            plugin.economyKill(event,killer);
+            plugin.economy.economyKill(event,killer);
         }
     }
 

@@ -245,7 +245,7 @@ final class Accounts implements Listener {
     private void countLogin(Player player) {
         if (player != null && plugin.isAuthenticated(player) && !plugin.staffMode.isStaffCharacter(player)) {
             Statistics.addCapped(plugin.statistics.countersFor(player).logins, 1);
-            plugin.economyLogin(player);
+            plugin.economy.economyLogin(player);
         }
     }
 

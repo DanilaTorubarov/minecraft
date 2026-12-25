@@ -8,7 +8,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -50,7 +49,6 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
@@ -69,39 +67,27 @@ import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.TNTPrimeEvent;
-import org.bukkit.event.enchantment.EnchantItemEvent;
-import org.bukkit.event.entity.EntityBreedEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
-import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
-import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
-import org.bukkit.event.inventory.InventoryType;
-import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
-import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
-import org.bukkit.block.data.Ageable;
-import org.bukkit.event.inventory.FurnaceExtractEvent;
-import org.bukkit.event.player.PlayerItemBreakEvent;
-import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -140,6 +126,12 @@ import org.bukkit.scheduler.BukkitRunnable;
 public final class LinkBridgePlugin extends JavaPlugin implements CommandExecutor, Listener {
 
     // Areas: each class holds one part of the game and reaches the others through this plugin.
+    final QuestLog questLog = new QuestLog(this);
+    final Menus menus = new Menus(this);
+    final Economy economy = new Economy(this);
+    final Mining mining = new Mining(this);
+    final Casino casino = new Casino(this);
+    final RaidShop raidShop = new RaidShop(this);
     final BankMenu bankMenu = new BankMenu(this);
     final MarketMenu marketMenu = new MarketMenu(this);
     final Inventories inventories = new Inventories(this);
@@ -396,6 +388,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("vanish").setTabCompleter((sender, command, alias, args) -> List.of());
         }
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(questLog, this);
+        getServer().getPluginManager().registerEvents(menus, this);
+        getServer().getPluginManager().registerEvents(economy, this);
+        getServer().getPluginManager().registerEvents(mining, this);
         getServer().getPluginManager().registerEvents(bankMenu, this);
         getServer().getPluginManager().registerEvents(marketMenu, this);
         getServer().getPluginManager().registerEvents(mailbox, this);
@@ -406,8 +402,8 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncClans, 50L, 200L);
 
-        initializeEconomy();
-        initializeEconomyServices();
+        economy.initializeEconomy();
+        economy.initializeEconomyServices();
         shopPurchases.loadPendingPurchases();
         initializePrivateAndMining();
         setupOverworldBorder();
@@ -442,7 +438,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getScheduler()
             .runTaskTimerAsynchronously(this, accounts::pollAuthPasswordResets, 100L, 100L);
         setupAdminLogCapture();
-        loadDestroyedPickaxes();
+        mining.loadDestroyedPickaxes();
         scoreboardOffKey = new NamespacedKey(this, "scoreboard_off");
         actionBarOffKey = new NamespacedKey(this, "actionbar_off");
         playerLangKey = new NamespacedKey(this, "player_lang");
@@ -499,7 +495,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         // timeout keeps the shutdown quick when the panel is down.
         try {
             statistics.flush(null, Duration.ofSeconds(3));
-            flushEconomy(Duration.ofSeconds(3));
+            economy.flushEconomy(Duration.ofSeconds(3));
         } catch (Exception ignored) {
             // Nothing useful to do on the way down.
         }
@@ -751,7 +747,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (command.getName().equalsIgnoreCase("casino")) {
-            casinoCommand(player, label, args);
+            casino.casinoCommand(player, label, args);
             return true;
         }
 
@@ -760,7 +756,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Услуги] Подождите пару секунд и повторите.", "[Economy] Wait a few seconds and try again."));
                 return true;
             }
-            serviceCommand(player,args);return true;
+            economy.serviceCommand(player,args);return true;
         }
         if (command.getName().equalsIgnoreCase("quests")) {
             if (args.length > 2 || (args.length >= 1 && !args[0].equalsIgnoreCase("start")) || (args.length == 2 && !QuestRules.isDailyKind(args[1].toLowerCase(Locale.ROOT)))) {
@@ -774,10 +770,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return true;
             }
             if (args.length == 0) {
-                openQuestsGui(player, 0);
+                questLog.openQuestsGui(player, 0);
                 return true;
             }
-            queryContract(player, true, true, args.length == 2 ? args[1].toLowerCase(Locale.ROOT) : "hunting");
+            questLog.queryContract(player, true, true, args.length == 2 ? args[1].toLowerCase(Locale.ROOT) : "hunting");
             return true;
         }
         if (command.getName().equalsIgnoreCase("balance")) {
@@ -858,7 +854,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Mine] Wait a few seconds and try again."));
                 return true;
             }
-            mineCommand(player, args);
+            mining.mineCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("minershop")) {
@@ -866,7 +862,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Шахта] Подождите пару секунд и повторите.", "[Miners] Wait a few seconds and try again."));
                 return true;
             }
-            minershopCommand(player, args);
+            mining.minershopCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("raid")) {
@@ -874,7 +870,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 player.sendMessage(languages.tr(player, "§e[Рейд] Подождите пару секунд и повторите.", "[Raid] Wait a few seconds and try again."));
                 return true;
             }
-            raidCommand(player, args);
+            raidShop.raidCommand(player, args);
             return true;
         }
         if (command.getName().equalsIgnoreCase("mail")) {
@@ -971,249 +967,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return true;
     }
 
-    @EventHandler
-    public void onQuestInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        if (!(event.getInventory().getHolder() instanceof QuestHolder holder)) return;
-
-        event.setCancelled(true);
-        if (event.getClickedInventory() != event.getInventory()) return;
-
-        int slot = event.getSlot();
-        if (slot < 0 || slot >= 54) return;
-
-        var overview = holder.getOverview();
-        if (overview == null) return;
-
-        int chapter = holder.getChapter();
-        boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? QuestRules.STARTER_QUESTS.size() + 1 : 1);
-        int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
-        int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
-
-        if (slot == 53) {
-            player.closeInventory();
-            player.playSound(player.getLocation(), Sound.BLOCK_CHEST_CLOSE, 0.8f, 1.0f);
-            return;
-        }
-
-        if (slot == 47) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
-            openQuestsGui(player, chapter);
-            return;
-        }
-
-        if (slot == 9 && chapter > 1) {
-            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.0f);
-            buildAndOpenQuestsInventory(player, overview, chapter - 1);
-            return;
-        }
-
-        if (slot == 17 && chapter < QuestRules.CHAPTER_TITLES.size()) {
-            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.1f);
-            buildAndOpenQuestsInventory(player, overview, chapter + 1);
-            return;
-        }
-
-        if (slot >= 10 && slot <= 15) {
-            int stageClicked = (chapter - 1) * 6 + (slot - 10) + 1;
-            var sq = QuestRules.starterByStage(stageClicked);
-            if (sq == null) return;
-
-            if (starterCompleted || starterStep > stageClicked) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_YES, 0.8f, 1.0f);
-                player.sendMessage(languages.tr(player,
-                    "§a[Квесты] Вы уже прошли этап " + stageClicked + " (" + sq.title(false) + ")!",
-                    "[Quests] You have already completed Stage " + stageClicked + " (" + sq.title() + ")!"));
-                return;
-            }
-            if (starterStep == stageClicked) {
-                var active = overview.has("active_contract") && !overview.get("active_contract").isJsonNull()
-                    ? overview.getAsJsonObject("active_contract") : null;
-                if (active != null && sq.kind().equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString())) {
-                    player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                    player.sendMessage(languages.tr(player,
-                        "§e[Квесты] Этот квест уже активен! Следите за прогрессом по компасу внизу.",
-                        "[Quests] This quest is already active! Track it with the compass below."));
-                    return;
-                }
-                player.closeInventory();
-                startContractFromGui(player, sq.kind());
-                return;
-            }
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-            player.sendMessage(languages.tr(player,
-                "§c[Квесты] Недоступно! Сначала выполните этап " + starterStep + ".",
-                "[Quests] §cLocked! Complete Stage " + starterStep + " first."));
-            return;
-        }
-
-        if (slot >= 28 && slot <= 34) {
-            if (!starterCompleted) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(languages.tr(player,
-                    "§c[Квесты] Недоступно! Пройдите все " + QuestRules.STARTER_QUESTS.size() + " стартовых этапов, чтобы открыть ежедневные контракты.",
-                    "[Quests] §cLocked! Complete all " + QuestRules.STARTER_QUESTS.size() + " Starter Stages to unlock Daily Contracts."));
-                return;
-            }
-            if (completedToday >= dailyLimit) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(languages.tr(player,
-                    "§c[Квесты] Дневной лимит исчерпан: не более 2 контрактов в сутки (UTC).",
-                    "[Quests] §cDaily limit reached: two contracts per UTC day."));
-                return;
-            }
-            String kind = switch (slot) {
-                case 28 -> "hunting";
-                case 29 -> "fishing";
-                case 30 -> "farming";
-                case 31 -> "mining";
-                case 32 -> "lumberjack";
-                case 33 -> "smelting";
-                case 34 -> "ranching";
-                default -> "hunting";
-            };
-            player.closeInventory();
-            startContractFromGui(player, kind);
-        }
-    }
-
-    @EventHandler
-    public void onQuestInventoryDrag(InventoryDragEvent event) {
-        if (event.getInventory().getHolder() instanceof QuestHolder) {
-            event.setCancelled(true);
-        }
-    }
-
-    @EventHandler
-    public void onDynamicGuiClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        InventoryHolder holder = event.getInventory().getHolder();
-
-        if (holder instanceof InspectGuiHolder inspectHolder) {
-            // Strict read-only: cancel every click in both top and bottom inventories.
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            int slot = event.getSlot();
-            if ("inv".equals(inspectHolder.mode) && slot == 49) {
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
-                inventories.openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "ec");
-            } else if ("ec".equals(inspectHolder.mode) && slot == 31) {
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
-                inventories.openInspectByUuid(player, inspectHolder.targetUuid, inspectHolder.targetName, "inv");
-            }
-            return;
-        }
-
-        if (holder instanceof PsMenuHolder psHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handlePsMenuClick(player, psHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof MinerShopHolder shopHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handleMinerShopClick(player, shopHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof MineConfirmHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            int slot = event.getSlot();
-            if (slot == 11) {
-                player.closeInventory();
-                executeMineEnter(player);
-            } else if (slot == 15) {
-                player.closeInventory();
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.8f);
-            }
-            return;
-        }
-        if (holder instanceof RaidShopHolder raidHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handleRaidShopClick(player, raidHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof MailboxHolder mailHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            mailbox.handleMailboxClick(player, mailHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof CasinoHubHolder hubHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handleCasinoHubClick(player, hubHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof LuckyChestHolder chestHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handleLuckyChestClick(player, chestHolder, event.getSlot());
-            return;
-        }
-        if (holder instanceof MinesweeperHolder minesHolder) {
-            event.setCancelled(true);
-            if (event.getClickedInventory() != event.getInventory()) return;
-            handleMinesweeperClick(player, minesHolder, event.getSlot());
-            return;
-        }
-    }
-
-    @EventHandler
-    public void onDynamicGuiDrag(InventoryDragEvent event) {
-        InventoryHolder holder = event.getInventory().getHolder();
-        if (holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
-                || holder instanceof MineConfirmHolder
-                || holder instanceof RaidShopHolder || holder instanceof MailboxHolder
-                || holder instanceof InspectGuiHolder || holder instanceof CasinoHubHolder
-                || holder instanceof LuckyChestHolder || holder instanceof MinesweeperHolder) {
-            event.setCancelled(true);
-            return;
-        }
-        if (event.getView().getTopInventory().getType() != InventoryType.CRAFTING) {
-            for (ItemStack moved : event.getNewItems().values()) {
-                if (customItems.isProtectionCoreItem(moved)) {
-                    event.setCancelled(true);
-                    return;
-                }
-            }
-            if (customItems.isProtectionCoreItem(event.getOldCursor())) {
-                event.setCancelled(true);
-            }
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onProtectionCoreInventoryGuard(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        if (event.getView().getTopInventory().getType() == InventoryType.CRAFTING) return;
-        ItemStack current = event.getCurrentItem();
-        ItemStack cursor = event.getCursor();
-        ItemStack hotbar = (event.getClick() == org.bukkit.event.inventory.ClickType.NUMBER_KEY && event.getHotbarButton() >= 0)
-            ? player.getInventory().getItem(event.getHotbarButton())
-            : null;
-        if (customItems.isProtectionCoreItem(current) || customItems.isProtectionCoreItem(cursor) || customItems.isProtectionCoreItem(hotbar)) {
-            event.setCancelled(true);
-            player.sendActionBar(Component.text(languages.tr(player,
-                "§c[Приват] Ядро привата нельзя перекладывать в контейнеры!",
-                "§c[Private] Protection Cores cannot be stored in containers!")));
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onProtectionCoreDropGuard(PlayerDropItemEvent event) {
-        ItemStack dropped = event.getItemDrop().getItemStack();
-        if (customItems.isProtectionCoreItem(dropped)) {
-            event.setCancelled(true);
-            event.getPlayer().sendActionBar(Component.text(languages.tr(event.getPlayer(),
-                "§c[Приват] Ядро привата нельзя выбросить — оно привязано к вашему аккаунту.",
-                "§c[Private] Protection Cores are soulbound and cannot be dropped.")));
-        }
-    }
-
     void updateBlueMapPlayerVisibility(Player player, boolean visible) {
         if (player == null) return;
         try {
@@ -1222,18 +975,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             );
         } catch (Throwable ignored) {}
     }
-    private final Object economyLock = new Object();
-    private final Object economyFlushLock = new Object();
-    private final Map<EconomyKey, EconomyCount> economyCounts = new LinkedHashMap<>();
+    final Object economyLock = new Object();
+    final Map<EconomyKey, EconomyCount> economyCounts = new LinkedHashMap<>();
     final Map<UUID, Long> lastActive = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> economySampleAt = new ConcurrentHashMap<>();
     final Map<UUID, com.google.gson.JsonObject> contracts = new ConcurrentHashMap<>();
     private final Map<UUID, Location> lastRewardKill = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastRewardKillAt = new ConcurrentHashMap<>();
-    private Path economyOutbox;
-    private String economyPending;
-    private Map<EconomyKey, long[]> economyPendingCounts = Map.of();
-    private String economyBase;
+    String economyBase;
     String internalBase;
     private final Map<String, PlacedPrivateBlock> placedPrivateBlocks = new ConcurrentHashMap<>();
     final Map<String, OwnedPrivateMeta> ownedPrivateBlocks = new ConcurrentHashMap<>();
@@ -1244,7 +992,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     private final Map<Location, RegeneratingOreNode> regeneratingNodes = new ConcurrentHashMap<>();
     private final Map<UUID, PlacedPrivateBlock> activeCoreGuis = new ConcurrentHashMap<>();
     private final Map<UUID, PlacedPrivateBlock> activeGuiClickedCores = new ConcurrentHashMap<>();
-    private final Map<String, ActiveBreach> activeBreaches = new ConcurrentHashMap<>();
+    final Map<String, ActiveBreach> activeBreaches = new ConcurrentHashMap<>();
     private final List<PrimedCharge> primedCharges = new CopyOnWriteArrayList<>();
     private NamespacedKey creeperTriggerKey;
     private NamespacedKey raidTntKey;
@@ -1257,1311 +1005,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     volatile boolean pluginShuttingDown = false;
     private volatile int lastLoggedPrivateBlockCount = -1;
     final Map<UUID, PvpCombatTag> pvpCombatTags = new ConcurrentHashMap<>();
-
-    private void initializeEconomy() {
-        internalBase = statsUrl.substring(0, statsUrl.length()-"/internal/stats/report".length()) + "/internal";
-        economyBase = internalBase + "/economy";
-        economyOutbox = getDataFolder().toPath().resolve("pending-economy.json");
-        try { if (Files.exists(economyOutbox)) economyPending = Files.readString(economyOutbox); }
-        catch (IOException error) { throw new IllegalStateException("Cannot recover economy outbox", error); }
-        if (getCommand("quests") != null) {
-            getCommand("quests").setExecutor(this);
-            getCommand("quests").setTabCompleter((sender,command,alias,args) -> {
-                if (!(sender instanceof Player player) || !isAuthenticated(player)) return List.of();
-                if(args.length==2 && args[0].equalsIgnoreCase("start"))return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").stream().filter(v->v.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
-                if(args.length!=1)return List.of();
-                return "start".startsWith(args[0].toLowerCase(Locale.ROOT)) ? List.of("start") : List.of();
-            });
-        }
-        getServer().getScheduler().runTaskTimer(this, this::sampleEconomy, 200L, 200L);
-        getServer().getScheduler().runTaskTimerAsynchronously(this, () -> flushEconomy(requestTimeout), 100L, 100L);
-        for (Player player : getServer().getOnlinePlayers()) if (isAuthenticated(player)) economyLogin(player);
-    }
-    private String economyDay() { return java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(); }
-    void economyLogin(Player player) {
-        if (!isAuthenticated(player)) return;
-        statistics.countersFor(player); // Remember a server-observed name even without activity.
-        UUID uuid = player.getUniqueId();
-        String username = player.getName();
-        economySampleAt.put(uuid, System.currentTimeMillis());
-        synchronized (economyLock) {
-            economyCounts.computeIfAbsent(new EconomyKey(uuid, economyDay(), ""), k -> new EconomyCount());
-        }
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            flushEconomy(requestTimeout);
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", uuid.toString());
-            body.addProperty("username", username);
-            var resp = post(economyBase + "/session", body.toString(), requestTimeout);
-            if (resp != null && resp.statusCode() == 200) {
-                try {
-                    var json = com.google.gson.JsonParser.parseString(resp.body());
-                    if (json.isJsonNull()) {
-                        contracts.remove(uuid);
-                    } else if (json.isJsonObject()) {
-                        var contract = json.getAsJsonObject();
-                        if (contract.has("status") && "active".equals(contract.get("status").getAsString())) {
-                            contracts.put(uuid, contract);
-                        } else {
-                            contracts.remove(uuid);
-                        }
-                    }
-                    return;
-                } catch (Exception ignored) {}
-            }
-            queryContract(player, false, false);
-        });
-    }
-    private void sampleEconomy() {
-        // A ten-second sample is credited only following recent physical activity.
-        // Lag never creates extra time, and ticks on UTC midnight belong to the
-        // preceding interval, avoiding a fabricated activity day from a boundary.
-        String day = java.time.Instant.now().minusSeconds(10).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
-        long now=System.currentTimeMillis();
-        synchronized (economyLock) {
-            for (Player player : getServer().getOnlinePlayers()) {
-                if (!isAuthenticated(player) || player.getGameMode()!=org.bukkit.GameMode.SURVIVAL) continue;
-                long previous=economySampleAt.getOrDefault(player.getUniqueId(),now);
-                economySampleAt.put(player.getUniqueId(),now);
-                long seconds=Math.max(0,Math.min(10,(now-previous)/1000));
-                if (seconds==0 || now-lastActive.getOrDefault(player.getUniqueId(),0L)>60_000L) continue;
-                names.put(player.getUniqueId(),player.getName());
-                EconomyCount count=economyCounts.computeIfAbsent(new EconomyKey(player.getUniqueId(),day,""), k -> new EconomyCount());
-                count.seconds+=seconds;
-            }
-        }
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onEconomySpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
-        if (!(event.getEntity() instanceof org.bukkit.entity.Enemy)) return;
-        var key = new NamespacedKey(this, "quest_artificial");
-        if (QuestRules.isArtificialSpawnReason(event.getSpawnReason().name())) {
-            event.getEntity().getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-        }
-    }
-    void economyKill(EntityDeathEvent event, Player killer) {
-        if (killer.getGameMode() != org.bukkit.GameMode.SURVIVAL || !(event.getEntity() instanceof org.bukkit.entity.Enemy)) return;
-        if (event.getEntity().getPersistentDataContainer().has(new NamespacedKey(this, "quest_artificial"), org.bukkit.persistence.PersistentDataType.BYTE)) return;
-        UUID uuid = killer.getUniqueId();
-        lastActive.put(uuid, System.currentTimeMillis());
-        var contract = contracts.get(uuid);
-        boolean hunt = questAccepts(killer, "hunting");
-        boolean starterKill = questAccepts(killer, "starter_18") || questAccepts(killer, "starter_34");
-        if (!hunt && !starterKill) return;
-        synchronized (economyLock) {
-            var count = economyCounts.computeIfAbsent(new EconomyKey(uuid, economyDay(), contract.get("id").getAsString()), k -> new EconomyCount());
-            if (hunt) count.kills++;
-            else count.starterProgress++;
-        }
-        checkAndNotifyQuestReady(killer);
-    }
-    private boolean questAccepts(Player player,String kind) {
-        if(!isAuthenticated(player)||player.getGameMode()!=org.bukkit.GameMode.SURVIVAL)return false;
-        var contract=contracts.get(player.getUniqueId());
-        return contract!=null && contract.get("status").getAsString().equals("active")
-            && System.currentTimeMillis()/1000<contract.get("expires").getAsLong()
-            && (contract.has("kind")?contract.get("kind").getAsString():"hunting").equals(kind);
-    }
-    private void questProgress(Player player,String kind,int counter,int amount) {
-        if(amount<=0||!questAccepts(player,kind))return;
-        UUID uuid=player.getUniqueId();var contract=contracts.get(uuid);
-        synchronized(economyLock) {
-            var count=economyCounts.computeIfAbsent(new EconomyKey(uuid,economyDay(),contract.get("id").getAsString()),k->new EconomyCount());
-            switch(counter) {
-                case 2 -> count.fish+=amount;
-                case 3 -> count.crops+=amount;
-                case 4 -> count.mined+=amount;
-                case 5 -> count.smelted+=amount;
-                case 6 -> count.wood+=amount;
-                case 7 -> count.beds+=amount;
-                case 8 -> count.privates+=amount;
-                case 9 -> count.smeltedAny+=amount;
-                case 10 -> count.ranching+=amount;
-                case 11 -> count.starterProgress+=amount;
-                default -> throw new IllegalArgumentException("Unknown objective");
-            }
-        }
-        checkAndNotifyQuestReady(player);
-    }
-
-    private final Set<String> questReadyNotified = ConcurrentHashMap.newKeySet();
     final Set<UUID> autoQuestInFlight = ConcurrentHashMap.newKeySet();
 
-    private long getPendingQuestDelta(UUID uuid, String contractId, String kind, boolean secondary) {
-        if (uuid == null || contractId == null || contractId.isEmpty() || kind == null) return 0L;
-        long total = 0L;
-        synchronized (economyLock) {
-            for (var entry : economyCounts.entrySet()) {
-                EconomyKey key = entry.getKey();
-                if (!uuid.equals(key.uuid()) || !contractId.equals(key.contract())) continue;
-                EconomyCount c = entry.getValue();
-                if (secondary) {
-                    if ("starter_iron".equals(kind)) total += c.smelted;
-                } else {
-                    total += switch (kind) {
-                        case "hunting" -> c.kills;
-                        case "fishing" -> c.fish;
-                        case "farming" -> c.crops;
-                        case "mining" -> c.mined;
-                        case "lumberjack" -> c.wood;
-                        case "smelting" -> c.smeltedAny;
-                        case "ranching" -> c.ranching;
-                        case "starter_iron" -> c.mined;
-                        case "starter_wood" -> c.wood;
-                        case "starter_bed" -> c.beds;
-                        case "starter_private" -> c.privates;
-                        default -> c.starterProgress;
-                    };
-                }
-            }
-        }
-        return total;
-    }
-
-    private String formatQuestDisplayName(String kind, boolean en) {
-        if (kind == null) return en ? "Quest" : "Квест";
-        var starterMatch = QuestRules.starterByKind(kind);
-        if (starterMatch != null) {
-            return starterMatch.title(en);
-        }
-        return switch (kind) {
-            case "hunting" -> en ? "Hunting" : "Охота";
-            case "fishing" -> en ? "Fishing" : "Рыбалка";
-            case "farming" -> en ? "Farming" : "Фермерство";
-            case "mining" -> en ? "Mining" : "Шахтёрство";
-            case "lumberjack" -> en ? "Lumberjack" : "Лесоруб";
-            case "smelting" -> en ? "Smelting" : "Плавка";
-            case "ranching" -> en ? "Ranching" : "Животноводство";
-            default -> kind;
-        };
-    }
-
-    String formatActiveQuestHud(Player player, boolean en, int maxTitleLen) {
-        if (player == null) return null;
-        UUID uuid = player.getUniqueId();
-        var contract = contracts.get(uuid);
-        if (contract == null || !contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
-            return null;
-        }
-        if (contract.has("expires") && System.currentTimeMillis() / 1000L >= contract.get("expires").getAsLong()) {
-            return null;
-        }
-        String kind = contract.has("kind") ? contract.get("kind").getAsString() : "hunting";
-        String id = contract.has("id") ? contract.get("id").getAsString() : "";
-        long target = contract.has("target") ? contract.get("target").getAsLong() : 1L;
-        long baseProg = contract.has("progress") ? contract.get("progress").getAsLong() : 0L;
-        long prog = Math.min(target, baseProg + getPendingQuestDelta(uuid, id, kind, false));
-        boolean ready = prog >= target;
-        String title = formatQuestDisplayName(kind, en).replace("<", "").replace(">", "");
-        if (title.length() > maxTitleLen) {
-            title = title.substring(0, Math.max(1, maxTitleLen - 1)) + "…";
-        }
-        if ("starter_iron".equals(kind)) {
-            long baseSec = contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L;
-            long sec = Math.min(target, baseSec + getPendingQuestDelta(uuid, id, kind, true));
-            ready = prog >= target && sec >= target;
-            if (ready) {
-                return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
-            }
-            return "<color:#bae6fd>" + title + "</color> <color:#475569>·</color> <color:#fde047><bold>" + prog + "/" + target + " · " + sec + "/" + target + "</bold></color>";
-        }
-        if (ready) {
-            return "<color:#fde047>" + title + "</color> <color:#4ade80><bold>" + (en ? "✔ Ready!" : "✔ Готов!") + "</bold></color>";
-        }
-        return "<color:#bae6fd>" + title + "</color> <color:#475569>·</color> <color:#fde047><bold>" + prog + "/" + target + "</bold></color>";
-    }
-
-    private void checkAndNotifyQuestReady(Player player) {
-        if (player == null || !player.isOnline()) return;
-        UUID uuid = player.getUniqueId();
-        var contract = contracts.get(uuid);
-        if (contract == null || !contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
-            return;
-        }
-        if (contract.has("expires") && System.currentTimeMillis() / 1000L >= contract.get("expires").getAsLong()) {
-            return;
-        }
-        String kind = contract.has("kind") ? contract.get("kind").getAsString() : "hunting";
-        String id = contract.has("id") ? contract.get("id").getAsString() : "";
-        long target = contract.has("target") ? contract.get("target").getAsLong() : 1L;
-        long prog = (contract.has("progress") ? contract.get("progress").getAsLong() : 0L)
-            + getPendingQuestDelta(uuid, id, kind, false);
-        boolean ready = prog >= target;
-        if ("starter_iron".equals(kind)) {
-            long sec = (contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L)
-                + getPendingQuestDelta(uuid, id, kind, true);
-            ready = ready && sec >= target;
-        }
-        if (!ready) {
-            boolean en = languages.isEnglish(player);
-            String title = formatQuestDisplayName(kind, en);
-            String msg;
-            if ("starter_iron".equals(kind)) {
-                long sec = (contract.has("secondary_progress") ? contract.get("secondary_progress").getAsLong() : 0L)
-                    + getPendingQuestDelta(uuid, id, kind, true);
-                msg = en
-                    ? "§e[Quest] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + " §7| §b" + Math.min(sec, target) + "/" + target
-                    : "§e[Квест] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + " §7| §b" + Math.min(sec, target) + "/" + target;
-            } else {
-                long reward = contract.has("reward_coins") ? contract.get("reward_coins").getAsLong() : 0L;
-                String rewSuffix = reward > 0 ? (" §6+" + reward + (en ? "c" : "м")) : "";
-                msg = en
-                    ? "§e[Quest] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + rewSuffix
-                    : "§e[Квест] §f" + title + ": §a" + Math.min(prog, target) + "/" + target + rewSuffix;
-            }
-            hud.sendHudActionBar(player, AB_PRIO_INFO, 2500L, msg);
-            return;
-        }
-
-        if (questReadyNotified.add(uuid + ":" + id)) {
-            boolean en = languages.isEnglish(player);
-            String title = formatQuestDisplayName(kind, en);
-            hud.sendHudActionBar(player, AB_PRIO_DENY, 3500L, en
-                ? "§a✔ Completed: §e" + title + " §7— delivering reward..."
-                : "§a✔ Выполнен: §e" + title + " §7— начисляем награду...");
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                flushEconomy(requestTimeout);
-            });
-        }
-    }
-
-    private void autoAcceptAvailableQuestAsync(Player player) {
-        if (player == null || !player.isOnline() || !isAuthenticated(player)) return;
-        UUID uuid = player.getUniqueId();
-        if (!autoQuestInFlight.add(uuid)) return;
-
-        String username = player.getName();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            try {
-                flushEconomy(requestTimeout);
-                var ovBody = new com.google.gson.JsonObject();
-                ovBody.addProperty("uuid", uuid.toString());
-                ovBody.addProperty("username", username);
-                var ovResp = post(internalBase + "/economy/quests/overview", ovBody.toString(), requestTimeout);
-                if (ovResp == null || ovResp.statusCode() != 200) return;
-                var overview = com.google.gson.JsonParser.parseString(ovResp.body()).getAsJsonObject();
-                if (overview.has("active_contract") && !overview.get("active_contract").isJsonNull()) {
-                    var active = overview.getAsJsonObject("active_contract");
-                    if (active.has("status") && "active".equals(active.get("status").getAsString())) {
-                        contracts.put(uuid, active);
-                        return;
-                    }
-                }
-                boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-                if (starterCompleted) return;
-                int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : 1;
-                if (starterStep < 1 || starterStep > QuestRules.STARTER_QUESTS.size()) return;
-                String nextKind = QuestRules.STARTER_QUESTS.get(starterStep - 1).kind();
-
-                var startBody = new com.google.gson.JsonObject();
-                startBody.addProperty("uuid", uuid.toString());
-                startBody.addProperty("username", username);
-                startBody.addProperty("start", true);
-                startBody.addProperty("kind", nextKind);
-                var startResp = post(economyBase + "/contract", startBody.toString(), requestTimeout);
-                if (startResp == null || startResp.statusCode() != 200) return;
-                var contractJson = com.google.gson.JsonParser.parseString(startResp.body()).getAsJsonObject();
-                contracts.put(uuid, contractJson);
-                String acceptedKind = contractJson.has("kind") ? contractJson.get("kind").getAsString() : nextKind;
-                int target = contractJson.has("target") ? contractJson.get("target").getAsInt() : 1;
-                long reward = contractJson.has("reward") ? contractJson.get("reward").getAsLong() : 0L;
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!player.isOnline() || !isAuthenticated(player)) return;
-                    boolean en = languages.isEnglish(player);
-                    String title = formatQuestDisplayName(acceptedKind, en);
-                    player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
-                    player.sendMessage(en
-                        ? "§8[§6Quests§8] §aAuto-accepted starter quest: §f" + title + " §7(Target: §e" + target + "§7, Reward: §6" + reward + " coins§7)"
-                        : "§8[§6Квесты§8] §aАвтоматически принят стартовый квест: §f" + title + " §7(Цель: §e" + target + "§7, Награда: §6" + reward + " монет§7)");
-                });
-            } catch (Exception ignored) {
-            } finally {
-                autoQuestInFlight.remove(uuid);
-            }
-        });
-    }
-    private boolean ironOre(org.bukkit.block.Block block) {
-        return block.getType()==org.bukkit.Material.IRON_ORE||block.getType()==org.bukkit.Material.DEEPSLATE_IRON_ORE;
-    }
-    private boolean isMiningOre(org.bukkit.block.Block block) {
-        String name = block.getType().name();
-        return name.endsWith("_ORE") || name.equals("ANCIENT_DEBRIS");
-    }
-    private boolean isLog(org.bukkit.block.Block block) {
-        String name = block.getType().name();
-        return name.endsWith("_LOG") || name.endsWith("_WOOD") || name.endsWith("_STEM") || name.endsWith("_HYPHAE");
-    }
-    private long orePosition(org.bukkit.block.Block block) {return ((long)block.getY()<<8)|((block.getZ()&15)<<4)|(block.getX()&15);}
-    private boolean placedOre(org.bukkit.block.Block block,boolean add,boolean remove) {
-        var key=new NamespacedKey(this,"quest_placed_iron");var data=block.getChunk().getPersistentDataContainer();
-        long[] saved=data.getOrDefault(key,org.bukkit.persistence.PersistentDataType.LONG_ARRAY,new long[0]);
-        var positions=new java.util.HashSet<Long>();for(long position:saved)positions.add(position);
-        boolean exists=positions.contains(orePosition(block));
-        if(add)positions.add(orePosition(block));if(remove)positions.remove(orePosition(block));
-        if(add||remove) {if(positions.isEmpty())data.remove(key);else data.set(key,org.bukkit.persistence.PersistentDataType.LONG_ARRAY,positions.stream().mapToLong(Long::longValue).toArray());}
-        return exists;
-    }
-    private boolean placedLog(org.bukkit.block.Block block,boolean add,boolean remove) {
-        var key=new NamespacedKey(this,"quest_placed_log");var data=block.getChunk().getPersistentDataContainer();
-        long[] saved=data.getOrDefault(key,org.bukkit.persistence.PersistentDataType.LONG_ARRAY,new long[0]);
-        var positions=new java.util.HashSet<Long>();for(long position:saved)positions.add(position);
-        boolean exists=positions.contains(orePosition(block));
-        if(add)positions.add(orePosition(block));if(remove)positions.remove(orePosition(block));
-        if(add||remove) {if(positions.isEmpty())data.remove(key);else data.set(key,org.bukkit.persistence.PersistentDataType.LONG_ARRAY,positions.stream().mapToLong(Long::longValue).toArray());}
-        return exists;
-    }
-    private boolean isTrackedPlacedBlock(org.bukkit.block.Block block) {
-        return isMiningOre(block) || block.getType() == Material.OBSIDIAN;
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestOrePlace(BlockPlaceEvent event) {
-        if(isTrackedPlacedBlock(event.getBlockPlaced()))placedOre(event.getBlockPlaced(),true,false);
-        if(isLog(event.getBlockPlaced()))placedLog(event.getBlockPlaced(),true,false);
-        if(event.getBlockPlaced().getType().name().endsWith("_BED"))questProgress(event.getPlayer(),"starter_bed",7,1);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestBedEnter(org.bukkit.event.player.PlayerBedEnterEvent event) {
-        if(event.getBedEnterResult()==org.bukkit.event.player.PlayerBedEnterEvent.BedEnterResult.OK) {
-            Player player=event.getPlayer();
-            if(isAuthenticated(player)) {
-                lastActive.put(player.getUniqueId(),System.currentTimeMillis());
-                questProgress(player,"starter_bed",7,1);
-            }
-        }
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestPiston(org.bukkit.event.block.BlockPistonExtendEvent event) {
-        for(var block:event.getBlocks()) {
-            if(isTrackedPlacedBlock(block))placedOre(block.getRelative(event.getDirection()),true,false);
-            if(isLog(block))placedLog(block.getRelative(event.getDirection()),true,false);
-        }
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestPistonRetract(org.bukkit.event.block.BlockPistonRetractEvent event) {
-        for(var block:event.getBlocks()) {
-            if(isTrackedPlacedBlock(block))placedOre(block.getRelative(event.getDirection()),true,false);
-            if(isLog(block))placedLog(block.getRelative(event.getDirection()),true,false);
-        }
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestHarvest(BlockBreakEvent event) {
-        Player player=event.getPlayer();var block=event.getBlock();
-        boolean ore = isMiningOre(block);
-        boolean tracked = isTrackedPlacedBlock(block);
-        boolean placed = tracked && placedOre(block,false,true);
-        if(!isAuthenticated(player)||player.getGameMode()!=org.bukkit.GameMode.SURVIVAL||!event.isDropItems())return;
-        Material mat = block.getType();
-        boolean hasDrops = !block.getDrops(player.getInventory().getItemInMainHand(), player).isEmpty();
-        if(ironOre(block)&&!placed&&block.getDrops(player.getInventory().getItemInMainHand(),player).stream().anyMatch(item->item.getType()==org.bukkit.Material.RAW_IRON))questProgress(player,"starter_iron",4,1);
-        if(ore && !placed && hasDrops) {
-            questProgress(player,"mining",4,1);
-            questProgress(player,"starter_36",11,1);
-            if(mat==Material.COAL_ORE||mat==Material.DEEPSLATE_COAL_ORE) questProgress(player,"starter_09",11,1);
-            if(mat==Material.COPPER_ORE||mat==Material.DEEPSLATE_COPPER_ORE) questProgress(player,"starter_13",11,1);
-            if(mat==Material.REDSTONE_ORE||mat==Material.DEEPSLATE_REDSTONE_ORE) questProgress(player,"starter_25",11,1);
-            if(mat==Material.LAPIS_ORE||mat==Material.DEEPSLATE_LAPIS_ORE) questProgress(player,"starter_26",11,1);
-            if(mat==Material.GOLD_ORE||mat==Material.DEEPSLATE_GOLD_ORE||mat==Material.NETHER_GOLD_ORE) questProgress(player,"starter_27",11,1);
-            if(mat==Material.DIAMOND_ORE||mat==Material.DEEPSLATE_DIAMOND_ORE) questProgress(player,"starter_29",11,1);
-            if(mat==Material.NETHER_QUARTZ_ORE) questProgress(player,"starter_33",11,1);
-        }
-        if(mat==Material.OBSIDIAN && !placed && hasDrops) questProgress(player,"starter_32",11,1);
-        if(QuestRules.stoneBlock(mat.name()) && hasDrops) questProgress(player,"starter_05",11,1);
-        if(isLog(block)&&!placedLog(block,false,true)) {
-            questProgress(player,"starter_wood",6,1);
-            questProgress(player,"lumberjack",6,1);
-            questProgress(player,"starter_19",11,1);
-        }
-        if(block.getBlockData() instanceof org.bukkit.block.data.Ageable crop&&QuestRules.harvest(block.getType().name(),crop.getAge(),crop.getMaximumAge())) {
-            questProgress(player,"farming",3,1);
-            questProgress(player,"starter_12",11,1);
-            questProgress(player,"starter_22",11,1);
-        }
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestFish(PlayerFishEvent event) {
-        if(event.getState()!=PlayerFishEvent.State.CAUGHT_FISH||!(event.getCaught() instanceof org.bukkit.entity.Item caught))return;
-        if(!QuestRules.fish(caught.getItemStack().getType().name()))return;
-        if(isAuthenticated(event.getPlayer()))lastActive.put(event.getPlayer().getUniqueId(),System.currentTimeMillis());
-        questProgress(event.getPlayer(),"fishing",2,1);
-        questProgress(event.getPlayer(),"starter_16",11,1);
-        questProgress(event.getPlayer(),"starter_35",11,1);
-    }
-    @EventHandler(priority=EventPriority.MONITOR)
-    public void onQuestSmelt(org.bukkit.event.inventory.FurnaceExtractEvent event) {
-        Player player = event.getPlayer();
-        int amt = event.getItemAmount();
-        if(amt<=0)return;
-        if(isAuthenticated(player))lastActive.put(player.getUniqueId(),System.currentTimeMillis());
-        Material mat = event.getItemType();
-        if(mat==org.bukkit.Material.IRON_INGOT) questProgress(player,"starter_iron",5,amt);
-        if(QuestRules.smeltable(mat.name())) questProgress(player,"smelting",9,amt);
-        if(mat==org.bukkit.Material.GLASS) questProgress(player,"starter_11",11,amt);
-        if(QuestRules.cookedFood(mat.name())) questProgress(player,"starter_17",11,amt);
-        if(mat==org.bukkit.Material.GOLD_INGOT) questProgress(player,"starter_28",11,amt);
-    }
-    private int craftedAmount(CraftItemEvent event, Player player) {
-        if (player.getGameMode() != org.bukkit.GameMode.SURVIVAL) return 0;
-        ItemStack result = event.getRecipe().getResult();
-        if (result == null || result.getType().isAir()) return 0;
-        int perCraft = result.getAmount();
-        int maxStack = result.getMaxStackSize();
-        ItemStack cursor = event.getCursor();
-        boolean cursorEmpty = cursor == null || cursor.getType().isAir();
-        boolean cursorMatches = !cursorEmpty && cursor.isSimilar(result);
-        int cursorAmt = cursorEmpty ? 0 : cursor.getAmount();
-        boolean hotbarEmpty = true;
-        if (event.getClick() == org.bukkit.event.inventory.ClickType.NUMBER_KEY && event.getHotbarButton() >= 0) {
-            ItemStack hotbarItem = player.getInventory().getItem(event.getHotbarButton());
-            hotbarEmpty = hotbarItem == null || hotbarItem.getType().isAir();
-        }
-        int maxCrafts = 0;
-        int space = 0;
-        if (event.isShiftClick()) {
-            maxCrafts = Integer.MAX_VALUE;
-            for (ItemStack ing : event.getInventory().getMatrix()) {
-                if (ing != null && !ing.getType().isAir()) {
-                    maxCrafts = Math.min(maxCrafts, ing.getAmount());
-                }
-            }
-            if (maxCrafts == Integer.MAX_VALUE) maxCrafts = 0;
-            for (ItemStack slot : player.getInventory().getStorageContents()) {
-                if (slot == null || slot.getType().isAir()) space += maxStack;
-                else if (slot.isSimilar(result)) space += Math.max(0, maxStack - slot.getAmount());
-            }
-        }
-        return QuestRules.computeCraftedAmount(
-            event.isShiftClick(),
-            event.getClick().name(),
-            event.getAction().name(),
-            perCraft,
-            maxStack,
-            cursorEmpty,
-            cursorMatches,
-            cursorAmt,
-            hotbarEmpty,
-            maxCrafts,
-            space
-        );
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestCraft(CraftItemEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        ItemStack result = event.getRecipe().getResult();
-        if (result == null || result.getType().isAir()) return;
-        int amt = craftedAmount(event, player);
-        if (amt <= 0) return;
-        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
-        Material mat = result.getType();
-        String name = mat.name();
-        if (mat == Material.TORCH || mat == Material.SOUL_TORCH) questProgress(player, "starter_06", 11, amt);
-        else if (mat == Material.CHEST || mat == Material.TRAPPED_CHEST) questProgress(player, "starter_07", 11, amt);
-        else if (mat == Material.FURNACE || mat == Material.BLAST_FURNACE || mat == Material.SMOKER) questProgress(player, "starter_08", 11, amt);
-        else if (mat == Material.BREAD) questProgress(player, "starter_10", 11, amt);
-        else if (mat == Material.SHIELD) questProgress(player, "starter_14", 11, amt);
-        else if (QuestRules.ironArmor(name)) questProgress(player, "starter_15", 11, amt);
-        else if (mat == Material.ARROW) questProgress(player, "starter_23", 11, amt);
-        else if (QuestRules.diamondTool(name)) questProgress(player, "starter_30", 11, amt);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestBreed(EntityBreedEvent event) {
-        if (!(event.getBreeder() instanceof Player player)) return;
-        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
-        questProgress(player, "ranching", 10, 1);
-        questProgress(player, "starter_21", 11, 1);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestShear(org.bukkit.event.player.PlayerShearEntityEvent event) {
-        Player player = event.getPlayer();
-        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
-        questProgress(player, "ranching", 10, 1);
-        questProgress(player, "starter_20", 11, 1);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestTame(org.bukkit.event.entity.EntityTameEvent event) {
-        if (!(event.getOwner() instanceof Player player)) return;
-        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
-        questProgress(player, "ranching", 10, 1);
-        questProgress(player, "starter_24", 11, 1);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
-    public void onQuestEnchant(EnchantItemEvent event) {
-        Player player = event.getEnchanter();
-        if (isAuthenticated(player)) lastActive.put(player.getUniqueId(), System.currentTimeMillis());
-        questProgress(player, "starter_31", 11, 1);
-    }
-    boolean flushEconomy(Duration timeout) {
-        synchronized (economyFlushLock) {
-            if (economyPending!=null && !sendEconomyPending(timeout)) return false;
-            // One immutable player batch at a time. Batches include zero activity
-            // after authentication, so an idle newcomer still receives their grant.
-            while (true) {
-                com.google.gson.JsonObject body=new com.google.gson.JsonObject();
-                Map<EconomyKey,long[]> snapshot=new LinkedHashMap<>();
-                synchronized (economyLock) {
-                    if (economyCounts.isEmpty()) return true;
-                    UUID uuid=economyCounts.keySet().iterator().next().uuid();
-                    String username=names.get(uuid); if (username==null) return false;
-                    body.addProperty("id",UUID.randomUUID().toString()); body.addProperty("uuid",uuid.toString()); body.addProperty("username",username);
-                    var days=new com.google.gson.JsonArray();
-                    for (var entry:economyCounts.entrySet()) {
-                        if (!entry.getKey().uuid().equals(uuid) || snapshot.size()>=1000) continue;
-                        var key=entry.getKey(); var count=entry.getValue();
-                        long[] captured=count.snapshot();
-                        long seconds=captured[0],kills=captured[1],fish=captured[2],crops=captured[3],mined=captured[4],smelted=captured[5],wood=captured[6],beds=captured[7],privates=captured[8],smeltedAny=captured[9],ranching=captured[10],starterProg=captured[11];
-                        var day=new com.google.gson.JsonObject(); day.addProperty("day",key.day()); day.addProperty("active_seconds",seconds); day.addProperty("kills",kills);
-                        if (!key.contract().isEmpty()) day.addProperty("contract_id",key.contract());
-                        day.addProperty("fish_caught",fish);day.addProperty("crops_harvested",crops);day.addProperty("iron_mined",mined);day.addProperty("iron_smelted",smelted);
-                        if(wood>0) day.addProperty("wood_collected",wood);
-                        if(beds>0) day.addProperty("bed_used",beds);
-                        if(privates>0) day.addProperty("private_placed",privates);
-                        if(smeltedAny>0) day.addProperty("smelted_any",smeltedAny);
-                        if(ranching>0) day.addProperty("ranching_actions",ranching);
-                        if(starterProg>0) day.addProperty("starter_progress",starterProg);
-                        days.add(day); snapshot.put(key,captured);
-                    }
-                    body.add("days",days);
-                }
-                try {
-                    Path temporary=economyOutbox.resolveSibling("pending-economy.tmp");
-                    Files.writeString(temporary,body.toString());
-                    Files.move(temporary,economyOutbox,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-                    economyPending=body.toString(); economyPendingCounts=snapshot;
-                } catch(IOException error) {getLogger().warning("Cannot persist economy report: "+error);return false;}
-                if (!sendEconomyPending(timeout)) return false;
-            }
-        }
-    }
-    private boolean sendEconomyPending(Duration timeout) {
-        String payload = economyPending;
-        var response = post(economyBase + "/report", payload, timeout);
-        if (response == null || response.statusCode() != 200) return false;
-        try { Files.deleteIfExists(economyOutbox); } catch (IOException error) { return false; }
-        synchronized (economyLock) {
-            for (var entry : economyPendingCounts.entrySet()) {
-                var count = economyCounts.get(entry.getKey()); if (count == null) continue;
-                count.subtract(entry.getValue());
-                if (count.empty()) economyCounts.remove(entry.getKey());
-            }
-        }
-        economyPending = null; economyPendingCounts = Map.of();
-        try {
-            if (payload != null && response.body() != null && !response.body().isBlank()) {
-                var sentJson = com.google.gson.JsonParser.parseString(payload).getAsJsonObject();
-                var respJson = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                if (sentJson.has("uuid") && !respJson.has("replayed")) {
-                    UUID uuid = UUID.fromString(sentJson.get("uuid").getAsString());
-                    if (respJson.has("coins") && !respJson.get("coins").isJsonNull()) {
-                        cachedBalances.put(uuid, respJson.get("coins").getAsLong());
-                    }
-                    com.google.gson.JsonObject nextActive = null;
-                    if (respJson.has("active_contract") && !respJson.get("active_contract").isJsonNull()) {
-                        var candidate = respJson.getAsJsonObject("active_contract");
-                        if (candidate.has("status") && "active".equals(candidate.get("status").getAsString())) {
-                            contracts.put(uuid, candidate);
-                            nextActive = candidate;
-                        } else {
-                            contracts.remove(uuid);
-                        }
-                    } else if (respJson.has("active_contract")) {
-                        contracts.remove(uuid);
-                    }
-                    if (respJson.has("completed") && respJson.get("completed").isJsonArray()) {
-                        var completedArr = respJson.getAsJsonArray("completed");
-                        if (completedArr.size() > 0) {
-                            com.google.gson.JsonObject finalNext = nextActive;
-                            getServer().getScheduler().runTask(this, () -> {
-                                Player p = getServer().getPlayer(uuid);
-                                if (p == null || !p.isOnline() || !isAuthenticated(p)) return;
-                                boolean en = languages.isEnglish(p);
-                                boolean finishedAllStarters = false;
-                                for (var el : completedArr) {
-                                    var c = el.getAsJsonObject();
-                                    String cKind = c.has("kind") ? c.get("kind").getAsString() : "hunting";
-                                    long cReward = c.has("reward") ? c.get("reward").getAsLong() : 0L;
-                                    String cTitle = formatQuestDisplayName(cKind, en);
-                                    if ("starter_36".equals(cKind)) finishedAllStarters = true;
-                                    p.sendMessage(en
-                                        ? "§8[§6Quests§8] §a✔ Quest completed: §f" + cTitle + " §8(§6+" + cReward + " coins§8)"
-                                        : "§8[§6Квесты§8] §a✔ Квест выполнен: §f" + cTitle + " §8(§6+" + cReward + " монет§8)");
-                                }
-                                p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
-                                if (finalNext != null) {
-                                    String nextKind = finalNext.has("kind") ? finalNext.get("kind").getAsString() : "";
-                                    var nextStarter = QuestRules.starterByKind(nextKind);
-                                    if (nextStarter != null) {
-                                        p.sendMessage(en
-                                            ? "§8[§6Quests§8] §b▶ Next Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true) + " §7(" + nextStarter.desc(true) + ", §6" + nextStarter.reward() + " coins§7)"
-                                            : "§8[§6Квесты§8] §b▶ Следующий этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false) + " §7(" + nextStarter.desc(false) + ", §6" + nextStarter.reward() + " монет§7)");
-                                        p.sendActionBar(Component.text(en
-                                            ? "§b▶ Stage #" + nextStarter.stage() + ": §e" + nextStarter.title(true)
-                                            : "§b▶ Этап #" + nextStarter.stage() + ": §e" + nextStarter.title(false)));
-                                    }
-                                } else if (finishedAllStarters) {
-                                    p.sendMessage(en
-                                        ? "§8[§6Quests§8] §6★ All 36 Starter Stages complete! §aDaily Contracts are now unlocked in §f/quests§a!"
-                                        : "§8[§6Квесты§8] §6★ Все 36 стартовых этапов пройдены! §aЕжедневные контракты теперь открыты в §f/quests§a!");
-                                }
-                            });
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return true;
-    }
-    private void queryContract(Player player, boolean start, boolean announceResult) {queryContract(player,start,announceResult,"hunting");}
-    private void queryContract(Player player, boolean start, boolean announceResult,String kind) {
-        UUID uuid=player.getUniqueId(); String username=player.getName();
-        boolean en = languages.isEnglish(player);
-        getServer().getScheduler().runTaskAsynchronously(this,() -> {
-            String message;
-            if (!flushEconomy(requestTimeout)) {
-                message = en
-                    ? "[Quests] Cannot sync activity. Try /quests again."
-                    : "§c[Квесты] Не удалось синхронизировать прогресс. Повторите /quests позже.";
-            } else {
-                var body=new com.google.gson.JsonObject(); body.addProperty("uuid",uuid.toString()); body.addProperty("username",username);body.addProperty("start",start);body.addProperty("kind",kind);
-                var response=post(economyBase+"/contract",body.toString(),requestTimeout);
-                if(response==null) {
-                    message = en ? "[Quests] The panel is unavailable. Try again." : "§c[Квесты] Сервер панели недоступен. Попробуйте чуть позже.";
-                } else if(response.statusCode()==429) {
-                    message = en ? "[Quests] Daily limit reached: two contracts per UTC day." : "§e[Квесты] Дневной лимит исчерпан: не более 2 контрактов в сутки (UTC).";
-                } else if(response.statusCode()==402) {
-                    message = en
-                        ? "[Quests] No funded coin reward is available. Coin shares renew at UTC midnight after observed activity; your existing coins are unchanged."
-                        : "§e[Квесты] Сейчас нет доступного фонда монет. Новые награды обновляются в 00:00 UTC; ваш баланс не изменился.";
-                } else if(response.statusCode()!=200) {
-                    message = en ? "[Quests] Cannot load your contract. Try again." : "§c[Квесты] Не удалось загрузить контракт. Повторите попытку.";
-                } else {
-                    try {
-                        var json=com.google.gson.JsonParser.parseString(response.body());
-                        if(json.isJsonNull()) {
-                            contracts.remove(uuid);
-                            autoAcceptAvailableQuestAsync(player);
-                            message = en
-                                ? "[Quests] Use /quests to open the Quests Board and begin your Starter Journey."
-                                : "§b[Квесты] §7Откройте доску квестов через §f/quests§7, чтобы начать путь новичка!";
-                        } else {
-                            var contract=json.getAsJsonObject(); contracts.put(uuid,contract);
-                            if (!contract.has("status") || !"active".equals(contract.get("status").getAsString())) {
-                                autoAcceptAvailableQuestAsync(player);
-                            } else {
-                                getServer().getScheduler().runTask(this, () -> checkAndNotifyQuestReady(player));
-                            }
-                            String objective=contract.has("kind")?contract.get("kind").getAsString():"hunting";
-                            int progress=contract.get("progress").getAsInt(),target=contract.get("target").getAsInt();
-                            var starterMatch = QuestRules.starterByKind(objective);
-                            String goal = ifStarterGoal(objective, starterMatch, progress, target, contract, en);
-                            String legacy="";
-                            if(contract.has("iron") && (contract.get("iron").getAsInt()>0||contract.get("bread").getAsInt()>0||contract.get("xp").getAsInt()>0)) {
-                                legacy = en
-                                    ? "; existing promised items: "+contract.get("iron")+" iron, "+contract.get("bread")+" bread, "+contract.get("xp")+" XP"
-                                    : "; предметы в награду: "+contract.get("iron")+" железа, "+contract.get("bread")+" хлеба, "+contract.get("xp")+" опыта";
-                            }
-                            String rawStatus = contract.get("status").getAsString();
-                            String statusLabel = en
-                                ? (rawStatus.equals("paid") ? "completed" : rawStatus)
-                                : switch (rawStatus) {
-                                    case "paid" -> "выполнен";
-                                    case "active" -> "активен";
-                                    case "expired" -> "истёк";
-                                    default -> rawStatus;
-                                };
-                            message = en
-                                ? "[Quests] "+statusLabel+": "+goal+". Reward: "+contract.get("reward").getAsLong()+" coins"+legacy+". Two contracts per UTC day; 24-hour expiry. Use /quests (visual GUI) or /quests start [hunting|fishing|farming|mining|lumberjack|smelting|ranching]."
-                                : "§b[Квесты] §7Статус — §f"+statusLabel+"§7: "+goal+". Награда: §6"+contract.get("reward").getAsLong()+" монет"+legacy+"§7. Доступно 2 контракта в сутки (срок 24 ч). Меню: §f/quests§7.";
-                        }
-                    }catch(Exception error) {message = en ? "[Quests] Could not read the contract. Try again." : "§c[Квесты] Ошибка чтения контракта. Попробуйте снова.";}
-                }
-            }
-            if(announceResult) {
-                String result=message;
-                try {getServer().getScheduler().runTask(this,() -> {if(player.isOnline() && isAuthenticated(player))player.sendMessage(result);});}catch(Exception ignored){}
-            }
-        });
-    }
-
-    private String ifStarterGoal(String objective, QuestRules.StarterQuest starterMatch, int progress, int target, com.google.gson.JsonObject contract) {
-        return ifStarterGoal(objective, starterMatch, progress, target, contract, true);
-    }
-
-    private String ifStarterGoal(String objective, QuestRules.StarterQuest starterMatch, int progress, int target, com.google.gson.JsonObject contract, boolean en) {
-        if ("starter_iron".equals(objective)) {
-            return en
-                ? "Mine iron ore: " + progress + "/" + target + "; smelt/extract iron ingots: " + contract.get("secondary_progress").getAsInt() + "/" + target
-                : "Добыть железной руды: " + progress + "/" + target + "; выплавить слитков: " + contract.get("secondary_progress").getAsInt() + "/" + target;
-        }
-        if (starterMatch != null) {
-            return starterMatch.desc(en) + ": " + progress + "/" + target;
-        }
-        if (!en) {
-            return switch (objective) {
-                case "fishing" -> "Поймать рыбу удочкой: " + progress + "/" + target;
-                case "farming" -> "Собрать спелый урожай: " + progress + "/" + target;
-                case "mining" -> "Добыть природные руды: " + progress + "/" + target;
-                case "lumberjack" -> "Срубить природные брёвна: " + progress + "/" + target;
-                case "smelting" -> "Переплавить руду или еду в печи: " + progress + "/" + target;
-                case "ranching" -> "Развести, постричь или приручить животных: " + progress + "/" + target;
-                default -> "Природные враждебные мобы: " + progress + "/" + target;
-            };
-        }
-        return switch (objective) {
-            case "fishing" -> "Catch fish with a rod: " + progress + "/" + target;
-            case "farming" -> "Harvest mature wheat, carrots, potatoes or beetroot: " + progress + "/" + target;
-            case "mining" -> "Mine natural underground ores: " + progress + "/" + target;
-            case "lumberjack" -> "Chop natural wood logs: " + progress + "/" + target;
-            case "smelting" -> "Smelt ores, glass, or cook food in a furnace: " + progress + "/" + target;
-            case "ranching" -> "Breed, shear, or tame animals: " + progress + "/" + target;
-            default -> "Natural hostile mobs: " + progress + "/" + target;
-        };
-    }
-
-    static String formatQuestProgressBar(int current, int max, int barLength) {
-        if (max <= 0) return "§8[§a" + "█".repeat(barLength) + "§8]";
-        int filled = Math.min(barLength, Math.max(0, (int) Math.round(((double) current / max) * barLength)));
-        int empty = barLength - filled;
-        return "§8[§a" + "█".repeat(filled) + "§7" + "░".repeat(empty) + "§8]";
-    }
-
-    static String formatQuestExpiry(long expirySeconds) {
-        return formatQuestExpiry(expirySeconds, true);
-    }
-
-    static String formatQuestExpiry(long expirySeconds, boolean en) {
-        long remaining = Math.max(0, expirySeconds - (System.currentTimeMillis() / 1000));
-        long hours = remaining / 3600;
-        long minutes = (remaining % 3600) / 60;
-        return en ? (hours + "h " + minutes + "m") : (hours + "ч " + minutes + "м");
-    }
-
-    private void openQuestsGui(Player player) {
-        openQuestsGui(player, 0);
-    }
-
-    private void openQuestsGui(Player player, int requestedChapter) {
-        UUID uuid = player.getUniqueId();
-        String username = player.getName();
-        player.sendMessage(languages.tr(player, "§b[Квесты] §7Загружаем доску квестов...", "[Quests] Loading quest board..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            flushEconomy(requestTimeout);
-            String url = internalBase + "/economy/quests/overview";
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", uuid.toString());
-            body.addProperty("username", username);
-            var response = post(url, body.toString(), requestTimeout);
-            if (response == null || response.statusCode() != 200) {
-                getServer().getScheduler().runTask(this, () -> {
-                    if (player.isOnline() && isAuthenticated(player)) {
-                        player.sendMessage(languages.tr(player,
-                            "§c[Квесты] Доска квестов временно недоступна. Попробуйте снова.",
-                            "[Quests] The quest board is unavailable. Please try again."));
-                    }
-                });
-                return;
-            }
-            try {
-                var overview = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!player.isOnline() || !isAuthenticated(player)) return;
-                    buildAndOpenQuestsInventory(player, overview, requestedChapter);
-                });
-            } catch (Exception ex) {
-                getLogger().warning("Failed to parse quests overview: " + ex);
-            }
-        });
-    }
-
-    private void startContractFromGui(Player player, String kind) {
-        UUID uuid = player.getUniqueId();
-        String username = player.getName();
-        player.sendMessage(languages.tr(player, "§b[Квесты] §7Активируем контракт: " + kind + "...", "[Quests] Starting contract: " + kind + "..."));
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            flushEconomy(requestTimeout);
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", uuid.toString());
-            body.addProperty("username", username);
-            body.addProperty("start", true);
-            body.addProperty("kind", kind);
-            var response = post(economyBase + "/contract", body.toString(), requestTimeout);
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline() || !isAuthenticated(player)) return;
-                boolean en = languages.isEnglish(player);
-                if (response == null) {
-                    player.sendMessage(en ? "[Quests] The panel is unavailable. Try again." : "§c[Квесты] Сайт временно недоступен. Попробуйте снова.");
-                    player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                } else if (response.statusCode() == 429) {
-                    player.sendMessage(en ? "[Quests] Daily limit reached: two contracts per UTC day." : "§e[Квесты] Дневной лимит исчерпан: 2 контракта в сутки (UTC).");
-                    player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                } else if (response.statusCode() == 402) {
-                    player.sendMessage(en ? "[Quests] No funded coin reward is available. Coin shares renew at UTC midnight." : "§e[Квесты] Фонд монет на сегодня пуст. Обновление в 00:00 UTC.");
-                    player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                } else if (response.statusCode() != 200) {
-                    player.sendMessage(en ? "[Quests] Cannot start this contract. Try again." : "§c[Квесты] Не удалось взять этот контракт. Попробуйте снова.");
-                    player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                } else {
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                        contracts.put(uuid, json);
-                        String startedKind = json.has("kind") ? json.get("kind").getAsString() : kind;
-                        int target = json.get("target").getAsInt();
-                        long reward = json.get("reward").getAsLong();
-                        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
-                        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.4f);
-                        var starterMatch = QuestRules.starterByKind(startedKind);
-                        String kindName = starterMatch != null
-                            ? (en ? "Starter " : "Этап ") + starterMatch.stage() + ": " + starterMatch.title(en)
-                            : switch (startedKind) {
-                                case "hunting" -> en ? "Hunting" : "Охота";
-                                case "fishing" -> en ? "Fishing" : "Рыбалка";
-                                case "farming" -> en ? "Farming" : "Фермерство";
-                                case "mining" -> en ? "Mining" : "Шахтёрство";
-                                case "lumberjack" -> en ? "Lumberjack" : "Лесоруб";
-                                case "smelting" -> en ? "Smelting" : "Плавка";
-                                case "ranching" -> en ? "Ranching" : "Животноводство";
-                                default -> startedKind;
-                            };
-                        player.sendMessage(en
-                            ? "§8[§6Quests§8] §aAccepted §f" + kindName + " §aContract! §7Target: §e" + target + " §7| Reward: §6" + reward + " coins"
-                            : "§8[§6Квесты§8] §aКонтракт принят: §f" + kindName + "§a! §7Цель: §e" + target + " §7| Награда: §6" + reward + " монет");
-                        openQuestsGui(player, 0);
-                    } catch (Exception ex) {
-                        player.sendMessage(en ? "[Quests] Contract started!" : "§a[Квесты] Контракт взят!");
-                    }
-                }
-            });
-        });
-    }
-
-    private void buildAndOpenQuestsInventory(Player player, com.google.gson.JsonObject overview, int requestedChapter) {
-        boolean en = languages.isEnglish(player);
-        int totalStarter = QuestRules.STARTER_QUESTS.size();
-        boolean starterCompleted = overview.has("starter_completed") && overview.get("starter_completed").getAsBoolean();
-        int starterStep = overview.has("starter_step") ? overview.get("starter_step").getAsInt() : (starterCompleted ? totalStarter + 1 : 1);
-        int defaultChapter = starterCompleted ? 1 : Math.min(QuestRules.CHAPTER_TITLES.size(), Math.max(1, ((starterStep - 1) / 6) + 1));
-        int chapter = (requestedChapter >= 1 && requestedChapter <= QuestRules.CHAPTER_TITLES.size()) ? requestedChapter : defaultChapter;
-
-        QuestHolder holder = new QuestHolder(54, en ? ("§8Quests Board §7(Ch. " + chapter + "/6)") : ("§8Доска квестов §7(Гл. " + chapter + "/6)"), overview, chapter);
-        org.bukkit.inventory.Inventory inv = holder.getInventory();
-
-        int completedToday = overview.has("daily_completed_today") ? overview.get("daily_completed_today").getAsInt() : 0;
-        int dailyLimit = overview.has("daily_limit") ? overview.get("daily_limit").getAsInt() : 2;
-        long coins = overview.has("coins") ? overview.get("coins").getAsLong() : 0;
-        long reward = overview.has("reward") ? overview.get("reward").getAsLong() : 0;
-        long baseReward = overview.has("base_reward") ? overview.get("base_reward").getAsLong() : reward;
-        int huntingTarget = overview.has("hunting_target") ? overview.get("hunting_target").getAsInt() : 10;
-        int fishingTarget = overview.has("fishing_target") ? overview.get("fishing_target").getAsInt() : 5;
-        int farmingTarget = overview.has("farming_target") ? overview.get("farming_target").getAsInt() : 16;
-        int miningTarget = overview.has("mining_target") ? overview.get("mining_target").getAsInt() : 12;
-        int lumberjackTarget = overview.has("lumberjack_target") ? overview.get("lumberjack_target").getAsInt() : 20;
-        int smeltingTarget = overview.has("smelting_target") ? overview.get("smelting_target").getAsInt() : 16;
-        int ranchingTarget = overview.has("ranching_target") ? overview.get("ranching_target").getAsInt() : 6;
-
-        com.google.gson.JsonObject active = overview.has("active_contract") && !overview.get("active_contract").isJsonNull()
-            ? overview.getAsJsonObject("active_contract") : null;
-        if (active != null) {
-            contracts.put(player.getUniqueId(), active);
-        } else {
-            contracts.remove(player.getUniqueId());
-        }
-
-        ItemStack border = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta bm = border.getItemMeta();
-        if (bm != null) {
-            bm.displayName(net.kyori.adventure.text.Component.text("§7 "));
-            border.setItemMeta(bm);
-        }
-        for (int i = 0; i < 54; i++) {
-            inv.setItem(i, border.clone());
-        }
-
-        // Slot 4: Player Stats
-        ItemStack stats = new ItemStack(Material.NETHER_STAR);
-        ItemMeta sm = stats.getItemMeta();
-        if (sm != null) {
-            sm.displayName(net.kyori.adventure.text.Component.text(en ? "§e§l📜 Quests & Economy Status" : "§e§l📜 Статус квестов и экономики"));
-            List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
-            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Player: §f" : "§7Игрок: §f") + player.getName()));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? String.format(Locale.ROOT, "§7Coin Balance: §6%,d coins", coins)
-                : String.format(Locale.ROOT, "§7Баланс: §6%,d монет", coins)));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? "§7Starter Journey: " + (starterCompleted ? "§a✔ Completed (" + totalStarter + "/" + totalStarter + ")" : "§e⭐ Stage " + starterStep + " of " + totalStarter)
-                : "§7Путь новичка: " + (starterCompleted ? "§a✔ Пройден (" + totalStarter + "/" + totalStarter + ")" : "§e⭐ Этап " + starterStep + " из " + totalStarter)));
-            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Viewing Chapter: §b" : "§7Глава: §b") + QuestRules.chapterTitle(chapter - 1, en)));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? "§7Daily Contracts Completed: §b" + completedToday + "/" + dailyLimit + " §7Today"
-                : "§7Контрактов сегодня: §b" + completedToday + "/" + dailyLimit));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? "§7Funded Daily Reward: §6" + reward + " coins" + (reward < baseReward ? " §8(Base: " + baseReward + ")" : "")
-                : "§7Дневная награда: §6" + reward + " монет" + (reward < baseReward ? " §8(База: " + baseReward + ")" : "")));
-            lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-            if (active != null && "active".equals(active.get("status").getAsString())) {
-                String activeKind = active.get("kind").getAsString();
-                var activeStarter = QuestRules.starterByKind(activeKind);
-                String activeLabel = activeStarter != null
-                    ? ((en ? "Stage " : "Этап ") + activeStarter.stage() + ": " + activeStarter.title(en))
-                    : activeKind;
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§a▶ Active Quest: §e" : "§a▶ Активный квест: §e") + activeLabel));
-            } else {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§eClick an available contract to begin!" : "§eНажмите на доступный квест, чтобы начать!"));
-            }
-            sm.lore(lore);
-            stats.setItemMeta(sm);
-        }
-        inv.setItem(4, stats);
-
-        // Row 1: Chapter Pagination (Slots 9..17)
-        if (chapter > 1) {
-            inv.setItem(9, createChapterPageButton(false, chapter - 1, en));
-        }
-        int startStage = (chapter - 1) * 6 + 1;
-        for (int offset = 0; offset < 6; offset++) {
-            var sq = QuestRules.starterByStage(startStage + offset);
-            if (sq != null) {
-                Material icon = Material.matchMaterial(sq.iconName());
-                if (icon == null) icon = Material.OAK_LOG;
-                inv.setItem(10 + offset, createStarterStageItem(sq.stage(), sq.kind(), sq.title(en), sq.desc(en), sq.target(), sq.reward(), icon, active, starterStep, starterCompleted, en));
-            }
-        }
-        if (chapter < QuestRules.CHAPTER_TITLES.size()) {
-            inv.setItem(17, createChapterPageButton(true, chapter + 1, en));
-        }
-
-        // Row 2 (Slot 22): Chapter Indicator
-        ItemStack chapterBanner = new ItemStack(Material.WRITABLE_BOOK);
-        ItemMeta chm = chapterBanner.getItemMeta();
-        if (chm != null) {
-            chm.displayName(net.kyori.adventure.text.Component.text(en
-                ? "§6§lChapter " + chapter + " of 6: §e" + QuestRules.chapterTitle(chapter - 1, true)
-                : "§6§lГлава " + chapter + " из 6: §e" + QuestRules.chapterTitle(chapter - 1, false)));
-            int doneInChapter = starterCompleted ? 6 : Math.max(0, Math.min(6, starterStep - startStage));
-            chm.lore(List.of(
-                net.kyori.adventure.text.Component.text((en ? "§7Stages in Chapter: §e" : "§7Этапы в главе: §e") + startStage + " – " + (startStage + 5)),
-                net.kyori.adventure.text.Component.text((en ? "§7Chapter Progress: " : "§7Прогресс главы: ") + formatQuestProgressBar(doneInChapter, 6, 12) + " §a" + doneInChapter + "/6"),
-                net.kyori.adventure.text.Component.text(en ? "§7Use the arrows on the sides to browse chapters." : "§7Листайте главы стрелками по бокам.")
-            ));
-            chapterBanner.setItemMeta(chm);
-        }
-        inv.setItem(22, chapterBanner);
-
-        // Row 3: 7 Daily Contracts Board (Slots 28..34)
-        if (!starterCompleted) {
-            inv.setItem(28, createLockedContractItem(en ? "Hunting" : "Охота", huntingTarget, reward, Material.DIAMOND_SWORD, en));
-            inv.setItem(29, createLockedContractItem(en ? "Fishing" : "Рыбалка", fishingTarget, reward, Material.FISHING_ROD, en));
-            inv.setItem(30, createLockedContractItem(en ? "Farming" : "Фермерство", farmingTarget, reward, Material.GOLDEN_HOE, en));
-            inv.setItem(31, createLockedContractItem(en ? "Mining" : "Шахтёрство", miningTarget, reward, Material.DIAMOND_PICKAXE, en));
-            inv.setItem(32, createLockedContractItem(en ? "Lumberjack" : "Лесоруб", lumberjackTarget, reward, Material.IRON_AXE, en));
-            inv.setItem(33, createLockedContractItem(en ? "Smelting" : "Плавка", smeltingTarget, reward, Material.FURNACE, en));
-            inv.setItem(34, createLockedContractItem(en ? "Ranching" : "Животноводство", ranchingTarget, reward, Material.SHEARS, en));
-        } else {
-            inv.setItem(28, createDailyContractItem("hunting", en ? "🏹 Hunting Contract" : "🏹 Контракт: Охота", en ? "Track down and slay natural hostile monsters." : "Выслеживайте и убивайте природных враждебных мобов.", huntingTarget, reward, Material.DIAMOND_SWORD, active, completedToday >= dailyLimit, en));
-            inv.setItem(29, createDailyContractItem("fishing", en ? "🎣 Fishing Contract" : "🎣 Контракт: Рыбалка", en ? "Cast your line and catch fish from rivers and seas." : "Закиньте удочку и поймайте рыбу в водоёмах.", fishingTarget, reward, Material.FISHING_ROD, active, completedToday >= dailyLimit, en));
-            inv.setItem(30, createDailyContractItem("farming", en ? "🌾 Farming Contract" : "🌾 Контракт: Фермерство", en ? "Harvest mature wheat, carrots, potatoes, or beetroots." : "Соберите спелую пшеницу, морковь, картофель или свёклу.", farmingTarget, reward, Material.GOLDEN_HOE, active, completedToday >= dailyLimit, en));
-            inv.setItem(31, createDailyContractItem("mining", en ? "⛏ Mining Contract" : "⛏ Контракт: Шахтёрство", en ? "Delve deep underground and mine natural ores." : "Спуститесь под землю и добудьте природные руды.", miningTarget, reward, Material.DIAMOND_PICKAXE, active, completedToday >= dailyLimit, en));
-            inv.setItem(32, createDailyContractItem("lumberjack", en ? "🪓 Lumberjack Contract" : "🪓 Контракт: Лесоруб", en ? "Chop down natural forest logs and timber." : "Срубите природные стволы деревьев в лесу.", lumberjackTarget, reward, Material.IRON_AXE, active, completedToday >= dailyLimit, en));
-            inv.setItem(33, createDailyContractItem("smelting", en ? "🔥 Smelting Contract" : "🔥 Контракт: Плавка", en ? "Smelt ores, glass, or cook food in a furnace." : "Переплавляйте руду, стекло или готовьте еду в печи.", smeltingTarget, reward, Material.FURNACE, active, completedToday >= dailyLimit, en));
-            inv.setItem(34, createDailyContractItem("ranching", en ? "🐑 Ranching Contract" : "🐑 Контракт: Животноводство", en ? "Breed livestock, shear sheep, or tame companions." : "Разводите скот, стригите овец или приручайте питомцев.", ranchingTarget, reward, Material.SHEARS, active, completedToday >= dailyLimit, en));
-        }
-
-        // Slot 47: Refresh
-        ItemStack refresh = new ItemStack(Material.CLOCK);
-        ItemMeta rm = refresh.getItemMeta();
-        if (rm != null) {
-            rm.displayName(net.kyori.adventure.text.Component.text(en ? "§e§l⏱ Refresh Quests" : "§e§l⏱ Обновить квесты"));
-            rm.lore(en
-                ? List.of(
-                    net.kyori.adventure.text.Component.text("§7Click to update live quest progress"),
-                    net.kyori.adventure.text.Component.text("§7and synchronize counters with the server.")
-                )
-                : List.of(
-                    net.kyori.adventure.text.Component.text("§7Нажмите, чтобы обновить текущий прогресс"),
-                    net.kyori.adventure.text.Component.text("§7и синхронизировать счётчики с сервером.")
-                ));
-            refresh.setItemMeta(rm);
-        }
-        inv.setItem(47, refresh);
-
-        // Slot 49: Active Tracker Compass
-        ItemStack tracker = new ItemStack(Material.COMPASS);
-        ItemMeta tm = tracker.getItemMeta();
-        if (tm != null) {
-            if (active != null && "active".equals(active.get("status").getAsString())) {
-                String activeKind = active.get("kind").getAsString();
-                int prog = active.get("progress").getAsInt();
-                int tgt = active.get("target").getAsInt();
-                var activeStarter = QuestRules.starterByKind(activeKind);
-                tm.displayName(net.kyori.adventure.text.Component.text(en ? "§e§l🧭 Active Objective Tracker" : "§e§l🧭 Трекер текущей цели"));
-                List<net.kyori.adventure.text.Component> tlore = new ArrayList<>();
-                tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Objective: §f" : "§7Цель: §f") + (activeStarter != null ? ((en ? "Stage " : "Этап ") + activeStarter.stage() + ": " + activeStarter.title(en)) : activeKind.toUpperCase(Locale.ROOT))));
-                if ("starter_iron".equals(activeKind)) {
-                    int mined = prog;
-                    int smelted = active.get("secondary_progress").getAsInt();
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§f • Mine Iron Ore: §e" : "§f • Железная руда: §e") + mined + "/" + tgt));
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§f • Smelt Iron Ingots: §e" : "§f • Выплавлено слитков: §e") + smelted + "/" + tgt));
-                    int total = mined + smelted;
-                    int max = tgt * 2;
-                    int pct = max > 0 ? (int) Math.round(((double) total / max) * 100) : 0;
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Progress: §e" : "§7Прогресс: §e") + total + "/" + max + " (" + pct + "%)"));
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Bar: " : "§7Шкала: ") + formatQuestProgressBar(total, max, 14)));
-                } else {
-                    int pct = tgt > 0 ? (int) Math.round(((double) prog / tgt) * 100) : 0;
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Progress: §e" : "§7Прогресс: §e") + prog + "/" + tgt + " (" + pct + "%)"));
-                    tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Bar: " : "§7Шкала: ") + formatQuestProgressBar(prog, tgt, 14)));
-                }
-                if (active.has("expires")) {
-                    if (activeKind.startsWith("starter_")) {
-                        tlore.add(net.kyori.adventure.text.Component.text(en ? "§7Time Limit: §aNo expiration" : "§7Срок: §aБез ограничения"));
-                    } else {
-                        tlore.add(net.kyori.adventure.text.Component.text((en ? "§7Time Remaining: §e" : "§7Осталось: §e") + formatQuestExpiry(active.get("expires").getAsLong(), en)));
-                    }
-                }
-                tm.lore(tlore);
-                tm.addEnchant(Enchantment.LURE, 1, true);
-                tm.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            } else {
-                tm.displayName(net.kyori.adventure.text.Component.text(en ? "§7🧭 Objective Tracker" : "§7🧭 Трекер цели"));
-                tm.lore(en
-                    ? List.of(
-                        net.kyori.adventure.text.Component.text("§7No active quest selected."),
-                        net.kyori.adventure.text.Component.text("§eClick any available quest above to start.")
-                    )
-                    : List.of(
-                        net.kyori.adventure.text.Component.text("§7Активный квест не выбран."),
-                        net.kyori.adventure.text.Component.text("§eНажмите на любой доступный квест выше.")
-                    ));
-            }
-            tracker.setItemMeta(tm);
-        }
-        inv.setItem(49, tracker);
-
-        // Slot 51: Quest Guidelines
-        ItemStack book = new ItemStack(Material.BOOK);
-        ItemMeta bom = book.getItemMeta();
-        if (bom != null) {
-            bom.displayName(net.kyori.adventure.text.Component.text(en ? "§6§l⭐ Quest Guidelines" : "§6§l⭐ Правила квестов"));
-            bom.lore(en
-                ? List.of(
-                    net.kyori.adventure.text.Component.text("§7• Complete the §e36 Starter Stages §7(6 chapters) to unlock Daily Contracts."),
-                    net.kyori.adventure.text.Component.text("§7• 2 Daily Contracts allowed per UTC day."),
-                    net.kyori.adventure.text.Component.text("§7• Daily types: Hunting, Fishing, Farming, Mining,"),
-                    net.kyori.adventure.text.Component.text("§7  Lumberjack, Smelting, and Ranching."),
-                    net.kyori.adventure.text.Component.text("§7• Contracts expire after 24 hours."),
-                    net.kyori.adventure.text.Component.text("§7• Hostile monsters, ores, obsidian, and logs must be natural.")
-                )
-                : List.of(
-                    net.kyori.adventure.text.Component.text("§7• Пройдите §e36 стартовых этапов §7(6 глав), чтобы открыть контракты дня."),
-                    net.kyori.adventure.text.Component.text("§7• Доступно до 2 ежедневных контрактов в сутки (UTC)."),
-                    net.kyori.adventure.text.Component.text("§7• Направления: охота, рыбалка, ферма, шахта,"),
-                    net.kyori.adventure.text.Component.text("§7  лесозаготовка, плавка и животноводство."),
-                    net.kyori.adventure.text.Component.text("§7• Срок выполнения контракта — 24 часа."),
-                    net.kyori.adventure.text.Component.text("§7• Засчитываются только природные мобы, руды, брёвна и обсидиан.")
-                ));
-            book.setItemMeta(bom);
-        }
-        inv.setItem(51, book);
-
-        // Slot 53: Close
-        ItemStack close = new ItemStack(Material.BARRIER);
-        ItemMeta cm = close.getItemMeta();
-        if (cm != null) {
-            cm.displayName(net.kyori.adventure.text.Component.text(en ? "§c§lClose Menu" : "§c§lЗакрыть меню"));
-            cm.lore(List.of(net.kyori.adventure.text.Component.text(en ? "§7Click to exit the quest board." : "§7Нажмите, чтобы закрыть доску квестов.")));
-            close.setItemMeta(cm);
-        }
-        inv.setItem(53, close);
-
-        player.openInventory(inv);
-        player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.8f, 1.2f);
-    }
-
-    private ItemStack createChapterPageButton(boolean next, int targetChapter, boolean en) {
-        ItemStack item = new ItemStack(Material.ARROW);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(net.kyori.adventure.text.Component.text(en
-                ? (next ? ("§e§lNext Chapter ▶ §7(" + targetChapter + "/6)") : ("§e§l◀ Prev Chapter §7(" + targetChapter + "/6)"))
-                : (next ? ("§e§lСледующая глава ▶ §7(" + targetChapter + "/6)") : ("§e§l◀ Предыдущая глава §7(" + targetChapter + "/6)"))));
-            meta.lore(List.of(net.kyori.adventure.text.Component.text((en ? "§7Click to view Chapter " : "§7Открыть главу ") + targetChapter + ": §f" + QuestRules.chapterTitle(targetChapter - 1, en))));
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private ItemStack createStarterStageItem(int stage, String kind, String title, String desc, int target, long stageReward, Material icon, com.google.gson.JsonObject active, int currentStep, boolean allCompleted, boolean en) {
-        boolean isDone = allCompleted || currentStep > stage;
-        boolean isCurrent = !allCompleted && currentStep == stage;
-        boolean isActive = active != null && kind.equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString());
-
-        ItemStack item = new ItemStack(icon);
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) return item;
-
-        List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
-        lore.add(net.kyori.adventure.text.Component.text((en ? "§7Stage " : "§7Этап ") + stage + ": " + desc));
-        lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-
-        if (isDone) {
-            meta.displayName(net.kyori.adventure.text.Component.text(en
-                ? "§a§l✔ Stage " + stage + ": " + title + " §2[DONE]"
-                : "§a§l✔ Этап " + stage + ": " + title + " §2[ГОТОВО]"));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? "§a✔ Completed! Reward: §6" + stageReward + " coins"
-                : "§a✔ Выполнено! Награда: §6" + stageReward + " монет"));
-            meta.addEnchant(Enchantment.LURE, 1, true);
-            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-        } else if (isCurrent) {
-            meta.displayName(net.kyori.adventure.text.Component.text(en
-                ? "§e§l⭐ Stage " + stage + ": " + title + (isActive ? " §a[ACTIVE]" : " §e[CURRENT]")
-                : "§e§l⭐ Этап " + stage + ": " + title + (isActive ? " §a[АКТИВЕН]" : " §e[ДОСТУПЕН]")));
-            if ("starter_iron".equals(kind)) {
-                int mined = isActive ? active.get("progress").getAsInt() : 0;
-                int smelted = isActive ? active.get("secondary_progress").getAsInt() : 0;
-                int total = mined + smelted;
-                int max = target * 2;
-                int pct = max > 0 ? (int) Math.round(((double) total / max) * 100) : 0;
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§f • Mine Iron Ore: §e" : "§f • Железная руда: §e") + mined + "/" + target));
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§f • Smelt Iron Ingots: §e" : "§f • Слитки железа: §e") + smelted + "/" + target));
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§7Live Progress: " : "§7Прогресс: ") + formatQuestProgressBar(total, max, 12) + " §b" + pct + "%"));
-            } else {
-                int prog = isActive ? active.get("progress").getAsInt() : 0;
-                int pct = target > 0 ? (int) Math.round(((double) prog / target) * 100) : 0;
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§f • Objective: §e" : "§f • Прогресс: §e") + prog + "/" + target));
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§7Live Progress: " : "§7Шкала: ") + formatQuestProgressBar(prog, target, 12) + " §b" + pct + "%"));
-            }
-            lore.add(net.kyori.adventure.text.Component.text(en ? "§7Stage Reward: §6" + stageReward + " coins" : "§7Награда за этап: §6" + stageReward + " монет"));
-            lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-            if (isActive) {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§a§l▶ Currently tracking progress" : "§a§l▶ Прогресс отслеживается"));
-                meta.addEnchant(Enchantment.LURE, 1, true);
-                meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            } else {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§e§lClick to Begin Stage " + stage + "!" : "§e§lНажмите, чтобы начать этап " + stage + "!"));
-            }
-        } else {
-            meta.displayName(net.kyori.adventure.text.Component.text((en ? "§c§l🔒 Stage " : "§c§l🔒 Этап ") + stage + ": " + title));
-            lore.add(net.kyori.adventure.text.Component.text(en ? "§cLocked! Complete Stage " + (stage - 1) + " first." : "§cЗакрыто! Сначала пройдите этап " + (stage - 1) + "."));
-            lore.add(net.kyori.adventure.text.Component.text(en
-                ? "§7Target: §e" + target + " §7| Reward: §6" + stageReward + " coins"
-                : "§7Цель: §e" + target + " §7| Награда: §6" + stageReward + " монет"));
-        }
-        meta.lore(lore);
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack createLockedContractItem(String kindName, int target, long reward, Material icon, boolean en) {
-        ItemStack item = new ItemStack(Material.IRON_BARS);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(net.kyori.adventure.text.Component.text(en ? "§c§l🔒 " + kindName + " Contract" : "§c§l🔒 Контракт: " + kindName));
-            meta.lore(en
-                ? List.of(
-                    net.kyori.adventure.text.Component.text("§7Requirement: §eComplete all " + QuestRules.STARTER_QUESTS.size() + " Starter Stages"),
-                    net.kyori.adventure.text.Component.text("§7Target: §e" + target + " §7| Daily Limit: §b2 contracts/day"),
-                    net.kyori.adventure.text.Component.text(""),
-                    net.kyori.adventure.text.Component.text("§8Graduate from the Starter Trials to unlock.")
-                )
-                : List.of(
-                    net.kyori.adventure.text.Component.text("§7Условие: §eпройти все " + QuestRules.STARTER_QUESTS.size() + " стартовых этапов"),
-                    net.kyori.adventure.text.Component.text("§7Цель: §e" + target + " §7| Лимит: §b2 контракта/день"),
-                    net.kyori.adventure.text.Component.text(""),
-                    net.kyori.adventure.text.Component.text("§8Откроется после прохождения пути новичка.")
-                ));
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private ItemStack createDailyContractItem(String kind, String displayName, String desc, int target, long reward,
-                                              Material icon, com.google.gson.JsonObject active, boolean limitReached, boolean en) {
-        ItemStack item = new ItemStack(icon);
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) return item;
-
-        boolean isActive = active != null && kind.equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString());
-        boolean otherActive = active != null && !kind.equals(active.get("kind").getAsString()) && "active".equals(active.get("status").getAsString());
-
-        List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
-        lore.add(net.kyori.adventure.text.Component.text("§7" + desc));
-        lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-
-        if (isActive) {
-            int progress = active.get("progress").getAsInt();
-            int actTarget = active.get("target").getAsInt();
-            long actReward = active.get("reward").getAsLong();
-            int pct = actTarget > 0 ? (int) Math.round(((double) progress / actTarget) * 100) : 0;
-
-            meta.displayName(net.kyori.adventure.text.Component.text("§a§l" + displayName + (en ? " §2[ACTIVE]" : " §2[АКТИВЕН]")));
-            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Objective: §e" : "§7Прогресс: §e") + progress + "/" + actTarget));
-            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Live Progress: " : "§7Шкала: ") + formatQuestProgressBar(progress, actTarget, 12) + " §b" + pct + "%"));
-            lore.add(net.kyori.adventure.text.Component.text(en ? "§7Contract Reward: §6" + actReward + " coins" : "§7Награда: §6" + actReward + " монет"));
-            if (active.has("expires")) {
-                lore.add(net.kyori.adventure.text.Component.text((en ? "§7Expires in: §e" : "§7Истекает через: §e") + formatQuestExpiry(active.get("expires").getAsLong(), en)));
-            }
-            lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-            lore.add(net.kyori.adventure.text.Component.text(en ? "§a§l▶ Currently in progress" : "§a§l▶ Выполняется сейчас"));
-            meta.addEnchant(Enchantment.LURE, 1, true);
-            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-        } else {
-            meta.displayName(net.kyori.adventure.text.Component.text(displayName));
-            lore.add(net.kyori.adventure.text.Component.text((en ? "§7Objective Target: §e" : "§7Цель: §e") + target));
-            lore.add(net.kyori.adventure.text.Component.text(en ? "§7Funded Reward: §6" + reward + " coins" : "§7Награда: §6" + reward + " монет"));
-            lore.add(net.kyori.adventure.text.Component.text("§8--------------------------------"));
-            if (otherActive) {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§eAnother contract is currently in progress." : "§eУ вас уже активен другой контракт."));
-            } else if (limitReached) {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§cDaily limit of 2 contracts reached today." : "§cДневной лимит из 2 контрактов исчерпан."));
-            } else {
-                lore.add(net.kyori.adventure.text.Component.text(en ? "§a§lClick to Accept Contract!" : "§a§lНажмите, чтобы взять контракт!"));
-            }
-        }
-        meta.lore(lore);
-        item.setItemMeta(meta);
-        return item;
-    }
-
     final Map<UUID, com.google.gson.JsonObject> repairQuotes = new ConcurrentHashMap<>();
-    private final Map<UUID, String> pendingRepairs = new ConcurrentHashMap<>();
-    private final java.util.concurrent.atomic.AtomicBoolean economyTasksRunning = new java.util.concurrent.atomic.AtomicBoolean();
-    private Path repairDirectory;
-
-    private void initializeEconomyServices() {
-        repairDirectory = getDataFolder().toPath().resolve("pending-repairs");
-        try {
-            Files.createDirectories(repairDirectory);
-            try (var files=Files.list(repairDirectory)) {
-                for (Path file:files.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
-                    var body=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-                    UUID uuid=UUID.fromString(body.get("uuid").getAsString());
-                    if(!file.getFileName().toString().equals(uuid+".json")) throw new IOException("Invalid repair receipt path");
-                    pendingRepairs.put(uuid,body.toString());
-                }
-            }
-        } catch(Exception error) {throw new IllegalStateException("Cannot recover repair requests",error);}
-        if(getCommand("services")!=null) {
-            getCommand("services").setExecutor(this);
-            getCommand("services").setTabCompleter((sender,command,alias,args) -> {
-                if(!(sender instanceof Player p)||!isAuthenticated(p))return List.of();
-                if(args.length==1)return List.of("repair","travel").stream().filter(v->v.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
-                if(args.length==2 && args[0].equalsIgnoreCase("repair") && "confirm".startsWith(args[1].toLowerCase(Locale.ROOT)))return List.of("confirm");
-                return List.of();
-            });
-        }
-        getServer().getScheduler().runTaskTimerAsynchronously(this,this::syncEconomyServices,100L,100L);
-    }
-    private void economyMessage(UUID uuid, String text) {
-        economyMessage(uuid, text, text);
-    }
-
-    private void economyMessage(UUID uuid, String ru, String en) {
-        try {getServer().getScheduler().runTask(this,()->{
-            Player p=getServer().getPlayer(uuid);
-            if(p!=null&&p.isOnline()&&isAuthenticated(p)) {
-                p.sendMessage(languages.tr(p, "§b[Услуги] §7" + ru, "[Economy] " + en));
-            }
-        });}catch(Exception ignored){}
-    }
     /** The panel is the only authority on prices; this keeps the plugin's copy current. */
     private void refreshServerRules() {
         if (internalBase == null || internalBase.isBlank() || serviceToken.isBlank() || serviceToken.contains("${")) return;
@@ -2575,202 +1021,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 getLogger().warning("[Rules] The panel sent rules this plugin cannot use; keeping the last ones: " + invalid);
             }
         });
-    }
-    private static String repairPrices(boolean en) {
-        ServerRules rules = ServerRules.current();
-        return ServerRules.numbers(new long[] {rules.repairIron(), rules.repairGold(), rules.repairDiamond(), rules.repairNetherite()}, en);
-    }
-    private void serviceCommand(Player player,String[] args) {
-        if(args.length==0) {
-            player.sendMessage(languages.tr(player,
-                "§b[Услуги] §7/services repair оценивает починку железной экипировки или золотой/алмазной/незеритовой брони (" + repairPrices(false) + " монет за 25% прочности, до " + ServerRules.current().repairUnitsPerDay() + " единиц в сутки UTC; резерв " + ServerRules.reserve(false) + " монет).",
-                "[Economy] /services repair shows a quote for the held iron equipment or golden/diamond/netherite armor. Repairs cost " + repairPrices(true) + " coins (iron / gold / diamond / netherite) per quarter durability, at most " + ServerRules.current().repairUnitsPerDay() + " units per UTC day; keep " + ServerRules.reserve(true) + " coins."));
-            return;
-        }
-        if(args.length==1 && args[0].equalsIgnoreCase("travel")) {
-            player.sendMessage(languages.tr(player,
-                "§b[Услуги] §7Телепортация к приватам доступна через §f/home [1-3]§7 или §f/ps tp <1-3>§7.",
-                "[Economy] Use /home [1-3] or /ps tp <1-3> for private-block fast travel."));
-            return;
-        }
-        if(!args[0].equalsIgnoreCase("repair")||args.length>2||(args.length==2&&!args[1].equalsIgnoreCase("confirm"))) {
-            player.sendMessage(languages.tr(player,
-                "§e[Услуги] Использование: /services repair [confirm]",
-                "[Economy] Usage: /services repair [confirm] or /services travel"));
-            return;
-        }
-        UUID uuid=player.getUniqueId();
-        if(pendingRepairs.containsKey(uuid)) {
-            player.sendMessage(languages.tr(player,
-                "§e[Услуги] Заявка на починку уже ожидает подтверждения от сайта.",
-                "[Economy] A saved repair request is awaiting confirmation from the panel. It will retry automatically."));
-            return;
-        }
-        if(args.length==2) {
-            var body=repairQuotes.remove(uuid);
-            if(body==null || body.get("quote_expires").getAsLong()<System.currentTimeMillis()/1000) {
-                player.sendMessage(languages.tr(player,
-                    "§e[Услуги] Расчёт истёк. Введите §f/services repair §eещё раз.",
-                    "[Economy] Quote expired. Use /services repair again."));
-                return;
-            }
-            try {
-                Path file=repairDirectory.resolve(uuid+".json"),temporary=repairDirectory.resolve(uuid+".tmp");
-                Files.writeString(temporary,body.toString());Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-                pendingRepairs.put(uuid,body.toString());
-                long price = body.get("expected_price").getAsLong();
-                player.sendMessage(languages.tr(player,
-                    "§a[Услуги] Починка запрошена за " + price + " монет. Не убирайте предмет из слота — при подмене монеты вернутся.",
-                    "[Economy] Repair requested for "+price+" coins. Keep the item in its slot; a changed item will be refunded."));
-            }catch(IOException error) {
-                player.sendMessage(languages.tr(player,
-                    "§c[Услуги] Не удалось сохранить заявку на починку.",
-                    "[Economy] Cannot save your repair request. No request was sent."));
-            }
-            return;
-        }
-        ItemStack item=player.getInventory().getItemInMainHand();
-        if(item.isEmpty()||item.getAmount()!=1||!RepairRules.isRepairableMaterial(item.getType().name())||!(item.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable damage)||damage.getDamage()<=0) {
-            player.sendMessage(languages.tr(player,
-                "§e[Услуги] Возьмите в руку повреждённую железную экипировку или золотую/алмазную/незеритовую броню.",
-                "[Economy] Hold a damaged iron tool, weapon or armor item, or a golden/diamond/netherite armor item."));
-            return;
-        }
-        int max=damage.hasMaxDamage()?damage.getMaxDamage():item.getType().getMaxDurability();
-        var body=new com.google.gson.JsonObject();body.addProperty("uuid",uuid.toString());body.addProperty("username",player.getName());body.addProperty("id",UUID.randomUUID().toString());body.addProperty("slot",player.getInventory().getHeldItemSlot());
-        try {body.addProperty("fingerprint",InventoryNbt.fingerprint(item.serializeAsBytes()));}
-        catch(Exception error){
-            player.sendMessage(languages.tr(player,
-                "§c[Услуги] Не удалось прочитать этот предмет.",
-                "[Economy] Cannot read this item. No repair request was sent."));
-            return;
-        }
-        body.addProperty("key",item.getType().getKey().toString());body.addProperty("damage",damage.getDamage());body.addProperty("max_damage",max);
-        getServer().getScheduler().runTaskAsynchronously(this,()->{
-            var response=post(economyBase+"/repair/quote",body.toString(),requestTimeout);
-            if(response==null||response.statusCode()!=200) {
-                if (response!=null&&response.statusCode()==429) {
-                    economyMessage(uuid, "Лимит на сегодня исчерпан (все 3 единицы починки использованы).", "All three repair units are used today.");
-                } else {
-                    economyMessage(uuid, "Не удалось оценить починку. Монеты не списаны.", "Cannot quote this repair. No coins were charged.");
-                }
-                return;
-            }
-            try {
-                var quote=com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                body.addProperty("expected_price",quote.get("price").getAsLong());body.addProperty("expected_units",quote.get("units").getAsInt());body.addProperty("quote_expires",quote.get("quote_expires").getAsLong());
-                repairQuotes.put(uuid,body);
-                long qPrice = quote.get("price").getAsLong();
-                int qUnits = quote.get("units").getAsInt();
-                economyMessage(uuid,
-                    "Стоимость починки: " + qPrice + " монет за " + qUnits + " ед. (по 25% прочности). На счету должно остаться не менее " + ServerRules.reserve(false) + " монет. Подтвердите в течение 60 с: /services repair confirm.",
-                    "Repair quote: "+qPrice+" coins for "+qUnits+" quarter-durability units. Keep at least " + ServerRules.reserve(true) + " coins after payment. Use /services repair confirm within 60 seconds.");
-            }catch(Exception error){
-                economyMessage(uuid, "Не удалось прочитать ответ оценки. Монеты не списаны.", "Cannot read the repair quote. No coins were charged.");
-            }
-        });
-    }
-    private void syncEconomyServices() {
-        if(!economyTasksRunning.compareAndSet(false,true))return;
-        try {
-            int sent=0;
-            for(var entry:pendingRepairs.entrySet()) {
-                if(sent++>=25)break;
-                var response=post(economyBase+"/repair",entry.getValue(),requestTimeout);
-                if(response==null||response.statusCode()>=500)break;
-                int code=response.statusCode();
-                String msgRu;
-                String msgEn;
-                if(code==200) {
-                    String status=com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject().get("status").getAsString();
-                    switch(status) {
-                        case "done" -> {
-                            msgRu = "Эта починка уже выполнена. Повторного списания не было.";
-                            msgEn = "This repair was already delivered. Your request was recovered without another charge.";
-                        }
-                        case "conflict" -> {
-                            msgRu = "Предмет изменился — монеты за починку возвращены.";
-                            msgEn = "This repair was refunded because the item changed. Your request was recovered without another charge.";
-                        }
-                        case "pending" -> {
-                            msgRu = "Починка поставлена в очередь. Не убирайте предмет из слота.";
-                            msgEn = "Repair is queued. Keep the original item in its slot until delivery.";
-                        }
-                        default -> throw new IOException("Unknown repair receipt status");
-                    }
-                }
-                else if(code==402) { msgRu = "Недостаточно монет: после оплаты должен оставаться резерв " + ServerRules.reserve(false) + " монет."; msgEn = "Repair was not purchased: it must leave " + ServerRules.reserve(true) + " coins in your wallet."; }
-                else if(code==412) { msgRu = "Расчёт починки изменился или истёк. Запросите /services repair заново."; msgEn = "Repair quote changed or expired. Use /services repair for a new quote."; }
-                else if(code==409) { msgRu = "Другая починка уже выполняется или возник конфликт."; msgEn = "A repair is already pending, or this request conflicts. Check the original request."; }
-                else if(code==429) { msgRu = "Лимит 3 единицы починки на сегодня исчерпан."; msgEn = "All three repair units are used today."; }
-                else { msgRu = "Запрос починки отклонён. Повторите /services repair."; msgEn = "Repair request rejected. Use /services repair again."; }
-                // Remove only after a definitive result. A lost response retains
-                // the exact immutable ID, fields and quote for receipt recovery.
-                Files.deleteIfExists(repairDirectory.resolve(entry.getKey()+".json"));
-                pendingRepairs.remove(entry.getKey(),entry.getValue());economyMessage(entry.getKey(), msgRu, msgEn);
-            }
-            var response=post(economyBase+"/tasks/sync","{}",requestTimeout);
-            if(response==null||response.statusCode()!=200||response.body().length()>1_000_000)return;
-            for(var element:com.google.gson.JsonParser.parseString(response.body()).getAsJsonArray()) {
-                String report=getServer().getScheduler().callSyncMethod(this,()->applyEconomyTask(element.getAsJsonObject())).get();
-                if(report!=null) {
-                    var accepted=post(economyBase+"/tasks/report",report,requestTimeout);
-                    if(accepted==null||accepted.statusCode()!=200)break;
-                }
-            }
-        }catch(Exception error){getLogger().warning("Economy delivery deferred: "+error.getClass().getSimpleName());}
-        finally{economyTasksRunning.set(false);}
-    }
-    private String applyEconomyTask(com.google.gson.JsonObject task)throws Exception {
-        UUID uuid=UUID.fromString(task.get("uuid").getAsString());
-        String id=UUID.fromString(task.get("id").getAsString()).toString();
-        Player player=getServer().getPlayer(uuid);
-        if(player==null||!player.isOnline()||!isAuthenticated(player))return null;
-        var key=new NamespacedKey(this,"economy_task");
-        String saved=player.getPersistentDataContainer().getOrDefault(key,org.bukkit.persistence.PersistentDataType.STRING,"");
-        com.google.gson.JsonObject result;
-        boolean fresh=saved.isEmpty()||!com.google.gson.JsonParser.parseString(saved).getAsJsonObject().get("id").getAsString().equals(id);
-        if(!fresh) result=com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
-        else {
-            result=new com.google.gson.JsonObject();result.addProperty("id",id);result.addProperty("uuid",uuid.toString());result.addProperty("status","done");
-            String kind=task.get("kind").getAsString();
-            if(kind.equals("reward")) {
-                int iron=task.get("iron").getAsInt(),bread=task.get("bread").getAsInt(),xp=task.get("xp").getAsInt();
-                if(iron<0||iron>8||bread<0||bread>16||xp<0||xp>5)throw new IOException("Invalid economy reward");
-                var empty=new ArrayList<Integer>();
-                for(int i=0;i<36;i++){ItemStack existing=player.getInventory().getItem(i);if(existing==null||existing.isEmpty())empty.add(i);}
-                if(empty.size()<(iron>0?1:0)+(bread>0?1:0))return null;
-                int index=0;
-                if(iron>0)player.getInventory().setItem(empty.get(index++),new ItemStack(org.bukkit.Material.IRON_INGOT,iron));
-                if(bread>0)player.getInventory().setItem(empty.get(index),new ItemStack(org.bukkit.Material.BREAD,bread));
-                if(xp>0)player.giveExp(xp);
-            } else if(kind.equals("repair")) {
-                int slot=task.get("slot").getAsInt(),before=task.get("damage").getAsInt(),max=task.get("max_damage").getAsInt(),units=task.get("units").getAsInt();
-                if(slot<0||slot>40||max<1||max>10000||units<1||units>3)throw new IOException("Invalid repair task");
-                ItemStack current=player.getInventory().getItem(slot);
-                boolean matches=current!=null&&!current.isEmpty()&&current.getAmount()==1
-                    &&current.getType().getKey().toString().equals(task.get("key").getAsString())
-                    &&InventoryNbt.fingerprint(current.serializeAsBytes()).equals(task.get("fingerprint").getAsString());
-                if(matches && current.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable damage
-                    &&damage.getDamage()==before && (damage.hasMaxDamage()?damage.getMaxDamage():current.getType().getMaxDurability())==max) {
-                    ItemStack repaired=current.clone();var meta=(org.bukkit.inventory.meta.Damageable)repaired.getItemMeta();
-                    meta.setDamage(Math.max(0,before-units*((max+3)/4)));repaired.setItemMeta(meta);player.getInventory().setItem(slot,repaired);
-                }else result.addProperty("status","conflict");
-            }else throw new IOException("Unknown economy task");
-            player.getPersistentDataContainer().set(key,org.bukkit.persistence.PersistentDataType.STRING,result.toString());
-        }
-        player.saveData();
-        Path file=getServer().getLevelDirectory().resolve("players/data").resolve(uuid+".dat");
-        if(!result.toString().equals(InventoryNbt.read(Files.readAllBytes(file)).economyReceipt()))throw new IOException("Economy receipt not saved");
-        inventoryPending.remove(uuid);inventoryAccepted.remove(uuid);inventoryAcceptedAt.remove(uuid);
-        if(fresh) {
-            boolean ok = result.get("status").getAsString().equals("done");
-            player.sendMessage(ok
-                ? languages.tr(player, "§a[Экономика] Награда за квест или починка доставлена!", "[Economy] Your quest rewards or repair were delivered.")
-                : languages.tr(player, "§e[Экономика] Предмет для починки изменился — оплата будет возвращена.", "[Economy] The repair item changed. Your payment will be refunded."));
-            hud.refreshPlayerBalanceNow(player.getUniqueId());
-        }
-        return result.toString();
     }
 
     // --- Measuring and reporting statistics -----------------------------------
@@ -2982,9 +1232,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             if (mineWorld != null) {
                 mineWorld.setGameRule(org.bukkit.GameRules.SPAWN_MOBS, true);
-                getSafeCaveSpawn(mineWorld);
+                mining.getSafeCaveSpawn(mineWorld);
                 for (Chunk c : mineWorld.getLoadedChunks()) {
-                    sanitizeMineChunk(c);
+                    mining.sanitizeMineChunk(c);
                 }
             }
         } catch (Exception error) {
@@ -3006,7 +1256,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 long leftSeconds = (expires - now) / 1000L;
                 if (leftSeconds <= 0) {
-                    endMineExpedition(p, languages.tr(p,
+                    mining.endMineExpedition(p, languages.tr(p,
                         "Время вылазки истекло! Вы возвращены на поверхность.",
                         "Expedition time expired! You have been returned to the surface."));
                 } else {
@@ -3106,31 +1356,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }, 20L, 20L);
     }
 
-    private void endMineExpedition(Player player, String message) {
-        UUID uuid = player.getUniqueId();
-        activeMineExpeditions.remove(uuid);
-        var bar = expeditionBossBars.remove(uuid);
-        if (bar != null) {
-            player.hideBossBar(bar);
-        }
-        Location returnLoc = mineReturnLocations.remove(uuid);
-        if (returnLoc != null && returnLoc.getWorld() != null && !returnLoc.getWorld().getName().equals("mine_world")) {
-            player.teleport(returnLoc);
-        } else {
-            World overworld = getServer().getWorlds().getFirst();
-            player.teleport(overworld.getSpawnLocation());
-        }
-        player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_CHEST_CLOSE, 1.0f, 1.0f);
-        if (message != null && !message.isBlank()) {
-            player.sendMessage(languages.tr(player, "§e[Шахта] ", "§e[Mine] ") + message);
-        }
-    }
-
-    private String blockKey(Location loc) {
+    String blockKey(Location loc) {
         return loc.getWorld().getName() + ":" + loc.getBlockX() + ":" + loc.getBlockY() + ":" + loc.getBlockZ();
     }
 
-    private PlacedPrivateBlock getPlacedCoreAt(Location loc) {
+    PlacedPrivateBlock getPlacedCoreAt(Location loc) {
         return placedPrivateBlocks.get(blockKey(loc));
     }
 
@@ -5005,8 +3235,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final Map<UUID, ActionBarEntry> activeActionBars = new ConcurrentHashMap<>();
     private final Map<UUID, String> lastPrivateZoneByPlayer = new ConcurrentHashMap<>();
     private final Set<UUID> insideSpawnZonePlayers = ConcurrentHashMap.newKeySet();
-
-    private static final int AB_PRIO_INFO = 1;
     static final int AB_PRIO_ZONE = 2;
     static final int AB_PRIO_DENY = 3;
     static final int AB_PRIO_CRITICAL = 4;
@@ -5286,7 +3514,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         });
     }
 
-    private void handlePsMenuClick(Player player, PsMenuHolder holder, int slot) {
+    void handlePsMenuClick(Player player, PsMenuHolder holder, int slot) {
         if (slot == 22) {
             player.closeInventory();
             reclaimPrivateBlocks(player);
@@ -5393,7 +3621,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
         if (args[0].equalsIgnoreCase("raid")) {
-            raidCommand(player, java.util.Arrays.copyOfRange(args, 1, args.length));
+            raidShop.raidCommand(player, java.util.Arrays.copyOfRange(args, 1, args.length));
             return;
         }
         if (args[0].equalsIgnoreCase("claim") || args[0].equalsIgnoreCase("get") || args[0].equalsIgnoreCase("reclaim")) {
@@ -6475,1170 +4703,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private void casinoCommand(Player player, String label, String[] args) {
-        if (!isAuthenticated(player)) return;
-        Location loc = player.getLocation();
-        if (loc.getWorld() == null || !CasinoRules.isInsideCasinoZone(
-                loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ())) {
-            player.playSound(loc, Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-            player.sendMessage(languages.tr(player,
-                "§c[Казино] §7Игры доступны только в игровой зоне на спавне: §e(-7, 156, -57) .. (7, 162, -35)§7!",
-                "§c[Casino] §7Games are only available inside the spawn casino zone: §e(-7, 156, -57) .. (7, 162, -35)§7!"));
-            return;
-        }
-        String lowerLabel = label != null ? label.toLowerCase(Locale.ROOT) : "";
-        String sub = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
-        String mode = "hub";
-        if (lowerLabel.equals("roulette") || lowerLabel.equals("рулетка")
-                || sub.equals("roulette") || sub.equals("chest") || sub.equals("рулетка")) {
-            mode = "roulette";
-        } else if (lowerLabel.equals("mines") || lowerLabel.equals("minesweeper") || lowerLabel.equals("сапер")
-                || sub.equals("mines") || sub.equals("minesweeper") || sub.equals("сапер")) {
-            mode = "mines";
-        }
-        openCasinoMenuAsync(player, mode);
-    }
-
-    private void openCasinoMenuAsync(Player player, String mode) {
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", uuid.toString());
-            var resp = post(internalBase + "/minigames/state", body.toString(), requestTimeout);
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline() || !isAuthenticated(player)) return;
-                if (resp == null) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Казино] §7Сервер панели недоступен. Попробуйте позже.",
-                        "§c[Casino] §7Panel server is unavailable. Try again later."));
-                    return;
-                }
-                if (resp.statusCode() == 404) {
-                    player.sendMessage(languages.tr(player,
-                        "§e[Казино] §7Сначала привяжите аккаунт к сайту: §f/website link <код>",
-                        "§e[Casino] §7Link your account to the website first: §f/website link <code>"));
-                    return;
-                }
-                if (resp.statusCode() != 200) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Казино] §7Не удалось открыть игры (" + resp.statusCode() + ").",
-                        "§c[Casino] §7Could not open games (" + resp.statusCode() + ")."));
-                    return;
-                }
-                try {
-                    var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                    long balance = json.has("balance") ? json.get("balance").getAsLong() : 0L;
-                    com.google.gson.JsonObject activeMines = (json.has("active_mines") && json.get("active_mines").isJsonObject())
-                        ? json.getAsJsonObject("active_mines") : null;
-                    if ("roulette".equals(mode)) {
-                        openLuckyChestGui(player, balance, 2);
-                    } else if ("mines".equals(mode)) {
-                        openMinesweeperGui(player, balance, 2, 0, activeMines);
-                    } else {
-                        openCasinoHubGui(player, balance);
-                    }
-                } catch (Exception ex) {
-                    player.sendMessage(languages.tr(player,
-                        "§c[Казино] §7Ошибка чтения данных игр.",
-                        "§c[Casino] §7Failed to parse minigame state."));
-                }
-            });
-        });
-    }
-
-    private ItemStack casinoItem(Material mat, String name, List<String> loreLines) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(Component.text(name));
-            if (loreLines != null && !loreLines.isEmpty()) {
-                List<Component> lore = new ArrayList<>();
-                for (String line : loreLines) {
-                    lore.add(Component.text(line));
-                }
-                meta.lore(lore);
-            }
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private Material chestSymbolMaterial(String symbolId) {
-        if (symbolId == null) return Material.CHEST;
-        return switch (symbolId) {
-            case "diamond" -> Material.DIAMOND;
-            case "heart_of_the_sea" -> Material.HEART_OF_THE_SEA;
-            case "trident" -> Material.TRIDENT;
-            case "nautilus_shell" -> Material.NAUTILUS_SHELL;
-            case "prismarine_crystals" -> Material.PRISMARINE_CRYSTALS;
-            case "prismarine_shard" -> Material.PRISMARINE_SHARD;
-            case "pufferfish" -> Material.PUFFERFISH;
-            case "tropical_fish" -> Material.TROPICAL_FISH;
-            default -> Material.CHEST;
-        };
-    }
-
-    private String chestSymbolName(String symbolId, boolean en) {
-        if (symbolId == null) return "?";
-        return switch (symbolId) {
-            case "diamond" -> en ? "Diamond" : "Алмаз";
-            case "heart_of_the_sea" -> en ? "Heart of the Sea" : "Сердце моря";
-            case "trident" -> en ? "Trident" : "Трезубец";
-            case "nautilus_shell" -> en ? "Nautilus Shell" : "Раковина наутилуса";
-            case "prismarine_crystals" -> en ? "Prismarine Crystals" : "Кристаллы призмарина";
-            case "prismarine_shard" -> en ? "Prismarine Shard" : "Осколок призмарина";
-            case "pufferfish" -> en ? "Pufferfish" : "Иглобрюх";
-            case "tropical_fish" -> en ? "Tropical Fish" : "Тропическая рыба";
-            default -> symbolId;
-        };
-    }
-
-    private void openCasinoHubGui(Player player, long balance) {
-        boolean en = languages.isEnglish(player);
-        CasinoHubHolder holder = new CasinoHubHolder(balance);
-        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-            Component.text(en ? "§8Oasis Casino" : "§8Игровая зона Oasis"));
-        holder.setInventory(inv);
-        ItemStack pane = casinoItem(Material.GRAY_STAINED_GLASS_PANE, "§7 ", List.of());
-        for (int i = 0; i < 27; i++) inv.setItem(i, pane.clone());
-
-        inv.setItem(11, casinoItem(Material.NAUTILUS_SHELL,
-            en ? "§b§lLucky Chest (Roulette)" : "§b§lРулетка (Сундук удачи)",
-            en
-                ? List.of("§7Spin 3 reels and win up to 40x!", "§7Uses your Web Bank balance.", "", "§eClick to play")
-                : List.of("§7Крутите 3 барабана с выигрышем до 40x!", "§7Ставки списываются из Веб-банка.", "", "§eНажмите, чтобы играть")));
-
-        inv.setItem(13, casinoItem(Material.GOLD_INGOT,
-            en ? "§6§lWeb Bank Balance" : "§6§lБаланс Веб-банка",
-            List.of(
-                en ? "§7Available: §6" + ScoreboardRules.formatCoins(balance) + " coins"
-                   : "§7Доступно: §6" + ScoreboardRules.formatCoins(balance) + " монет",
-                en ? "§8Deposit via /bank deposit <amount>" : "§8Пополнение: /bank deposit <сумма>"
-            )));
-
-        inv.setItem(15, casinoItem(Material.TNT,
-            en ? "§c§lMinesweeper" : "§c§lСапёр",
-            en
-                ? List.of("§75×5 field with TNT and ores.", "§7Cash out after 2 safe cells!", "", "§eClick to play")
-                : List.of("§7Поле 5×5 с динамитом и рудами.", "§7Забрать выигрыш можно после 2 клеток!", "", "§eНажмите, чтобы играть")));
-
-        player.openInventory(inv);
-    }
-
-    private void handleCasinoHubClick(Player player, CasinoHubHolder holder, int slot) {
-        if (slot == 11) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
-            openLuckyChestGui(player, holder.getBalance(), 2);
-        } else if (slot == 15) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
-            openCasinoMenuAsync(player, "mines");
-        }
-    }
-
-    private void openLuckyChestGui(Player player, long balance, int betIndex) {
-        boolean en = languages.isEnglish(player);
-        int clampedBetIdx = Math.max(0, Math.min(CasinoRules.betSteps().length - 1, betIndex));
-        LuckyChestHolder holder = new LuckyChestHolder(balance, clampedBetIdx);
-        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-            Component.text(en ? "§8Lucky Chest · Roulette" : "§8Рулетка · Сундук удачи"));
-        holder.setInventory(inv);
-        renderLuckyChestGui(player, holder);
-        player.openInventory(inv);
-    }
-
-    private void renderLuckyChestGui(Player player, LuckyChestHolder holder) {
-        Inventory inv = holder.getInventory();
-        if (inv == null) return;
-        boolean en = languages.isEnglish(player);
-        ItemStack dark = casinoItem(Material.BLACK_STAINED_GLASS_PANE, "§7 ", List.of());
-        ItemStack cyan = casinoItem(Material.LIGHT_BLUE_STAINED_GLASS_PANE, "§7 ", List.of());
-        for (int i = 0; i < 27; i++) {
-            inv.setItem(i, (i == 3 || i == 4 || i == 5) ? cyan.clone() : dark.clone());
-        }
-        long bet = CasinoRules.betStep(holder.betIndex);
-        for (int r = 0; r < 3; r++) {
-            String sym = holder.lastReels != null && r < holder.lastReels.length ? holder.lastReels[r] : "diamond";
-            inv.setItem(12 + r, casinoItem(
-                chestSymbolMaterial(sym),
-                "§b§l" + chestSymbolName(sym, en),
-                holder.spinning ? List.of(en ? "§7Spinning..." : "§7Вращение...") : List.of()
-            ));
-        }
-
-        inv.setItem(18, casinoItem(Material.ARROW, en ? "§7← Back to Casino" : "§7← В меню казино", List.of()));
-        inv.setItem(20, casinoItem(Material.RED_CONCRETE, en ? "§c- Lower Bet" : "§c- Меньше ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
-        List<String> infoLore = new ArrayList<>();
-        infoLore.add((en ? "§7Bet: §e" : "§7Ставка: §e") + ScoreboardRules.formatCoins(bet));
-        infoLore.add((en ? "§7Web Bank: §6" : "§7Веб-банк: §6") + ScoreboardRules.formatCoins(holder.balance));
-        if (holder.lastPayout >= 0L) {
-            if (holder.lastPayout > 0L) {
-                infoLore.add((en ? "§aLast Win: §6+" : "§aПрошлый выигрыш: §6+") + ScoreboardRules.formatCoins(holder.lastPayout)
-                    + " §7(" + String.format(Locale.ROOT, "%.2fx", holder.lastMultX100 / 100.0) + ")");
-            } else {
-                infoLore.add(en ? "§cLast Spin: No match" : "§cПрошлый спин: Без совпадений");
-            }
-        }
-        inv.setItem(21, casinoItem(Material.GOLD_INGOT, en ? "§6§lBalance & Bet" : "§6§lБаланс и ставка", infoLore));
-        inv.setItem(22, casinoItem(
-            holder.spinning ? Material.YELLOW_CONCRETE : Material.EMERALD_BLOCK,
-            holder.spinning
-                ? (en ? "§e§lSpinning..." : "§e§lКрутим...")
-                : (en ? "§a§lSPIN (" + ScoreboardRules.formatCoins(bet) + ")" : "§a§lКРУТИТЬ (" + ScoreboardRules.formatCoins(bet) + ")"),
-            List.of(en ? "§7Click to spin the reels!" : "§7Нажмите, чтобы крутить барабаны!")
-        ));
-        inv.setItem(23, casinoItem(Material.LIME_CONCRETE, en ? "§a+ Raise Bet" : "§a+ Больше ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
-    }
-
-    private void handleLuckyChestClick(Player player, LuckyChestHolder holder, int slot) {
-        if (holder.spinning) return;
-        if (slot == 18) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
-            openCasinoHubGui(player, holder.balance);
-            return;
-        }
-        if (slot == 20 && holder.betIndex > 0) {
-            holder.betIndex--;
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.9f);
-            renderLuckyChestGui(player, holder);
-            return;
-        }
-        if (slot == 23 && holder.betIndex < CasinoRules.betSteps().length - 1) {
-            holder.betIndex++;
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
-            renderLuckyChestGui(player, holder);
-            return;
-        }
-        if (slot == 22) {
-            long bet = CasinoRules.betStep(holder.betIndex);
-            holder.spinning = true;
-            renderLuckyChestGui(player, holder);
-            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.0f);
-            UUID uuid = player.getUniqueId();
-            String clientId = UUID.randomUUID().toString();
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                body.addProperty("bet", bet);
-                body.addProperty("client_id", clientId);
-                var resp = post(internalBase + "/minigames/chest/spin", body.toString(), requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    if (!player.isOnline()) return;
-                    if (resp == null || resp.statusCode() != 200) {
-                        holder.spinning = false;
-                        renderLuckyChestGui(player, holder);
-                        player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-                        if (resp != null && resp.statusCode() == 402) {
-                            player.sendMessage(languages.tr(player,
-                                "§c[Казино] §7Недостаточно монет в Веб-банке! Пополните через /bank deposit.",
-                                "§c[Casino] §7Insufficient Web Bank balance! Use /bank deposit."));
-                        } else if (resp != null && resp.statusCode() == 404) {
-                            player.sendMessage(languages.tr(player,
-                                "§e[Казино] §7Привяжите аккаунт к сайту: /website link <код>.",
-                                "§e[Casino] §7Link your account first: /website link <code>."));
-                        } else {
-                            player.sendMessage(languages.tr(player,
-                                "§c[Казино] §7Не удалось сделать спин.",
-                                "§c[Casino] §7Spin failed."));
-                        }
-                        return;
-                    }
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                        var reelsArr = json.getAsJsonArray("reels");
-                        String[] finalReels = new String[]{
-                            reelsArr.get(0).getAsString(),
-                            reelsArr.get(1).getAsString(),
-                            reelsArr.get(2).getAsString()
-                        };
-                        long payout = json.get("payout").getAsLong();
-                        long multX100 = json.get("multiplier_x100").getAsLong();
-                        long newBalance = json.get("balance").getAsLong();
-                        String[] animPool = new String[]{"diamond", "heart_of_the_sea", "trident", "nautilus_shell", "prismarine_crystals", "pufferfish"};
-                        int[] step = {0};
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                if (!player.isOnline()) {
-                                    cancel();
-                                    return;
-                                }
-                                if (step[0] < 3) {
-                                    holder.lastReels = new String[]{
-                                        animPool[(step[0] * 2) % animPool.length],
-                                        animPool[(step[0] * 2 + 2) % animPool.length],
-                                        animPool[(step[0] * 2 + 4) % animPool.length]
-                                    };
-                                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 0.7f, 1.0f + step[0] * 0.15f);
-                                    renderLuckyChestGui(player, holder);
-                                    step[0]++;
-                                    return;
-                                }
-                                holder.lastReels = finalReels;
-                                holder.lastPayout = payout;
-                                holder.lastMultX100 = multX100;
-                                holder.balance = newBalance;
-                                holder.spinning = false;
-                                renderLuckyChestGui(player, holder);
-                                if (payout > 0) {
-                                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.25f);
-                                    player.sendMessage(languages.tr(player,
-                                        "§a[Рулетка] §fВыигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет §7(" + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0) + ")!",
-                                        "§a[Roulette] §fWon §6+" + ScoreboardRules.formatCoins(payout) + " coins §7(" + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0) + ")!"));
-                                } else {
-                                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.8f);
-                                }
-                                cancel();
-                            }
-                        }.runTaskTimer(LinkBridgePlugin.this, 2L, 3L);
-                    } catch (Exception ex) {
-                        holder.spinning = false;
-                        renderLuckyChestGui(player, holder);
-                    }
-                });
-            });
-        }
-    }
-
-    private void openMinesweeperGui(Player player, long balance, int betIndex, int minesPresetIndex, com.google.gson.JsonObject activeRound) {
-        boolean en = languages.isEnglish(player);
-        int clampedBet = Math.max(0, Math.min(CasinoRules.betSteps().length - 1, betIndex));
-        int clampedMines = Math.max(0, Math.min(ServerRules.current().mines().length - 1, minesPresetIndex));
-        MinesweeperHolder holder = new MinesweeperHolder(balance, clampedBet, clampedMines, activeRound);
-        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 54,
-            Component.text(en ? "§8Minesweeper (5×5)" : "§8Сапёр (5×5)"));
-        holder.setInventory(inv);
-        renderMinesweeperGui(player, holder);
-        player.openInventory(inv);
-    }
-
-    private void renderMinesweeperGui(Player player, MinesweeperHolder holder) {
-        Inventory inv = holder.getInventory();
-        if (inv == null) return;
-        boolean en = languages.isEnglish(player);
-        ItemStack bg = casinoItem(Material.BLACK_STAINED_GLASS_PANE, "§7 ", List.of());
-        for (int i = 0; i < 54; i++) inv.setItem(i, bg.clone());
-
-        com.google.gson.JsonObject round = holder.round;
-        boolean isActive = round != null && "active".equals(round.has("status") ? round.get("status").getAsString() : "");
-        boolean isSettled = round != null && "settled".equals(round.has("status") ? round.get("status").getAsString() : "");
-        Map<Integer, String> revealedMap = new HashMap<>();
-        if (round != null && round.has("revealed") && round.get("revealed").isJsonArray()) {
-            for (var el : round.getAsJsonArray("revealed")) {
-                var obj = el.getAsJsonObject();
-                revealedMap.put(obj.get("cell").getAsInt(), obj.get("content").getAsString());
-            }
-        }
-
-        for (int cell = 0; cell < 25; cell++) {
-            int row = cell / 5;
-            int col = cell % 5;
-            int slot = row * 9 + col;
-            String content = revealedMap.get(cell);
-            if (content == null) {
-                inv.setItem(slot, casinoItem(
-                    Material.GRAY_STAINED_GLASS_PANE,
-                    isActive ? (en ? "§fHidden Cell #" + (cell + 1) : "§fКлетка #" + (cell + 1)) : "§7•",
-                    isActive ? List.of(en ? "§eClick to reveal!" : "§eНажмите, чтобы открыть!") : List.of()
-                ));
-            } else {
-                inv.setItem(slot, switch (content) {
-                    case "iron" -> casinoItem(Material.IRON_INGOT, en ? "§fIron Ingot" : "§fЖелезный слиток", List.of());
-                    case "gold" -> casinoItem(Material.GOLD_INGOT, en ? "§6Gold Ingot" : "§6Золотой слиток", List.of());
-                    case "diamond" -> casinoItem(Material.DIAMOND, en ? "§bDiamond!" : "§bАлмаз!", List.of());
-                    case "tnt" -> casinoItem(Material.TNT, en ? "§cTNT!" : "§cДинамит!", List.of());
-                    default -> casinoItem(Material.STONE, content, List.of());
-                });
-            }
-        }
-
-        long bet = CasinoRules.betStep(holder.betIndex);
-        int minesCount = CasinoRules.minesPreset(holder.minesPresetIndex);
-        List<String> statusLore = new ArrayList<>();
-        statusLore.add((en ? "§7Web Bank: §6" : "§7Веб-банк: §6") + ScoreboardRules.formatCoins(holder.balance));
-        if (isActive) {
-            long multX100 = round.get("multiplier_x100").getAsLong();
-            long cashout = round.get("cashout").getAsLong();
-            int minSafe = round.get("min_safe").getAsInt();
-            statusLore.add((en ? "§7Mines: §c" : "§7Мин: §c") + round.get("mines").getAsInt());
-            statusLore.add((en ? "§7Multiplier: §e" : "§7Множитель: §e") + String.format(Locale.ROOT, "%.2fx", multX100 / 100.0));
-            statusLore.add((en ? "§7Cashout: §a" : "§7Выигрыш сейчас: §a") + ScoreboardRules.formatCoins(cashout));
-            statusLore.add((en ? "§7Opened: §f" : "§7Открыто: §f") + revealedMap.size() + " §8(min " + minSafe + ")");
-        } else if (isSettled) {
-            String outcome = round.has("outcome") && !round.get("outcome").isJsonNull() ? round.get("outcome").getAsString() : "";
-            long payout = round.get("payout").getAsLong();
-            if ("paid".equals(outcome)) {
-                statusLore.add((en ? "§aWon: §6+" : "§aПобеда: §6+") + ScoreboardRules.formatCoins(payout));
-            } else {
-                statusLore.add(en ? "§cLost: Hit TNT" : "§cПроигрыш: подрыв на динамите");
-            }
-        } else {
-            statusLore.add(en ? "§7Press Start to deal a new field." : "§7Нажмите Старт для новой игры.");
-        }
-        inv.setItem(7, casinoItem(Material.GOLD_INGOT, en ? "§6§lMinesweeper Status" : "§6§lСтатус игры", statusLore));
-
-        if (!isActive) {
-            inv.setItem(15, casinoItem(Material.RED_CONCRETE, en ? "§c- Bet" : "§c- Ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
-            inv.setItem(16, casinoItem(Material.SUNFLOWER, (en ? "§eBet: " : "§eСтавка: ") + ScoreboardRules.formatCoins(bet), List.of()));
-            inv.setItem(17, casinoItem(Material.LIME_CONCRETE, en ? "§a+ Bet" : "§a+ Ставка", List.of("§7" + ScoreboardRules.formatCoins(bet))));
-
-            inv.setItem(24, casinoItem(Material.RED_DYE, en ? "§c- Mines" : "§c- Мины", List.of("§7" + minesCount)));
-            inv.setItem(25, casinoItem(Material.TNT, (en ? "§cMines: " : "§cМин: ") + minesCount, List.of()));
-            inv.setItem(26, casinoItem(Material.LIME_DYE, en ? "§a+ Mines" : "§a+ Мины", List.of("§7" + minesCount)));
-
-            inv.setItem(34, casinoItem(Material.LIME_CONCRETE, en ? "§a§lSTART GAME" : "§a§lНАЧАТЬ ИГРУ",
-                List.of((en ? "§7Bet: §e" : "§7Ставка: §e") + ScoreboardRules.formatCoins(bet))));
-        } else {
-            int minSafe = round.get("min_safe").getAsInt();
-            long cashout = round.get("cashout").getAsLong();
-            boolean canCashout = revealedMap.size() >= minSafe;
-            inv.setItem(34, casinoItem(
-                canCashout ? Material.EMERALD_BLOCK : Material.GRAY_CONCRETE,
-                canCashout
-                    ? (en ? "§a§lCASHOUT (" + ScoreboardRules.formatCoins(cashout) + ")" : "§a§lЗАБРАТЬ (" + ScoreboardRules.formatCoins(cashout) + ")")
-                    : (en ? "§7Open " + (minSafe - revealedMap.size()) + " more cell(s)" : "§7Откройте ещё " + (minSafe - revealedMap.size()) + " кл."),
-                List.of()
-            ));
-        }
-
-        inv.setItem(52, casinoItem(Material.ARROW, en ? "§7← Back to Casino" : "§7← В меню казино", List.of()));
-    }
-
-    private void handleMinesweeperClick(Player player, MinesweeperHolder holder, int slot) {
-        if (holder.busy) return;
-        if (slot == 52) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
-            openCasinoHubGui(player, holder.balance);
-            return;
-        }
-        com.google.gson.JsonObject round = holder.round;
-        boolean isActive = round != null && "active".equals(round.has("status") ? round.get("status").getAsString() : "");
-        if (!isActive) {
-            if (slot == 15 && holder.betIndex > 0) {
-                holder.betIndex--;
-                renderMinesweeperGui(player, holder);
-            } else if (slot == 17 && holder.betIndex < CasinoRules.betSteps().length - 1) {
-                holder.betIndex++;
-                renderMinesweeperGui(player, holder);
-            } else if (slot == 24 && holder.minesPresetIndex > 0) {
-                holder.minesPresetIndex--;
-                renderMinesweeperGui(player, holder);
-            } else if (slot == 26 && holder.minesPresetIndex < ServerRules.current().mines().length - 1) {
-                holder.minesPresetIndex++;
-                renderMinesweeperGui(player, holder);
-            } else if (slot == 34) {
-                long bet = CasinoRules.betStep(holder.betIndex);
-                int mines = CasinoRules.minesPreset(holder.minesPresetIndex);
-                holder.busy = true;
-                UUID uuid = player.getUniqueId();
-                getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                    var body = new com.google.gson.JsonObject();
-                    body.addProperty("uuid", uuid.toString());
-                    body.addProperty("bet", bet);
-                    body.addProperty("mines", mines);
-                    var resp = post(internalBase + "/minigames/mines/start", body.toString(), requestTimeout);
-                    getServer().getScheduler().runTask(this, () -> {
-                        holder.busy = false;
-                        if (!player.isOnline()) return;
-                        if (resp == null || resp.statusCode() != 200) {
-                            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.9f, 0.9f);
-                            if (resp != null && resp.statusCode() == 402) {
-                                player.sendMessage(languages.tr(player,
-                                    "§c[Сапёр] §7Недостаточно монет в Веб-банке!",
-                                    "§c[Minesweeper] §7Insufficient Web Bank balance!"));
-                            } else {
-                                player.sendMessage(languages.tr(player,
-                                    "§c[Сапёр] §7Не удалось начать игру.",
-                                    "§c[Minesweeper] §7Failed to start game."));
-                            }
-                            return;
-                        }
-                        try {
-                            var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                            holder.round = json;
-                            holder.balance = json.get("balance").getAsLong();
-                            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
-                            renderMinesweeperGui(player, holder);
-                        } catch (Exception ignored) {}
-                    });
-                });
-            }
-            return;
-        }
-
-        String roundId = round.get("round_id").getAsString();
-        if (slot == 34) {
-            int minSafe = round.get("min_safe").getAsInt();
-            int opened = round.getAsJsonArray("revealed").size();
-            if (opened < minSafe) return;
-            holder.busy = true;
-            UUID uuid = player.getUniqueId();
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var body = new com.google.gson.JsonObject();
-                body.addProperty("uuid", uuid.toString());
-                body.addProperty("round_id", roundId);
-                var resp = post(internalBase + "/minigames/mines/cashout", body.toString(), requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    holder.busy = false;
-                    if (!player.isOnline()) return;
-                    if (resp != null && resp.statusCode() == 200) {
-                        try {
-                            var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                            holder.round = json;
-                            holder.balance = json.get("balance").getAsLong();
-                            long payout = json.get("payout").getAsLong();
-                            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.25f);
-                            player.sendMessage(languages.tr(player,
-                                "§a[Сапёр] §fВы забрали выигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет!",
-                                "§a[Minesweeper] §fCashed out §6+" + ScoreboardRules.formatCoins(payout) + " coins!"));
-                            renderMinesweeperGui(player, holder);
-                        } catch (Exception ignored) {}
-                    }
-                });
-            });
-            return;
-        }
-
-        int row = slot / 9;
-        int col = slot % 9;
-        if (row < 0 || row >= 5 || col < 0 || col >= 5) return;
-        int cell = row * 5 + col;
-        for (var el : round.getAsJsonArray("revealed")) {
-            if (el.getAsJsonObject().get("cell").getAsInt() == cell) return;
-        }
-        holder.busy = true;
-        UUID uuid = player.getUniqueId();
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            var body = new com.google.gson.JsonObject();
-            body.addProperty("uuid", uuid.toString());
-            body.addProperty("round_id", roundId);
-            body.addProperty("cell", cell);
-            var resp = post(internalBase + "/minigames/mines/reveal", body.toString(), requestTimeout);
-            getServer().getScheduler().runTask(this, () -> {
-                holder.busy = false;
-                if (!player.isOnline()) return;
-                if (resp != null && resp.statusCode() == 200) {
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(resp.body()).getAsJsonObject();
-                        holder.round = json;
-                        holder.balance = json.get("balance").getAsLong();
-                        String status = json.get("status").getAsString();
-                        String outcome = json.has("outcome") && !json.get("outcome").isJsonNull() ? json.get("outcome").getAsString() : "";
-                        if ("settled".equals(status) && "lost".equals(outcome)) {
-                            player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.0f);
-                            player.sendMessage(languages.tr(player, "§c[Сапёр] §7Бум! Вы попали на динамит.", "§c[Minesweeper] §7Boom! You hit TNT."));
-                        } else if ("settled".equals(status) && "paid".equals(outcome)) {
-                            long payout = json.get("payout").getAsLong();
-                            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.2f);
-                            player.sendMessage(languages.tr(player,
-                                "§a[Сапёр] §fПоле очищено! Выигрыш: §6+" + ScoreboardRules.formatCoins(payout) + " монет!",
-                                "§a[Minesweeper] §fField cleared! Won §6+" + ScoreboardRules.formatCoins(payout) + " coins!"));
-                        } else {
-                            player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
-                        }
-                        renderMinesweeperGui(player, holder);
-                    } catch (Exception ignored) {}
-                }
-            });
-        });
-    }
-
-    private void openRaidShopGui(Player player) {
-        openRaidShopGui(player, false);
-    }
-
-    void openRaidShopGui(Player player, boolean silent) {
-        UUID uuid = player.getUniqueId();
-        String lang = languages.getPlayerLang(player);
-        boolean en = Languages.isEnglish(lang);
-        if (!silent) {
-            player.sendMessage(en ? "§e[Raid] Opening Siege & Armory Depot..." : "§e[Рейд] Открытие оружейной...");
-        }
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            long coins = 0L;
-            var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
-            if (balResp != null && balResp.statusCode() == 200) {
-                coins = Accounts.parseBalanceCoins(balResp.body());
-            }
-            long finalCoins = coins;
-
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) return;
-
-                RaidShopHolder holder = new RaidShopHolder(finalCoins);
-                Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-                    Component.text(en ? "§8Siege & Raiding Armory" : "§8Оружейная и рейды"));
-                holder.setInventory(inv);
-
-                ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-                ItemMeta pm = pane.getItemMeta();
-                if (pm != null) {
-                    pm.displayName(Component.text(" "));
-                    pane.setItemMeta(pm);
-                }
-                for (int i = 0; i < 27; i++) {
-                    inv.setItem(i, pane.clone());
-                }
-
-                // Balance info header at slot 4
-                ItemStack bal = new ItemStack(Material.GOLD_INGOT);
-                ItemMeta bm = bal.getItemMeta();
-                if (bm != null) {
-                    bm.displayName(Component.text(en ? "§6§lYour Coin Balance" : "§6§lВаш баланс монет"));
-                    bm.lore(en ? List.of(
-                        Component.text(String.format(Locale.ROOT, "§7Available: §6%,d coins", finalCoins)),
-                        Component.text("§7Required reserve: §e" + ServerRules.reserve(true) + " coins"),
-                        Component.text("§7Blasted breaches auto-restore when raid expires!")
-                    ) : List.of(
-                        Component.text(String.format(Locale.ROOT, "§7В кармане: §6%,d монет", finalCoins)),
-                        Component.text("§7Несгораемый резерв: §e" + ServerRules.reserve(false) + " монет"),
-                        Component.text("§7Взорванные блоки восстанавливаются после рейда!")
-                    ));
-                    bal.setItemMeta(bm);
-                }
-                inv.setItem(4, bal);
-
-                // Slot 11: Breach Charge (10,000c)
-                ItemStack charge = customItems.createBreachChargeItem(1, lang);
-                ItemMeta cm = charge.getItemMeta();
-                if (cm != null) {
-                    List<Component> lore = new ArrayList<>();
-                    if (cm.hasLore() && cm.lore() != null) {
-                        lore.addAll(cm.lore());
-                    }
-                    lore.add(Component.text("§8-----------------------------"));
-                    lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins" : "§7Цена: §6%,d монет", RaidRules.chargePrice())));
-                    lore.add(Component.text(en ? "§7Unlocks enemy chests for 5 minutes." : "§7Открывает вражеские сундуки на 5 минут."));
-                    lore.add(Component.text(""));
-                    if (finalCoins >= RaidRules.chargePrice() + ServerRules.current().serviceReserve()) {
-                        lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите, чтобы купить!"));
-                    } else {
-                        lore.add(Component.text(en ? "§cInsufficient coins (" + ServerRules.reserve(true) + "c reserve required)" : "§cНедостаточно монет (нужен резерв " + ServerRules.reserve(false) + "м)"));
-                    }
-                    cm.lore(lore);
-                    charge.setItemMeta(cm);
-                }
-                inv.setItem(11, charge);
-
-                // Slot 13: 1x Raid TNT (4,000c)
-                ItemStack tnt1 = customItems.createRaidTntItem(1, lang);
-                ItemMeta t1m = tnt1.getItemMeta();
-                if (t1m != null) {
-                    List<Component> lore = new ArrayList<>();
-                    if (t1m.hasLore() && t1m.lore() != null) {
-                        lore.addAll(t1m.lore());
-                    }
-                    lore.add(Component.text("§8-----------------------------"));
-                    lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins §7(1 TNT)" : "§7Цена: §6%,d монет §7(1 шт.)", RaidRules.tntPrice())));
-                    lore.add(Component.text(en ? "§7Breaches enemy perimeter walls & doors." : "§7Пробивает стены и двери вражеского привата."));
-                    lore.add(Component.text(""));
-                    if (finalCoins >= RaidRules.tntPrice() + ServerRules.current().serviceReserve()) {
-                        lore.add(Component.text(en ? "§a§l▶ Click to Purchase 1x TNT" : "§a§l▶ Нажмите, чтобы купить 1 шт."));
-                    } else {
-                        lore.add(Component.text(en ? "§cInsufficient coins (" + ServerRules.reserve(true) + "c reserve required)" : "§cНедостаточно монет (нужен резерв " + ServerRules.reserve(false) + "м)"));
-                    }
-                    t1m.lore(lore);
-                    tnt1.setItemMeta(t1m);
-                }
-                inv.setItem(13, tnt1);
-
-                // Slot 15: 5x Raid TNT (75,000c)
-                ItemStack tnt5 = customItems.createRaidTntItem(5, lang);
-                ItemMeta t5m = tnt5.getItemMeta();
-                if (t5m != null) {
-                    List<Component> lore = new ArrayList<>();
-                    if (t5m.hasLore() && t5m.lore() != null) {
-                        lore.addAll(t5m.lore());
-                    }
-                    lore.add(Component.text("§8-----------------------------"));
-                    lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins §7(5 TNT bundle)" : "§7Цена: §6%,d монет §7(набор 5 шт.)", RaidRules.tntPrice() * 5)));
-                    lore.add(Component.text(en ? "§7Siege bundle to tear through fortified bases." : "§7Осадный набор для прорыва укреплённых баз."));
-                    lore.add(Component.text(""));
-                    if (finalCoins >= (RaidRules.tntPrice() * 5) + ServerRules.current().serviceReserve()) {
-                        lore.add(Component.text(en ? "§a§l▶ Click to Purchase 5x TNT" : "§a§l▶ Нажмите, чтобы купить 5 шт."));
-                    } else {
-                        lore.add(Component.text(en ? "§cInsufficient coins (" + ServerRules.reserve(true) + "c reserve required)" : "§cНедостаточно монет (нужен резерв " + ServerRules.reserve(false) + "м)"));
-                    }
-                    t5m.lore(lore);
-                    tnt5.setItemMeta(t5m);
-                }
-                inv.setItem(15, tnt5);
-
-                player.openInventory(inv);
-                player.playSound(player.getLocation(), Sound.ENTITY_TNT_PRIMED, 0.8f, 1.4f);
-            });
-        });
-    }
-
-    private void handleRaidShopClick(Player player, RaidShopHolder holder, int slot) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        if (slot == 11) {
-            if (holder.getCoinBalance() < RaidRules.chargePrice() + ServerRules.current().serviceReserve()) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
-                    en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase a Breach Charge!"
-                       : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки Пробивного заряда!",
-                    RaidRules.chargePrice() + ServerRules.current().serviceReserve()));
-                return;
-            }
-            raidCommand(player, new String[]{"buy"});
-            return;
-        }
-
-        if (slot == 13) {
-            long price = RaidRules.tntPrice();
-            if (holder.getCoinBalance() < price + ServerRules.current().serviceReserve()) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
-                    en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase Raid TNT!"
-                       : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки Рейдового динамита!",
-                    price + ServerRules.current().serviceReserve()));
-                return;
-            }
-            raidCommand(player, new String[]{"tnt", "1"});
-            return;
-        }
-
-        if (slot == 15) {
-            long price = RaidRules.tntPrice() * 5;
-            if (holder.getCoinBalance() < price + ServerRules.current().serviceReserve()) {
-                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-                player.sendMessage(String.format(Locale.ROOT,
-                    en ? "§c[Raid] You need %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase 5x Raid TNT bundle!"
-                       : "§c[Рейд] Нужно %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м) для покупки набора из 5 Рейдовых динамитов!",
-                    price + ServerRules.current().serviceReserve()));
-                return;
-            }
-            raidCommand(player, new String[]{"tnt", "5"});
-            return;
-        }
-    }
-
-    private void raidCommand(Player player, String[] args) {
-        String lang = languages.getPlayerLang(player);
-        boolean en = Languages.isEnglish(lang);
-        if (args.length == 0 || args[0].equalsIgnoreCase("gui") || args[0].equalsIgnoreCase("menu")) {
-            openRaidShopGui(player);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("help")) {
-            player.sendMessage(en ? "§6=== Base Raiding & Explosives ===" : "§6=== Рейды баз и взрывчатка ===");
-            player.sendMessage(String.format(Locale.ROOT, en ? "§e/raid buy §7— Buy a Breach Charge (%,d coins)" : "§e/raid buy §7— Купить Пробивной заряд (%,d монет)", RaidRules.chargePrice()));
-            player.sendMessage(String.format(Locale.ROOT, en ? "§e/raid tnt [amount] §7— Buy TNT for breaching walls (%,d coins each)" : "§e/raid tnt [кол-во] §7— Купить динамит для стен (%,d монет/шт.)", RaidRules.tntPrice()));
-            player.sendMessage(en ? "§eHow raiding works:" : "§eКак устроены рейды:");
-            player.sendMessage(en ? "§7• Place TNT against enemy bases to blast open doors, trapdoors, and walls!" : "§7• Ставьте рейдовый динамит у чужой базы, чтобы взрывать двери, люки и стены!");
-            player.sendMessage(en ? "§7• Arm a Breach Charge to unlock enemy chests for 5 minutes." : "§7• Активируйте Пробивной заряд, чтобы открыть чужие сундуки на 5 минут.");
-            player.sendMessage(en ? "§7• Without a raid you cannot open doors or chests. In a raid you can open only chests." : "§7• Без рейда двери и сундуки закрыты. Во время рейда открываются только сундуки.");
-            player.sendMessage(en ? "§a• 100% Auto-Regeneration: When 5m breach expires, blasted breach restores automatically!" : "§a• Авто-восстановление: через 5 мин после окончания рейда все блоки восстанавливаются!");
-            return;
-        }
-        if (args[0].equalsIgnoreCase("tnt") || (args[0].equalsIgnoreCase("buy") && args.length >= 2 && args[1].equalsIgnoreCase("tnt"))) {
-            int amount = 10;
-            if (args[0].equalsIgnoreCase("tnt") && args.length >= 2) {
-                try {
-                    amount = Integer.parseInt(args[1].trim());
-                } catch (Exception e) {
-                    player.sendMessage(en ? "[Raid] Usage: /raid tnt <1-64>" : "[Рейд] Использование: /raid tnt <1-64>");
-                    return;
-                }
-            } else if (args[0].equalsIgnoreCase("buy") && args.length >= 3) {
-                try {
-                    amount = Integer.parseInt(args[2].trim());
-                } catch (Exception e) {
-                    player.sendMessage(en ? "[Raid] Usage: /raid buy tnt <1-64>" : "[Рейд] Использование: /raid buy tnt <1-64>");
-                    return;
-                }
-            }
-            if (amount < 1 || amount > 64) {
-                player.sendMessage(en ? "[Raid] Amount must be between 1 and 64." : "[Рейд] Количество должно быть от 1 до 64.");
-                return;
-            }
-            int finalAmount = amount;
-            long expectedPrice = finalAmount * RaidRules.tntPrice();
-            player.sendMessage(String.format(Locale.ROOT, en ? "[Raid] Purchasing %dx TNT for %,d coins..." : "[Рейд] Покупаем %d шт. Рейдового динамита за %,d монет...", finalAmount, expectedPrice));
-            shopPurchases.startPurchase(player, "tnt", finalAmount, null);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("buy")) {
-            player.sendMessage(en ? "[Raid] Purchasing Breach Charge..." : "[Рейд] Покупаем Пробивной заряд...");
-            shopPurchases.startPurchase(player, "breach", 1, null);
-            return;
-        }
-        player.sendMessage(en ? "[Raid] Usage: /raid [buy|tnt|help]" : "[Рейд] Использование: /raid [buy|tnt|help]");
-    }
-
-    private void openMineConfirmGui(Player player) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        MineConfirmHolder holder = new MineConfirmHolder();
-        Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-            Component.text(en ? "§8Enter Mining Dimension?" : "§8Точно пойти в шахту?"));
-        holder.setInventory(inv);
-
-        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta pm = pane.getItemMeta();
-        if (pm != null) {
-            pm.displayName(Component.text(" "));
-            pane.setItemMeta(pm);
-        }
-        for (int i = 0; i < 27; i++) inv.setItem(i, pane.clone());
-
-        ItemStack confirm = new ItemStack(Material.LIME_CONCRETE);
-        ItemMeta cm = confirm.getItemMeta();
-        if (cm != null) {
-            cm.displayName(Component.text(en ? "§a§lEnter Mine" : "§a§lВойти в шахту"));
-            cm.lore(en ? List.of(
-                Component.text("§7Expedition duration: §e" + ExpeditionRules.minutes() + " minutes"),
-                Component.text("§7Cooldown after entry: §c" + ExpeditionRules.cooldownHours() + " hours")
-            ) : List.of(
-                Component.text("§7Длительность вылазки: §e" + ExpeditionRules.minutes() + " мин"),
-                Component.text("§7Перезарядка после входа: §c" + ExpeditionRules.cooldownHours() + " ч")
-            ));
-            confirm.setItemMeta(cm);
-        }
-        inv.setItem(11, confirm);
-
-        ItemStack info = new ItemStack(Material.DIAMOND_PICKAXE);
-        ItemMeta im = info.getItemMeta();
-        if (im != null) {
-            im.displayName(Component.text(en ? "§e§lEnter Mining Dimension?" : "§e§lТочно пойти в шахту?"));
-            im.lore(en ? List.of(
-                Component.text("§7Take a Prospector Pickaxe (/minershop)"),
-                Component.text("§7to harvest fuel crystals for privates.")
-            ) : List.of(
-                Component.text("§7Возьмите кирку старателя (/minershop)"),
-                Component.text("§7для добычи кристаллов топлива.")
-            ));
-            im.setEnchantmentGlintOverride(true);
-            info.setItemMeta(im);
-        }
-        inv.setItem(13, info);
-
-        ItemStack cancel = new ItemStack(Material.RED_CONCRETE);
-        ItemMeta xm = cancel.getItemMeta();
-        if (xm != null) {
-            xm.displayName(Component.text(en ? "§c§lCancel" : "§c§lОтмена"));
-            cancel.setItemMeta(xm);
-        }
-        inv.setItem(15, cancel);
-
-        player.openInventory(inv);
-        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
-    }
-
-    private void mineCommand(Player player, String[] args) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        if (args.length == 0 || args[0].equalsIgnoreCase("enter")) {
-            if (pvpCombat.isInPvpCombat(player)) {
-                player.sendMessage(en
-                    ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
-                    : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
-                return;
-            }
-            if (activeMineExpeditions.containsKey(player.getUniqueId())) {
-                player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
-                return;
-            }
-            openMineConfirmGui(player);
-            return;
-        }
-        if (args[0].equalsIgnoreCase("confirm")) {
-            executeMineEnter(player);
-            return;
-        }
-        mineCommandRest(player, args, en);
-    }
-
-    private void executeMineEnter(Player player) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        {
-            if (pvpCombat.isInPvpCombat(player)) {
-                player.sendMessage(en
-                    ? "§c[Mine] You cannot enter the Mining Dimension while in PvP combat!"
-                    : "§c[Шахта] Нельзя войти в шахту в режиме PvP!");
-                return;
-            }
-            UUID uuid = player.getUniqueId();
-            if (activeMineExpeditions.containsKey(uuid)) {
-                player.sendMessage(en ? "[Mine] You are already inside the Mining Dimension!" : "[Шахта] Вы уже находитесь в измерении шахты!");
-                return;
-            }
-            String username = player.getName();
-            player.sendMessage(en ? "[Mine] Checking expedition clearance..." : "[Шахта] Проверяем допуск к вылазке...");
-            getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                var response = post(internalBase + "/mine/enter",
-                    "{\"uuid\":\"" + uuid + "\",\"username\":\"" + jsonEscape(username) + "\"}", requestTimeout);
-                getServer().getScheduler().runTask(this, () -> {
-                    boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                    if (!player.isOnline() || pvpCombat.isInPvpCombat(player)) {
-                        if (player.isOnline()) {
-                            player.sendMessage(enNow
-                                ? "§c[Mine] Teleport cancelled: you entered PvP combat!"
-                                : "§c[Шахта] Телепорт отменён: вы вступили в PvP-бой!");
-                        }
-                        return;
-                    }
-                    if (response == null || response.statusCode() != 200) {
-                        player.sendMessage(enNow ? "[Mine] Cannot enter the mine right now. Try again shortly." : "[Шахта] Сейчас не удаётся войти в шахту. Попробуйте чуть позже.");
-                        return;
-                    }
-                    try {
-                        var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                        boolean allowed = json.get("allowed").getAsBoolean();
-                        if (!allowed) {
-                            long remaining = json.get("cooldown_remaining").getAsLong();
-                            player.sendMessage(enNow
-                                ? "§c[Mine] The Mining Dimension is on cooldown! Available in: §e" + ExpeditionRules.formatDuration(remaining) + "§c."
-                                : "§c[Шахта] Вылазка в шахту на перезарядке! Доступно через: §e" + ExpeditionRules.formatDuration(remaining) + "§c.");
-                            return;
-                        }
-                        World mineWorld = getServer().getWorld("mine_world");
-                        if (mineWorld == null) {
-                            player.sendMessage(enNow ? "[Mine] Mining world is not loaded. Contact operator." : "[Шахта] Мир шахты не загружен. Сообщите администратору.");
-                            return;
-                        }
-                        Location spawn = getSafeCaveSpawn(mineWorld);
-                        int spawnChunkX = spawn.getBlockX() >> 4;
-                        int spawnChunkZ = spawn.getBlockZ() >> 4;
-                        for (int cx = spawnChunkX - 1; cx <= spawnChunkX + 1; cx++) {
-                            for (int cz = spawnChunkZ - 1; cz <= spawnChunkZ + 1; cz++) {
-                                sanitizeMineChunk(mineWorld.getChunkAt(cx, cz));
-                            }
-                        }
-                        lightMineSpawnArea(mineWorld, spawn);
-                        clearHostileMobsNear(spawn, 30.0);
-                        mineReturnLocations.put(uuid, player.getLocation().clone());
-                        player.teleport(spawn);
-                        long expires = System.currentTimeMillis() + 300_000L;
-                        activeMineExpeditions.put(uuid, expires);
-                        var bossBar = net.kyori.adventure.bossbar.BossBar.bossBar(
-                            Component.text(enNow ? "⏳ [Mine Expedition] 05:00 remaining" : "⏳ [Вылазка в шахту] Осталось: 05:00"),
-                            1.0f,
-                            net.kyori.adventure.bossbar.BossBar.Color.BLUE,
-                            net.kyori.adventure.bossbar.BossBar.Overlay.PROGRESS
-                        );
-                        player.showBossBar(bossBar);
-                        expeditionBossBars.put(uuid, bossBar);
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-                        player.sendMessage(enNow ? "§a[Mine] Welcome to the Mining Caverns!" : "§a[Шахта] Добро пожаловать в добывающие пещеры!");
-                        player.sendMessage(enNow ? "§eYou have " + ExpeditionRules.minutes() + " minutes to harvest fuel crystals. Watch out for cave monsters!" : "§eУ вас есть " + ExpeditionRules.minutes() + " мин на добычу топливных кристаллов. Остерегайтесь монстров!");
-                        player.sendMessage(enNow ? "§7Type /mine leave at any time to return safely." : "§7Напишите /mine leave в любой момент, чтобы вернуться на поверхность.");
-                    } catch (Exception e) {
-                        player.sendMessage(enNow ? "[Mine] Error reading expedition clearance." : "[Шахта] Ошибка чтения ответа сервера.");
-                    }
-                });
-            });
-            return;
-        }
-    }
-
-    private void mineCommandRest(Player player, String[] args, boolean en) {
-        if (args[0].equalsIgnoreCase("time")) {
-            UUID uuid = player.getUniqueId();
-            Long expires = activeMineExpeditions.get(uuid);
-            if (expires != null) {
-                long left = Math.max(0, (expires - System.currentTimeMillis()) / 1000L);
-                player.sendMessage(en
-                    ? "§e[Mine] Expedition time remaining: §a" + ExpeditionRules.formatDuration(left)
-                    : "§e[Шахта] До конца вылазки осталось: §a" + ExpeditionRules.formatDuration(left));
-            } else {
-                getServer().getScheduler().runTaskAsynchronously(this, () -> {
-                    var response = get(internalBase + "/mine/status?uuid=" + uuid, requestTimeout);
-                    getServer().getScheduler().runTask(this, () -> {
-                        boolean enNow = Languages.isEnglish(languages.getPlayerLang(player));
-                        if (response == null || response.statusCode() != 200) {
-                            player.sendMessage(enNow ? "[Mine] Cannot check status right now." : "[Шахта] Не удалось проверить статус вылазки.");
-                            return;
-                        }
-                        try {
-                            var json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
-                            boolean allowed = json.get("allowed").getAsBoolean();
-                            if (allowed) {
-                                player.sendMessage(enNow ? "§a[Mine] Expedition is ready! Type /mine enter to start." : "§a[Шахта] Вылазка готова! Введите /mine enter, чтобы начать.");
-                            } else {
-                                long rem = json.get("cooldown_remaining").getAsLong();
-                                player.sendMessage(enNow ? "§e[Mine] Cooldown remaining: §c" + ExpeditionRules.formatDuration(rem) : "§e[Шахта] До следующей вылазки: §c" + ExpeditionRules.formatDuration(rem));
-                            }
-                        } catch (Exception ignored) {}
-                    });
-                });
-            }
-            return;
-        }
-        if (args[0].equalsIgnoreCase("leave")) {
-            UUID uuid = player.getUniqueId();
-            if (!activeMineExpeditions.containsKey(uuid)) {
-                player.sendMessage(en ? "[Mine] You are not currently in the Mining Dimension." : "[Шахта] Вы сейчас не в измерении шахты.");
-                return;
-            }
-            endMineExpedition(player, en ? "You returned safely to the surface." : "Вы благополучно вернулись на поверхность.");
-            return;
-        }
-        if (args[0].equalsIgnoreCase("shop")) {
-            minershopCommand(player, new String[]{});
-            return;
-        }
-        player.sendMessage(en ? "[Mine] Usage: /mine [enter|time|leave|shop]" : "[Шахта] Использование: /mine [enter|time|leave|shop]");
-    }
-
-    private void openMinerShopGui(Player player) {
-        UUID uuid = player.getUniqueId();
-        String lang = languages.getPlayerLang(player);
-        boolean en = Languages.isEnglish(lang);
-        player.sendMessage(en ? "§e[Miners] Opening Prospector Equipment shop..." : "§e[Шахтёры] Открытие мастерской старателя...");
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            long coins = 0L;
-            var balResp = post(internalBase + "/balance", "{\"uuid\":\"" + uuid + "\"}", requestTimeout);
-            if (balResp != null && balResp.statusCode() == 200) {
-                coins = Accounts.parseBalanceCoins(balResp.body());
-            }
-            long finalCoins = coins;
-
-            getServer().getScheduler().runTask(this, () -> {
-                if (!player.isOnline()) return;
-
-                MinerShopHolder holder = new MinerShopHolder(finalCoins);
-                Inventory inv = org.bukkit.Bukkit.createInventory(holder, 27,
-                    Component.text(en ? "§8Prospector Pickaxe Workshop" : "§8Мастерская кирок старателя"));
-                holder.setInventory(inv);
-
-                ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-                ItemMeta pm = pane.getItemMeta();
-                if (pm != null) {
-                    pm.displayName(Component.text(" "));
-                    pane.setItemMeta(pm);
-                }
-                for (int i = 0; i < 27; i++) {
-                    inv.setItem(i, pane.clone());
-                }
-
-                // Balance info header at slot 4
-                ItemStack bal = new ItemStack(Material.GOLD_INGOT);
-                ItemMeta bm = bal.getItemMeta();
-                if (bm != null) {
-                    bm.displayName(Component.text(en ? "§6§lYour Coin Balance" : "§6§lВаш баланс монет"));
-                    bm.lore(en ? List.of(
-                        Component.text(String.format(Locale.ROOT, "§7Available: §6%,d coins", finalCoins)),
-                        Component.text("§7Required reserve: §e" + ServerRules.reserve(true) + " coins"),
-                        Component.text("§7Pickaxes mine Fuel Crystals inside §e/mine§7!")
-                    ) : List.of(
-                        Component.text(String.format(Locale.ROOT, "§7В кармане: §6%,d монет", finalCoins)),
-                        Component.text("§7Несгораемый резерв: §e" + ServerRules.reserve(false) + " монет"),
-                        Component.text("§7Кирки добывают топливные кристаллы в §e/mine§7!")
-                    ));
-                    bal.setItemMeta(bm);
-                }
-                inv.setItem(4, bal);
-
-                // 4 Tiers: slots 10, 12, 14, 16
-                int[] slots = {10, 12, 14, 16};
-                for (int tier = 1; tier <= 4; tier++) {
-                    int slot = slots[tier - 1];
-                    ItemStack pickaxe = customItems.createProspectorPickaxeItem(tier, lang);
-                    long price = PickaxeRules.pickaxePrice(tier);
-                    long reserve = PickaxeRules.requiredReserve(tier);
-                    boolean canReclaim = destroyedPickaxes.getOrDefault(uuid, java.util.Set.of()).contains(tier);
-                    boolean canAfford = finalCoins >= price + reserve;
-
-                    ItemMeta meta = pickaxe.getItemMeta();
-                    if (meta != null) {
-                        List<Component> lore = new ArrayList<>();
-                        if (meta.hasLore() && meta.lore() != null) {
-                            lore.addAll(meta.lore());
-                        }
-                        lore.add(Component.text("§8-----------------------------"));
-                        if (canReclaim) {
-                            lore.add(Component.text(en ? "§b§l▶ Free Reclaim (Destroyed)!" : "§b§l▶ Бесплатно забрать (пропала)!"));
-                        } else {
-                            lore.add(Component.text(String.format(Locale.ROOT, en ? "§7Price: §6%,d coins" : "§7Цена: §6%,d монет", price)));
-                            lore.add(Component.text(""));
-                            if (canAfford) {
-                                lore.add(Component.text(en ? "§a§l▶ Click to Purchase!" : "§a§l▶ Нажмите, чтобы купить!"));
-                            } else {
-                                lore.add(Component.text(reserve > 0
-                                    ? (en ? "§cInsufficient coins (" + ServerRules.reserve(true) + "c reserve required)" : "§cНедостаточно монет (нужен резерв " + ServerRules.reserve(false) + "м)")
-                                    : (en ? "§cInsufficient coins" : "§cНедостаточно монет")));
-                            }
-                        }
-                        meta.lore(lore);
-                        pickaxe.setItemMeta(meta);
-                    }
-                    inv.setItem(slot, pickaxe);
-                }
-
-                player.openInventory(inv);
-                player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.2f);
-            });
-        });
-    }
-
-    private void handleMinerShopClick(Player player, MinerShopHolder holder, int slot) {
-        int tier = switch (slot) {
-            case 10 -> 1;
-            case 12 -> 2;
-            case 14 -> 3;
-            case 16 -> 4;
-            default -> 0;
-        };
-        if (tier == 0) return;
-
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        java.util.Set<Integer> lost = destroyedPickaxes.get(player.getUniqueId());
-        if (lost != null && lost.remove(tier)) {
-            saveDestroyedPickaxes();
-            player.closeInventory();
-            ItemStack reclaimed = customItems.createProspectorPickaxeItem(tier, languages.getPlayerLang(player), player.getUniqueId());
-            var leftovers = player.getInventory().addItem(reclaimed);
-            for (ItemStack leftover : leftovers.values()) {
-                player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-            }
-            player.saveData();
-            player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_NETHERITE, 1.0f, 1.2f);
-            player.sendMessage(en
-                ? "§b[Miners] You reclaimed your destroyed " + PickaxeRules.pickaxeName(tier, true) + " for free!"
-                : "§b[Шахтёры] Вы бесплатно восстановили пропавшую «" + PickaxeRules.pickaxeName(tier, false) + "»!");
-            return;
-        }
-        long price = PickaxeRules.pickaxePrice(tier);
-        long reserve = PickaxeRules.requiredReserve(tier);
-        if (holder.getCoinBalance() < price + reserve) {
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-            player.sendMessage(String.format(Locale.ROOT,
-                reserve > 0
-                    ? (en ? "§c[Miners] You need at least %,d coins (including " + ServerRules.reserve(true) + "c reserve) to purchase %s!"
-                          : "§c[Шахтёры] Нужно минимум %,d монет (с учётом резерва " + ServerRules.reserve(false) + "м), чтобы купить «%s»!")
-                    : (en ? "§c[Miners] You need at least %,d coins to purchase %s!"
-                          : "§c[Шахтёры] Нужно минимум %,d монет, чтобы купить «%s»!"),
-                price + reserve, PickaxeRules.pickaxeName(tier, en)));
-            return;
-        }
-
-        player.closeInventory();
-        minershopCommand(player, new String[]{"buy", String.valueOf(tier)});
-    }
-
-    private void minershopCommand(Player player, String[] args) {
-        boolean en = Languages.isEnglish(languages.getPlayerLang(player));
-        if (args.length == 0 || args[0].equalsIgnoreCase("gui") || args[0].equalsIgnoreCase("menu")) {
-            openMinerShopGui(player);
-            return;
-        }
-        if (args.length == 2 && args[0].equalsIgnoreCase("buy")) {
-            int tier;
-            try {
-                tier = Integer.parseInt(args[1].trim());
-                if (tier < 1 || tier > 4) throw new NumberFormatException();
-            } catch (Exception e) {
-                player.sendMessage(en ? "[Miners] Tier must be between 1 and 4." : "[Шахтёры] Уровень должен быть от 1 до 4.");
-                return;
-            }
-            player.sendMessage(en
-                ? "[Miners] Purchasing Tier " + tier + " Prospector Pickaxe..."
-                : "[Шахтёры] Покупаем кирку старателя " + tier + " ур....");
-            shopPurchases.startPurchase(player, "pickaxe", tier, null);
-            return;
-        }
-        player.sendMessage(en ? "[Miners] Usage: /minershop or /minershop buy <1-4>" : "[Шахтёры] Использование: /minershop или /minershop buy <1-4>");
-    }
-
     private void openCoreGui(Player player, PlacedPrivateBlock clickedCore) {
         PlacedPrivateBlock core = clickedCore.clusterPrimary != null ? clickedCore.clusterPrimary : clickedCore;
         int chunks = PrivateRules.radiusToChunks(core.radius);
@@ -7851,359 +4915,13 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         }
     }
 
-    private Location getSafeCaveSpawn(World world) {
-        return getRandomCaveSpawn(world);
-    }
-
-    private Location getRandomCaveSpawn(World world) {
-        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
-
-        for (int attempt = 0; attempt < 12; attempt++) {
-            // Pick a random direction and distance (250 to 4000 blocks from origin)
-            double angle = rng.nextDouble() * 2.0 * Math.PI;
-            double distance = 250.0 + rng.nextDouble() * 3750.0;
-            int centerX = (int) (distance * Math.cos(angle));
-            int centerZ = (int) (distance * Math.sin(angle));
-
-            // Sample random positions in this area
-            for (int sample = 0; sample < 16; sample++) {
-                int testX = centerX + rng.nextInt(-48, 49);
-                int testZ = centerZ + rng.nextInt(-48, 49);
-
-                world.getChunkAt(testX >> 4, testZ >> 4);
-
-                int surfaceY = world.getHighestBlockYAt(testX, testZ);
-                int startY = Math.min(surfaceY - 14, 45);
-                int endY = Math.max(world.getMinHeight() + 8, -55);
-
-                for (int y = startY; y >= endY; y--) {
-                    Location candidate = new Location(world, testX + 0.5, y, testZ + 0.5);
-                    if (isSafeCaveSpot(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-        }
-
-        // Fallback: If no open cavern was found after 12 attempts across the world,
-        // carve out a safe underground grotto at a new random location.
-        double angle = rng.nextDouble() * 2.0 * Math.PI;
-        double distance = 400.0 + rng.nextDouble() * 2600.0;
-        int cx = (int) (distance * Math.cos(angle));
-        int cz = (int) (distance * Math.sin(angle));
-        int cy = 12;
-
-        world.getChunkAt(cx >> 4, cz >> 4);
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
-                world.getBlockAt(cx + dx, cy - 1, cz + dz).setType(Material.DEEPSLATE);
-                for (int dy = 0; dy <= 3; dy++) {
-                    world.getBlockAt(cx + dx, cy + dy, cz + dz).setType(Material.CAVE_AIR);
-                }
-                world.getBlockAt(cx + dx, cy + 4, cz + dz).setType(Material.STONE);
-            }
-        }
-        world.getBlockAt(cx - 2, cy + 1, cz).setType(Material.TORCH);
-        world.getBlockAt(cx + 2, cy + 1, cz).setType(Material.TORCH);
-        world.getBlockAt(cx, cy + 1, cz - 2).setType(Material.TORCH);
-        world.getBlockAt(cx, cy + 1, cz + 2).setType(Material.TORCH);
-
-        return new Location(world, cx + 0.5, cy, cz + 0.5);
-    }
-
-    private boolean isSafeCaveSpot(Location loc) {
-        if (loc == null || loc.getWorld() == null) return false;
-        World w = loc.getWorld();
-        int x = loc.getBlockX();
-        int y = loc.getBlockY();
-        int z = loc.getBlockZ();
-        if (y <= w.getMinHeight() + 5 || y >= w.getMaxHeight() - 10) return false;
-
-        Block feet = w.getBlockAt(x, y, z);
-        Block head = w.getBlockAt(x, y + 1, z);
-        Block ground = w.getBlockAt(x, y - 1, z);
-
-        boolean feetAir = feet.getType().isAir() || feet.getType() == Material.CAVE_AIR;
-        boolean headAir = head.getType().isAir() || head.getType() == Material.CAVE_AIR;
-        if (!feetAir || !headAir) return false;
-
-        Material gType = ground.getType();
-        if (!gType.isSolid() || gType == Material.LAVA || gType == Material.WATER || gType == Material.BEDROCK || gType == Material.FIRE) {
-            return false;
-        }
-
-        // Check 1 block perimeter for lava or fire hazards
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                Material m = w.getBlockAt(x + dx, y, z + dz).getType();
-                Material below = w.getBlockAt(x + dx, y - 1, z + dz).getType();
-                if (m == Material.LAVA || below == Material.LAVA || m == Material.FIRE) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private void lightMineSpawnArea(World world, Location spawn) {
-        if (world == null || spawn == null) return;
-        int sx = spawn.getBlockX();
-        int sy = spawn.getBlockY();
-        int sz = spawn.getBlockZ();
-
-        for (int dx = -5; dx <= 5; dx += 2) {
-            for (int dz = -5; dz <= 5; dz += 2) {
-                int x = sx + dx;
-                int z = sz + dz;
-                for (int y = sy - 2; y <= sy + 4; y++) {
-                    Block block = world.getBlockAt(x, y, z);
-                    Block below = world.getBlockAt(x, y - 1, z);
-                    if ((block.getType().isAir() || block.getType() == Material.CAVE_AIR)
-                        && below.getType().isSolid()
-                        && below.getType() != Material.LAVA
-                        && below.getType() != Material.TORCH
-                        && below.getType() != Material.LANTERN) {
-                        block.setType(Material.TORCH);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    private void clearHostileMobsNear(Location loc, double radius) {
-        if (loc == null || loc.getWorld() == null) return;
-        for (org.bukkit.entity.Entity entity : loc.getWorld().getNearbyEntities(loc, radius, radius, radius)) {
-            if (entity instanceof org.bukkit.entity.Monster || entity instanceof org.bukkit.entity.Slime || entity instanceof org.bukkit.entity.Phantom) {
-                entity.remove();
-            }
-        }
-    }
-
-    private void sanitizeMineChunk(Chunk chunk) {
-        if (chunk == null || !chunk.getWorld().getName().equals("mine_world")) return;
-        var pdc = chunk.getPersistentDataContainer();
-        var key = new NamespacedKey(this, "ores_sanitized");
-        if (pdc.has(key, org.bukkit.persistence.PersistentDataType.BYTE)) {
-            return;
-        }
-        pdc.set(key, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-
-        int minHeight = Math.max(chunk.getWorld().getMinHeight(), -64);
-        int maxHeight = Math.min(chunk.getWorld().getMaxHeight(), 80);
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                for (int y = minHeight; y <= maxHeight; y++) {
-                    Block b = chunk.getBlock(x, y, z);
-                    Material type = b.getType();
-                    if (FuelRules.isNonFuelOre(type.name())) {
-                        boolean deep = type.name().contains("DEEPSLATE") || y < 0;
-                        b.setType(deep ? Material.DEEPSLATE : Material.STONE, false);
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Bedrock clients that join through Geyser predict their own block changes
-     * and only correct themselves when the server sends the real block back. A
-     * cancelled Bukkit event sends no correction, so a refused break leaves a
-     * client-side hole the server still has: the player then walks into the
-     * block and is pushed back out of it (Java clients roll the prediction back
-     * on their own). Hand the authoritative block back on every refusal.
-     */
-    private void resyncBlockForClient(Player player, Block block) {
-        if (player == null || block == null || !player.isOnline()) return;
-        player.sendBlockChange(block.getLocation(), block.getBlockData());
-    }
-
-    /**
-     * The same problem in reverse for a refused placement: the Bedrock client
-     * keeps the block it thinks it placed. The event fires before the server
-     * applies the change, so re-read the real block on the next tick instead of
-     * guessing what was there.
-     */
-    private void resyncBlockNextTick(Player player, Block block) {
-        if (player == null || block == null) return;
-        Location location = block.getLocation().clone();
-        getServer().getScheduler().runTask(this, () -> {
-            if (!player.isOnline() || location.getWorld() == null) return;
-            player.sendBlockChange(location, location.getBlock().getBlockData());
-        });
-    }
-
-    private final Map<UUID, java.util.Set<Integer>> destroyedPickaxes = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private void loadDestroyedPickaxes() {
-        java.io.File f = new java.io.File(getDataFolder(), "destroyed-pickaxes.yml");
-        if (!f.exists()) return;
-        try {
-            var cfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(f);
-            for (String key : cfg.getKeys(false)) {
-                try {
-                    UUID owner = UUID.fromString(key);
-                    java.util.Set<Integer> tiers = java.util.concurrent.ConcurrentHashMap.newKeySet();
-                    for (int t : cfg.getIntegerList(key)) {
-                        if (t >= 1 && t <= 4) tiers.add(t);
-                    }
-                    if (!tiers.isEmpty()) destroyedPickaxes.put(owner, tiers);
-                } catch (IllegalArgumentException ignored) {}
-            }
-        } catch (Exception e) {
-            getLogger().warning("Failed to load destroyed-pickaxes.yml: " + e.getMessage());
-        }
-    }
-
-    private void saveDestroyedPickaxes() {
-        try {
-            if (!getDataFolder().exists()) getDataFolder().mkdirs();
-            java.io.File f = new java.io.File(getDataFolder(), "destroyed-pickaxes.yml");
-            var cfg = new org.bukkit.configuration.file.YamlConfiguration();
-            for (var entry : destroyedPickaxes.entrySet()) {
-                if (!entry.getValue().isEmpty()) {
-                    cfg.set(entry.getKey().toString(), new ArrayList<>(entry.getValue()));
-                }
-            }
-            cfg.save(f);
-        } catch (Exception e) {
-            getLogger().warning("Failed to save destroyed-pickaxes.yml: " + e.getMessage());
-        }
-    }
-
-    private UUID getProspectorPickaxeOwner(ItemStack item) {
-        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
-        var pdc = item.getItemMeta().getPersistentDataContainer();
-        var key = new NamespacedKey(this, "prospector_owner");
-        String raw = pdc.get(key, org.bukkit.persistence.PersistentDataType.STRING);
-        if (raw == null || raw.isBlank()) return null;
-        try { return UUID.fromString(raw); } catch (IllegalArgumentException ignored) { return null; }
-    }
-
-    private void markProspectorPickaxeDestroyed(ItemStack item) {
-        int tier = getProspectorPickaxeTier(item);
-        if (tier < 1 || tier > 4) return;
-        UUID owner = getProspectorPickaxeOwner(item);
-        if (owner == null) return;
-        boolean added = destroyedPickaxes
-            .computeIfAbsent(owner, k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
-            .add(tier);
-        if (added) {
-            saveDestroyedPickaxes();
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onProspectorPickaxeDespawn(org.bukkit.event.entity.ItemDespawnEvent event) {
-        markProspectorPickaxeDestroyed(event.getEntity().getItemStack());
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onProspectorPickaxeItemDamage(org.bukkit.event.entity.EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof org.bukkit.entity.Item itemEntity)) return;
-        switch (event.getCause()) {
-            case LAVA, FIRE, FIRE_TICK, CONTACT, BLOCK_EXPLOSION, ENTITY_EXPLOSION, VOID, LIGHTNING ->
-                markProspectorPickaxeDestroyed(itemEntity.getItemStack());
-            default -> {}
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onProspectorPickaxeBreak(org.bukkit.event.player.PlayerItemBreakEvent event) {
-        markProspectorPickaxeDestroyed(event.getBrokenItem());
-    }
-
-    private int getProspectorPickaxeTier(ItemStack item) {
-        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return 0;
-        var pdc = item.getItemMeta().getPersistentDataContainer();
-        var key = new NamespacedKey(this, "prospector_tier");
-        return pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)
-            ? pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER)
-            : 0;
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
-    public void onProspectorBlockDamage(org.bukkit.event.block.BlockDamageEvent event) {
-        Player player = event.getPlayer();
-        int tier = getProspectorPickaxeTier(event.getItemInHand());
-        if (!PickaxeRules.canUseInWorld(tier, event.getBlock().getWorld().getName())) {
-            event.setCancelled(true);
-            player.sendActionBar(Component.text(languages.tr(player,
-                "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
-                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
-    public void onProspectorEntityDamage(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player attacker)) return;
-        int tier = getProspectorPickaxeTier(attacker.getInventory().getItemInMainHand());
-        if (!PickaxeRules.canUseInWorld(tier, attacker.getWorld().getName())) {
-            event.setCancelled(true);
-            attacker.sendActionBar(Component.text(languages.tr(attacker,
-                "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
-                "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
-    public void onProspectorEnchant(EnchantItemEvent event) {
-        if (getProspectorPickaxeTier(event.getItem()) > 0) {
-            event.setCancelled(true);
-            event.getEnchanter().sendMessage(languages.tr(event.getEnchanter(),
-                "§c[Шахта] Кирки старателя нельзя зачаровывать!",
-                "§c[Mine] Prospector pickaxes cannot be enchanted!"));
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onProspectorCraft(org.bukkit.event.inventory.PrepareItemCraftEvent event) {
-        for (ItemStack item : event.getInventory().getMatrix()) {
-            if (getProspectorPickaxeTier(item) > 0) {
-                event.getInventory().setResult(null);
-                return;
-            }
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onProspectorAnvil(org.bukkit.event.inventory.PrepareAnvilEvent event) {
-        for (ItemStack item : event.getInventory().getContents()) {
-            if (getProspectorPickaxeTier(item) > 0) {
-                event.setResult(null);
-                return;
-            }
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onProspectorGrindstone(org.bukkit.event.inventory.PrepareGrindstoneEvent event) {
-        for (ItemStack item : event.getInventory().getContents()) {
-            if (getProspectorPickaxeTier(item) > 0) {
-                event.setResult(null);
-                return;
-            }
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onProspectorSmithing(org.bukkit.event.inventory.PrepareSmithingEvent event) {
-        for (ItemStack item : event.getInventory().getContents()) {
-            if (getProspectorPickaxeTier(item) > 0) {
-                event.setResult(null);
-                return;
-            }
-        }
-    }
-
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onPrivateBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
         Block block = event.getBlock();
         if (!isAuthenticated(player)) {
             event.setCancelled(true);
-            resyncBlockForClient(player, block);
+            mining.resyncBlockForClient(player, block);
             return;
         }
         String worldName = block.getWorld().getName();
@@ -8211,10 +4929,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (worldName.equals("mine_world")) {
             int oreTier = FuelRules.oreTier(block.getType().name());
             if (oreTier > 0) {
-                int pickaxeTier = getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
+                int pickaxeTier = mining.getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
                 if (!PickaxeRules.canMineTier(pickaxeTier, oreTier)) {
                     event.setCancelled(true);
-                    resyncBlockForClient(player, block);
+                    mining.resyncBlockForClient(player, block);
                     boolean en = Languages.isEnglish(languages.getPlayerLang(player));
                     player.sendMessage(en
                         ? "§c[Mine] You need a " + PickaxeRules.pickaxeName(oreTier, true) + " to extract this fuel crystal!"
@@ -8239,7 +4957,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             }
             if (block.getType() == Material.BEDROCK) {
                 event.setCancelled(true);
-                resyncBlockForClient(player, block);
+                mining.resyncBlockForClient(player, block);
                 return;
             }
             // Allow breaking to navigate the cavern, but drop no items and give no exp!
@@ -8248,10 +4966,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return;
         }
 
-        int heldProspectorTier = getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
+        int heldProspectorTier = mining.getProspectorPickaxeTier(player.getInventory().getItemInMainHand());
         if (!PickaxeRules.canUseInWorld(heldProspectorTier, worldName)) {
             event.setCancelled(true);
-            resyncBlockForClient(player, block);
+            mining.resyncBlockForClient(player, block);
             player.sendActionBar(Component.text(languages.tr(player,
                 "§c[Шахта] Кирки старателя работают только в измерении шахты (/mine)!",
                 "§c[Mine] Prospector pickaxes only work in the Mining Dimension (/mine)!")));
@@ -8262,7 +4980,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         if (core != null) {
             if (!core.ownerUuid.equals(player.getUniqueId())) {
                 event.setCancelled(true);
-                resyncBlockForClient(player, block);
+                mining.resyncBlockForClient(player, block);
                 player.sendMessage(languages.tr(player,
                     "§c[Приват] Только владелец (" + core.ownerName + ") может снять это ядро привата!",
                     "§c[Protected] Only the owner (" + core.ownerName + ") can dismantle this protection core!"));
@@ -8317,7 +5035,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return;
             }
             event.setCancelled(true);
-            resyncBlockForClient(player, block);
+            mining.resyncBlockForClient(player, block);
             if (breach != null) {
                 player.sendActionBar(Component.text(languages.tr(player,
                     "§c[Рейд] Можно ломать только блоки, которые вы сами поставили во время рейда!",
@@ -8336,14 +5054,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         Block block = event.getBlockPlaced();
         if (!isAuthenticated(player)) {
             event.setCancelled(true);
-            resyncBlockNextTick(player, block);
+            mining.resyncBlockNextTick(player, block);
             return;
         }
         String worldName = block.getWorld().getName();
 
         if (worldName.equals("mine_world")) {
             event.setCancelled(true);
-            resyncBlockNextTick(player, block);
+            mining.resyncBlockNextTick(player, block);
             player.sendMessage(languages.tr(player,
                 "§c[Шахта] Нельзя ставить блоки в измерении шахты!",
                 "§c[Mine] You cannot place blocks in the Mining Dimension!"));
@@ -8355,7 +5073,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             var pdc = item.getItemMeta().getPersistentDataContainer();
             if (pdc.has(new NamespacedKey(this, "breach_charge"), org.bukkit.persistence.PersistentDataType.BYTE)) {
                 event.setCancelled(true);
-                resyncBlockNextTick(player, block);
+                mining.resyncBlockNextTick(player, block);
                 return;
             }
             int blockIndex = customItems.getProtectionCoreIndex(item);
@@ -8363,7 +5081,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 UUID itemOwner = customItems.getProtectionCoreOwner(item);
                 if (itemOwner != null && !itemOwner.equals(player.getUniqueId())) {
                     event.setCancelled(true);
-                    resyncBlockNextTick(player, block);
+                    mining.resyncBlockNextTick(player, block);
                     item.setAmount(0);
                     player.sendMessage(languages.tr(player,
                         "§c[Приват] Это чужое Ядро привата — оно привязано к владельцу.",
@@ -8373,7 +5091,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
 
                 if (!privateOwnershipLoaded) {
                     event.setCancelled(true);
-                    resyncBlockNextTick(player, block);
+                    mining.resyncBlockNextTick(player, block);
                     loadAllPlacedPrivateBlocks();
                     player.sendMessage(languages.tr(player,
                         "§e[Приват] Данные приватов загружаются, повторите установку через пару секунд.",
@@ -8384,7 +5102,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 OwnedPrivateMeta ownedMeta = ownedPrivateBlocks.get(player.getUniqueId() + ":" + blockIndex);
                 if (ownedMeta == null) {
                     event.setCancelled(true);
-                    resyncBlockNextTick(player, block);
+                    mining.resyncBlockNextTick(player, block);
                     item.setAmount(0);
                     player.sendMessage(languages.tr(player,
                         "§c[Приват] У вас не куплено Ядро привата #" + blockIndex + "! Купите его через /ps buy.",
@@ -8404,7 +5122,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 if (overlapping != null) {
                     event.setCancelled(true);
-                    resyncBlockNextTick(player, block);
+                    mining.resyncBlockNextTick(player, block);
                     player.sendMessage(languages.tr(player,
                         "§c[Приват] Нельзя ставить ядро так близко к привату игрока " + overlapping.ownerName + " (зоны пересекаются)!",
                         "§c[Private] You cannot place a core whose protection zone overlaps " + overlapping.ownerName + "'s territory!"));
@@ -8416,7 +5134,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     World oldW = getServer().getWorld(alreadyPlaced.world);
                     if (oldW != null && oldW.getBlockAt(alreadyPlaced.x, alreadyPlaced.y, alreadyPlaced.z).getType() == Material.LODESTONE) {
                         event.setCancelled(true);
-                        resyncBlockNextTick(player, block);
+                        mining.resyncBlockNextTick(player, block);
                         player.sendMessage(String.format(Locale.ROOT,
                             languages.tr(player,
                                 "§c[Приват] Ваше Ядро привата #%d уже стоит в %s (%d, %d, %d)! Сначала снимите его.",
@@ -8456,7 +5174,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 }
                 updateOwnedMetaFromBlock(pb);
                 syncPrivatePlacementAsync(pb, "place");
-                questProgress(player, "starter_private", 8, 1);
+                questLog.questProgress(player, "starter_private", 8, 1);
                 block.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0.5, 0.5, 0.5), 25);
                 player.playSound(loc, org.bukkit.Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.0f);
                 if (pb.clusterCoreCount > 1 && pb.clusterPrimary != null) {
@@ -8485,7 +5203,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             boolean underRaid = pb != null && activeBreaches.containsKey(pb.id);
             if (!PrivateRules.canPlaceRaidTnt(inZone, isMember, underRaid)) {
                 event.setCancelled(true);
-                resyncBlockNextTick(player, block);
+                mining.resyncBlockNextTick(player, block);
                 if (!inZone) {
                     player.sendMessage(languages.tr(player,
                         "§c[Рейд] Рейдовый динамит можно ставить только в чужом привате во время рейда!",
@@ -8522,7 +5240,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             if (breach != null) {
                 if (block.getType() == Material.TNT) {
                     event.setCancelled(true);
-                    resyncBlockNextTick(player, block);
+                    mining.resyncBlockNextTick(player, block);
                     player.sendMessage(languages.tr(player,
                         "§c[Рейд] Для рейда используйте Рейдовый динамит (/raid)!",
                         "§c[Raid] Use Raid TNT (/raid) during a raid!"));
@@ -8564,14 +5282,14 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                     return;
                 }
                 event.setCancelled(true);
-                resyncBlockNextTick(player, block);
+                mining.resyncBlockNextTick(player, block);
                 player.sendActionBar(Component.text(languages.tr(player,
                     "§c[Рейд] Этот блок нельзя ставить во время рейда!",
                     "§c[Raid] This block cannot be placed during a raid!")));
                 return;
             }
             event.setCancelled(true);
-            resyncBlockNextTick(player, block);
+            mining.resyncBlockNextTick(player, block);
             player.sendActionBar(Component.text(languages.tr(player,
                 "§c[Приват] Территория игрока " + pb.ownerName + "! Строить нельзя без рейда.",
                 "§c[Protected] Zone owned by " + pb.ownerName + "! Cannot build or place blocks without a raid.")));
@@ -8952,62 +5670,6 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 event.setCancelled(true);
                 return;
             }
-        }
-    }
-
-    @EventHandler
-    public void onMineChunkLoad(org.bukkit.event.world.ChunkLoadEvent event) {
-        if (event.getWorld().getName().equals("mine_world")) {
-            sanitizeMineChunk(event.getChunk());
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
-    public void onMineBucketEmpty(PlayerBucketEmptyEvent event) {
-        Player player = event.getPlayer();
-        if (!isAuthenticated(player)) {
-            event.setCancelled(true);
-            return;
-        }
-        if (event.getBlock().getWorld().getName().equals("mine_world")) {
-            event.setCancelled(true);
-            player.sendActionBar(Component.text(languages.tr(player,
-                "§c[Шахта] Нельзя разливать жидкости в измерении шахты!",
-                "§c[Mine] You cannot place liquids in the Mining Dimension!")));
-            return;
-        }
-        Block targetBlock = event.getBlock();
-        PlacedPrivateBlock pb = getProtectingBlock(targetBlock.getLocation());
-        if (pb == null) {
-            pb = getProtectingBlock(event.getBlockClicked().getLocation());
-        }
-        if (pb != null && !canAccessZone(player.getUniqueId(), pb)) {
-            ActiveBreach breach = activeBreaches.get(pb.id);
-            if (breach == null) {
-                event.setCancelled(true);
-                player.sendActionBar(Component.text(languages.tr(player,
-                    "§c[Приват] Территория игрока " + pb.ownerName + "!",
-                    "§c[Protected] Zone owned by " + pb.ownerName + "!")));
-                return;
-            }
-            if (getPlacedCoreAt(targetBlock.getLocation()) != null
-                    || PrivateRules.isIndestructibleCoreMaterial(targetBlock.getType().name())) {
-                event.setCancelled(true);
-                return;
-            }
-            String targetKey = blockKey(targetBlock.getLocation());
-            if (PrivateRules.isRaidLootContainer(targetBlock.getType().name())
-                    && !breach.raiderPlacedBlocks.containsKey(targetKey)) {
-                event.setCancelled(true);
-                return;
-            }
-            Material curType = targetBlock.getType();
-            if (!curType.isAir() && curType != Material.CAVE_AIR && curType != Material.VOID_AIR
-                    && !breach.raiderPlacedBlocks.containsKey(targetKey)) {
-                breach.recordIfAbsent(targetKey, new BreachedBlock(targetBlock.getLocation().clone(), targetBlock.getBlockData().clone()));
-            }
-            breach.raiderPlacedBlocks.put(targetKey, targetBlock.getLocation().clone());
-            breach.raiderPlacedBy.put(targetKey, player.getUniqueId());
         }
     }
 
@@ -9481,39 +6143,11 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         activeGuiClickedCores.remove(event.getPlayer().getUniqueId());
     }
 
-    @EventHandler
-    public void onMinePlayerQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
-        UUID uuid = player.getUniqueId();
-        playerScoreboards.remove(uuid);
-        cachedBalances.remove(uuid);
-        scoreboardDisabled.remove(uuid);
-        lastDmPartner.remove(uuid);
-        if (activeMineExpeditions.containsKey(uuid)) {
-            endMineExpedition(player, null);
-        }
-        for (ActiveBreach breach : activeBreaches.values()) {
-            boolean removedViewer = breach.bossBarViewers.remove(player.getUniqueId());
-            Boolean wasEn = breach.bossBarViewerEn.remove(player.getUniqueId());
-            if (removedViewer || wasEn != null) {
-                player.hideBossBar(breach.raidBossBar);
-                player.hideBossBar(breach.raidBossBarEn);
-            }
-        }
-    }
-
-    @EventHandler(priority = EventPriority.NORMAL)
-    public void onPlayerItemDamage(org.bukkit.event.player.PlayerItemDamageEvent event) {
-        if (event.getPlayer().getWorld().getName().equals("mine_world")) {
-            event.setCancelled(true);
-        }
-    }
-
     // --- Live Web & In-Game Chat Integration ---
 
     private final java.util.concurrent.ConcurrentLinkedQueue<ChatSyncItem> outgoingChatQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final java.util.concurrent.ConcurrentLinkedQueue<DmSyncItem> outgoingDmQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
-    private final Map<UUID, String> lastDmPartner = new ConcurrentHashMap<>();
+    final Map<UUID, String> lastDmPartner = new ConcurrentHashMap<>();
     volatile List<String> cachedOnlineAuthUuids = List.of();
 
     /** Chat waiting while the panel is down. Enough for a long outage, still bounded. */

@@ -44,7 +44,7 @@ final class BankMenu implements Listener {
             // Flush this player's earnings before reading the shared balance. If
             // synchronisation fails, never show a plausible but stale number.
             synchronized (plugin.flushLock) {
-                if (plugin.statistics.flush(uuid, plugin.requestTimeout) && plugin.flushEconomy(plugin.requestTimeout)) {
+                if (plugin.statistics.flush(uuid, plugin.requestTimeout) && plugin.economy.flushEconomy(plugin.requestTimeout)) {
                     HttpResponse<String> response = plugin.post(plugin.balanceUrl,
                         "{\"uuid\":\"" + uuid + "\"}", plugin.requestTimeout);
                     if (response != null && response.statusCode() == 200) {

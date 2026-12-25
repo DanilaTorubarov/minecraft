@@ -208,7 +208,7 @@ final class Hud {
             String pingDot = ping < 60 ? "<color:#4ade80>●</color>" : "<color:#facc15>▲</color>";
 
             String timeStr = mskTime + (en ? " MSK" : " МСК");
-            String questHud = plugin.formatActiveQuestHud(p, en, 24);
+            String questHud = plugin.questLog.formatActiveQuestHud(p, en, 24);
             String questLine = questHud != null
                     ? "<color:#94a3b8>" + (en ? "Active Quest:" : "Активный квест:") + "</color> " + questHud + "<newline>"
                     : "";
@@ -451,7 +451,7 @@ final class Hud {
             ? "<color:#38bdf8>●</color> <color:#fde047><bold>" + ScoreboardRules.formatCoins(bal) + " ⛁</bold></color>"
             : "<color:#38bdf8>●</color> <color:#94a3b8>...</color>");
 
-        String questHud = plugin.formatActiveQuestHud(player, plugin.languages.isEnglish(player), 14);
+        String questHud = plugin.questLog.formatActiveQuestHud(player, plugin.languages.isEnglish(player), 14);
         if (questHud != null) {
             lines.add("<color:#fbbf24>★</color> " + questHud);
         }
