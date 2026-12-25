@@ -216,14 +216,14 @@ final class HelpMenu {
             case "mine" -> en ? List.of(
                 "The mine is a separate world with fuel crystals for your core.",
                 "!Leave valuables at home: if you die there, you lose everything you carry.",
-                "/minershop — buy a pickaxe, from " + pick + " coins",
+                "/minershop — buy a pickaxe, from " + pick + " coins. After a death in the mine, take yours back here for free",
                 "/mine — enter for " + minutes + " minutes, once every " + hours + " hours",
                 "/mine leave — come back early",
                 "Copper gives level 1 crystals, lapis 2, redstone 3, amethyst 4. The pickaxe must be of the same level or higher."
             ) : List.of(
                 "Шахта — отдельный мир с топливными кристаллами для ядра.",
                 "!Оставьте ценные вещи дома: если вы там погибнете, пропадёт всё, что с собой.",
-                "/minershop — купить кирку, от " + pick + " монет",
+                "/minershop — купить кирку, от " + pick + " монет. Если погибли в шахте, свою можно бесплатно забрать здесь",
                 "/mine — войти на " + minutes + " мин, раз в " + hours + " ч",
                 "/mine leave — выйти раньше",
                 "Медь даёт кристаллы 1-го уровня, лазурит — 2-го, редстоун — 3-го, аметист — 4-го. Уровень кирки должен быть не ниже.");

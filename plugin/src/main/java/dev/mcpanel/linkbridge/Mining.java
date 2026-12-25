@@ -611,19 +611,25 @@ final class Mining implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onProspectorPickaxeDespawn(org.bukkit.event.entity.ItemDespawnEvent event) {
-        markProspectorPickaxeDestroyed(event.getEntity().getItemStack());
+    /** Only when the item is really gone: a burnt pickaxe that survived can still be picked up. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onProspectorPickaxeGone(org.bukkit.event.entity.EntityRemoveEvent event) {
+        if (event.getEntity() instanceof org.bukkit.entity.Item item
+            && PickaxeRules.goneForGood(event.getCause().name())) {
+            markProspectorPickaxeDestroyed(item.getItemStack());
+        }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onProspectorPickaxeItemDamage(org.bukkit.event.entity.EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof org.bukkit.entity.Item itemEntity)) return;
-        switch (event.getCause()) {
-            case LAVA, FIRE, FIRE_TICK, CONTACT, BLOCK_EXPLOSION, ENTITY_EXPLOSION, VOID, LIGHTNING ->
-                markProspectorPickaxeDestroyed(itemEntity.getItemStack());
-            default -> {}
+    /** A death in the mine takes everything, but the workshop gives the pickaxes back.
+     * @return whether at least one pickaxe can be reclaimed by the player who died */
+    boolean keepPickaxesForReclaim(Player player) {
+        boolean own = false;
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (getProspectorPickaxeTier(item) == 0) continue;
+            markProspectorPickaxeDestroyed(item);
+            own |= player.getUniqueId().equals(getProspectorPickaxeOwner(item));
         }
+        return own;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

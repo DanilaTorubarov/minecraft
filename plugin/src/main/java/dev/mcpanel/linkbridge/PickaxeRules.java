@@ -41,6 +41,15 @@ public final class PickaxeRules {
         return pickaxeTier >= oreTier;
     }
 
+    /** Whether an item entity removed for this reason (EntityRemoveEvent.Cause) no longer exists
+     * anywhere. A pickup, a merge or an unloaded chunk keeps the item. */
+    static boolean goneForGood(String removeCause) {
+        return switch (removeCause) {
+            case "DEATH", "DESPAWN", "EXPLODE", "OUT_OF_WORLD" -> true;
+            default -> false;
+        };
+    }
+
     public static boolean canUseInWorld(int pickaxeTier, String worldName) {
         if (pickaxeTier <= 0) return true;
         return "mine_world".equals(worldName);
