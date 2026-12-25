@@ -22,6 +22,8 @@ import {
   formatFuelTime,
   radiusToChunks,
   crystalsAvailable,
+  crystalsThatFit,
+  fillAmount,
   type FuelCrystalInfo,
 } from '../lib/fuel'
 import { isFuelCriticallyLow } from '../lib/parcels'
@@ -67,6 +69,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   const [actionError, setActionError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [submittingSlot, setSubmittingSlot] = useState<number | null>(null)
+  /** What the player typed, by core and slot. Untouched means as many as fit. */
+  const [fillAmounts, setFillAmounts] = useState<Record<string, string>>({})
   const [withdrawingKey, setWithdrawingKey] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [memberInputs, setMemberInputs] = useState<Record<number, string>>({})
@@ -190,18 +194,19 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
     }
   }
 
-  const handleDeposit = async (blockIndex: number, slotIndex: number, crystalName: string, hours: number | string) => {
+  const handleDeposit = async (blockIndex: number, slotIndex: number, amount: number, crystalName: string, key: string) => {
     if (syncBusy) return
     setSubmittingSlot(slotIndex)
     setActionError('')
     setActionMessage('')
     try {
-      const result = await depositPrivateFuel(uuid, blockIndex, slotIndex)
+      const result = await depositPrivateFuel(uuid, blockIndex, slotIndex, amount)
+      setFillAmounts((all) => Object.fromEntries(Object.entries(all).filter(([other]) => other !== key)))
       playSound('done')
       invalidateServerData('stats')
       if (result.status === 'pending') {
         setActionMessage(
-          t('privates.okDepositPending', { crystal: crystalName, hours, index: blockIndex }),
+          t('privates.okDepositPending', { count: result.amount ?? amount, crystal: crystalName, hours: result.added_seconds / 3600, index: blockIndex }),
         )
         window.setTimeout(() => { void refreshData() }, 2500)
       } else {
@@ -209,7 +214,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
           t('privates.okDepositDone', {
             crystal: crystalName,
             index: blockIndex,
-            hours,
+            count: result.amount ?? amount,
             added: Math.round(result.added_seconds / 3600),
             size: result.size,
           }),
@@ -758,24 +763,51 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                     </span>
                     {fuelCrystals.length > 0 ? (
                       <div style={{ display: 'grid', gap: '6px' }}>
-                        {fuelCrystals.map(({ slot, info }) => {
+                        {fuelCrystals.map(({ slot, item, info }) => {
                           const crystalLabel = t(`privates.crystal.${info.tier}`)
+                          // Cores that stand together share the tank of the first one.
+                          const tank = ownedMap.get(cluster?.primaryIndex ?? index) ?? block
+                          const stored = [tank.tier_1_seconds, tank.tier_2_seconds, tank.tier_3_seconds, tank.tier_4_seconds][info.tier - 1] ?? 0
+                          const most = Math.min(item.amount || 1, crystalsThatFit(rules, stored, info.tier))
+                          const key = `${index}-${slot}`
+                          const typed = fillAmounts[key]
+                          const amount = fillAmount(typed, most)
+                          const perCrystal = crystalHours(rules, info.tier)
+                          const hours = typeof perCrystal === 'number' && amount ? perCrystal * amount : UNKNOWN
                           return (
-                          <button
-                            key={slot}
-                            className="btn btn-quiet"
-                            disabled={syncBusy}
-                            onClick={() => void handleDeposit(block.block_index, slot, crystalLabel, crystalHours(rules, info.tier))}
-                            style={{ justifyContent: 'space-between', textAlign: 'left' }}
-                          >
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <img src={getFuelTierIcon(info.tier)} alt="" style={{ width: '16px', height: '16px', objectFit: 'contain' }} />
-                              <strong>{t('privates.depositPlus', { hours: crystalHours(rules, info.tier) })}</strong> {crystalLabel}
-                            </span>
-                            <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                              {submittingSlot === slot ? t('privates.depositingBtn') : t('privates.depositBtn')}
-                            </span>
-                          </button>
+                            <div key={slot} className="fuel-fill">
+                              <span className="fuel-fill-name">
+                                <img src={getFuelTierIcon(info.tier)} alt="" />
+                                <strong>{crystalLabel}</strong>
+                                <span className="muted">×{item.amount || 1}</span>
+                              </span>
+                              {most === 0 ? (
+                                <span className="muted">{t('privates.tankFull')}</span>
+                              ) : (
+                                <>
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={1}
+                                    max={most}
+                                    value={typed ?? most}
+                                    disabled={syncBusy}
+                                    aria-label={t('privates.fillAmount', { crystal: crystalLabel })}
+                                    onChange={(event) => setFillAmounts((all) => ({ ...all, [key]: event.target.value }))}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn"
+                                    disabled={syncBusy || !amount}
+                                    onClick={() => void handleDeposit(block.block_index, slot, amount, crystalLabel, key)}
+                                  >
+                                    {submittingSlot === slot
+                                      ? t('privates.depositingBtn')
+                                      : t('privates.fillBtn', { count: amount || UNKNOWN, hours })}
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           )
                         })}
                       </div>

@@ -89,7 +89,12 @@ final class PrivateGuard implements Listener {
                     return;
                 }
                 event.setCancelled(true);
-                block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), plugin.customItems.createFuelCrystalItem(oreTier, plugin.languages.getPlayerLang(player)));
+                // At the player's feet: bedrock takes the ore's place, and an item inside a block is
+                // pushed up, never down, so a crystal from the ceiling vanished into the rock.
+                var crystal = player.getWorld().dropItem(player.getLocation(),
+                    plugin.customItems.createFuelCrystalItem(oreTier, plugin.languages.getPlayerLang(player)));
+                crystal.setVelocity(new org.bukkit.util.Vector());
+                crystal.setPickupDelay(0);
                 block.getWorld().playSound(block.getLocation(), org.bukkit.Sound.BLOCK_AMETHYST_CLUSTER_BREAK, 1.0f, 1.0f);
                 long cooldownMs = switch (oreTier) {
                     case 1 -> 30_000L;

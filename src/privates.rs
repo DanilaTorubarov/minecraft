@@ -998,6 +998,8 @@ pub(crate) async fn update_player_private_members(
 #[derive(serde::Deserialize)]
 pub(crate) struct DepositFuelInput {
     pub(crate) slot: usize,
+    #[serde(default = "default_amount_one")]
+    pub(crate) amount: i32,
 }
 
 pub(crate) fn detect_fuel_tier(item: &serde_json::Value) -> Option<i32> {
@@ -1046,6 +1048,13 @@ pub(crate) fn fuel_duration(tier: i32) -> i64 {
         4 => 21600,
         _ => 0,
     }
+}
+
+/// Whole crystals a tank still takes. One always fits while the tank is not full.
+pub(crate) fn crystals_that_fit(stored_seconds: i64, tier: i32) -> i64 {
+    let per_crystal = fuel_duration(tier);
+    let room = MAX_STORED_FUEL - stored_seconds;
+    if per_crystal == 0 || room <= 0 { 0 } else { (room / per_crystal).max(1) }
 }
 
 pub(crate) fn is_inside_rendered_map(world: &str, x: i32, z: i32) -> bool {
@@ -1382,7 +1391,7 @@ pub(crate) async fn deposit_player_private_fuel(
     Json(body): Json<DepositFuelInput>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let uuid = uuid.to_lowercase();
-    if !is_uuid(&uuid) || !(1..=3).contains(&block_index) || body.slot >= 36 {
+    if !is_uuid(&uuid) || !(1..=3).contains(&block_index) || body.slot >= 36 || !(1..=64).contains(&body.amount) {
         return Err(StatusCode::BAD_REQUEST);
     }
     live::note("privates", Audience::Player(uuid.clone()));
@@ -1459,27 +1468,33 @@ pub(crate) async fn deposit_player_private_fuel(
         target_row.t4,
     );
 
-    let added_seconds = fuel_duration(crystal_tier);
-    let tier_full = match crystal_tier {
-        1 => t1 >= MAX_STORED_FUEL,
-        2 => t2 >= MAX_STORED_FUEL,
-        3 => t3 >= MAX_STORED_FUEL,
-        4 => t4 >= MAX_STORED_FUEL,
+    let stored = match crystal_tier {
+        1 => t1,
+        2 => t2,
+        3 => t3,
+        4 => t4,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    if tier_full {
+    if i64::from(body.amount) > item["amount"].as_i64().unwrap_or(1) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // Never take more crystals than fit.
+    let amount = body.amount.min(crystals_that_fit(stored, crystal_tier) as i32);
+    if amount < 1 {
         return Err(StatusCode::CONFLICT);
     }
+    let added_seconds = fuel_duration(crystal_tier) * i64::from(amount);
 
     let req_id = new_session_token()?;
     sqlx::query(
         "INSERT INTO inventory_deletions(uuid, request_id, slot, fingerprint, quantity, fuel_block_index, fuel_tier, status)
-         VALUES($1, $2, $3, $4, 1, $5, $6, 'pending')",
+         VALUES($1, $2, $3, $4, $5, $6, $7, 'pending')",
     )
     .bind(&uuid)
     .bind(&req_id)
     .bind(body.slot as i32)
     .bind(fp)
+    .bind(amount)
     .bind(target_block_index)
     .bind(crystal_tier)
     .execute(&mut *tx)
@@ -1500,6 +1515,7 @@ pub(crate) async fn deposit_player_private_fuel(
         "tier_4_seconds": t4,
         "radius": meta.effective_radius,
         "size": radius_to_size(meta.effective_radius),
+        "amount": amount,
         "added_seconds": added_seconds
     })))
 }

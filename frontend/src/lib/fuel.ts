@@ -57,3 +57,18 @@ export function crystalsAvailable(rules: GameRules | null, tierSeconds: number, 
   if (!perCrystal || tierSeconds <= 0) return 0
   return Math.floor(tierSeconds / perCrystal)
 }
+
+/** Whole crystals a tank still takes, as the server counts them. One fits while it is not full. */
+export function crystalsThatFit(rules: GameRules | null, tierSeconds: number, tier: number): number {
+  const perCrystal = rules?.fuel.crystal_seconds[tier - 1]
+  if (!rules || !perCrystal) return 1
+  const room = rules.fuel.max_seconds - tierSeconds
+  return room <= 0 ? 0 : Math.max(1, Math.floor(room / perCrystal))
+}
+
+/** How many crystals one press puts in: as many as possible unless told otherwise, 0 for nonsense. */
+export function fillAmount(typed: string | undefined, most: number): number {
+  if (typed === undefined) return most
+  const wanted = Number(typed)
+  return Number.isInteger(wanted) && wanted > 0 ? Math.min(wanted, most) : 0
+}
