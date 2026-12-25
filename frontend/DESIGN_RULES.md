@@ -67,3 +67,5 @@ Look at it in RU and EN, Light and Dark, at 1440px and 390px. Then run `npm run 
 - The bottom bar is the Dock's glass shelf. Open apps are bare icons with a light under them.
 - Low-performance mode and browsers without blur make `--glass`, `--content-glass` and `--pane` opaque and use `--shelf-solid` for the dock. Build surfaces from these tokens; never add a flat surface colour for this mode.
 - Item slots are square, sunk wells (`--slot*` tokens). Purple edge = enchanted, blue frame = selected, amount at the bottom right with no pill.
+- On phones every toolbar row fills the width. A balance reads label left, number right; buttons in one row share it.
+- Data tables take the `stack-table` class and a `data-label` on each cell, so a phone shows each row as a labelled record instead of scrolling sideways.

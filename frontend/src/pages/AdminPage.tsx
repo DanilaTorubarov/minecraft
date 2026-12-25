@@ -1215,7 +1215,7 @@ export default function AdminPage({ visible }: Props) {
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                       <th style={{ padding: '8px 10px' }}>{t('admin.players.colPlayer')}</th>
@@ -1229,7 +1229,7 @@ export default function AdminPage({ visible }: Props) {
                   <tbody>
                     {filteredPlayers.map((p) => (
                       <tr key={p.uuid} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '10px 10px' }}>
+                        <td data-label={t('admin.players.colPlayer')} style={{ padding: '10px 10px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <span className="aero-avatar-chip" aria-hidden="true">
                               {displayPlayerName(p.username).slice(0, 2).toUpperCase()}
@@ -1240,16 +1240,16 @@ export default function AdminPage({ visible }: Props) {
                             </div>
                           </div>
                         </td>
-                        <td style={{ padding: '10px 10px', color: 'var(--muted)', fontSize: 12 }}>
+                        <td data-label={t('admin.players.colLocation')} style={{ padding: '10px 10px', color: 'var(--muted)', fontSize: 12 }}>
                           {p.world}: {p.x}, {p.y}, {p.z}
                         </td>
-                        <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums' }}>
+                        <td data-label={t('admin.players.colHealth')} style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums' }}>
                           {p.health} / 20
                         </td>
-                        <td style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? 'var(--success)' : 'var(--warning)' }}>
+                        <td data-label={t('admin.players.colPing')} style={{ padding: '10px 10px', fontVariantNumeric: 'tabular-nums', color: p.ping < 100 ? 'var(--success)' : 'var(--warning)' }}>
                           {t('admin.players.pingMs', { ms: p.ping })}
                         </td>
-                        <td style={{ padding: '10px 10px' }}>
+                        <td data-label={t('admin.players.colStatus')} style={{ padding: '10px 10px' }}>
                           {p.is_muted ? (
                             <span
                               className="aero-badge" data-tone="danger"
@@ -1260,7 +1260,7 @@ export default function AdminPage({ visible }: Props) {
                             <span style={{ fontSize: 11, color: 'var(--success)' }}>{t('admin.players.activeStatus')}</span>
                           )}
                         </td>
-                        <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                        <td data-label={t('admin.players.colActions')} style={{ padding: '10px 10px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
                             {!isModeratorOnly && (
                               <button
@@ -1473,7 +1473,7 @@ export default function AdminPage({ visible }: Props) {
               </p>
             ) : (
               <div style={{ overflowX: 'auto', maxHeight: 220, overflowY: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                       <th style={{ padding: '6px 8px' }}>{t('admin.console.colTime')}</th>
@@ -1484,13 +1484,13 @@ export default function AdminPage({ visible }: Props) {
                   <tbody>
                     {consoleHistory.map((item) => (
                       <tr key={item.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '6px 8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                        <td data-label={t('admin.console.colTime')} style={{ padding: '6px 8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
                           {formatDateTime(locale, item.created_at)}
                         </td>
-                        <td style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--text)' }}>
+                        <td data-label={t('admin.console.colAdmin')} style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--text)' }}>
                           {displayPlayerName(item.admin_name)}
                         </td>
-                        <td style={{ padding: '6px 8px', fontFamily: 'monospace', color: 'var(--link)', wordBreak: 'break-word' }}>
+                        <td data-label={t('admin.console.colCommand')} style={{ padding: '6px 8px', fontFamily: 'monospace', color: 'var(--link)', wordBreak: 'break-word' }}>
                           /{item.command}
                         </td>
                       </tr>
@@ -1543,7 +1543,7 @@ export default function AdminPage({ visible }: Props) {
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                       <th style={{ padding: '8px 10px' }}>{t('admin.mod.colPlayer')}</th>
@@ -1556,15 +1556,15 @@ export default function AdminPage({ visible }: Props) {
                   <tbody>
                     {modList.bans.map((b) => (
                       <tr key={b.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--text)' }}>
+                        <td data-label={t('admin.mod.colPlayer')} style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--text)' }}>
                           {displayPlayerName(b.username)}
                         </td>
-                        <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.reason}</td>
-                        <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.banned_by_or_muted_by}</td>
-                        <td style={{ padding: '8px 10px', color: b.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
+                        <td data-label={t('admin.mod.colReason')} style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.reason}</td>
+                        <td data-label={t('admin.mod.colBannedBy')} style={{ padding: '8px 10px', color: 'var(--muted)' }}>{b.banned_by_or_muted_by}</td>
+                        <td data-label={t('admin.mod.colExpires')} style={{ padding: '8px 10px', color: b.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
                           {b.expires_at ? formatDateTime(locale, b.expires_at) : t('admin.mod.permanent')}
                         </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right' }}>
+                        <td data-label={t('admin.mod.colAction')} style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1603,7 +1603,7 @@ export default function AdminPage({ visible }: Props) {
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                       <th style={{ padding: '8px 10px' }}>{t('admin.mod.colPlayer')}</th>
@@ -1616,15 +1616,15 @@ export default function AdminPage({ visible }: Props) {
                   <tbody>
                     {modList.mutes.map((m) => (
                       <tr key={m.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--text)' }}>
+                        <td data-label={t('admin.mod.colPlayer')} style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--text)' }}>
                           {displayPlayerName(m.username)}
                         </td>
-                        <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.reason}</td>
-                        <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.banned_by_or_muted_by}</td>
-                        <td style={{ padding: '8px 10px', color: m.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
+                        <td data-label={t('admin.mod.colReason')} style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.reason}</td>
+                        <td data-label={t('admin.mod.colMutedBy')} style={{ padding: '8px 10px', color: 'var(--muted)' }}>{m.banned_by_or_muted_by}</td>
+                        <td data-label={t('admin.mod.colExpires')} style={{ padding: '8px 10px', color: m.expires_at ? 'var(--warning)' : 'var(--danger)' }}>
                           {m.expires_at ? formatDateTime(locale, m.expires_at) : t('admin.mod.permanent')}
                         </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right' }}>
+                        <td data-label={t('admin.mod.colAction')} style={{ padding: '8px 10px', textAlign: 'right' }}>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1696,6 +1696,7 @@ export default function AdminPage({ visible }: Props) {
               chatLogs.map((msg) => (
                 <div
                   key={msg.id}
+                  className="admin-chat-line"
                   style={{
                     display: 'flex',
                     alignItems: 'baseline',
@@ -1724,7 +1725,7 @@ export default function AdminPage({ visible }: Props) {
                     {msg.source === 'game' ? t('admin.chat.sourceGame') : t('admin.chat.sourceWeb')}
                   </span>
                   <strong style={{ color: 'var(--text)', flexShrink: 0 }}>{displayPlayerName(msg.sender_name)}:</strong>
-                  <span style={{ color: 'var(--text)', wordBreak: 'break-word' }}>{msg.text}</span>
+                  <span className="admin-chat-text" style={{ color: 'var(--text)', overflowWrap: 'anywhere' }}>{msg.text}</span>
                 </div>
               ))
             )}
@@ -2432,7 +2433,7 @@ export default function AdminPage({ visible }: Props) {
             <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 16 }}>{t('admin.anticheat.empty')}</p>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table className="aero-table" style={{ width: '100%' }}>
+              <table className="aero-table stack-table" style={{ width: '100%' }}>
                 <thead>
                   <tr>
                     <th>ID</th>
@@ -2445,9 +2446,9 @@ export default function AdminPage({ visible }: Props) {
                 <tbody>
                   {anticheatLogs.map((entry) => (
                     <tr key={entry.id}>
-                      <td style={{ whiteSpace: 'nowrap', opacity: 0.75 }}>#{entry.id}</td>
-                      <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{entry.at}</td>
-                      <td>
+                      <td data-label="ID" style={{ whiteSpace: 'nowrap', opacity: 0.75 }}>#{entry.id}</td>
+                      <td data-label="Time" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{entry.at}</td>
+                      <td data-label="Event">
                         <span
                           className="aero-badge"
                           data-tone={entry.event === 'anticheat_kick' ? 'error' : 'warn'}
@@ -2455,8 +2456,8 @@ export default function AdminPage({ visible }: Props) {
                           {entry.event}
                         </span>
                       </td>
-                      <td style={{ fontSize: 12 }}>{entry.detail || '—'}</td>
-                      <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{entry.login || '—'}</td>
+                      <td data-label="Details" style={{ fontSize: 12 }}>{entry.detail || '—'}</td>
+                      <td data-label="Account" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{entry.login || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2835,7 +2836,7 @@ export default function AdminPage({ visible }: Props) {
               <p style={{ color: 'var(--muted)', textAlign: 'center', padding: 20 }}>{t('admin.tx.empty')}</p>
             ) : (
               <div style={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <table className="stack-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
                       <th style={{ padding: '8px' }}>{t('admin.tx.colTime')}</th>
@@ -2865,16 +2866,16 @@ export default function AdminPage({ visible }: Props) {
                             borderLeft: tx.is_admin_grant ? '3px solid #dc2626' : '3px solid transparent',
                           }}
                         >
-                          <td style={{ padding: '8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                          <td data-label={t('admin.tx.colTime')} style={{ padding: '8px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
                             {formatDateTime(locale, tx.created_at)}
                           </td>
-                          <td style={{ padding: '8px', textTransform: 'uppercase', fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
+                          <td data-label={t('admin.tx.colType')} style={{ padding: '8px', textTransform: 'uppercase', fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
                             {ledgerLabel(tx.ledger)}
                           </td>
-                          <td style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? 'var(--danger)' : 'var(--text)' }}>
+                          <td data-label={t('admin.tx.colPlayer')} style={{ padding: '8px', fontWeight: 600, color: tx.is_admin_grant ? 'var(--danger)' : 'var(--text)' }}>
                             {displayPlayerName(tx.target_name)}
                           </td>
-                          <td
+                          <td data-label={t('admin.tx.colDelta')}
                             style={{
                               padding: '8px',
                               fontWeight: 700,
@@ -2884,10 +2885,10 @@ export default function AdminPage({ visible }: Props) {
                           >
                             {deltaText}
                           </td>
-                          <td style={{ padding: '8px', fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
+                          <td data-label={t('admin.tx.colBalance')} style={{ padding: '8px', fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
                             {formatCoinsLabel(tx.balance, locale)}
                           </td>
-                          <td style={{ padding: '8px' }}>
+                          <td data-label={t('admin.tx.colReason')} style={{ padding: '8px' }}>
                             <span
                               style={{
                                 display: 'inline-flex',
