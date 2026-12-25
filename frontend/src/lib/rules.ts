@@ -59,6 +59,7 @@ export function ruleVars(rules: GameRules | null, locale: Locale): Record<string
     travel: n(rules?.private.travel_price),
     reserve: n(rules?.service_reserve),
     accounts: n(rules?.max_linked_accounts),
+    pick1: n(rules?.pickaxe.prices[0]),
     picks: rules ? rules.pickaxe.prices.map(n).join(' / ') : UNKNOWN,
     breach: n(rules?.raid.breach_price),
     tnt: n(rules?.raid.tnt_price),
@@ -66,6 +67,10 @@ export function ruleVars(rules: GameRules | null, locale: Locale): Record<string
     mineCooldown: hours(rules?.mine.cooldown_seconds),
     fuelMax: hours(rules?.fuel.max_seconds),
     fuelHours: rules ? rules.fuel.crystal_seconds.map(hours).join('/') : UNKNOWN,
+    repairIron: n(rules?.repair.iron),
+    repairGold: n(rules?.repair.gold),
+    repairDiamond: n(rules?.repair.diamond),
+    repairNetherite: n(rules?.repair.netherite),
     repairUnits: n(rules?.repair.units_per_day),
     minBet: n(rules?.minigames.min_bet),
     maxBet: n(rules?.minigames.max_bet),
@@ -77,9 +82,4 @@ export function ruleVars(rules: GameRules | null, locale: Locale): Record<string
     offOne: chunks(rules?.fuel.radius_off_map[0]?.[3]),
     offMax: chunks(rules?.fuel.radius_off_map[2]?.[3]),
   }
-}
-
-/** Fills `{name}` in a text that is not in the locale files. */
-export function fillVars(text: string, vars: Record<string, string | number>): string {
-  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole))
 }

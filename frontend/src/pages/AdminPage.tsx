@@ -1154,6 +1154,7 @@ export default function AdminPage({ visible }: Props) {
                   }}
                 />
               </div>
+              <span className="muted" style={{ fontSize: 12 }}>{t('admin.ram.hint')}</span>
             </div>
 
             {/* Online Players Count Card */}

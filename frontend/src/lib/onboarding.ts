@@ -1,10 +1,10 @@
-export type GuideStepId = 'link' | 'private' | 'market' | 'social' | 'games'
+export type GuideStepId = 'link' | 'quests' | 'home' | 'private' | 'mine'
 
 export type GuideCommandCategory =
   | 'basics'
   | 'travel'
-  | 'spawn'
   | 'privates'
+  | 'mine'
   | 'economy'
   | 'clans'
   | 'chat'
@@ -22,60 +22,129 @@ export interface OnboardingState {
 
 export const ALL_GUIDE_STEP_IDS: readonly GuideStepId[] = [
   'link',
+  'quests',
+  'home',
   'private',
-  'market',
-  'social',
-  'games',
+  'mine',
 ] as const
 
 export const GUIDE_COMMANDS: readonly GuideCommandEntry[] = [
-  // Basics
+  { id: 'menu', command: '/menu', category: 'basics' },
   { id: 'help', command: '/help [topic]', category: 'basics' },
+  { id: 'quests', command: '/quests', category: 'basics' },
   { id: 'website_link', command: '/website link <code>', category: 'basics' },
   { id: 'website_email', command: '/website email', category: 'basics' },
   { id: 'lang', command: '/lang [ru|en]', category: 'basics' },
-  { id: 'quests', command: '/quests', category: 'basics' },
-  { id: 'services', command: '/services repair [confirm]', category: 'basics' },
-  { id: 'report', command: '/report bug|player|other <text>', category: 'basics' },
+  { id: 'report', command: '/report bug <text>', category: 'basics' },
   { id: 'report_reply', command: '/report reply <text>', category: 'basics' },
 
-  // Travel & Teleports
   { id: 'spawn', command: '/spawn', category: 'travel' },
+  { id: 'back', command: '/back', category: 'travel' },
   { id: 'bed', command: '/bed', category: 'travel' },
   { id: 'rtp', command: '/rtp', category: 'travel' },
   { id: 'rtp_far', command: '/rtp far', category: 'travel' },
 
-  // Spawn, PvP & Casino
-  { id: 'casino', command: '/casino [roulette|mines]', category: 'spawn' },
-
-  // Privates, Mine & Raids
+  { id: 'ps_gui', command: '/ps', category: 'privates' },
   { id: 'ps_buy', command: '/ps buy', category: 'privates' },
-  { id: 'ps_gui', command: '/ps gui', category: 'privates' },
-  { id: 'ps_border', command: '/ps border [1-3]', category: 'privates' },
-  { id: 'home', command: '/home [1|2|3]', category: 'privates' },
-  { id: 'mine', command: '/mine [enter|time|leave|shop]', category: 'privates' },
-  { id: 'minershop', command: '/minershop', category: 'privates' },
-  { id: 'raid', command: '/raid', category: 'privates' },
+  { id: 'home', command: '/home [1-3]', category: 'privates' },
+  { id: 'ps_list', command: '/ps list', category: 'privates' },
+  { id: 'ps_border', command: '/ps border', category: 'privates' },
+  { id: 'ps_add', command: '/ps add <player>', category: 'privates' },
+  { id: 'ps_remove', command: '/ps remove <player>', category: 'privates' },
+  { id: 'ps_info', command: '/ps info', category: 'privates' },
+  { id: 'ps_claim', command: '/ps claim', category: 'privates' },
 
-  // Economy, Market & Mail
+  { id: 'mine', command: '/mine', category: 'mine' },
+  { id: 'mine_time', command: '/mine time', category: 'mine' },
+  { id: 'mine_leave', command: '/mine leave', category: 'mine' },
+  { id: 'minershop', command: '/minershop', category: 'mine' },
+  { id: 'raid', command: '/raid', category: 'mine' },
+
   { id: 'bal', command: '/bal', category: 'economy' },
   { id: 'bank', command: '/bank', category: 'economy' },
   { id: 'ah', command: '/ah', category: 'economy' },
-  { id: 'sell', command: '/sell <price> [stack]', category: 'economy' },
+  { id: 'sell', command: '/sell <price> [price for stack]', category: 'economy' },
   { id: 'mail', command: '/mail', category: 'economy' },
+  { id: 'services', command: '/services repair [confirm]', category: 'economy' },
+  { id: 'casino', command: '/casino', category: 'economy' },
 
-  // Clans
   { id: 'clan_create', command: '/clan create <tag> <name>', category: 'clans' },
   { id: 'clan_invite', command: '/clan invite <player>', category: 'clans' },
+  { id: 'clan_join', command: '/clan join <tag>', category: 'clans' },
+  { id: 'clan_leave', command: '/clan leave', category: 'clans' },
+  { id: 'clan_sethome', command: '/clan sethome', category: 'clans' },
   { id: 'clan_home', command: '/clan home', category: 'clans' },
-  { id: 'clan_bank', command: '/clan bank', category: 'clans' },
-  { id: 'clan_info', command: '/clan info', category: 'clans' },
+  { id: 'clan_bank', command: '/clan bank [deposit|withdraw <amount>]', category: 'clans' },
+  { id: 'clan_info', command: '/clan info [tag]', category: 'clans' },
+  { id: 'clan_relation', command: '/clan ally|enemy|neutral <tag>', category: 'clans' },
 
-  // Chat & HUD
-  { id: 'tell', command: '/tell <player> <msg>', category: 'chat' },
-  { id: 'r', command: '/r <msg>', category: 'chat' },
-  { id: 'sb', command: '/sb [on|off]', category: 'chat' },
-] as const
+  { id: 'tell', command: '/tell <player> <message>', category: 'chat' },
+  { id: 'r', command: '/r <message>', category: 'chat' },
+  { id: 'sb', command: '/sb', category: 'chat' },
+  { id: 'actionbar', command: '/actionbar', category: 'chat' },
+]
+
+/** The placeholders inside a command, in the reader's language. */
+const RU_PLACEHOLDERS: Record<string, string> = {
+  '[topic]': '[тема]',
+  '<code>': '<код>',
+  '<text>': '<текст>',
+  '<player>': '<игрок>',
+  '<price>': '<цена>',
+  '[price for stack]': '[цена за стак]',
+  '<tag>': '<тег>',
+  '[tag]': '[тег]',
+  '<name>': '<название>',
+  '<amount>': '<сумма>',
+  '<message>': '<сообщение>',
+}
+
+export function commandLabel(command: string, ru: boolean): string {
+  if (!ru) return command
+  return Object.entries(RU_PLACEHOLDERS).reduce((text, [en, translated]) => text.replaceAll(en, translated), command)
+}
+
+/** The part of a command worth copying: everything before the first placeholder or choice. */
+export function commandToCopy(command: string): string {
+  const words = command.split(' ')
+  const end = words.findIndex((word) => /[<[|]/.test(word))
+  return end === -1 ? command : `${words.slice(0, end).join(' ')} `
+}
+
+export type GuideAction = 'account' | 'player' | 'market' | 'clan' | 'chat' | 'map' | 'casino' | 'leaderboards'
+
+export interface GuideEntry {
+  id: string
+  /** Ids from GUIDE_COMMANDS. */
+  commands: readonly string[]
+  actions: readonly GuideAction[]
+}
+
+export const GUIDE_STEPS: readonly (GuideEntry & { id: GuideStepId })[] = [
+  { id: 'link', commands: ['website_link'], actions: ['account'] },
+  { id: 'quests', commands: ['quests', 'bal'], actions: [] },
+  { id: 'home', commands: ['rtp', 'bed', 'spawn', 'back'], actions: ['map'] },
+  { id: 'private', commands: ['ps_buy', 'ps_border'], actions: [] },
+  { id: 'mine', commands: ['minershop', 'mine', 'mine_leave'], actions: [] },
+]
+
+export const GUIDE_TOPICS: readonly GuideEntry[] = [
+  { id: 'money', commands: ['quests', 'bal'], actions: ['leaderboards'] },
+  { id: 'travel', commands: ['spawn', 'back', 'bed', 'rtp', 'rtp_far'], actions: ['map'] },
+  { id: 'spawn', commands: ['spawn'], actions: [] },
+  { id: 'privates', commands: ['ps_gui', 'ps_buy', 'home', 'ps_list', 'ps_border', 'ps_add', 'ps_remove', 'ps_info', 'ps_claim'], actions: ['map'] },
+  { id: 'mine', commands: ['mine', 'mine_time', 'mine_leave', 'minershop'], actions: [] },
+  { id: 'market', commands: ['ah', 'sell', 'mail'], actions: ['market', 'player'] },
+  { id: 'bank', commands: ['bank', 'bal'], actions: ['casino'] },
+  { id: 'clans', commands: ['clan_create', 'clan_invite', 'clan_join', 'clan_sethome', 'clan_home', 'clan_bank', 'clan_info', 'clan_relation', 'clan_leave'], actions: ['clan'] },
+  { id: 'pvp', commands: [], actions: [] },
+  { id: 'raids', commands: ['raid'], actions: [] },
+  { id: 'casino', commands: ['casino', 'bank'], actions: ['casino'] },
+  { id: 'repair', commands: ['services'], actions: [] },
+  { id: 'chat', commands: ['tell', 'r'], actions: ['chat'] },
+  { id: 'website', commands: ['website_link', 'website_email'], actions: ['account', 'player', 'leaderboards'] },
+  { id: 'settings', commands: ['menu', 'help', 'lang', 'sb', 'actionbar', 'report', 'report_reply'], actions: [] },
+]
 
 const STORAGE_KEY = 'oasis.onboarding.v1'
 

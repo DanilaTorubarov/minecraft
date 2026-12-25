@@ -88,6 +88,7 @@ export const admin: LocaleDict = {
 
     'admin.ram.title': 'Memory (RAM)',
     'admin.ram.used': '{pct}% used',
+    'admin.ram.hint': 'What the game really needs, measured after the last memory clean-up. The server reserves the whole amount at startup.',
     'admin.ram.mb': 'MB',
 
     'admin.online.title': 'Online Players',
@@ -780,6 +781,7 @@ export const admin: LocaleDict = {
 
     'admin.ram.title': 'Память (ОЗУ)',
     'admin.ram.used': 'занято {pct}%',
+    'admin.ram.hint': 'Сколько игре нужно на самом деле — по данным после последней очистки памяти. Весь объём сервер резервирует при запуске.',
     'admin.ram.mb': 'МБ',
 
     'admin.online.title': 'Игроки онлайн',

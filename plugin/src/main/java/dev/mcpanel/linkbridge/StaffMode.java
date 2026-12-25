@@ -126,6 +126,13 @@ final class StaffMode implements Listener {
             att.setPermission("essentials.gamemode.creative", true);
             att.setPermission("essentials.gamemode.adventure", true);
             att.setPermission("essentials.gamemode.spectator", true);
+            // /tp <player> <player>, coordinates and bringing a player here.
+            att.setPermission("essentials.tp.others", true);
+            att.setPermission("essentials.tp.position", true);
+            att.setPermission("essentials.tphere", true);
+            att.setPermission("essentials.tpohere", true);
+            // WorldEdit asks for every command separately (worldedit.wand, worldedit.region.set, ...).
+            att.setPermission("worldedit.*", true);
         } else {
             // Explicitly deny gamemode for Moderators
             att.setPermission("minecraft.command.gamemode", false);

@@ -212,6 +212,7 @@ final class Statistics implements Listener {
             UUID u = player.getUniqueId();
             // Retain mineReturnLocations so onPlayerRespawn can return the player to where they were before the expedition
             plugin.activeMineExpeditions.remove(u);
+            plugin.mining.forgetTrip(player);
             var bar = plugin.expeditionBossBars.remove(u);
             if (bar != null) {
                 player.hideBossBar(bar);

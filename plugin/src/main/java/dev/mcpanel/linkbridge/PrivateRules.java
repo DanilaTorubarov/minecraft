@@ -54,7 +54,7 @@ public final class PrivateRules {
     }
 
     /** The spawn is the square from -SPAWN_RADIUS to SPAWN_RADIUS around 0, 0. */
-    static final int SPAWN_RADIUS = 100;
+    static final int SPAWN_RADIUS = 120;
 
     /** A core whose basic zone reaches the spawn cannot be placed. A zone that fuel makes
      * larger later just stops at the spawn: see {@code PrivateBlocks.getProtectingBlock}. */

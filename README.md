@@ -30,12 +30,12 @@ The `proxy` container runs Caddy and terminates HTTPS — it is the only web ser
 - **Two-way Report Replies (`migrations/0061_report_comments.sql`, PR #59)**: Full bidirectional reply threads (`report_comments`) synced across Web, Minecraft (`/report reply <text>`), Discord, and Telegram (including reply-by-message lookup).
 - **Purpur `26.4.1` (Java 25) survival defaults**: `MODE=survival`, `FORCE_GAMEMODE=false`, `DIFFICULTY=hard`, `MAX_PLAYERS=50`, `ALLOW_FLIGHT=true`, `VIEW_DISTANCE=16`, `SIMULATION_DISTANCE=6`, `ENABLE_WHITELIST=true`.
 - **Anti-Xray**: Patched `Orebfuscator-5.6.2-26.4.1.jar` (`ProtocolLib` build 776) + `MinerTrack 2.1.2.0` (built-in Paper anti-xray does not work on `26.4.1`).
-- **Spawn & `LinkBridge 1.18.0`**: 200×200 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
+- **Spawn & `LinkBridge 1.18.0`**: 240×240 spawn protection (`linkbridge.spawn.bypass`), no fall damage, constant per-player snowfall, `keepInventory` (no death graves at spawn), PvP Arena `(-62, 150, -46) → (-14, 170, -14)` with enter/exit notifications, PvP border knockback, Shrek mouth `/rtp far` portal, `/rtp` + `/rtp far` + `/spawn` + `/bed` with cooldowns/5s warmup/30s combat lock, in-game `/casino [roulette|mines]` + right-click spawn triggers, and 12 per-player RU/EN `TextDisplay` holograms synced with `/lang`.
 - **Admin log**: sign-ins, purchases, trades, clan and moderation actions, server errors, lag and backup results are logged with a category and level. Read it in Admin → Security (filter by category or "Problems only"), in Discord (`DISCORD_CHANNEL_MOD_LOG_ID`, one thread per category) or in Telegram (`TELEGRAM_LOG_CHAT_ID` for everything; without it the owners get warnings and errors; `/logs [problems|category]`). Keep these chats private: entries hold IP addresses.
 - **Private messages stay on the website and in the game.** Only the realm chat is relayed to Discord and Telegram.
 - **Backups**: Every run reports to the admin log, and a failure alerts the owners. One-time server steps are in `DEPLOYMENT.md`. Production backups reside on HDD `/mnt/hdd250_back-1/backups` (symlinked at `~/backups`); the clean Dec 25 18:30 golden release snapshot lives at `/mnt/hdd250_back-1/release-25dec/` (`restic` tag `release-clean-25dec`) and on Google Drive at `gdrive:oasis-backups/release-25dec.tar.gz` (`4.0G`, verified `ARCHIVE_OK`).
 - **BlueMap privacy**: Player markers are completely disabled (`live-player-markers: false`, all game modes hidden, `player-render-limit: 0`, `skin-download: false`).
-- **Economy rebalance & guides**: Private block prices lowered to `400 / 12,000 / 30,000` coins (~2 weeks per core), raid prices lowered to `10,000` (Breach Charge) / `4,000` (Raid TNT) (~10–20 days per raid). Both the web `GuidePage` and in-game `/help` (`basics`, `travel`, `spawn`, `privates`, `economy`, `clans`, `chat`) are updated to match.
+- **Economy rebalance & guides**: Private block prices lowered to `400 / 12,000 / 30,000` coins (~2 weeks per core), raid prices lowered to `10,000` (Breach Charge) / `4,000` (Raid TNT) (~10–20 days per raid). Both the web `GuidePage` and in-game `/help` (`start`, `money`, `travel`, `privates`, `mine`, `market`, `spawn`, `raids`, `clans`, `chat`, `settings`) explain every feature step by step, and `/menu` opens one window with all of them.
 - **UI polish**: Oasis Aero redesigns for the Admin Inventory Inspector, glass slot tiles, Account (`CabinetPage`), and Security (`SecurityPage`). GrimAC and ProtocolLib update-check noise disabled.
 
 ## Saved project state
@@ -596,7 +596,7 @@ Built-in Paper Anti-Xray does not work on Purpur `26.4.1`. The server runs a pat
 - Enabled for `minecraft:overworld` and `minecraft:the_nether`.
 - Disabled in `mine_world` (mining expeditions) and `the_end`.
 - Verified in-game against X-ray resource packs.
-- **Vanilla spawn protection**: disabled (`SPAWN_PROTECTION: "0"`, `spawn-protection=0`); **LinkBridge** enforces the 200×200 spawn protection.
+- **Vanilla spawn protection**: disabled (`SPAWN_PROTECTION: "0"`, `spawn-protection=0`); **LinkBridge** enforces the 240×240 spawn protection.
 
 That file is **partial** — AuthMe fills in every other key from its own defaults, so it stays small and survives AuthMe upgrades.
 

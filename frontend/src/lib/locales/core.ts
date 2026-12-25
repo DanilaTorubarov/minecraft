@@ -43,7 +43,7 @@ export const core: LocaleDict = {
     'account.sceneSecurityTitle': 'Your game password stays in the game.',
     'account.sceneSecurityBody': 'Link securely with a single-use code.',
     'account.onboardingTitle': 'New here?',
-    'account.onboardingBody': 'Open the interactive guide for a 5-step setup & /help commands.',
+    'account.onboardingBody': 'Open the guide: five first steps, and every feature explained.',
     'account.onboardingOpen': 'Open Guide',
     'account.onboardingDismiss': 'Dismiss',
 
@@ -184,25 +184,6 @@ export const core: LocaleDict = {
     'player.tab.skin': 'Skin',
 
     // Guide page
-    'guide.title': 'Newcomer Interactive Guide',
-    'guide.subtitle': 'Follow the 5 steps below or type /help in Minecraft for interactive chat commands.',
-    'guide.progress': '{done} / {total} completed ({percent}%)',
-    'guide.reset': 'Reset checklist',
-    'guide.commandsTitle': 'In-Game Command Reference ({count} categories)',
-    'guide.commandsSubtitle': 'Click any command to copy it to your clipboard, or type /help inside Minecraft.',
-    'guide.cat.all': 'All commands',
-    'guide.cat.basics': 'Basics',
-    'guide.cat.travel': 'Travel & RTP',
-    'guide.cat.spawn': 'Spawn & Casino',
-    'guide.cat.privates': 'Privates & Raids',
-    'guide.cat.economy': 'Economy',
-    'guide.cat.clans': 'Clans',
-    'guide.cat.chat': 'Chat & HUD',
-    'guide.copy': 'Copy',
-    'guide.copied': 'Copied!',
-    'guide.status.linked': 'Linked',
-    'guide.status.done': 'Done',
-    'guide.status.markDone': 'Mark done',
 
     // Marketplace
     'market.title': 'Marketplace',
@@ -417,7 +398,7 @@ export const core: LocaleDict = {
     'account.sceneSecurityTitle': 'Пароль от игры остаётся только в игре.',
     'account.sceneSecurityBody': 'Безопасная привязка по одноразовому коду.',
     'account.onboardingTitle': 'Впервые здесь?',
-    'account.onboardingBody': 'Откройте интерактивный гайд: 5 шагов старта и команды /help.',
+    'account.onboardingBody': 'Откройте гайд: пять первых шагов и понятное описание всех функций.',
     'account.onboardingOpen': 'Открыть гайд',
     'account.onboardingDismiss': 'Скрыть',
 
@@ -558,25 +539,6 @@ export const core: LocaleDict = {
     'player.tab.skin': 'Скин',
 
     // Guide page
-    'guide.title': 'Интерактивный гайд новичка',
-    'guide.subtitle': 'Выполните 5 шагов ниже или введите /help в Minecraft для интерактивного меню в чате.',
-    'guide.progress': 'Выполнено: {done} / {total} ({percent}%)',
-    'guide.reset': 'Сбросить чеклист',
-    'guide.commandsTitle': 'Справочник команд ({count} разделов)',
-    'guide.commandsSubtitle': 'Нажмите на любую команду, чтобы скопировать её, или введите /help в игре.',
-    'guide.cat.all': 'Все команды',
-    'guide.cat.basics': 'Основы',
-    'guide.cat.travel': 'Телепорты и RTP',
-    'guide.cat.spawn': 'Спавн и Казино',
-    'guide.cat.privates': 'Приваты и Рейды',
-    'guide.cat.economy': 'Экономика',
-    'guide.cat.clans': 'Кланы',
-    'guide.cat.chat': 'Чат и HUD',
-    'guide.copy': 'Копировать',
-    'guide.copied': 'Скопировано!',
-    'guide.status.linked': 'Привязано',
-    'guide.status.done': 'Готово',
-    'guide.status.markDone': 'Отметить',
 
     // Marketplace
     'market.title': 'Маркетплейс',

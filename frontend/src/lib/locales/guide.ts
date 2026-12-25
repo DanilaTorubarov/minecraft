@@ -1,0 +1,456 @@
+import type { LocaleDict } from './types.ts'
+
+/**
+ * Server Guide. A `.how` or `.tips` text is a list, one entry per line. Text between
+ * backticks is a command. `{name}` is a number the server sends (`ruleVars`).
+ */
+export const guide: LocaleDict = {
+  en: {
+    'guide.title': 'Server Guide',
+    'guide.subtitle': 'In the game, type /menu for a window with every feature, or /help for this guide in chat.',
+    'guide.tabs': 'Parts of the guide',
+    'guide.tab.start': 'First steps',
+    'guide.tab.topics': 'How it works',
+    'guide.tab.commands': 'All commands',
+    'guide.progress': '{done} / {total} completed ({percent}%)',
+    'guide.progressAria': 'First steps completed',
+    'guide.reset': 'Start over',
+    'guide.startIntro': 'New here? Do these five things in order. Tick a step when it is done.',
+    'guide.topicsIntro': 'Choose a topic. Each one explains what it is, what to do, and what to watch out for.',
+    'guide.how': 'What to do',
+    'guide.tips': 'Good to know',
+    'guide.commands': 'Commands',
+    'guide.commandsHint': 'Type commands in the Minecraft chat. Words in <angle brackets> are yours to replace; parts in [square brackets] can be left out.',
+    'guide.search': 'Search commands',
+    'guide.noResults': 'No command matches. Try another word.',
+    'guide.copy': 'Copy',
+    'guide.copied': 'Copied!',
+    'guide.copyAria': 'Copy {cmd}',
+    'guide.status.linked': 'Linked',
+    'guide.status.done': 'Done',
+    'guide.status.markDone': 'Mark as done',
+    'guide.open.account': 'Open Account',
+    'guide.open.player': 'Open Player Controls',
+    'guide.open.market': 'Open Marketplace',
+    'guide.open.clan': 'Open Clans',
+    'guide.open.chat': 'Open Chat',
+    'guide.open.map': 'Open Live Map',
+    'guide.open.casino': 'Open Minigames',
+    'guide.open.leaderboards': 'Open Leaderboards',
+
+    'guide.cat.all': 'All',
+    'guide.cat.basics': 'Basics',
+    'guide.cat.travel': 'Teleports',
+    'guide.cat.privates': 'Privates',
+    'guide.cat.mine': 'Mine and raids',
+    'guide.cat.economy': 'Coins and trade',
+    'guide.cat.clans': 'Clans',
+    'guide.cat.chat': 'Chat and screen',
+
+    'guide.step.link.title': 'Connect your character to this website',
+    'guide.step.link.what': 'Your statistics, inventory, mail and bank will appear here, and you can trade from the browser.',
+    'guide.step.link.how':
+      'Open the Account window on this website and create a link code.\nIn Minecraft, type `/website link <code>` with that code.\nIf the code has expired, simply create a new one: each code works for 5 minutes.',
+    'guide.step.quests.title': 'Earn your first coins',
+    'guide.step.quests.what': 'Coins buy protection for your home, pickaxes and other players’ goods. Starter quests are the easiest way to get them.',
+    'guide.step.quests.how':
+      'Type `/quests` to see your current task and its reward.\nDo the task: the first ones are simple, such as chopping wood or mining stone.\nThe coins arrive by themselves when the task is done. Check them with `/bal`.',
+    'guide.step.home.title': 'Find a place to live',
+    'guide.step.home.what': 'You cannot build at spawn, so you need to go out into the world.',
+    'guide.step.home.how':
+      'Type `/rtp` and stand still for 5 seconds. You will land in a random place.\nBuild a small shelter and sleep in a bed: `/bed` will then bring you back to it.\nTo visit spawn, type `/spawn`. While you are still there, `/back` returns you to where you were.',
+    'guide.step.private.title': 'Protect your home',
+    'guide.step.private.what': 'A Protection Core is a block that stops other players from breaking your home and opening your chests.',
+    'guide.step.private.how':
+      'Save {core1} coins and type `/ps buy`. The core appears in your inventory.\nPlace it in the middle of your base. It cannot be placed next to spawn or another player’s private.\nPut fuel in it (the next step). Without fuel it protects only the 3×3 blocks around itself.',
+    'guide.step.mine.title': 'Get fuel for the core',
+    'guide.step.mine.what': 'Fuel crystals are found only in the mine, a separate world you visit for {mineMinutes} minutes.',
+    'guide.step.mine.how':
+      'Leave your valuables at home: if you die in the mine, you lose everything you carry.\nBuy a Prospector Pickaxe in `/minershop`. The first one costs {pick1} coins and mines copper crystals.\nType `/mine`, confirm, and mine crystals. `/mine leave` brings you back early.\nRight-click your core and put the crystals in.',
+
+    'guide.topic.travel.title': 'Teleports',
+    'guide.topic.travel.short': 'Spawn, bed, random places',
+    'guide.topic.travel.what': 'Commands that move you around the world for free.',
+    'guide.topic.travel.how':
+      '`/spawn` takes you to spawn, and `/back` returns you while you are still there.\n`/bed` takes you to your bed or respawn anchor.\n`/rtp` drops you 200 to 950 blocks from the centre, on the part of the world shown on the website map.\n`/rtp far` drops you 1,100 to 4,800 blocks away, where there are fewer people.',
+    'guide.topic.travel.tips':
+      'Stand still for 5 seconds after the command. If you move, the teleport is cancelled.\nYou can use `/spawn` or `/bed` once a minute, and `/rtp` or `/rtp far` once an hour.\nTeleports do not work during a fight with a player.\nJump into Shrek’s mouth at spawn for a free trip far away.',
+    'guide.topic.spawn.title': 'Spawn and death',
+    'guide.topic.spawn.short': 'What is safe and what happens to your things',
+    'guide.topic.spawn.what': 'Spawn is the 240×240 block square in the middle of the world. Nobody can fight, build or break blocks there, except in the arena, where players can fight.',
+    'guide.topic.spawn.how':
+      'Walk up to the characters at spawn: they open the market, pickaxe shop, mail, quests and mine.\nIf you die at spawn or in its arena, you keep your items and levels.\nIf you die anywhere else, a chest with your things appears where you died. Hurry back to it.',
+    'guide.topic.spawn.tips':
+      'Any player can open your death chest, and it disappears when the timer above it runs out.\nThe mine is different: there is no chest, and everything you carried is lost.\nThere is no fall damage at spawn, and monsters do not appear there.',
+    'guide.topic.pvp.title': 'Fights with players',
+    'guide.topic.pvp.short': 'Combat mode and the arena',
+    'guide.topic.pvp.what': 'When one player hits another, both enter combat mode for 30 seconds. A bar at the top of the screen counts it down.',
+    'guide.topic.pvp.how':
+      'To fight without losing anything, use the arena at spawn: items are kept there.\nTo escape, get away and wait until the bar disappears. Every new hit starts it again.',
+    'guide.topic.pvp.tips':
+      'If you leave the game during combat, your character dies.\nTeleports, the market, the bank, mail and private commands are blocked during combat.\nYou cannot run into spawn during combat: the border pushes you back.',
+
+    'guide.sizes': 'Private sizes',
+    'guide.sizesHint': 'Width × length in blocks, with the core in the middle. The size depends on how many of your cores stand together and which crystal is burning.',
+    'guide.sizesOnMap': 'On the website map',
+    'guide.sizesOffMap': 'Beyond the edge of the map',
+    'guide.sizesCores': 'Cores',
+    'guide.sizesLevel': 'Level {level}',
+    'guide.topic.privates.title': 'Privates',
+    'guide.topic.privates.short': 'How to protect your home',
+    'guide.topic.privates.what': 'A private is land that only you and the people you trust can use. A Protection Core creates it and needs fuel to work. The zone reaches from the bottom of the world to the sky.',
+    'guide.topic.privates.how':
+      'Buy a core with `/ps buy`: the first costs {core1} coins, the second {core2}, the third {core3}.\nPlace it in the middle of your base and right-click it to put in fuel crystals from the mine.\nType `/ps border` to see the edges of your zone.\nAdd a friend with `/ps add <player>` while standing in your private.\nTeleport home with `/home` for {travel} coins. The core must have fuel.',
+    'guide.topic.privates.tips':
+      'When the fuel runs out, only the 3×3 blocks around the core stay protected. A core stores up to {fuelMax} hours of each crystal level.\nA better crystal makes the zone larger: one core gives from {zoneMinBlocks} blocks. Three cores placed together give up to {zoneMaxBlocks}.\nFar from the centre, beyond the edge of the website map, zones are smaller.\nMembers of your clan can also build and open chests in your private.\nIf you lose a core, `/ps claim` returns it for free.',
+    'guide.topic.mine.title': 'Mine and fuel',
+    'guide.topic.mine.short': 'Where to get crystals for a private',
+    'guide.topic.mine.what': 'The mine is a separate world full of fuel crystals. A visit lasts {mineMinutes} minutes, and you can go again {mineCooldown} hours after entering.',
+    'guide.topic.mine.how':
+      'Put your valuables in a chest at home.\nBuy a pickaxe in `/minershop`. Prices from level 1 to 4: {picks} coins.\nType `/mine` and confirm.\nMine the ores: copper gives level 1 crystals, lapis level 2, redstone level 3, amethyst level 4. The pickaxe must be of the same level or higher.\nWhen time runs out, you return to where you entered. `/mine leave` brings you back earlier.',
+    'guide.topic.mine.tips':
+      'If you die in the mine, everything you carried is lost for good.\nOne crystal feeds a core for {fuelHours} hours, depending on its level.\nProspector Pickaxes work only in the mine and cannot be enchanted.\nIf your pickaxe breaks or is destroyed, `/minershop` gives you a new one for free. A stolen pickaxe is not replaced.\n`/mine time` shows how long you have left.',
+    'guide.topic.raids.title': 'Raids',
+    'guide.topic.raids.short': 'How to attack a private and what to expect',
+    'guide.topic.raids.what': 'A raid is the only way to open chests in someone else’s private. It lasts 5 minutes and afterwards every broken block returns to its place.',
+    'guide.topic.raids.how':
+      'Open `/raid` and buy a Breach Charge for {breach} coins.\nCome to another player’s fuelled private, hold the charge and right-click a block. It goes off after 10 seconds.\nFor 5 minutes you can open the chests inside. Doors stay closed.\nTo get through walls, place Raid TNT ({tnt} coins each). It works only during a raid.',
+    'guide.topic.raids.tips':
+      'The owner is warned as soon as the charge is placed.\nOrdinary TNT does not damage privates.\nWhat was taken from the chests is not returned, so keep the most valuable things in your ender chest.\nYou must have {reserve} coins left after the purchase.',
+
+    'guide.topic.money.title': 'Coins and quests',
+    'guide.topic.money.short': 'How to earn',
+    'guide.topic.money.what': 'Coins are the money of the server. You earn them with quests and by selling things to other players.',
+    'guide.topic.money.how':
+      'Type `/quests`. First come 36 starter quests, from chopping wood to diamonds.\nAfter them, daily contracts open: hunting, fishing, farming, mining and others. You can take two a day.\nSell what you do not need on the market.\nType `/bal` to see how many coins you have.',
+    'guide.topic.money.tips':
+      'Rewards are paid automatically, and you see the amount before you start.\nOnly things you do after taking a quest count. Blocks you placed yourself do not.\nOnce you have started a daily contract, finish it within 24 hours.',
+    'guide.topic.market.title': 'Market and mail',
+    'guide.topic.market.short': 'How to sell, buy and receive parcels',
+    'guide.topic.market.what': 'Players sell things to each other here. The market in the game and the Marketplace window on this website are the same.',
+    'guide.topic.market.how':
+      'To buy, type `/ah` in the game or open the Marketplace here, and choose an item.\nTo sell, hold the item and type `/sell <price>`. This is the price for one piece.\nTo set a price for the whole stack, add a second number: `/sell 10 500`.\nParcels and gifts wait in `/mail`. Click there to collect them.',
+    'guide.topic.market.tips':
+      'Purchases arrive while you are in the game. Keep a free slot in your inventory.\nA small commission is taken from each sale. The website shows it before you list an item.\nYou can cancel a listing, and unsold items come back to you.\nPrivate cores cannot be sold.',
+    'guide.topic.bank.title': 'Pocket and bank',
+    'guide.topic.bank.short': 'Why there are two balances',
+    'guide.topic.bank.what': 'Coins in your pocket are for the game: shops, the market and privates. Coins in the bank are for minigames on the website and at spawn.',
+    'guide.topic.bank.how':
+      'Type `/bank` to see both balances and move coins with buttons.\nOr type the amount: `/bank deposit 100` puts coins into the bank, `/bank withdraw 100` takes them out.',
+    'guide.topic.bank.tips':
+      'The bank opens only after you connect your character to the website.\nAll characters connected to one website account share one bank.\nYou can move coins both ways at any time, except during a fight.',
+    'guide.topic.repair.title': 'Repair',
+    'guide.topic.repair.short': 'Restore worn equipment for coins',
+    'guide.topic.repair.what': 'Coins can restore iron tools, weapons and armour, and gold, diamond and netherite armour. Enchantments stay.',
+    'guide.topic.repair.how':
+      'Hold the worn item in your hand and type `/services repair`. You will see the price.\nIf it suits you, type `/services repair confirm` within a minute.\nDo not move the item until the repair is finished.',
+    'guide.topic.repair.tips':
+      'One repair restores a quarter of the durability. You can do up to {repairUnits} a day.\nPrice of one repair: iron {repairIron}, gold {repairGold}, diamond {repairDiamond}, netherite {repairNetherite} coins.\nYou must have {reserve} coins left after paying.',
+    'guide.topic.casino.title': 'Minigames',
+    'guide.topic.casino.short': 'Lucky Chest, Minesweeper and Minefall',
+    'guide.topic.casino.what': 'Games of chance played with coins from the bank. Bets are from {minBet} to {maxBet} coins.',
+    'guide.topic.casino.how':
+      'Put coins into the bank with `/bank`.\nOn the website, open the Minigames window. There is a free demo where you risk nothing.\nIn the game, go to the casino at spawn and type `/casino`, or right-click a slot machine or the table.',
+    'guide.topic.casino.tips':
+      'At spawn you can play Lucky Chest and Minesweeper. Minefall is only on the website.\nYou can lose your whole bet, so play only with coins you do not need.',
+
+    'guide.topic.clans.title': 'Clans',
+    'guide.topic.clans.short': 'Play together with friends',
+    'guide.topic.clans.what': 'A clan is a team with its own tag, home and shared money. Clan members can use each other’s privates.',
+    'guide.topic.clans.how':
+      'Create a clan: `/clan create <tag> <name>`. The tag is 2 to 6 Latin letters or digits.\nInvite a friend with `/clan invite <player>`. Your friend joins with `/clan join <tag>`.\nStand where the clan should gather and type `/clan sethome`. Then everyone can use `/clan home`.\nPut coins into the shared treasury: `/clan bank deposit <amount>`.',
+    'guide.topic.clans.tips':
+      'Invite only people you trust: they will be able to open chests in your private.\nThe leader and officers invite players, set the home, take coins from the treasury and choose allies and enemies.\nAll of this can also be done on the website in the Clans window.',
+    'guide.topic.chat.title': 'Chat',
+    'guide.topic.chat.short': 'Talk from the game, the website, Discord and Telegram',
+    'guide.topic.chat.what': 'The public chat is shared by the game, the website, Discord and Telegram: a message sent in one place is seen in all of them.',
+    'guide.topic.chat.how':
+      'To write to everyone, just type in the game chat or in the Chat window here.\nTo write to one player, type `/tell <player> <message>`. It also reaches them on the website.\nTo answer the last private message, type `/r <message>`.',
+    'guide.topic.chat.tips':
+      'Private messages are not sent to Discord or Telegram groups.\nDo not send messages too often: more than one every 2 seconds is not accepted, and spam leads to a temporary mute.',
+    'guide.topic.website.title': 'What the website can do',
+    'guide.topic.website.short': 'Map, inventory, statistics',
+    'guide.topic.website.what': 'Many things can be done here without starting the game.',
+    'guide.topic.website.how':
+      'Live Map shows the world, players and privates.\nPlayer Controls show your inventory and mail and let you sell items and change your skin.\nLeaderboards compare players, and a profile shows statistics and achievements.\nAccount connects up to {accounts} characters, Discord and Telegram.',
+    'guide.topic.website.tips': 'If you forgot which email your character is connected to, type `/website email` in the game. Only you will see the hint.',
+    'guide.topic.settings.title': 'Language, screen and help',
+    'guide.topic.settings.short': 'Settings and contacting the staff',
+    'guide.topic.settings.what': 'Set up the game for yourself and tell the staff about a problem.',
+    'guide.topic.settings.how':
+      'Change the language of messages and signs with `/lang en` or `/lang ru`.\nHide or show the panel on the right with `/sb`, and the hints above the hotbar with `/actionbar`.\nFound a bug? Type `/report bug <text>`. To complain about a player: `/report player <name> <text>`.\nWhen the staff answer, reply with `/report reply <text>`.',
+    'guide.topic.settings.tips': 'Your reports are also in the Reports window on this website.\nThe server accepts both Java and Bedrock players.',
+
+    'guide.cmd.menu': 'Open a window with every server feature. The easiest way to start',
+    'guide.cmd.help': 'Show this guide in the game chat',
+    'guide.cmd.website_link': 'Connect your character to the website with a code',
+    'guide.cmd.website_email': 'See which email your character is connected to',
+    'guide.cmd.lang': 'Change the language of the server',
+    'guide.cmd.report': 'Tell the staff about a bug or a player',
+    'guide.cmd.report_reply': 'Answer the staff in your latest report',
+    'guide.cmd.spawn': 'Go to spawn',
+    'guide.cmd.back': 'Return to where you were before /spawn. Works while you are at spawn',
+    'guide.cmd.bed': 'Go to your bed or respawn anchor',
+    'guide.cmd.rtp': 'Go to a random place 200 to 950 blocks from the centre',
+    'guide.cmd.rtp_far': 'Go to a random place 1,100 to 4,800 blocks from the centre',
+    'guide.cmd.ps_gui': 'Open the window for managing your privates',
+    'guide.cmd.ps_buy': 'Buy a Protection Core: {core1}, then {core2}, then {core3} coins',
+    'guide.cmd.ps_list': 'See your cores, where they are and how much fuel is left',
+    'guide.cmd.ps_border': 'Show the edges of your private',
+    'guide.cmd.ps_add': 'Let a player use the private you are standing in',
+    'guide.cmd.ps_remove': 'Take that permission away',
+    'guide.cmd.ps_info': 'See whose private you are standing in',
+    'guide.cmd.ps_claim': 'Get a lost core back for free',
+    'guide.cmd.home': 'Go to your private for {travel} coins. Core 1, 2 or 3',
+    'guide.cmd.mine': 'Enter the mine for {mineMinutes} minutes',
+    'guide.cmd.mine_time': 'See how much time is left in the mine, or until you can enter',
+    'guide.cmd.mine_leave': 'Leave the mine early',
+    'guide.cmd.minershop': 'Buy a Prospector Pickaxe or replace a destroyed one for free',
+    'guide.cmd.raid': 'Open the raid shop: Breach Charge and Raid TNT',
+    'guide.cmd.quests': 'See quests and rewards',
+    'guide.cmd.bal': 'See how many coins are in your pocket',
+    'guide.cmd.bank': 'Move coins between your pocket and the bank',
+    'guide.cmd.ah': 'Open the market',
+    'guide.cmd.sell': 'Sell the item in your hand. The price is for one piece; the second number is for the whole stack',
+    'guide.cmd.mail': 'Collect parcels and gifts',
+    'guide.cmd.services': 'Find out the price of a repair, then confirm it',
+    'guide.cmd.casino': 'Play Lucky Chest or Minesweeper in the casino at spawn',
+    'guide.cmd.clan_create': 'Create a clan',
+    'guide.cmd.clan_invite': 'Invite a player to the clan',
+    'guide.cmd.clan_join': 'Accept an invitation',
+    'guide.cmd.clan_leave': 'Leave the clan',
+    'guide.cmd.clan_sethome': 'Make this place the clan home',
+    'guide.cmd.clan_home': 'Go to the clan home',
+    'guide.cmd.clan_bank': 'See the treasury, put coins in or take them out',
+    'guide.cmd.clan_info': 'See members, allies and enemies',
+    'guide.cmd.clan_relation': 'Declare another clan an ally, an enemy or neutral',
+    'guide.cmd.tell': 'Send a private message',
+    'guide.cmd.r': 'Answer the last private message',
+    'guide.cmd.sb': 'Hide or show the panel on the right of the screen',
+    'guide.cmd.actionbar': 'Hide or show the hints above the hotbar',
+  },
+  ru: {
+    'guide.title': 'Гайд по серверу',
+    'guide.subtitle': 'В игре введите /menu, чтобы открыть окно со всеми функциями, или /help, чтобы прочитать гайд в чате.',
+    'guide.tabs': 'Разделы гайда',
+    'guide.tab.start': 'Первые шаги',
+    'guide.tab.topics': 'Как всё устроено',
+    'guide.tab.commands': 'Все команды',
+    'guide.progress': 'Выполнено: {done} / {total} ({percent}%)',
+    'guide.progressAria': 'Выполнено первых шагов',
+    'guide.reset': 'Начать заново',
+    'guide.startIntro': 'Впервые на сервере? Выполните эти пять шагов по порядку и отмечайте готовые.',
+    'guide.topicsIntro': 'Выберите тему. В каждой написано, что это такое, что делать и на что обратить внимание.',
+    'guide.how': 'Что делать',
+    'guide.tips': 'Полезно знать',
+    'guide.commands': 'Команды',
+    'guide.commandsHint': 'Команды вводятся в чате Minecraft. Слова в <угловых скобках> замените своими, а то, что в [квадратных], можно не писать.',
+    'guide.search': 'Поиск команд',
+    'guide.noResults': 'Такой команды нет. Попробуйте другое слово.',
+    'guide.copy': 'Копировать',
+    'guide.copied': 'Скопировано!',
+    'guide.copyAria': 'Скопировать {cmd}',
+    'guide.status.linked': 'Привязан',
+    'guide.status.done': 'Готово',
+    'guide.status.markDone': 'Отметить готовым',
+    'guide.open.account': 'Открыть «Аккаунт»',
+    'guide.open.player': 'Открыть «Управление игроком»',
+    'guide.open.market': 'Открыть «Маркетплейс»',
+    'guide.open.clan': 'Открыть «Кланы»',
+    'guide.open.chat': 'Открыть «Чат»',
+    'guide.open.map': 'Открыть карту',
+    'guide.open.casino': 'Открыть «Мини-игры»',
+    'guide.open.leaderboards': 'Открыть «Рейтинги»',
+
+    'guide.cat.all': 'Все',
+    'guide.cat.basics': 'Основные',
+    'guide.cat.travel': 'Телепорты',
+    'guide.cat.privates': 'Приваты',
+    'guide.cat.mine': 'Шахта и рейды',
+    'guide.cat.economy': 'Монеты и торговля',
+    'guide.cat.clans': 'Кланы',
+    'guide.cat.chat': 'Чат и экран',
+
+    'guide.step.link.title': 'Привяжите персонажа к сайту',
+    'guide.step.link.what': 'Здесь появятся ваша статистика, инвентарь, почта и банк, а торговать можно будет прямо из браузера.',
+    'guide.step.link.how':
+      'Откройте на сайте окно «Аккаунт» и создайте код привязки.\nВ Minecraft введите `/website link <код>` с этим кодом.\nЕсли код устарел, просто создайте новый: каждый действует 5 минут.',
+    'guide.step.quests.title': 'Заработайте первые монеты',
+    'guide.step.quests.what': 'За монеты можно купить защиту дома, кирки и товары других игроков. Проще всего получить их за стартовые квесты.',
+    'guide.step.quests.how':
+      'Введите `/quests`, чтобы увидеть текущее задание и награду.\nВыполните его: первые задания простые, например нарубить дерева или добыть камня.\nКогда задание будет выполнено, монеты придут сами. Проверить их можно командой `/bal`.',
+    'guide.step.home.title': 'Найдите место для дома',
+    'guide.step.home.what': 'На спавне строить нельзя, поэтому нужно отправиться в мир.',
+    'guide.step.home.how':
+      'Введите `/rtp` и постойте на месте 5 секунд. Вы окажетесь в случайном месте.\nПостройте небольшое убежище и поспите в кровати: после этого команда `/bed` будет возвращать вас к ней.\nЧтобы попасть на спавн, введите `/spawn`. Пока вы там, команда `/back` вернёт вас туда, где вы были.',
+    'guide.step.private.title': 'Защитите дом',
+    'guide.step.private.what': 'Ядро привата — это блок, который не даёт другим игрокам ломать ваш дом и открывать сундуки.',
+    'guide.step.private.how':
+      'Накопите {core1} монет и введите `/ps buy`. Ядро появится в инвентаре.\nПоставьте его в центре базы. Рядом со спавном и чужими приватами поставить его нельзя.\nЗаправьте ядро топливом (это следующий шаг). Без топлива оно защищает только 3×3 блока вокруг себя.',
+    'guide.step.mine.title': 'Добудьте топливо для ядра',
+    'guide.step.mine.what': 'Топливные кристаллы есть только в шахте. Это отдельный мир, куда можно войти на {mineMinutes} минут.',
+    'guide.step.mine.how':
+      'Оставьте ценные вещи дома: если вы погибнете в шахте, пропадёт всё, что у вас с собой.\nКупите кирку старателя в `/minershop`. Первая стоит {pick1} монет и добывает медные кристаллы.\nВведите `/mine`, подтвердите вход и добывайте кристаллы. Выйти раньше можно командой `/mine leave`.\nНажмите правой кнопкой мыши на ядро и положите в него кристаллы.',
+
+    'guide.topic.travel.title': 'Телепорты',
+    'guide.topic.travel.short': 'Спавн, кровать, случайное место',
+    'guide.topic.travel.what': 'Команды, которые бесплатно переносят вас по миру.',
+    'guide.topic.travel.how':
+      '`/spawn` переносит на спавн, а `/back` возвращает обратно, пока вы ещё там.\n`/bed` переносит к вашей кровати или якорю возрождения.\n`/rtp` переносит в случайное место в 200–950 блоках от центра. Эта часть мира видна на карте сайта.\n`/rtp far` переносит дальше, на 1100–4800 блоков, где меньше игроков.',
+    'guide.topic.travel.tips':
+      'После команды постойте на месте 5 секунд. Если сдвинуться, телепорт отменится.\n`/spawn` и `/bed` можно использовать раз в минуту, `/rtp` и `/rtp far` — раз в час.\nВо время боя с игроком телепорты не работают.\nПрыгните в рот Шреку на спавне, и он бесплатно отправит вас далеко от центра.',
+    'guide.topic.spawn.title': 'Спавн и смерть',
+    'guide.topic.spawn.short': 'Где безопасно и что будет с вещами',
+    'guide.topic.spawn.what': 'Спавн — это квадрат 240×240 блоков в центре мира. Там нельзя драться, строить и ломать блоки. Исключение — арена: на ней можно сражаться.',
+    'guide.topic.spawn.how':
+      'Подойдите к персонажам на спавне: они открывают рынок, магазин кирок, почту, квесты и шахту.\nЕсли вы погибнете на спавне или на его арене, вещи и опыт останутся при вас.\nЕсли вы погибнете в другом месте, там появится сундук с вашими вещами. Поспешите за ним.',
+    'guide.topic.spawn.tips':
+      'Сундук с вашими вещами может открыть любой игрок. Когда таймер над сундуком закончится, он исчезнет.\nВ шахте всё иначе: сундука не будет, и все вещи пропадут.\nНа спавне нет урона от падения и не появляются монстры.',
+    'guide.topic.pvp.title': 'Бой с игроками',
+    'guide.topic.pvp.short': 'Режим боя и арена',
+    'guide.topic.pvp.what': 'Когда один игрок ударяет другого, для обоих на 30 секунд включается режим боя. Время показывает полоса вверху экрана.',
+    'guide.topic.pvp.how':
+      'Чтобы сражаться без потерь, идите на арену на спавне: там вещи сохраняются.\nЧтобы выйти из боя, оторвитесь от противника и дождитесь, пока полоса исчезнет. Каждый новый удар запускает отсчёт заново.',
+    'guide.topic.pvp.tips':
+      'Если выйти из игры во время боя, персонаж погибнет.\nВо время боя не работают телепорты, рынок, банк, почта и команды привата.\nУбежать на спавн во время боя нельзя: граница оттолкнёт вас.',
+
+    'guide.sizes': 'Размеры приватов',
+    'guide.sizesHint': 'Ширина × длина в блоках, ядро — в центре. Размер зависит от того, сколько ваших ядер стоит рядом и какой кристалл сейчас горит.',
+    'guide.sizesOnMap': 'В пределах карты на сайте',
+    'guide.sizesOffMap': 'За краем карты',
+    'guide.sizesCores': 'Ядра',
+    'guide.sizesLevel': 'Ур. {level}',
+    'guide.topic.privates.title': 'Приваты',
+    'guide.topic.privates.short': 'Как защитить дом',
+    'guide.topic.privates.what': 'Приват — это земля, которой можете пользоваться только вы и те, кому вы доверяете. Его создаёт ядро привата, и для работы ему нужно топливо. Защита действует от дна мира до самого неба.',
+    'guide.topic.privates.how':
+      'Купите ядро командой `/ps buy`: первое стоит {core1} монет, второе — {core2}, третье — {core3}.\nПоставьте его в центре базы, нажмите на него правой кнопкой мыши и положите внутрь кристаллы из шахты.\nВведите `/ps border`, чтобы увидеть границы привата.\nЧтобы добавить друга, встаньте в своём привате и введите `/ps add <игрок>`.\nВернуться домой можно командой `/home` за {travel} монет. В ядре должно быть топливо.',
+    'guide.topic.privates.tips':
+      'Когда топливо закончится, под защитой останутся только 3×3 блока вокруг ядра. Ядро хранит запас до {fuelMax} часов для каждого уровня кристаллов.\nЧем лучше кристалл, тем больше приват: одно ядро защищает от {zoneMinBlocks} блоков. Три ядра, поставленные рядом, — до {zoneMaxBlocks}.\nДалеко от центра, за краем карты на сайте, приваты меньше.\nУчастники вашего клана тоже могут строить и открывать сундуки в вашем привате.\nЕсли ядро потерялось, команда `/ps claim` вернёт его бесплатно.',
+    'guide.topic.mine.title': 'Шахта и топливо',
+    'guide.topic.mine.short': 'Где взять кристаллы для привата',
+    'guide.topic.mine.what': 'Шахта — это отдельный мир с топливными кристаллами. Вылазка длится {mineMinutes} минут, а следующая доступна через {mineCooldown} часа после входа.',
+    'guide.topic.mine.how':
+      'Уберите ценные вещи в сундук дома.\nКупите кирку в `/minershop`. Цены с 1-го по 4-й уровень: {picks} монет.\nВведите `/mine` и подтвердите вход.\nДобывайте руду: медная даёт кристаллы 1-го уровня, лазуритовая — 2-го, редстоуновая — 3-го, аметист — 4-го. Уровень кирки должен быть не ниже уровня кристалла.\nКогда время закончится, вы вернётесь туда, откуда вошли. Выйти раньше можно командой `/mine leave`.',
+    'guide.topic.mine.tips':
+      'Если вы погибнете в шахте, все вещи, которые были с собой, пропадут навсегда.\nОдин кристалл питает ядро {fuelHours} часов в зависимости от уровня.\nКирки старателя работают только в шахте, и зачаровать их нельзя.\nЕсли кирка сломалась или пропала в лаве, в `/minershop` вам бесплатно дадут новую. Украденная кирка не возвращается.\nКоманда `/mine time` показывает, сколько времени осталось.',
+    'guide.topic.raids.title': 'Рейды',
+    'guide.topic.raids.short': 'Как напасть на приват и чего ждать',
+    'guide.topic.raids.what': 'Рейд — единственный способ открыть сундуки в чужом привате. Он длится 5 минут, а потом все разрушенные блоки возвращаются на место.',
+    'guide.topic.raids.how':
+      'Откройте `/raid` и купите пробивной заряд за {breach} монет.\nПодойдите к чужому привату с топливом, возьмите заряд в руку и нажмите правой кнопкой мыши на блок. Заряд сработает через 10 секунд.\nПосле этого 5 минут можно открывать сундуки. Двери останутся закрытыми.\nЧтобы пробить стены, ставьте рейдовый динамит ({tnt} монет за штуку). Он работает только во время рейда.',
+    'guide.topic.raids.tips':
+      'Владелец получит предупреждение сразу, как только вы установите заряд.\nОбычный динамит не разрушает приваты.\nУкраденное из сундуков не возвращается, поэтому самое ценное храните в эндер-сундуке.\nПосле покупки у вас должно остаться не меньше {reserve} монет.',
+
+    'guide.topic.money.title': 'Монеты и квесты',
+    'guide.topic.money.short': 'Как заработать',
+    'guide.topic.money.what': 'Монеты — это деньги сервера. Их дают за квесты, а ещё их можно заработать, продавая вещи другим игрокам.',
+    'guide.topic.money.how':
+      'Введите `/quests`. Сначала идут 36 стартовых квестов: от рубки дерева до алмазов.\nПосле них откроются ежедневные контракты: охота, рыбалка, ферма, добыча руды и другие. В день можно взять два.\nПродавайте ненужные вещи на рынке.\nВведите `/bal`, чтобы узнать, сколько у вас монет.',
+    'guide.topic.money.tips':
+      'Награда приходит автоматически, а её размер виден заранее.\nЗасчитывается только то, что сделано после начала квеста. Блоки, которые вы поставили сами, не считаются.\nНа ежедневный контракт даётся 24 часа.',
+    'guide.topic.market.title': 'Рынок и почта',
+    'guide.topic.market.short': 'Как продавать, покупать и получать посылки',
+    'guide.topic.market.what': 'Здесь игроки продают вещи друг другу. Рынок в игре и окно «Маркетплейс» на сайте — это одно и то же.',
+    'guide.topic.market.how':
+      'Чтобы купить, введите в игре `/ah` или откройте «Маркетплейс» на сайте и выберите предмет.\nЧтобы продать, возьмите предмет в руку и введите `/sell <цена>`. Это цена за одну штуку.\nЧтобы назначить цену за весь стак, добавьте второе число: `/sell 10 500`.\nПосылки и подарки ждут вас в `/mail`. Чтобы забрать их, нажмите на них.',
+    'guide.topic.market.tips':
+      'Покупки приходят, пока вы в игре. Оставьте в инвентаре свободное место.\nС каждой продажи берётся небольшая комиссия. Сайт покажет её до того, как вы выставите предмет.\nЛот можно отменить, и непроданные предметы вернутся к вам.\nЯдра привата продавать нельзя.',
+    'guide.topic.bank.title': 'Карман и банк',
+    'guide.topic.bank.short': 'Почему у вас два баланса',
+    'guide.topic.bank.what': 'Монеты в кармане нужны в игре: для магазинов, рынка и приватов. Монеты в банке нужны для мини-игр на сайте и на спавне.',
+    'guide.topic.bank.how':
+      'Введите `/bank`, чтобы увидеть оба баланса и перевести монеты кнопками.\nМожно указать сумму в команде: `/bank deposit 100` кладёт монеты в банк, `/bank withdraw 100` забирает их.',
+    'guide.topic.bank.tips':
+      'Банк доступен только после привязки персонажа к сайту.\nУ всех персонажей одного аккаунта на сайте общий банк.\nПереводить монеты туда и обратно можно в любое время, кроме боя.',
+    'guide.topic.repair.title': 'Починка',
+    'guide.topic.repair.short': 'Восстановление снаряжения за монеты',
+    'guide.topic.repair.what': 'За монеты можно починить железные инструменты, оружие и броню, а также золотую, алмазную и незеритовую броню. Чары сохранятся.',
+    'guide.topic.repair.how':
+      'Возьмите повреждённый предмет в руку и введите `/services repair`. Вы увидите цену.\nЕсли она вас устраивает, в течение минуты введите `/services repair confirm`.\nНе перекладывайте предмет, пока починка не закончится.',
+    'guide.topic.repair.tips':
+      'Одна починка восстанавливает четверть прочности. В день доступно не больше {repairUnits}.\nЦена одной починки: железо — {repairIron}, золото — {repairGold}, алмаз — {repairDiamond}, незерит — {repairNetherite} монет.\nПосле оплаты у вас должно остаться не меньше {reserve} монет.',
+    'guide.topic.casino.title': 'Мини-игры',
+    'guide.topic.casino.short': '«Сундук удачи», «Сапёр» и «Падающая кирка»',
+    'guide.topic.casino.what': 'Азартные игры на монеты из банка. Ставки — от {minBet} до {maxBet} монет.',
+    'guide.topic.casino.how':
+      'Положите монеты в банк командой `/bank`.\nНа сайте откройте окно «Мини-игры». Там есть бесплатный демо-режим, в котором вы ничем не рискуете.\nВ игре придите в казино на спавне и введите `/casino` или нажмите правой кнопкой мыши на автомат либо на стол.',
+    'guide.topic.casino.tips':
+      'На спавне доступны «Сундук удачи» и «Сапёр». «Падающая кирка» есть только на сайте.\nМожно проиграть всю ставку, поэтому играйте только на лишние монеты.',
+
+    'guide.topic.clans.title': 'Кланы',
+    'guide.topic.clans.short': 'Игра вместе с друзьями',
+    'guide.topic.clans.what': 'Клан — это команда со своим тегом, домом и общей казной. Участники клана могут пользоваться приватами друг друга.',
+    'guide.topic.clans.how':
+      'Создайте клан: `/clan create <тег> <название>`. Тег — от 2 до 6 латинских букв или цифр, название тоже пишется латиницей.\nПригласите друга командой `/clan invite <игрок>`. Чтобы вступить, он введёт `/clan join <тег>`.\nВстаньте там, где клан будет собираться, и введите `/clan sethome`. После этого всем будет доступна команда `/clan home`.\nПоложите монеты в общую казну: `/clan bank deposit <сумма>`.',
+    'guide.topic.clans.tips':
+      'Приглашайте только тех, кому доверяете: они смогут открывать сундуки в вашем привате.\nЛидер и офицеры приглашают игроков, назначают дом клана, берут монеты из казны и выбирают союзников и врагов.\nВсё это можно делать и на сайте, в окне «Кланы».',
+    'guide.topic.chat.title': 'Чат',
+    'guide.topic.chat.short': 'Общение в игре, на сайте, в Discord и Telegram',
+    'guide.topic.chat.what': 'Общий чат един для игры, сайта, Discord и Telegram: сообщение, отправленное в одном месте, видно везде.',
+    'guide.topic.chat.how':
+      'Чтобы написать всем, просто пишите в чат игры или в окно «Чат» на сайте.\nЧтобы написать одному игроку, введите `/tell <игрок> <сообщение>`. Сообщение придёт ему и на сайт.\nЧтобы ответить на последнее личное сообщение, введите `/r <сообщение>`.',
+    'guide.topic.chat.tips':
+      'Личные сообщения не попадают в группы Discord и Telegram.\nНе пишите слишком часто: сообщения принимаются не чаще одного раза в 2 секунды, а за спам чат временно отключается.',
+    'guide.topic.website.title': 'Возможности сайта',
+    'guide.topic.website.short': 'Карта, инвентарь, статистика',
+    'guide.topic.website.what': 'Многое можно делать на сайте, не запуская игру.',
+    'guide.topic.website.how':
+      'На карте видны мир, игроки и приваты.\nВ «Управлении игроком» можно посмотреть инвентарь и почту, продать предметы и сменить скин.\nВ «Рейтингах» можно сравнить игроков, а в профиле — посмотреть статистику и достижения.\nВ «Аккаунте» можно привязать до {accounts} персонажей, Discord и Telegram.',
+    'guide.topic.website.tips': 'Если вы забыли, к какой почте привязан персонаж, введите в игре `/website email`. Подсказку увидите только вы.',
+    'guide.topic.settings.title': 'Язык, экран и помощь',
+    'guide.topic.settings.short': 'Настройки и связь с администрацией',
+    'guide.topic.settings.what': 'Настройте игру под себя и сообщите администрации о проблеме.',
+    'guide.topic.settings.how':
+      'Язык сообщений и надписей меняют команды `/lang ru` и `/lang en`.\nКоманда `/sb` скрывает и показывает панель справа, а `/actionbar` — подсказки над панелью быстрого доступа.\nНашли ошибку? Введите `/report bug <текст>`. Пожаловаться на игрока: `/report player <игрок> <текст>`.\nКогда администрация ответит, продолжите разговор командой `/report reply <текст>`.',
+    'guide.topic.settings.tips': 'Ваши обращения видны и на сайте, в окне «Репорты».\nНа сервере можно играть и с Java, и с Bedrock.',
+
+    'guide.cmd.menu': 'Открыть окно со всеми функциями сервера. С него проще всего начать',
+    'guide.cmd.help': 'Показать этот гайд в чате игры',
+    'guide.cmd.website_link': 'Привязать персонажа к сайту по коду',
+    'guide.cmd.website_email': 'Узнать, к какой почте привязан персонаж',
+    'guide.cmd.lang': 'Сменить язык сервера',
+    'guide.cmd.report': 'Сообщить администрации об ошибке или нарушителе',
+    'guide.cmd.report_reply': 'Ответить администрации в последнем обращении',
+    'guide.cmd.spawn': 'Перенестись на спавн',
+    'guide.cmd.back': 'Вернуться туда, где вы были до /spawn. Работает, пока вы на спавне',
+    'guide.cmd.bed': 'Перенестись к кровати или якорю возрождения',
+    'guide.cmd.rtp': 'Перенестись в случайное место в 200–950 блоках от центра',
+    'guide.cmd.rtp_far': 'Перенестись в случайное место в 1100–4800 блоках от центра',
+    'guide.cmd.ps_gui': 'Открыть окно управления приватами',
+    'guide.cmd.ps_buy': 'Купить ядро привата: первое — {core1}, второе — {core2}, третье — {core3} монет',
+    'guide.cmd.ps_list': 'Посмотреть свои ядра: где они стоят и сколько осталось топлива',
+    'guide.cmd.ps_border': 'Показать границы своего привата',
+    'guide.cmd.ps_add': 'Разрешить игроку пользоваться приватом, в котором вы стоите',
+    'guide.cmd.ps_remove': 'Забрать у игрока это разрешение',
+    'guide.cmd.ps_info': 'Узнать, в чьём привате вы стоите',
+    'guide.cmd.ps_claim': 'Бесплатно вернуть потерянное ядро',
+    'guide.cmd.home': 'Перенестись в свой приват за {travel} монет. Номер ядра — 1, 2 или 3',
+    'guide.cmd.mine': 'Войти в шахту на {mineMinutes} минут',
+    'guide.cmd.mine_time': 'Узнать, сколько осталось до конца вылазки или до следующей',
+    'guide.cmd.mine_leave': 'Выйти из шахты раньше времени',
+    'guide.cmd.minershop': 'Купить кирку старателя или бесплатно вернуть уничтоженную',
+    'guide.cmd.raid': 'Открыть магазин для рейдов: пробивной заряд и рейдовый динамит',
+    'guide.cmd.quests': 'Посмотреть квесты и награды',
+    'guide.cmd.bal': 'Узнать, сколько монет в кармане',
+    'guide.cmd.bank': 'Перевести монеты между карманом и банком',
+    'guide.cmd.ah': 'Открыть рынок',
+    'guide.cmd.sell': 'Продать предмет из руки. Первая цена — за одну штуку, вторая — за весь стак',
+    'guide.cmd.mail': 'Забрать посылки и подарки',
+    'guide.cmd.services': 'Узнать цену починки, а затем подтвердить её',
+    'guide.cmd.casino': 'Сыграть в «Сундук удачи» или «Сапёра» в казино на спавне',
+    'guide.cmd.clan_create': 'Создать клан',
+    'guide.cmd.clan_invite': 'Пригласить игрока в клан',
+    'guide.cmd.clan_join': 'Принять приглашение в клан',
+    'guide.cmd.clan_leave': 'Выйти из клана',
+    'guide.cmd.clan_sethome': 'Сделать это место домом клана',
+    'guide.cmd.clan_home': 'Перенестись в дом клана',
+    'guide.cmd.clan_bank': 'Посмотреть казну, положить или забрать монеты',
+    'guide.cmd.clan_info': 'Посмотреть участников, союзников и врагов',
+    'guide.cmd.clan_relation': 'Объявить другой клан союзником, врагом или нейтральным',
+    'guide.cmd.tell': 'Отправить личное сообщение',
+    'guide.cmd.r': 'Ответить на последнее личное сообщение',
+    'guide.cmd.sb': 'Скрыть или показать панель справа',
+    'guide.cmd.actionbar': 'Скрыть или показать подсказки над панелью быстрого доступа',
+  },
+}

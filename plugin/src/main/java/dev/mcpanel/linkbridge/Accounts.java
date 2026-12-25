@@ -366,8 +366,8 @@ final class Accounts implements Listener {
                 ? LinkBridgePlugin.PREFIX + "This Minecraft account is already linked to a panel account."
                 : "§e[Привязка] Этот Minecraft-аккаунт уже привязан к профилю на сайте.";
             case 422 -> en
-                ? LinkBridgePlugin.PREFIX + "That website account already has four linked Minecraft accounts. Unlink one on the website, then retry."
-                : "§c[Привязка] На этом веб-аккаунте уже привязаны 4 аккаунта Minecraft. Отвяжите один на сайте и повторите.";
+                ? LinkBridgePlugin.PREFIX + "That website account already has the maximum number of linked Minecraft accounts. Unlink one on the website, then retry."
+                : "§c[Привязка] К этому аккаунту на сайте уже привязано максимальное число персонажей Minecraft. Отвяжите одного на сайте и повторите.";
             case 503 -> en
                 ? LinkBridgePlugin.PREFIX + "Linking is switched off on this server. Tell an administrator."
                 : "§c[Привязка] Привязка аккаунтов на сервере отключена. Сообщите администратору.";

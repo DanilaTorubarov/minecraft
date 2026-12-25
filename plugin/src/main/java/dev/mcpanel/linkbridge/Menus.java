@@ -44,6 +44,12 @@ final class Menus implements Listener {
             return;
         }
 
+        if (holder instanceof ServerMenuHolder) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() != event.getInventory()) return;
+            plugin.serverMenu.handleClick(player, event.getSlot());
+            return;
+        }
         if (holder instanceof PsMenuHolder psHolder) {
             event.setCancelled(true);
             if (event.getClickedInventory() != event.getInventory()) return;
@@ -104,7 +110,7 @@ final class Menus implements Listener {
     @EventHandler
     public void onDynamicGuiDrag(InventoryDragEvent event) {
         InventoryHolder holder = event.getInventory().getHolder();
-        if (holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
+        if (holder instanceof ServerMenuHolder || holder instanceof PsMenuHolder || holder instanceof MinerShopHolder
                 || holder instanceof MineConfirmHolder
                 || holder instanceof RaidShopHolder || holder instanceof MailboxHolder
                 || holder instanceof InspectGuiHolder || holder instanceof CasinoHubHolder

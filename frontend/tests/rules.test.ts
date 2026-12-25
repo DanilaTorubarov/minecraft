@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { TRANSLATIONS, translate } from '../src/lib/i18n.ts'
-import { UNKNOWN, crystalHours, fillVars, ruleVars, zoneBlocks, zoneChunks } from '../src/lib/rules.ts'
+import { UNKNOWN, crystalHours, ruleVars, zoneBlocks, zoneChunks } from '../src/lib/rules.ts'
 import { rules } from './rulesFixture.ts'
 
 test('zones and crystals follow the server rules', () => {
@@ -19,15 +18,10 @@ test('nothing is guessed before the rules arrive', () => {
 })
 
 test('every guide text gets its numbers in both languages', () => {
-  const guide = readFileSync(new URL('../src/pages/GuidePage.tsx', import.meta.url), 'utf8')
   for (const locale of ['ru', 'en'] as const) {
     const vars = ruleVars(rules, locale)
-    for (const key of Object.keys(TRANSLATIONS[locale]).filter((name) => /^guide\.(cmd|step)\./.test(name))) {
+    for (const key of Object.keys(TRANSLATIONS[locale]).filter((name) => /^guide\.(cmd|step|topic)\./.test(name))) {
       assert.doesNotMatch(translate(locale, key, vars), /\{\w+\}/, key)
-    }
-    const cards = guide.slice(guide.indexOf('const FEATURE_CARDS'), guide.indexOf('export default'))
-    for (const [, text] of cards.matchAll(/'([^'\n]*\{\w+\}[^'\n]*)'/g)) {
-      assert.doesNotMatch(fillVars(text, vars), /\{\w+\}/, text)
     }
   }
   assert.match(translate('en', 'guide.cmd.ps_buy', ruleVars(rules, 'en')), /400.*12,000.*30,000/)

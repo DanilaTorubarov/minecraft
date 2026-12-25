@@ -10,12 +10,12 @@ public final class InventoryNbtTest {
     static void check(boolean value, String message) { if(!value) throw new AssertionError(message); }
     static void spawnStaysFree() {
         check(PrivateRules.zoneTouchesSpawn(0,0,8),"No core inside the spawn");
-        check(PrivateRules.zoneTouchesSpawn(107,2,8),"The basic zone may not reach the last spawn block");
-        check(!PrivateRules.zoneTouchesSpawn(108,2,8),"Right next to the spawn is allowed");
-        check(PrivateRules.zoneTouchesSpawn(-108,2,8) && !PrivateRules.zoneTouchesSpawn(-109,2,8),"West side");
-        check(PrivateRules.zoneTouchesSpawn(3,107,8) && !PrivateRules.zoneTouchesSpawn(3,108,8),"South side");
-        check(PrivateRules.zoneTouchesSpawn(3,-108,8) && !PrivateRules.zoneTouchesSpawn(3,-109,8),"North side");
-        check(PrivateRules.zoneTouchesSpawn(108,2,32),"A grown zone reaches the spawn and has to be cut");
+        check(PrivateRules.zoneTouchesSpawn(127,2,8),"The basic zone may not reach the last spawn block");
+        check(!PrivateRules.zoneTouchesSpawn(128,2,8),"Right next to the spawn is allowed");
+        check(PrivateRules.zoneTouchesSpawn(-128,2,8) && !PrivateRules.zoneTouchesSpawn(-129,2,8),"West side");
+        check(PrivateRules.zoneTouchesSpawn(3,127,8) && !PrivateRules.zoneTouchesSpawn(3,128,8),"South side");
+        check(PrivateRules.zoneTouchesSpawn(3,-128,8) && !PrivateRules.zoneTouchesSpawn(3,-129,8),"North side");
+        check(PrivateRules.zoneTouchesSpawn(128,2,32),"A grown zone reaches the spawn and has to be cut");
         check(!PrivateRules.zoneTouchesSpawn(300,300,32),"Far away nothing changes");
     }
 
@@ -116,7 +116,71 @@ public final class InventoryNbtTest {
         }
         return buffer.toByteArray();
     }
+    /** The map must show exactly the protected blocks, so every outline is compared block by block. */
+    private static void zones() {
+        var random=new java.util.Random(7);
+        for(int round=0;round<400;round++) {
+            var boxes=new java.util.ArrayList<ZoneOutline.Box>();
+            for(int i=0,n=1+random.nextInt(3);i<n;i++) {
+                int x=random.nextInt(24),z=random.nextInt(24),r=1+random.nextInt(8);
+                boxes.add(new ZoneOutline.Box(x-r+1,z-r+1,x+r+1,z+r+1));
+            }
+            var cut=round%2==0?null:new ZoneOutline.Box(8,8,8+random.nextInt(9)+1,8+random.nextInt(9)+1);
+            var areas=ZoneOutline.of(boxes,cut);
+            for(int x=-10;x<40;x++) for(int z=-10;z<40;z++) {
+                final int bx=x,bz=z;
+                boolean want=boxes.stream().anyMatch(box->box.covers(bx,bz))&&(cut==null||!cut.covers(bx,bz));
+                int drawn=0;
+                for(var area:areas) if(around(area.outer(),x,z)&&area.holes().stream().noneMatch(hole->around(hole,bx,bz))) drawn++;
+                check(drawn==(want?1:0),"Map outline matches the protected land, round "+round+" at "+x+","+z);
+            }
+        }
+        var joined=ZoneOutline.of(List.of(new ZoneOutline.Box(0,0,256,256),new ZoneOutline.Box(14,20,270,276)),null);
+        check(joined.size()==1&&joined.getFirst().outer().size()==8&&joined.getFirst().holes().isEmpty(),"Two joined cores are one zone without inner lines");
+    }
+    private static boolean around(List<ZoneOutline.Point> line,int x,int z) {
+        boolean in=false;
+        for(int i=0;i<line.size();i++) {
+            var a=line.get(i); var b=line.get((i+1)%line.size());
+            if((a.z()>z+0.5)!=(b.z()>z+0.5)&&x+0.5<a.x()) in=!in;
+        }
+        return in;
+    }
+    /** The guide and /menu may only offer commands that exist, in both languages alike. */
+    private static void guide() throws Exception {
+        String yml=new String(InventoryNbtTest.class.getResourceAsStream("/plugin.yml").readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        var known=new java.util.HashSet<String>();
+        for(String line:yml.substring(0,yml.indexOf("\npermissions:")).split("\n")) {
+            if(line.matches("    [a-z]+:")) known.add(line.strip().replace(":",""));
+            if(line.strip().startsWith("aliases:")) for(String alias:line.replaceAll(".*\\[|\\].*","").split(",")) known.add(alias.strip());
+        }
+        for(String topic:HelpMenu.topicIds()) {
+            var ru=HelpMenu.lines(topic,false); var en=HelpMenu.lines(topic,true);
+            check(ru.size()==en.size(),"Guide topic "+topic+" is complete in both languages");
+            for(int i=0;i<ru.size();i++) {
+                check(ru.get(i).startsWith("/")==en.get(i).startsWith("/"),"Guide topic "+topic+" lists the same commands");
+                for(String line:List.of(ru.get(i),en.get(i))) if(line.startsWith("/")) {
+                    check(line.contains(" — "),"Guide command is explained: "+line);
+                    check(known.contains(line.substring(1).split(" ")[0]),"Guide command exists: "+line);
+                }
+            }
+            check(topic.equals(HelpMenu.topicId(topic)),"Guide topic opens by its name");
+        }
+        for(String old:List.of("basics","travel","spawn","privates","economy","clans","chat")) check(HelpMenu.topicId(old)!=null,"Old guide topic still opens: "+old);
+        check(HelpMenu.topicId("nonsense")==null,"Unknown guide topic");
+        for(var item:ServerMenu.entries().entrySet()) {
+            check(item.getKey()<ServerMenu.SIZE&&!ServerMenu.ROWS.containsKey(item.getKey()),"Menu slot is free: "+item.getKey());
+            var entry=item.getValue();
+            check(entry.ruLore().size()==entry.enLore().size(),"Menu item is complete in both languages: "+entry.en());
+            if(!entry.command().isEmpty()) check(known.contains(entry.command().split(" ")[0]),"Menu command exists: "+entry.command());
+        }
+    }
     public static void main(String[] args) throws Exception {
+        guide();
+        zones();
+        var trip=new MineTrip(125,"world",-10.5,64,1234.25,90,-12.5f);
+        check(trip.equals(MineTrip.decode(trip.encode())),"A mine trip survives a restart");
+        check(MineTrip.decode(null)==null&&MineTrip.decode("soon")==null&&MineTrip.decode("a|b|c|d|e|f|g")==null,"A broken mine trip is ignored");
         var original=fixture();
         var nbt=InventoryNbt.read(original);
         check(nbt.slots().keySet().equals(Set.of(0,35,36,37,38,39,40)),"Modern equipment mapping");

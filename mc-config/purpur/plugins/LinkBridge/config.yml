@@ -37,7 +37,7 @@ inventory-report-seconds: 60
 # How long to wait for the panel before giving up on a request.
 timeout-seconds: 10
 
-# Protect the 200x200 spawn area from block changes, fluid flow and PvP.
+# Protect the 240x240 spawn area from block changes, fluid flow and PvP.
 spawn-protection-enabled: true
 
 # Optional PvP arena inside the spawn area where PvP is allowed with keepInventory.
