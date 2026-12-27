@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
   acceptClanInvite,
@@ -16,6 +16,7 @@ import {
   kickClanMember,
   leaveClan,
   promoteClanMember,
+  searchPlayers,
   sendClanChatMessage,
   setClanRelation,
   updateClanSettings,
@@ -24,6 +25,7 @@ import {
   withdrawClanBank,
   type ClanChatMessage,
   type MyClanData,
+  type PlayerSearchEntry,
   type PublicClan,
 } from '../lib/api'
 import { formatDateTime, formatNumber, intlLocale } from '../lib/i18n'
@@ -40,6 +42,7 @@ import messengerIcon from '../assets/icons/vista-messenger.webp'
 import netcenterIcon from '../assets/icons/vista-netcenter.webp'
 import personalizationIcon from '../assets/icons/vista-personalization.webp'
 import globeIcon from '../assets/icons/vista-search-globe.webp'
+import SearchSuggest, { type SuggestItem } from '../components/SearchSuggest'
 import StatusBadge from '../components/StatusBadge'
 import WindowToolbar from '../components/WindowToolbar'
 import { pollLive } from '../lib/live'
@@ -98,6 +101,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   // Modals & form states
   const [inviteModalOpen, setInviteModalOpen] = useState(false)
   const [inviteUsername, setInviteUsername] = useState('')
+  const [inviteCandidates, setInviteCandidates] = useState<PlayerSearchEntry[]>([])
   const [submittingInvite, setSubmittingInvite] = useState(false)
 
   const [relationModalOpen, setRelationModalOpen] = useState(false)
@@ -141,6 +145,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         if (active) {
           setClanData(my)
           setPublicClans(pub)
+          setError('')
           setLoading(false)
         }
       } catch {
@@ -157,6 +162,41 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       stop()
     }
   }, [visible, t])
+
+  useEffect(() => {
+    if (!visible || !inviteModalOpen) return
+    let active = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchPlayers(inviteUsername.trim(), 16)
+        if (active) setInviteCandidates(res.players)
+      } catch {
+        // Keep last suggestions on transient errors.
+      }
+    }, 150)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [visible, inviteModalOpen, inviteUsername])
+
+  const inviteSuggestions: SuggestItem[] = useMemo(() => {
+    const memberNames = new Set(
+      (clanData?.members ?? []).map((m) => m.username.toLowerCase()),
+    )
+    const isRu = locale !== 'en'
+    return inviteCandidates
+      .filter((p) => !memberNames.has(p.username.toLowerCase()))
+      .map((p) => ({
+        id: p.username,
+        label: p.username,
+        meta: p.status === 'in_game'
+          ? (isRu ? 'В игре' : 'In game')
+          : p.status === 'online_web'
+            ? (isRu ? 'На сайте' : 'On site')
+            : undefined,
+      }))
+  }, [inviteCandidates, clanData?.members, locale])
 
   useEffect(() => {
     if (!visible || !clanData?.in_clan || activeTab !== 'chat') return
@@ -1172,6 +1212,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       setChatError(ru
                         ? 'Слишком быстро! Подождите 2 секунды (макс. 5 сообщений за 10 с).'
                         : 'Too fast! Wait 2 seconds between messages (max 5 per 10s).')
+                    } else if (err instanceof ApiError && err.status === 401) {
+                      setChatError(ru ? 'Сессия истекла. Войдите в аккаунт снова.' : 'Session expired. Please sign in again.')
+                    } else if (err instanceof ApiError && err.status === 403) {
+                      setChatError(ru ? 'Писать в чат могут только участники клана.' : 'Only clan members can send messages.')
                     } else {
                       setChatError(ru ? 'Не удалось отправить сообщение.' : 'Could not send message.')
                     }
@@ -1830,14 +1874,24 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             </div>
 
             <form onSubmit={handleInvite} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <input
-                type="text"
-                required
-                placeholder={t('clan.modalInvitePlaceholder')} aria-label={t('clan.modalInvitePlaceholder')}
-                value={inviteUsername}
-                onChange={(e) => setInviteUsername(e.target.value)}
-                style={{ width: '100%' }}
-              />
+              <SearchSuggest
+                query={inviteUsername}
+                items={inviteSuggestions}
+                label={t('clan.modalInvitePlaceholder')}
+                onSelect={(item) => setInviteUsername(item.label)}
+              >
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={t('clan.modalInvitePlaceholder')}
+                  aria-label={t('clan.modalInvitePlaceholder')}
+                  value={inviteUsername}
+                  onChange={(e) => setInviteUsername(e.target.value)}
+                  style={{ width: '100%' }}
+                />
+              </SearchSuggest>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
