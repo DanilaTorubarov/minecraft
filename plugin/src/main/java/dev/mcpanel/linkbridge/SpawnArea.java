@@ -20,20 +20,26 @@ import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.entity.EntityType;
 import org.bukkit.event.world.WorldLoadEvent;
 
 /** Rules of the spawn: protection, weather, arena and world borders. */
@@ -408,6 +414,124 @@ final class SpawnArea implements Listener {
         } else if (x >= 3 && x <= 4 && y >= 157 && y <= 158 && z >= -43 && z <= -40) {
             event.setCancelled(true);
             player.performCommand("casino mines");
+        }
+    }
+
+    private static boolean isProtectedSpawnDecorEntity(EntityType type) {
+        return type == EntityType.ITEM_FRAME
+                || type == EntityType.GLOW_ITEM_FRAME
+                || type == EntityType.ARMOR_STAND
+                || type == EntityType.PAINTING;
+    }
+
+    private static boolean isSpawnReadOnlyBlock(Material mat) {
+        String name = mat.name();
+        if (mat == Material.ENDER_CHEST) return false;
+        return name.endsWith("_SIGN")
+                || name.endsWith("_TRAPDOOR")
+                || name.endsWith("_FENCE_GATE")
+                || name.endsWith("_DOOR")
+                || name.endsWith("_BUTTON")
+                || name.endsWith("SHULKER_BOX")
+                || name.endsWith("CANDLE")
+                || name.endsWith("CANDLE_CAKE")
+                || name.startsWith("POTTED_")
+                || switch (mat) {
+                    case CHISELED_BOOKSHELF, LECTERN, DECORATED_POT, FLOWER_POT,
+                         LEVER, REPEATER, COMPARATOR, DAYLIGHT_DETECTOR,
+                         NOTE_BLOCK, JUKEBOX, CAMPFIRE, SOUL_CAMPFIRE, CAKE,
+                         BELL, RESPAWN_ANCHOR, DRAGON_EGG, BEEHIVE, BEE_NEST,
+                         CHEST, TRAPPED_CHEST, BARREL, HOPPER, DROPPER,
+                         DISPENSER, FURNACE, BLAST_FURNACE, SMOKER,
+                         BREWING_STAND, CRAFTER, SWEET_BERRY_BUSH, CAVE_VINES,
+                         CAVE_VINES_PLANT, COMPOSTER -> true;
+                    default -> false;
+                };
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnBlockInteract(PlayerInteractEvent event) {
+        Block block = event.getClickedBlock();
+        if (block == null) return;
+        Player player = event.getPlayer();
+        if (canBypassSpawnProtection(player)) return;
+        World w = block.getWorld();
+        if (!isInSpawnZone(w, block.getX(), block.getZ())) return;
+
+        if (event.getAction() == Action.PHYSICAL) {
+            Material m = block.getType();
+            if (m == Material.FARMLAND || m == Material.TURTLE_EGG) {
+                event.setCancelled(true);
+            }
+            return;
+        }
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+
+        Material mat = block.getType();
+        if (mat.name().endsWith("_TRAPDOOR")
+                && CasinoRules.isInsideCasinoZone(w.getName(), block.getX(), block.getY(), block.getZ())) {
+            event.setCancelled(true);
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§b[Казино] §cНельзя открывать люки в казино",
+                "§b[Casino] §cYou cannot open trapdoors in the casino"));
+            return;
+        }
+        if (isSpawnReadOnlyBlock(mat)) {
+            event.setCancelled(true);
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§b[Спавн] §cНельзя изменять объекты на спавне",
+                "§b[Spawn] §cYou cannot edit objects at spawn"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnSignChange(SignChangeEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) return;
+        Block block = event.getBlock();
+        if (isInSpawnZone(block.getWorld(), block.getX(), block.getZ())) {
+            event.setCancelled(true);
+            plugin.hud.notice(event.getPlayer(), plugin.languages.tr(event.getPlayer(),
+                "§b[Спавн] §cНельзя редактировать таблички на спавне",
+                "§b[Spawn] §cYou cannot edit signs at spawn"));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnEntityInteract(PlayerInteractEntityEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) return;
+        if (!isProtectedSpawnDecorEntity(event.getRightClicked().getType())) return;
+        Location loc = event.getRightClicked().getLocation();
+        if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnEntityAtInteract(PlayerInteractAtEntityEvent event) {
+        if (canBypassSpawnProtection(event.getPlayer())) return;
+        if (!isProtectedSpawnDecorEntity(event.getRightClicked().getType())) return;
+        Location loc = event.getRightClicked().getLocation();
+        if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnDecorBreak(HangingBreakByEntityEvent event) {
+        if (event.getRemover() instanceof Player player && canBypassSpawnProtection(player)) return;
+        Location loc = event.getEntity().getLocation();
+        if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnDecorDamage(EntityDamageByEntityEvent event) {
+        if (!isProtectedSpawnDecorEntity(event.getEntity().getType())) return;
+        if (event.getDamager() instanceof Player player && canBypassSpawnProtection(player)) return;
+        Location loc = event.getEntity().getLocation();
+        if (isInSpawnZone(loc.getWorld(), loc.getBlockX(), loc.getBlockZ())) {
+            event.setCancelled(true);
         }
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
