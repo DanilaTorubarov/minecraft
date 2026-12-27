@@ -77,6 +77,7 @@ final class QuestRules {
     static boolean isDailyKind(String kind){return List.of("hunting","fishing","farming","mining","lumberjack","smelting","ranching").contains(kind);}
     static boolean fish(String type){return List.of("COD","SALMON","TROPICAL_FISH","PUFFERFISH").contains(type);}
     static boolean harvest(String type,int age,int max){return max>0&&age==max&&List.of("WHEAT","CARROTS","POTATOES","BEETROOTS").contains(type);}
+    static boolean harvestFruit(String type){return "MELON".equals(type)||"PUMPKIN".equals(type);}
     static boolean stoneBlock(String type){return List.of("STONE","COBBLESTONE","DEEPSLATE","COBBLED_DEEPSLATE","ANDESITE","DIORITE","GRANITE","TUFF").contains(type);}
     static boolean cookedFood(String type){return List.of("COOKED_BEEF","COOKED_PORKCHOP","COOKED_CHICKEN","COOKED_MUTTON","COOKED_RABBIT","COOKED_COD","COOKED_SALMON","BAKED_POTATO").contains(type);}
     static boolean smeltable(String type){return cookedFood(type)||List.of("IRON_INGOT","GOLD_INGOT","COPPER_INGOT","NETHERITE_SCRAP","GLASS","SMOOTH_STONE","STONE","BRICK","NETHER_BRICK","CHARCOAL","TERRACOTTA").contains(type);}

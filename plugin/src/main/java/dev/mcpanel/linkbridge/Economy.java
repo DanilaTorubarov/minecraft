@@ -189,7 +189,8 @@ final class Economy implements Listener {
         return exists;
     }
     private boolean isTrackedPlacedBlock(org.bukkit.block.Block block) {
-        return isMiningOre(block) || block.getType() == Material.OBSIDIAN;
+        Material m = block.getType();
+        return isMiningOre(block) || m == Material.OBSIDIAN || QuestRules.harvestFruit(m.name());
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void onQuestOrePlace(BlockPlaceEvent event) {
@@ -249,7 +250,10 @@ final class Economy implements Listener {
             plugin.questLog.questProgress(player,"lumberjack",6,1);
             plugin.questLog.questProgress(player,"starter_19",11,1);
         }
-        if(block.getBlockData() instanceof org.bukkit.block.data.Ageable crop&&QuestRules.harvest(block.getType().name(),crop.getAge(),crop.getMaximumAge())) {
+        boolean harvestedCrop = (block.getBlockData() instanceof org.bukkit.block.data.Ageable crop
+                && QuestRules.harvest(mat.name(),crop.getAge(),crop.getMaximumAge()))
+            || (QuestRules.harvestFruit(mat.name()) && !placed && hasDrops);
+        if(harvestedCrop) {
             plugin.questLog.questProgress(player,"farming",3,1);
             plugin.questLog.questProgress(player,"starter_12",11,1);
             plugin.questLog.questProgress(player,"starter_22",11,1);

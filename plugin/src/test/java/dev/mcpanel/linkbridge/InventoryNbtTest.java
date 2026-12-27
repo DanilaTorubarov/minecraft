@@ -277,6 +277,8 @@ public final class InventoryNbtTest {
         check(!QuestRules.fish("BOW")&&!QuestRules.fish("LILY_PAD"),"Treasure and junk are not fish");
         check(QuestRules.harvest("WHEAT",7,7)&&QuestRules.harvest("BEETROOTS",3,3),"Mature supported crops qualify");
         check(!QuestRules.harvest("WHEAT",6,7)&&!QuestRules.harvest("WHEAT",0,7)&&!QuestRules.harvest("COCOA",2,2),"Young replanted and unsupported crops cannot farm progress");
+        check(QuestRules.harvestFruit("MELON")&&QuestRules.harvestFruit("PUMPKIN"),"Melons and pumpkins qualify as harvested fruits");
+        check(!QuestRules.harvestFruit("CARVED_PUMPKIN")&&!QuestRules.harvestFruit("MELON_STEM")&&!QuestRules.harvestFruit("PUMPKIN_STEM"),"Carved pumpkins and stems do not count as harvested fruits");
         check(QuestRules.STARTER_QUESTS.size()==36,"Starter journey defines 36 quests");
         serverRules();
         deliveries();
