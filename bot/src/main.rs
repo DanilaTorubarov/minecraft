@@ -232,6 +232,7 @@ async fn event_handler(
         }
         FullEvent::Message { new_message } => {
             handle_chat_message(new_message, data).await;
+            handle_clan_chat_thread_message(ctx, new_message, data).await;
         }
         FullEvent::InteractionCreate { interaction } => {
             if let Some(component) = interaction.as_message_component() {
@@ -1249,11 +1250,14 @@ async fn clan_chat_threads_loop(
                 continue;
             };
             let source_label = if msg.source == "game" { "Game" } else { "Web" };
-            let content = format!(
-                "**[{}]** `{}`: {}",
-                source_label, msg.sender_username, msg.body
+            let content = shorten(
+                &format!(
+                    "**[{}]** `{}`: {}",
+                    source_label, msg.sender_username, msg.body
+                ),
+                1950,
             );
-            if thread_id.say(&http, content).await.is_ok() {
+            if thread_id.send_message(&http, quiet_message(content)).await.is_ok() {
                 let _ = panel
                     .ack_clan_chat(vec![msg.id], Some(&msg.clan_id), Some(thread_id.get() as i64))
                     .await;
@@ -1328,6 +1332,93 @@ fn quiet_message(content: impl Into<String>) -> CreateMessage {
     CreateMessage::new()
         .content(content)
         .allowed_mentions(CreateAllowedMentions::new())
+}
+
+fn sanitize_clan_chat_body(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| *c != '§')
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(collapsed.chars().take(256).collect())
+}
+
+fn clan_sender_name(msg: &Message) -> String {
+    let base = msg
+        .author
+        .global_name
+        .as_deref()
+        .unwrap_or(&msg.author.name)
+        .trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|c| *c != '§' && !c.is_control())
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        msg.author.name.chars().take(64).collect()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
+async fn handle_clan_chat_thread_message(ctx: &serenity::Context, msg: &Message, data: &Data) {
+    if msg.author.bot || !data.panel.is_configured() {
+        return;
+    }
+    let Some(parent_channel_id) = data.config.channel_clan_chat_id else {
+        return;
+    };
+    if msg.guild_id != Some(data.config.guild_id) || msg.channel_id == parent_channel_id {
+        return;
+    }
+
+    let cached_match = ctx.cache.guild(data.config.guild_id).and_then(|g| {
+        g.threads
+            .iter()
+            .find(|t| t.id == msg.channel_id)
+            .or_else(|| g.channels.get(&msg.channel_id))
+            .map(|ch| ch.parent_id == Some(parent_channel_id))
+    });
+    let is_clan_thread = match cached_match {
+        Some(flag) => flag,
+        None => match msg.channel_id.to_channel(&ctx.http).await {
+            Ok(serenity::Channel::Guild(ch)) => ch.parent_id == Some(parent_channel_id),
+            _ => false,
+        },
+    };
+    if !is_clan_thread {
+        return;
+    }
+
+    let Some(body) = sanitize_clan_chat_body(&msg.content) else {
+        return;
+    };
+    let sender = clan_sender_name(msg);
+
+    match data
+        .panel
+        .send_clan_chat(msg.channel_id.get() as i64, &sender, &body)
+        .await
+    {
+        Ok(()) => {}
+        Err(panel::PanelError::Http(reqwest::StatusCode::NOT_FOUND)) => {}
+        Err(panel::PanelError::Http(reqwest::StatusCode::TOO_MANY_REQUESTS)) => {
+            let _ = msg.react(&ctx.http, '⏳').await;
+        }
+        Err(err) => {
+            warn!(
+                error = %err,
+                thread = %msg.channel_id,
+                user = %msg.author.id,
+                "Failed to relay Discord clan chat thread message"
+            );
+        }
+    }
 }
 
 async fn handle_chat_message(msg: &Message, data: &Data) {
@@ -1899,5 +1990,17 @@ mod tests {
     fn player_text_can_never_ping_anyone() {
         let body = serde_json::to_value(quiet_message("@everyone")).unwrap();
         assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn clan_chat_sanitizer_strips_controls_and_caps_length() {
+        assert_eq!(
+            sanitize_clan_chat_body("  Привет\n\tмир  §a!  "),
+            Some("Привет мир a!".into())
+        );
+        assert_eq!(sanitize_clan_chat_body("   \n\t§  "), None);
+        let long = "ж".repeat(400);
+        let out = sanitize_clan_chat_body(&long).unwrap();
+        assert_eq!(out.chars().count(), 256);
     }
 }

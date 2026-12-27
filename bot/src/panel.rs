@@ -772,12 +772,38 @@ struct AckClanChatRequest<'a> {
     discord_thread_id: Option<i64>,
 }
 
+#[derive(Serialize)]
+struct SendClanChatRequest<'a> {
+    discord_thread_id: i64,
+    sender_username: &'a str,
+    source: &'a str,
+    body: &'a str,
+}
+
 impl PanelClient {
     pub async fn poll_clan_chat_pending(&self) -> Result<Vec<PendingClanChatMessage>, PanelError> {
         self.get_json(format!(
             "{}/internal/clans/chat/discord-pending",
             self.base_url
         ))
+        .await
+    }
+
+    pub async fn send_clan_chat(
+        &self,
+        discord_thread_id: i64,
+        sender_username: &str,
+        body: &str,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/clans/chat", self.base_url),
+            &SendClanChatRequest {
+                discord_thread_id,
+                sender_username,
+                source: "discord",
+                body,
+            },
+        )
         .await
     }
 
