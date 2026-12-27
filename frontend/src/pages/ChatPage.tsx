@@ -766,13 +766,13 @@ export default function ChatPage({ visible, onOpenAccount, initialConversation =
               ))}
 
             {user && conversations.length === 0 && (
-              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
+              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
                 {t('chat.emptySidebar')}
               </p>
             )}
 
             {!user && (
-              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5 }}>
+              <p className="muted" style={{ margin: '10px 4px', fontSize: 11, lineHeight: 1.5, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
                 {t('chat.guestSidebar')}
               </p>
             )}
