@@ -410,6 +410,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/clans/chat/since", get(internal_clan_chat_since))
         .route("/internal/clans/chat/discord-pending", get(internal_clan_chat_discord_pending))
         .route("/internal/clans/chat/discord-ack", post(internal_clan_chat_discord_ack))
+        .route("/internal/clans/chat/discord-roster", get(internal_clan_chat_discord_roster))
         .route("/internal/clans/action", post(internal_clan_action))
         .route("/api/chat/messages", get(get_chat_messages).post(send_chat_message)
             .layer(middleware::from_fn_with_state(pool.clone(), rate_limit_social_write_ip)))

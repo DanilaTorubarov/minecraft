@@ -2434,3 +2434,48 @@ pub(crate) async fn internal_clan_chat_discord_ack(
     }
     Ok(StatusCode::OK)
 }
+
+#[derive(serde::Serialize)]
+pub(crate) struct DiscordClanRosterDto {
+    pub(crate) clan_id: String,
+    pub(crate) clan_tag: String,
+    pub(crate) clan_name: String,
+    pub(crate) discord_thread_id: Option<i64>,
+    pub(crate) member_discord_ids: Vec<String>,
+}
+
+/// Returns all active clans with their linked members' Discord IDs so the bot can
+/// keep private clan chat threads created, populated, and pruned automatically.
+pub(crate) async fn internal_clan_chat_discord_roster(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<DiscordClanRosterDto>>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query(
+        "SELECT c.id::text AS clan_id,
+                c.tag AS clan_tag,
+                c.name AS clan_name,
+                c.discord_thread_id,
+                COALESCE(
+                    array_agg(DISTINCT da.discord_id) FILTER (WHERE da.discord_id IS NOT NULL),
+                    ARRAY[]::text[]
+                ) AS member_discord_ids
+         FROM clans c
+         LEFT JOIN clan_members cm ON cm.clan_id = c.id
+         LEFT JOIN minecraft_accounts ma ON lower(ma.uuid) = lower(cm.uuid)
+         LEFT JOIN discord_accounts da ON da.user_id = ma.user_id
+         GROUP BY c.id, c.tag, c.name, c.discord_thread_id
+         ORDER BY c.tag ASC"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(Json(rows.into_iter().map(|r| DiscordClanRosterDto {
+        clan_id: r.get("clan_id"),
+        clan_tag: r.get("clan_tag"),
+        clan_name: r.get("clan_name"),
+        discord_thread_id: r.get("discord_thread_id"),
+        member_discord_ids: r.get("member_discord_ids"),
+    }).collect()))
+}
