@@ -6133,6 +6133,12 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   flex-wrap: wrap;
   gap: 6px;
 }
+.clan-color-swatches button:disabled .clan-tag-badge {
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--text);
+}
 .clan-announcement-banner {
   padding: 9px 12px;
   border-radius: 8px;

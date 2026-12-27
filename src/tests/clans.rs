@@ -58,3 +58,131 @@ fn clan_tag_colors_respect_unlock_levels() {
     assert!(is_valid_clan_tag_color_for_level("grad_aurora", 5));
     assert!(!is_valid_clan_tag_color_for_level("unknown", 5));
 }
+
+#[tokio::test]
+async fn two_clans_progression_quests_upgrade_and_customization_flow() -> TestResult {
+    let pool = connect().await?;
+    let id = random_ip();
+    let suffix = format!("{:03}", (id.bytes().fold(0u32, |a, b| a.wrapping_add(b as u32))) % 900 + 100);
+    let tag_a = format!("A{suffix}");
+    let tag_b = format!("B{suffix}");
+
+    let (email_a, cookie_a) = fresh_user(&pool).await?;
+    let (email_b, cookie_b) = fresh_user(&pool).await?;
+    let uuid_a = test_uuid(&format!("clan-a-{id}"));
+    let uuid_b = test_uuid(&format!("clan-b-{id}"));
+
+    let code_a = start_code(&pool, &cookie_a).await?;
+    claim(&pool, &code_a, &uuid_a, "ClanLeadA").await?;
+    let code_b = start_code(&pool, &cookie_b).await?;
+    claim(&pool, &code_b, &uuid_b, "ClanLeadB").await?;
+
+    // Give both leaders enough pocket coins to create clans and deposit into treasury.
+    report_stats(
+        &pool,
+        Some(&test_service_token()),
+        vec![
+            stats_player_with(&uuid_a, "ClanLeadA", 3600, 200, 400, serde_json::json!({ "mobs_killed": 50, "fish_caught": 12 })),
+            stats_player_with(&uuid_b, "ClanLeadB", 600, 10, 10, serde_json::json!({ "mobs_killed": 2 })),
+        ],
+    ).await?;
+    sqlx::query("UPDATE player_stats SET coins = 25000 WHERE uuid = $1 OR uuid = $2")
+        .bind(&uuid_a)
+        .bind(&uuid_b)
+        .execute(&pool)
+        .await?;
+
+    // 1. Create two test clans
+    let res_a = send(&pool, "POST", "/api/clans/create", Some(&cookie_a), Some(serde_json::json!({
+        "tag": tag_a, "name": format!("Alpha {suffix}"), "description": "First test clan"
+    }))).await?;
+    assert!(res_a.status() == StatusCode::CREATED || res_a.status() == StatusCode::OK, "create clan A: {}", res_a.status());
+
+    let res_b = send(&pool, "POST", "/api/clans/create", Some(&cookie_b), Some(serde_json::json!({
+        "tag": tag_b, "name": format!("Beta {suffix}"), "description": "Second test clan"
+    }))).await?;
+    assert!(res_b.status() == StatusCode::CREATED || res_b.status() == StatusCode::OK, "create clan B: {}", res_b.status());
+
+    // 2. Fetch /api/clans/my for clan A — auto-creates 4 weekly quests & syncs passive activity XP
+    let my_a = get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?;
+    assert_eq!(my_a.status(), StatusCode::OK);
+    let my_a_json = body_json(my_a).await?;
+    assert_eq!(my_a_json["in_clan"], true);
+    assert_eq!(my_a_json["clan"]["level"], 1);
+    assert_eq!(my_a_json["clan"]["max_members"], 5);
+    let quests = my_a_json["quests"].as_array().expect("weekly quests array");
+    assert_eq!(quests.len(), 4);
+    assert!(my_a_json["clan"]["xp"].as_i64().unwrap_or(0) > 0, "passive activity XP should sync");
+
+    // 3. Upgrade should fail with 422 before reaching 500 XP
+    let up_early = send(&pool, "POST", "/api/clans/upgrade", Some(&cookie_a), None).await?;
+    assert_eq!(up_early.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Grant XP >= 500, verify 402 when treasury is empty, then deposit 6000 coins and upgrade to Lv 2
+    let clan_a_id = my_a_json["clan"]["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE clans SET xp = 600 WHERE id = $1::uuid")
+        .bind(&clan_a_id)
+        .execute(&pool)
+        .await?;
+
+    let up_no_coins = send(&pool, "POST", "/api/clans/upgrade", Some(&cookie_a), None).await?;
+    assert_eq!(up_no_coins.status(), StatusCode::PAYMENT_REQUIRED);
+
+    let dep = send(&pool, "POST", "/api/clans/bank/deposit", Some(&cookie_a), Some(serde_json::json!({ "amount": 6000 }))).await?;
+    assert_eq!(dep.status(), StatusCode::OK);
+
+    let up_ok = send(&pool, "POST", "/api/clans/upgrade", Some(&cookie_a), None).await?;
+    assert_eq!(up_ok.status(), StatusCode::OK);
+
+    // Verify Lv 2 state & treasury upgrade log
+    let my_a2 = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
+    assert_eq!(my_a2["clan"]["level"], 2);
+    assert_eq!(my_a2["clan"]["max_members"], 8);
+    assert_eq!(my_a2["clan"]["coins"], 1000);
+    assert_eq!(my_a2["clan"]["market_fee_discount_pct"], 10);
+
+    // 5. Settings & color gating: purple (Lv 3) blocked on Lv 2; aqua + announcement allowed on Lv 2
+    let bad_color = send(&pool, "PATCH", "/api/clans/settings", Some(&cookie_a), Some(serde_json::json!({
+        "tag_color": "purple"
+    }))).await?;
+    assert_eq!(bad_color.status(), StatusCode::FORBIDDEN);
+
+    let ok_settings = send(&pool, "PATCH", "/api/clans/settings", Some(&cookie_a), Some(serde_json::json!({
+        "description": "Updated alpha desc",
+        "announcement": "Raid tonight at 20:00",
+        "tag_color": "aqua"
+    }))).await?;
+    assert_eq!(ok_settings.status(), StatusCode::OK);
+
+    // 6. Avatar gating: blocked on Lv 2 (403), succeeds on Lv 3 (200) and DELETE (204)
+    let png_url = format!("data:image/png;base64,{INVENTORY_ICON_PNG}");
+    let av_lv2 = send(&pool, "PUT", "/api/clans/avatar", Some(&cookie_a), Some(serde_json::json!({ "data_url": png_url }))).await?;
+    assert_eq!(av_lv2.status(), StatusCode::FORBIDDEN);
+
+    sqlx::query("UPDATE clans SET level = 3 WHERE id = $1::uuid")
+        .bind(&clan_a_id)
+        .execute(&pool)
+        .await?;
+    let av_lv3 = send(&pool, "PUT", "/api/clans/avatar", Some(&cookie_a), Some(serde_json::json!({ "data_url": png_url }))).await?;
+    assert_eq!(av_lv3.status(), StatusCode::OK);
+    let av_del = send(&pool, "DELETE", "/api/clans/avatar", Some(&cookie_a), None).await?;
+    assert_eq!(av_del.status(), StatusCode::NO_CONTENT);
+
+    // 7. Public Top Clans ranks Clan A (Lv 3) above Clan B (Lv 1)
+    let pub_res = get_with_cookie(&pool, "/api/clans", None).await?;
+    assert_eq!(pub_res.status(), StatusCode::OK);
+    let pub_list = body_json(pub_res).await?;
+    let arr = pub_list.as_array().expect("clans array");
+    let pos_a = arr.iter().position(|c| c["tag"] == tag_a).expect("clan A in public list");
+    let pos_b = arr.iter().position(|c| c["tag"] == tag_b).expect("clan B in public list");
+    assert!(pos_a < pos_b, "Lv 3 clan A should rank above Lv 1 clan B");
+
+    // Teardown
+    let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie_a), None).await;
+    let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie_b), None).await;
+    delete_player_stats(&pool, &uuid_a).await?;
+    delete_player_stats(&pool, &uuid_b).await?;
+    delete_user(&pool, &email_a).await?;
+    delete_user(&pool, &email_b).await?;
+    Ok(())
+}
