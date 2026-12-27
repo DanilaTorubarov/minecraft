@@ -1121,9 +1121,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
     final java.util.Map<java.util.UUID, Long> shrekPortalCooldowns =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** Shared by /rtp and /rtp far. */
-    private static final long RTP_COOLDOWN_MS = 10 * 60_000L;
-    private final java.util.Map<java.util.UUID, Long> rtpCooldownUntil =
+    /** Shared by /rtp, /rtp far, and the Shrek mouth portal. */
+    static final long RTP_COOLDOWN_MS = 10 * 60_000L;
+    final java.util.Map<java.util.UUID, Long> rtpCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<java.util.UUID, Long> spawnBedCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
