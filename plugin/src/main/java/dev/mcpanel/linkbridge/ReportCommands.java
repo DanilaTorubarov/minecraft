@@ -285,7 +285,14 @@ final class ReportCommands {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (!target.isOnline() || !plugin.isAuthenticated(target)) return;
                 boolean en = plugin.languages.isEnglish(target);
-                if ("reply".equals(kind)) {
+                if ("market_sold".equals(kind)) {
+                    target.sendMessage(en
+                        ? "§6[Market] §a" + subject + ": §f" + body
+                        : "§6[Маркет] §a" + subject + ": §f" + body);
+                    try {
+                        target.playSound(target.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.2f);
+                    } catch (Exception ignored) {}
+                } else if ("reply".equals(kind)) {
                     target.sendMessage(en
                         ? REPORT_PREFIX + "Reply on \"" + subject + "\" from §b" + authorName + "§f: " + body
                         : "§b[Репорты] §fОтвет по «" + subject + "» от §b" + authorName + "§f: " + body);

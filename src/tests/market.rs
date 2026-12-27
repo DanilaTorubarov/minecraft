@@ -1131,3 +1131,90 @@ async fn marketplace_analytics_aggregates_personal_trades_and_market_trends() ->
     delete_user(&pool, &buyer_email).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn market_sale_notifies_website_game_discord_and_telegram() -> TestResult {
+    let (admin, pool, schema) = isolated_budget_pool().await?;
+    let token = test_service_token();
+    let (seller_email, seller_cookie, seller_uuid) = paid_player(&pool, 100).await?;
+    let seller_uid: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&seller_email)
+        .fetch_one(&pool)
+        .await?;
+
+    // Link seller to Discord and Telegram
+    sqlx::query("INSERT INTO discord_accounts(user_id, discord_id, discord_username) VALUES($1, '555444', 'SellerDC')")
+        .bind(seller_uid)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO telegram_accounts(user_id, telegram_id, telegram_username) VALUES($1, 555445, 'SellerTG')")
+        .bind(seller_uid)
+        .execute(&pool)
+        .await?;
+
+    // Emit the exact marketplace sale notification produced by buy_market_listing / in_game_marketplace_buy
+    insert_user_notification(
+        &pool,
+        seller_uid,
+        "market",
+        "Лот на Маркетплейсе продан",
+        "BuyerOne купил(а) 4 шт. за 400 монет.",
+        Some("market"),
+    )
+    .await;
+
+    // 1. Website bell notifications
+    let web = body_json(get_with_cookie(&pool, "/api/notifications", Some(&seller_cookie)).await?).await?;
+    assert!(
+        web["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["kind"] == "market" && n["message"].as_str().unwrap().contains("400"))
+    );
+
+    // 2. Discord pending + ack
+    let dc = body_json(get_internal(&pool, "/internal/discord/notifications/pending", Some(&token), "127.0.0.1").await?).await?;
+    let dc_item = dc["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "market_sold" && n["discord_id"] == "555444")
+        .expect("discord sale notification");
+    let dc_key = dc_item["dedupe_key"].as_str().unwrap().to_string();
+    assert_eq!(
+        post_internal(&pool, "/internal/discord/notifications/ack", Some(&token), serde_json::json!({ "dedupe_keys": [dc_key] }), "127.0.0.1").await?.status(),
+        StatusCode::NO_CONTENT
+    );
+
+    // 3. Telegram pending + ack
+    let tg = body_json(get_internal(&pool, "/internal/telegram/notifications/pending", Some(&token), "127.0.0.1").await?).await?;
+    let tg_item = tg["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "market_sold" && n["telegram_id"] == 555445)
+        .expect("telegram sale notification");
+    let tg_key = tg_item["dedupe_key"].as_str().unwrap().to_string();
+    assert_eq!(
+        post_internal(&pool, "/internal/telegram/notifications/ack", Some(&token), serde_json::json!({ "dedupe_keys": [tg_key] }), "127.0.0.1").await?.status(),
+        StatusCode::NO_CONTENT
+    );
+
+    // 4. In-game pending + ack
+    let game_url = format!("/internal/reports/notifications/pending?uuids={seller_uuid}");
+    let gm = body_json(get_internal(&pool, &game_url, Some(&token), "127.0.0.1").await?).await?;
+    let gm_item = gm["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "market_sold" && n["uuid"] == seller_uuid)
+        .expect("in-game sale notification");
+    let gm_key = gm_item["dedupe_key"].as_str().unwrap().to_string();
+    assert_eq!(
+        post_internal(&pool, "/internal/reports/notifications/ack", Some(&token), serde_json::json!({ "dedupe_keys": [gm_key] }), "127.0.0.1").await?.status(),
+        StatusCode::NO_CONTENT
+    );
+
+    drop_budget_pool(admin, pool, schema).await
+}

@@ -1045,6 +1045,43 @@ pub(crate) async fn internal_game_report_notifications_pending(
         });
     }
 
+    // Marketplace sale notifications for online sellers in-game
+    let sale_rows = sqlx::query(
+        "SELECT DISTINCT ON (n.id)
+                ('market_sold:' || n.id::text) AS dedupe_key,
+                ma.uuid,
+                n.title,
+                n.message
+         FROM user_notifications n
+         JOIN minecraft_accounts ma ON ma.user_id = n.user_id
+         WHERE n.kind = 'market'
+           AND n.created_at > now() - interval '24 hours'
+           AND ma.uuid = ANY($1::text[])
+           AND NOT EXISTS (
+               SELECT 1 FROM game_report_notifications_sent s
+               WHERE s.dedupe_key = 'market_sold:' || n.id::text
+           )
+         ORDER BY n.id, n.created_at ASC
+         LIMIT 25",
+    )
+    .bind(&uuids)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    for r in sale_rows {
+        notifications.push(InternalGameReportNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            kind: "market_sold".to_string(),
+            uuid: r.try_get("uuid").map_err(|e| internal_error(e))?,
+            subject: r.try_get("title").map_err(|e| internal_error(e))?,
+            status: "sold".to_string(),
+            status_note: None,
+            author_name: None,
+            body: Some(r.try_get("message").map_err(|e| internal_error(e))?),
+        });
+    }
+
     notifications.truncate(50);
     Ok(Json(InternalGameReportNotificationsResponse { notifications }))
 }

@@ -1227,6 +1227,39 @@ pub(crate) async fn internal_discord_notifications_pending(
         });
     }
 
+    // Marketplace sale notifications for linked Discord sellers
+    let sale_rows = sqlx::query(
+        "SELECT ('market_sold:' || n.id::text) AS dedupe_key,
+                da.discord_id,
+                n.title,
+                n.message
+         FROM user_notifications n
+         JOIN discord_accounts da ON da.user_id = n.user_id
+         WHERE n.kind = 'market'
+           AND n.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s
+               WHERE s.dedupe_key = 'market_sold:' || n.id::text
+           )
+         ORDER BY n.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    for r in sale_rows {
+        let title: String = r.try_get("title").map_err(|e| internal_error(e))?;
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
+            kind: "market_sold".to_string(),
+            title: format!("💰 {title}"),
+            message: r.try_get("message").map_err(|e| internal_error(e))?,
+            report_id: None,
+        });
+    }
+
     notifications.truncate(50);
     Ok(Json(InternalDiscordNotificationsPendingResponse {
         notifications,
