@@ -5936,6 +5936,74 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   .slot-reels { padding-inline: 0; gap: 2px; }
 }
 
+/* Fuzzy search autocomplete dropdown & highlight */
+.aero-suggest-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.aero-suggest-wrap > input {
+  width: 100%;
+  min-width: 0;
+}
+.aero-suggest-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: var(--content-solid);
+  box-shadow: 0 10px 24px rgba(10, 34, 58, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.aero-suggest-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.aero-suggest-item:hover,
+.aero-suggest-item.is-active {
+  background: var(--blue-tint, rgba(31, 128, 214, 0.14));
+  color: var(--ink);
+}
+.aero-suggest-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aero-suggest-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.aero-match {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: rgba(245, 196, 56, 0.36);
+  color: inherit;
+  font-weight: 700;
+}
+
 /* Capability fallbacks and user preferences. */
 @media (prefers-reduced-motion: reduce), (forced-colors: active) { .cursor-click-waves { display: none; } }
 

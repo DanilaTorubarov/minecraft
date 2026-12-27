@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ApiError,
   createChatConversation,
@@ -33,6 +33,7 @@ import StatusBadge from '../components/StatusBadge'
 import coinIcon from '../assets/icons/coin.webp'
 import SortHeader from '../components/SortHeader'
 import WindowToolbar from '../components/WindowToolbar'
+import SearchSuggest, { HighlightedText } from '../components/SearchSuggest'
 
 const PROFILE_TABS = ['overview', 'stats', 'badges', 'advancements'] as const
 
@@ -257,6 +258,15 @@ export default function PlayerProfilePage({
     }
   }
 
+  const playerSuggestions = useMemo(
+    () =>
+      directoryState.players.map((p) => ({
+        id: p.uuid,
+        label: displayPlayerName(p.username),
+        meta: p.status_label,
+      })),
+    [directoryState.players],
+  )
   const friendlyName = profile ? displayPlayerName(profile.username) : ''
   const statValues = profile?.stats ? countersOf(profile.stats) : null
 
@@ -307,17 +317,27 @@ export default function PlayerProfilePage({
             </div>
           )}
         >
-          <input
-            type="search"
-            className="toolbar-search"
-            placeholder={t('profile.searchPlaceholder')}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              if (target) onClearTarget()
+          <SearchSuggest
+            query={query}
+            items={playerSuggestions}
+            label={t('profile.searchAria')}
+            onSelect={(item) => {
+              setQuery(item.label)
+              onSelectTarget(item.id)
             }}
-            aria-label={t('profile.searchAria')}
-          />
+          >
+            <input
+              type="search"
+              className="toolbar-search"
+              placeholder={t('profile.searchPlaceholder')}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                if (target) onClearTarget()
+              }}
+              aria-label={t('profile.searchAria')}
+            />
+          </SearchSuggest>
           <button type="button" className="btn" onClick={() => setReloadKey((k) => k + 1)}>
             {t('profile.refresh')}
           </button>
@@ -355,7 +375,7 @@ export default function PlayerProfilePage({
                           <td>
                             <button type="button" className="players-open" data-ui-sound="open">
                               <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
-                              <span className="player-name">{displayPlayerName(entry.username)}</span>
+                              <span className="player-name"><HighlightedText text={displayPlayerName(entry.username)} query={query} /></span>
                             </button>
                           </td>
                           <td className="players-clan">{entry.clan_tag}</td>
