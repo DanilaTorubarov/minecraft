@@ -1257,6 +1257,7 @@ pub(crate) async fn internal_discord_notifications_pending(
             title: format!("💰 {title}"),
             message: r.try_get("message").map_err(|e| internal_error(e))?,
             report_id: None,
+            conversation_id: None,
         });
     }
 
