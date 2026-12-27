@@ -86,7 +86,7 @@ services:
   # reachable only from this machine. Use a real SMTP provider in production.
   mailpit:
     logging: *logging
-    image: ghcr.io/axllent/mailpit:v1.29
+    image: ghcr.io/axllent/mailpit:v1.35.1
     profiles: ["tests", "dev"]
     restart: unless-stopped
     ports:
@@ -119,7 +119,7 @@ services:
       # and a stalled 50 MB fetch leaves a truncated jar (the container exits 1,
       # then the next boot silently skips the plugin). See AGENTS.md Traps.
       PLUGINS: |
-        https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/1344/downloads/velocity
+        https://download.geysermc.org/v2/projects/geyser/versions/2.13.0/builds/1358/downloads/velocity
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/143/downloads/velocity
     ports:
       - "25565:25565"
@@ -189,10 +189,10 @@ services:
       # is installed directly in mc/purpur/plugins/ because ci.dmulloy2.net blocks
       # datacenter IPs with HTTP 403 during container startup.
       PLUGINS: |
-        https://ci.codemc.io/job/AuthMe/job/AuthMeReloaded/2795/artifact/authme-paper/target/AuthMe-6.1.0-Paper.jar
+        https://ci.codemc.io/job/AuthMe/job/AuthMeReloaded/2799/artifact/authme-paper/target/AuthMe-6.1.1-SNAPSHOT-Paper.jar
         https://github.com/SkinsRestorer/SkinsRestorer/releases/download/15.12.7/SkinsRestorer.jar
         https://github.com/BlueMap-Minecraft/BlueMap/releases/download/v5.31/bluemap-5.31-paper.jar
-        https://cdn.modrinth.com/data/LJNGWSvH/versions/pZsDXAfO/grimac-bukkit-2.3.75-5a12216.jar
+        https://cdn.modrinth.com/data/LJNGWSvH/versions/7Wlwx4Ah/grimac-bukkit-2.3.75-3608526.jar
         https://download.geysermc.org/v2/projects/floodgate/versions/2.2.5/builds/143/downloads/spigot
         https://cdn.modrinth.com/data/fALzjamp/versions/OHR5NWjD/Chunky-Paper-1.5.123.jar
         https://cdn.modrinth.com/data/rRqO39TI/versions/oQMpRaPc/FarmControl-1.3.0.jar
@@ -203,13 +203,13 @@ services:
         https://cdn.modrinth.com/data/XoHTb2Ap/versions/ZaI1Ynaa/calcmod-1.6.0%2Bpaper.26.3.jar
         https://github.com/EssentialsX/Essentials/releases/download/2.22.1/EssentialsX-2.22.1.jar
         https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar
-        https://cdn.modrinth.com/data/EeyAn23L/versions/dUW8LoKR/FancyNpcs-2.13.0.jar
+        https://cdn.modrinth.com/data/EeyAn23L/versions/7BRtMrhx/FancyNpcs-2.13.0%2B392.jar
         https://cdn.modrinth.com/data/5QNgOj66/versions/ieoBW9v7/FancyHolograms-2.13.0.jar
         https://cdn.modrinth.com/data/Z35SBdyF/versions/bbo1DhVZ/GravesSystem.jar
-        https://cdn.modrinth.com/data/ayRaM8J7/versions/m3BBeOb5/VaultUnlocked-2.21.0.jar
+        https://cdn.modrinth.com/data/ayRaM8J7/versions/PekMzpZA/VaultUnlocked-2.21.1.jar
         https://cdn.modrinth.com/data/O3VQnhG2/versions/Iv7993pf/MinerTrack-2.1.2.0%2Bbukkit.jar
-        https://cdn.modrinth.com/data/P1OZGk5p/versions/P9tEU4or/ViaVersion-5.13.3-SNAPSHOT.jar
-        https://cdn.modrinth.com/data/NpvuJQoq/versions/y6v93a85/ViaBackwards-5.13.3-SNAPSHOT.jar
+        https://cdn.modrinth.com/data/P1OZGk5p/versions/1pHnnvih/ViaVersion-5.13.3-SNAPSHOT.jar
+        https://cdn.modrinth.com/data/NpvuJQoq/versions/NKCcX2ah/ViaBackwards-5.13.3-SNAPSHOT.jar
       # Consumed by paper-global.yml's ${CFG_VELOCITY_SECRET} placeholder.
       CFG_VELOCITY_SECRET: ${VELOCITY_SECRET:?run scripts/mc-init.sh to generate VELOCITY_SECRET}
       # Consumed by the link plugin's config.yml placeholder.
