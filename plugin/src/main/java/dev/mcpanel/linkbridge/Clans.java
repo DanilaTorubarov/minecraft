@@ -58,8 +58,7 @@ final class Clans {
         if (pb == null) return true;
         PlacedPrivateBlock primary = pb.effectivePrimary();
         if (isDirectZoneMember(playerUuid, primary)) return true;
-        return (primary.clanCanContainers || primary.clanCanBuild)
-                && isSameClan(playerUuid, primary.ownerUuid);
+        return primary.clanCanContainers && isSameClan(playerUuid, primary.ownerUuid);
     }
 
     public boolean isFriendlyFireBlocked(UUID attacker, UUID victim) {

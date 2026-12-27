@@ -701,9 +701,7 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                             checked={Boolean(block.clan_can_build)}
                             disabled={clanAccessBusy === index}
                             onChange={(e) => {
-                              const nextBuild = e.target.checked
-                              const nextContainers = nextBuild ? true : Boolean(block.clan_can_containers)
-                              void handleClanAccessToggle(index, nextBuild, nextContainers)
+                              void handleClanAccessToggle(index, e.target.checked, Boolean(block.clan_can_containers))
                             }}
                           />
                           <span>{locale === 'en' ? 'Allow clanmates to build & break' : 'Разрешить соклановцам строить и ломать'}</span>
@@ -711,8 +709,8 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
                           <input
                             type="checkbox"
-                            checked={Boolean(block.clan_can_containers || block.clan_can_build)}
-                            disabled={clanAccessBusy === index || Boolean(block.clan_can_build)}
+                            checked={Boolean(block.clan_can_containers)}
+                            disabled={clanAccessBusy === index}
                             onChange={(e) => {
                               void handleClanAccessToggle(index, Boolean(block.clan_can_build), e.target.checked)
                             }}

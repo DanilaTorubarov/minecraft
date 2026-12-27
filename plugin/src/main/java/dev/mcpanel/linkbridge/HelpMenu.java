@@ -276,7 +276,7 @@ final class HelpMenu {
                 "/clan bank — see the shared money",
                 "/cc <message> — clan chat (synced with website & Discord)",
                 "/clan help — all clan commands",
-                "Wars require mutual acceptance. Friendly fire is off by default (toggle on the website).",
+                "Wars require mutual acceptance. Friendly fire is on by default (toggle on the website).",
                 "!Clanmates cannot access your privates by default — allow it per private on the website."
             ) : List.of(
                 "У клана есть уровни 1–5, еженедельные квесты, тег, дом, казна и общий чат.",
@@ -287,7 +287,7 @@ final class HelpMenu {
                 "/clan bank — посмотреть казну",
                 "/cc <сообщение> — чат клана (связь с сайтом и Discord)",
                 "/clan help — все команды клана",
-                "Войны начинаются только по обоюдному согласию. Урон по своим выключен по умолчанию (настраивается на сайте).",
+                "Войны начинаются только по обоюдному согласию. Урон по своим включён по умолчанию (настраивается на сайте).",
                 "!По умолчанию соклановцы не имеют доступа к вашим приватам — включите его для каждого привата на сайте.");
             case "chat" -> en ? List.of(
                 "The public chat is shared with the website, Discord and Telegram.",

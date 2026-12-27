@@ -214,13 +214,13 @@ async fn mutual_clan_war_requests_kill_scoreboard_and_friendly_fire() -> TestRes
         "tag": tag_b, "name": format!("WarB {suffix}"), "description": "war test b"
     }))).await?;
 
-    // 1. Default friendly_fire is false; toggle true for clan A
+    // 1. Default friendly_fire is true; toggle false for clan A
     let my_a0 = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
-    assert_eq!(my_a0["clan"]["friendly_fire"], false);
-    let ff_ok = send(&pool, "PATCH", "/api/clans/settings", Some(&cookie_a), Some(serde_json::json!({ "friendly_fire": true }))).await?;
+    assert_eq!(my_a0["clan"]["friendly_fire"], true);
+    let ff_ok = send(&pool, "PATCH", "/api/clans/settings", Some(&cookie_a), Some(serde_json::json!({ "friendly_fire": false }))).await?;
     assert_eq!(ff_ok.status(), StatusCode::OK);
     let my_a1 = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
-    assert_eq!(my_a1["clan"]["friendly_fire"], true);
+    assert_eq!(my_a1["clan"]["friendly_fire"], false);
 
     // 2. Clan A declares war on B -> 202 pending mutual opt-in (NOT active yet)
     let req_war = send(&pool, "POST", "/api/clans/relation", Some(&cookie_a), Some(serde_json::json!({
