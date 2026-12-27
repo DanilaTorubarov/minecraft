@@ -209,6 +209,23 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             getCommand("balance").setExecutor(this);
             getCommand("balance").setTabCompleter((sender, command, alias, args) -> List.of());
         }
+        if (getCommand("crack") != null) {
+            getCommand("crack").setExecutor(this);
+            getCommand("crack").setTabCompleter((sender, command, alias, args) -> {
+                if (args.length != 1) return List.of();
+                String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
+                java.util.List<String> names = new java.util.ArrayList<>();
+                Player viewer = sender instanceof Player p ? p : null;
+                for (Player online : getServer().getOnlinePlayers()) {
+                    if (viewer != null && !staffMode.mayKnowOnline(viewer, online)) continue;
+                    String name = online.getName();
+                    if (name.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)) {
+                        names.add(name);
+                    }
+                }
+                return names;
+            });
+        }
         if (getCommand("sell") != null) {
             getCommand("sell").setExecutor(this);
             getCommand("sell").setTabCompleter((sender, command, alias, args) -> List.of());
@@ -573,6 +590,39 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
 
+        if (command.getName().equalsIgnoreCase("crack")) {
+            if (args.length < 1 || args[0].isBlank()) {
+                hud.notice(player, languages.tr(player,
+                    "§eИспользование: §f/crack <игрок>",
+                    "§eUsage: §f/crack <player>"));
+                return true;
+            }
+            long now = System.currentTimeMillis();
+            long next = crackCooldownUntil.getOrDefault(player.getUniqueId(), 0L);
+            if (now < next) {
+                long secs = Math.max(1L, (next - now + 999L) / 1000L);
+                hud.notice(player, languages.tr(player,
+                    "§eПодождите §f" + secs + " с§e перед повторным /crack.",
+                    "§eWait §f" + secs + "s§e before using /crack again."));
+                return true;
+            }
+            Player target = getServer().getPlayerExact(args[0]);
+            if (target == null || !target.isOnline() || !staffMode.mayKnowOnline(player, target)) {
+                hud.notice(player, languages.tr(player,
+                    "§cИгрок §f" + args[0] + "§c не в сети.",
+                    "§cPlayer §f" + args[0] + "§c is not online."));
+                return true;
+            }
+            crackCooldownUntil.put(player.getUniqueId(), now + CRACK_COOLDOWN_MS);
+            String actorName = player.getName();
+            String targetName = target.getName();
+            for (Player viewer : getServer().getOnlinePlayers()) {
+                viewer.sendMessage(languages.tr(viewer,
+                    "§e" + actorName + " §fпощекотал яйца §e" + targetName + "§f!",
+                    "§e" + actorName + " §fcracked §e" + targetName + "'s §fballs!"));
+            }
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("rtp")) {
             if (!teleports.checkCombatAndCooldown(player, rtpCooldownUntil, RTP_COOLDOWN_MS, "RTP")) {
                 return true;
@@ -1119,6 +1169,9 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
     final java.util.Map<java.util.UUID, Long> shrekPortalCooldowns =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long CRACK_COOLDOWN_MS = 5_000L;
+    private final java.util.Map<java.util.UUID, Long> crackCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Shared by /rtp and /rtp far. */
