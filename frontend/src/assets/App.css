@@ -5109,8 +5109,12 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   cursor: pointer;
 }
 .consent-checkbox-label input[type='checkbox'] {
-  margin-top: 2px;
-  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  flex: 0 0 auto;
 }
 .consent-checkbox-label a {
   color: var(--link);
@@ -5119,7 +5123,7 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .cookie-notice-bar {
   position: fixed;
   left: 50%;
-  bottom: 92px;
+  bottom: 120px;
   transform: translateX(-50%);
   z-index: 9990;
   width: min(92vw, 620px);
