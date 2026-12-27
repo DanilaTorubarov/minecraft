@@ -1926,6 +1926,20 @@ export async function runAdminWorldAction(
 
 // --- Clan & Factions System -------------------------------------------------
 
+export type ClanQuest = {
+  id: string
+  period_key: string
+  kind: 'blocks' | 'mobs' | 'playtime' | 'fish' | 'coins' | string
+  title_en: string
+  title_ru: string
+  target: number
+  progress: number
+  xp_reward: number
+  coin_reward: number
+  status: 'active' | 'completed' | string
+  completed_at: string | null
+}
+
 export type PublicClan = {
   id: string
   tag: string
@@ -1936,6 +1950,18 @@ export type PublicClan = {
   member_count: number
   coins: number
   created_at: string
+  level?: number
+  xp?: number
+  tag_color?: string
+  announcement?: string
+  avatar_url?: string | null
+  max_members?: number
+  home_cooldown_secs?: number
+  max_homes?: number
+  market_fee_discount_pct?: number
+  quest_bonus_pct?: number
+  next_level_xp?: number | null
+  next_level_cost?: number | null
 }
 
 export type ClanMember = {
@@ -2011,6 +2037,7 @@ export type MyClanData = {
   bases: ClanTerritoryBase[]
   treasury_logs: ClanTreasuryLog[]
   pending_invites: ClanInvite[]
+  quests?: ClanQuest[]
 }
 
 export async function getPublicClans(): Promise<PublicClan[]> {
@@ -2087,6 +2114,30 @@ export async function setClanRelation(
   status: 'ally' | 'truce' | 'war' | 'neutral'
 ): Promise<void> {
   const response = await send('POST', '/api/clans/relation', { target_tag: targetTag, status })
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function upgradeClanLevel(): Promise<void> {
+  const response = await send('POST', '/api/clans/upgrade')
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function updateClanSettings(input: {
+  description?: string
+  announcement?: string
+  tag_color?: string
+}): Promise<void> {
+  const response = await send('PATCH', '/api/clans/settings', input)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function uploadClanAvatar(data_url: string): Promise<void> {
+  const response = await send('PUT', '/api/clans/avatar', { data_url })
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function deleteClanAvatar(): Promise<void> {
+  const response = await send('DELETE', '/api/clans/avatar')
   if (!response.ok) throw new ApiError(response.status)
 }
 

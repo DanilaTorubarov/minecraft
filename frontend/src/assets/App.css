@@ -6051,6 +6051,98 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   align-items: center;
 }
 
+/* Clan Phase 1: level card, quests, tag colors & customization */
+.clan-tag-badge {
+  display: inline-block;
+  font-weight: 700;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.clan-tag-aqua { color: #0284c7; }
+.clan-tag-green { color: #16a34a; }
+.clan-tag-gold { color: #ca8a04; }
+.clan-tag-blue { color: #2563eb; }
+.clan-tag-rose { color: #e11d48; }
+.clan-tag-purple { color: #7c3aed; }
+.clan-tag-amber { color: #d97706; }
+.clan-tag-grad_oasis {
+  background: linear-gradient(90deg, #0284c7, #14b8a6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.clan-tag-grad_sunset {
+  background: linear-gradient(90deg, #f97316, #ec4899);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.clan-tag-grad_emerald {
+  background: linear-gradient(90deg, #10b981, #0ea5e9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.clan-tag-grad_aurora {
+  background: linear-gradient(90deg, #06b6d4, #6366f1, #ec4899);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.clan-tag-grad_gold {
+  background: linear-gradient(90deg, #f59e0b, #fde047, #d97706);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.clan-perk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.clan-perk-tile {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.clan-perk-tile strong { font-size: 16px; color: var(--text); }
+.clan-perk-tile span { font-size: 11px; color: var(--muted); }
+.clan-quest-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.clan-quest-card {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.clan-quest-card.is-done {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--edge));
+}
+.clan-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.clan-announcement-banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--link) 35%, var(--edge));
+  background: color-mix(in srgb, var(--link) 8%, var(--surface-soft));
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
 /* Capability fallbacks and user preferences. */
 @media (prefers-reduced-motion: reduce), (forced-colors: active) { .cursor-click-waves { display: none; } }
 

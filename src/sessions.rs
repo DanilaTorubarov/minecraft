@@ -60,7 +60,7 @@ pub(crate) async fn update_my_locale(
 
 const MAX_AVATAR_BYTES: usize = 256 * 1024;
 
-fn validate_avatar_data_url(raw: &str) -> Result<String, StatusCode> {
+pub(crate) fn validate_avatar_data_url(raw: &str) -> Result<String, StatusCode> {
     use base64::Engine;
     let trimmed = raw.trim();
     let (prefix, b64, kind) = if let Some(rest) = trimmed.strip_prefix("data:image/png;base64,") {

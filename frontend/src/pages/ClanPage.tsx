@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   acceptClanInvite,
   createClan,
   declineClanInvite,
+  deleteClanAvatar,
   depositClanBank,
   disbandClan,
   getMyClan,
@@ -12,6 +13,9 @@ import {
   leaveClan,
   promoteClanMember,
   setClanRelation,
+  updateClanSettings,
+  upgradeClanLevel,
+  uploadClanAvatar,
   withdrawClanBank,
   type MyClanData,
   type PublicClan,
@@ -40,8 +44,24 @@ interface Props {
   onOpenProfile?: (identifier: string) => void
 }
 
-type InClanTab = 'roster' | 'treasury' | 'diplomacy' | 'territories' | 'settings'
+type InClanTab = 'roster' | 'progress' | 'treasury' | 'diplomacy' | 'territories' | 'settings'
 type NoClanTab = 'create' | 'invites' | 'browse'
+
+const CLAN_TAG_COLOR_OPTIONS: { id: string; label: string; minLevel: number }[] = [
+  { id: 'default', label: 'Default', minLevel: 1 },
+  { id: 'aqua', label: 'Aqua', minLevel: 2 },
+  { id: 'green', label: 'Green', minLevel: 2 },
+  { id: 'gold', label: 'Gold', minLevel: 2 },
+  { id: 'blue', label: 'Blue', minLevel: 2 },
+  { id: 'rose', label: 'Rose', minLevel: 3 },
+  { id: 'purple', label: 'Purple', minLevel: 3 },
+  { id: 'amber', label: 'Amber', minLevel: 3 },
+  { id: 'grad_oasis', label: 'Oasis', minLevel: 4 },
+  { id: 'grad_sunset', label: 'Sunset', minLevel: 4 },
+  { id: 'grad_emerald', label: 'Emerald', minLevel: 4 },
+  { id: 'grad_aurora', label: 'Aurora', minLevel: 5 },
+  { id: 'grad_gold', label: 'Crown', minLevel: 5 },
+]
 
 export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const { locale, t } = useI18n()
@@ -54,6 +74,14 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   // Tabs
   const [activeTab, setActiveTab] = useState<InClanTab>('roster')
   const [noClanTab, setNoClanTab] = useState<NoClanTab>('create')
+  const [upgradingLevel, setUpgradingLevel] = useState(false)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [editDesc, setEditDesc] = useState('')
+  const [editAnn, setEditAnn] = useState('')
+  const [editTagColor, setEditTagColor] = useState('default')
+  const [settingsSeededFor, setSettingsSeededFor] = useState('')
+  const clanAvatarInputRef = useRef<HTMLInputElement>(null)
 
   // Modals & form states
   const [inviteModalOpen, setInviteModalOpen] = useState(false)
@@ -117,6 +145,12 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       stop()
     }
   }, [visible, t])
+
+  const reloadClan = async () => {
+    const [my, pub] = await Promise.all([getMyClan(), getPublicClans()])
+    setClanData(my)
+    setPublicClans(pub)
+  }
 
   // Handlers
   const handleCreateClan = async (e: React.FormEvent) => {
@@ -313,6 +347,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const clan = clanData?.clan
   const isLeader = clanData?.my_role === 'leader'
   const isOfficerOrLeader = clanData?.my_role === 'leader' || clanData?.my_role === 'officer'
+  const ru = locale !== 'en'
+  const clanLevel = clan?.level ?? 1
+  const clanXp = clan?.xp ?? 0
+  const nextXp = clan?.next_level_xp ?? null
+  const nextCost = clan?.next_level_cost ?? null
+  const canUpgrade = Boolean(clan && isOfficerOrLeader && nextXp !== null && nextCost !== null && clanXp >= nextXp && clan.coins >= nextCost)
+  const settingsSeedKey = clan ? `${clan.id}:${clan.description}:${clan.announcement ?? ''}:${clan.tag_color ?? 'default'}` : ''
+  if (settingsSeedKey && settingsSeedKey !== settingsSeededFor && activeTab !== 'settings') {
+    setSettingsSeededFor(settingsSeedKey)
+    setEditDesc(clan?.description ?? '')
+    setEditAnn(clan?.announcement ?? '')
+    setEditTagColor(clan?.tag_color ?? 'default')
+  }
 
   // Filtered public clans
   const filteredClans = publicClans.filter((c) => {
@@ -331,14 +378,20 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
         icon={netcenterIcon}
         title={clan ? `[${clan.tag}] ${clan.name}` : t('clan.titleDefault')}
         status={clan ? clan.description || t('clan.descJoinedDefault') : t('clan.descDefault')}
-        badge={clan && clanData?.my_role && (
-          <span className="aero-badge" data-tone="info">{t(`clan.role.${clanData.my_role}`)}</span>
+        badge={clan && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="aero-badge" data-tone="ok">{ru ? `Ур. ${clanLevel}` : `Lv ${clanLevel}`}</span>
+            {clanData?.my_role && (
+              <span className="aero-badge" data-tone="info">{t(`clan.role.${clanData.my_role}`)}</span>
+            )}
+          </span>
         )}
         tabs={clanData?.in_clan && clan ? (
           <nav role="tablist" className="aero-tabs">
             {(
               [
                 { id: 'roster', label: t('clan.tab.roster', { count: clanData.members.length }), icon: collabIcon },
+                { id: 'progress', label: ru ? `Ур. ${clanLevel} и квесты` : `Lv ${clanLevel} & Quests`, icon: globeIcon },
                 { id: 'treasury', label: t('clan.tab.treasury', { coins: formatNumber(locale, clan.coins) }), icon: coinIcon },
                 { id: 'diplomacy', label: t('clan.tab.diplomacy', { count: clanData.allies.length + clanData.wars.length }), icon: firewallIcon },
                 { id: 'territories', label: t('clan.tab.territories', { count: clanData.bases.length }), icon: netcenterIcon },
@@ -905,6 +958,122 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             </section>
           )}
 
+          {/* TAB: PROGRESS & WEEKLY QUESTS */}
+          {activeTab === 'progress' && (
+            <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {clan.announcement && (
+                <div className="clan-announcement-banner">
+                  <strong>{ru ? 'Объявление: ' : 'Announcement: '}</strong>
+                  {clan.announcement}
+                </div>
+              )}
+
+              <div className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="split-row" style={{ alignItems: 'center', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    {clan.avatar_url && (
+                      <img src={clan.avatar_url} alt="" style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover', flex: 'none' }} />
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
+                        <span className={`clan-tag-badge clan-tag-${clan.tag_color ?? 'default'}`}>[{clan.tag}]</span>{' '}
+                        {clan.name} · {ru ? `Уровень ${clanLevel} / 5` : `Level ${clanLevel} / 5`}
+                      </h2>
+                      <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+                        {nextXp !== null
+                          ? (ru
+                            ? `Опыт: ${formatNumber(locale, clanXp)} / ${formatNumber(locale, nextXp)} XP · Повышение: ${formatCoinsLabel(nextCost ?? 0, locale)}`
+                            : `XP: ${formatNumber(locale, clanXp)} / ${formatNumber(locale, nextXp)} · Upgrade: ${formatCoinsLabel(nextCost ?? 0, locale)}`)
+                          : (ru
+                            ? `Максимальный уровень! Опыт: ${formatNumber(locale, clanXp)} XP`
+                            : `Max level reached! Total XP: ${formatNumber(locale, clanXp)} XP`)}
+                      </p>
+                    </div>
+                  </div>
+                  {nextXp !== null && isOfficerOrLeader && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!canUpgrade || upgradingLevel}
+                      onClick={async () => {
+                        setUpgradingLevel(true)
+                        setError('')
+                        setSuccessMsg('')
+                        try {
+                          await upgradeClanLevel()
+                          await reloadClan()
+                          setSuccessMsg(ru ? `Клан повышен до уровня ${clanLevel + 1}!` : `Clan upgraded to level ${clanLevel + 1}!`)
+                        } catch {
+                          setError(ru ? 'Недостаточно опыта клана или монет в казне.' : 'Not enough clan XP or treasury coins.')
+                        } finally {
+                          setUpgradingLevel(false)
+                        }
+                      }}
+                    >
+                      {upgradingLevel ? (ru ? 'Повышение…' : 'Upgrading…') : (ru ? `Повысить до Ур. ${clanLevel + 1}` : `Upgrade to Lv ${clanLevel + 1}`)}
+                    </button>
+                  )}
+                </div>
+
+                <div className="aqua-meter" aria-hidden="true">
+                  <span style={{ width: `${nextXp ? Math.min(100, Math.round((clanXp / Math.max(1, nextXp)) * 100)) : 100}%` }} />
+                </div>
+
+                <div className="clan-perk-grid">
+                  <div className="clan-perk-tile">
+                    <strong>{clanData.members.length} / {clan.max_members ?? 5}</strong>
+                    <span>{ru ? 'Участников (макс.)' : 'Members (max)'}</span>
+                  </div>
+                  <div className="clan-perk-tile">
+                    <strong>{clan.home_cooldown_secs ?? 60}s</strong>
+                    <span>{ru ? 'Кулдаун /clan home' : '/clan home cooldown'}</span>
+                  </div>
+                  <div className="clan-perk-tile">
+                    <strong>{clan.max_homes ?? 1}</strong>
+                    <span>{ru ? 'Точек /clan sethome' : '/clan sethome slots'}</span>
+                  </div>
+                  <div className="clan-perk-tile">
+                    <strong>-{clan.market_fee_discount_pct ?? 0}%</strong>
+                    <span>{ru ? 'Скидка комиссии рынка' : 'Market fee discount'}</span>
+                  </div>
+                  <div className="clan-perk-tile">
+                    <strong>+{clan.quest_bonus_pct ?? 0}%</strong>
+                    <span>{ru ? 'Бонус за квесты' : 'Quest reward bonus'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
+                  {ru ? 'Еженедельные клановые квесты' : 'Weekly Clan Quests'}
+                </h2>
+                <div className="clan-quest-list">
+                  {(clanData.quests ?? []).map((q) => {
+                    const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.target)) * 100))
+                    const done = q.status === 'completed'
+                    return (
+                      <div key={q.id} className={`clan-quest-card${done ? ' is-done' : ''}`}>
+                        <div className="split-row" style={{ alignItems: 'center', gap: 6 }}>
+                          <strong style={{ fontSize: 13 }}>{ru ? q.title_ru : q.title_en}</strong>
+                          <span className="aero-badge" data-tone={done ? 'ok' : 'info'}>
+                            {done ? (ru ? 'Готово' : 'Done') : `${pct}%`}
+                          </span>
+                        </div>
+                        <div className="aqua-meter" aria-hidden="true">
+                          <span style={{ width: `${pct}%` }} />
+                        </div>
+                        <div className="split-row" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                          <span>{formatNumber(locale, q.progress)} / {formatNumber(locale, q.target)}</span>
+                          <span>+{formatNumber(locale, q.xp_reward)} XP · +{formatCoinsLabel(q.coin_reward, locale)}</span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* TAB: SETTINGS */}
           {activeTab === 'settings' && (
             <section
@@ -913,6 +1082,147 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
                 {t('clan.settingsTitle')}
               </h2>
+
+              {isOfficerOrLeader && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 12, borderBottom: '1px solid var(--edge)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {clan.avatar_url && (
+                      <img src={clan.avatar_url} alt="" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover' }} />
+                    )}
+                    <input
+                      ref={clanAvatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ''
+                        if (!file) return
+                        setAvatarBusy(true)
+                        setError('')
+                        try {
+                          const bmp = await createImageBitmap(file)
+                          const size = 192
+                          const canvas = document.createElement('canvas')
+                          canvas.width = size
+                          canvas.height = size
+                          const ctx = canvas.getContext('2d')
+                          if (!ctx) throw new Error('canvas')
+                          const side = Math.min(bmp.width, bmp.height)
+                          ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size)
+                          bmp.close()
+                          const dataUrl = canvas.toDataURL('image/webp', 0.86)
+                          await uploadClanAvatar(dataUrl.startsWith('data:image/webp;base64,') ? dataUrl : canvas.toDataURL('image/png'))
+                          await reloadClan()
+                          setSuccessMsg(ru ? 'Аватар клана обновлён.' : 'Clan avatar updated.')
+                        } catch {
+                          setError(ru ? 'Нужен Ур. 3 и файл PNG/JPEG/WebP.' : 'Requires Lv 3 and a PNG/JPEG/WebP image.')
+                        } finally {
+                          setAvatarBusy(false)
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={clanLevel < 3 || avatarBusy}
+                      onClick={() => clanAvatarInputRef.current?.click()}
+                    >
+                      {clanLevel < 3 ? (ru ? 'Аватар (с Ур. 3)' : 'Avatar (Lv 3+)') : avatarBusy ? (ru ? 'Загрузка…' : 'Uploading…') : (ru ? 'Загрузить аватар' : 'Upload avatar')}
+                    </button>
+                    {clan.avatar_url && (
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm"
+                        disabled={avatarBusy}
+                        onClick={async () => {
+                          setAvatarBusy(true)
+                          try {
+                            await deleteClanAvatar()
+                            await reloadClan()
+                          } finally {
+                            setAvatarBusy(false)
+                          }
+                        }}
+                      >
+                        {ru ? 'Убрать' : 'Remove'}
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="field">
+                    <span>{ru ? 'Описание клана' : 'Clan description'}</span>
+                    <input
+                      type="text"
+                      maxLength={280}
+                      value={editDesc}
+                      onChange={(e) => setEditDesc(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>{ru ? 'Закреплённое объявление (с Ур. 2)' : 'Pinned announcement (Lv 2+)'}</span>
+                    <textarea
+                      maxLength={280}
+                      disabled={clanLevel < 2}
+                      value={editAnn}
+                      onChange={(e) => setEditAnn(e.target.value)}
+                    />
+                  </label>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>
+                      {ru ? 'Цвет тега:' : 'Tag color:'}{' '}
+                      <span className={`clan-tag-badge clan-tag-${editTagColor}`}>[{clan.tag}]</span>
+                    </span>
+                    <div className="clan-color-swatches">
+                      {CLAN_TAG_COLOR_OPTIONS.map((opt) => {
+                        const unlocked = clanLevel >= opt.minLevel
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`btn btn-sm ${editTagColor === opt.id ? 'btn-primary' : 'btn-secondary'}`}
+                            disabled={!unlocked}
+                            onClick={() => setEditTagColor(opt.id)}
+                          >
+                            <span className={`clan-tag-badge clan-tag-${opt.id}`}>{opt.label}</span>
+                            {!unlocked && <span style={{ fontSize: 10, opacity: 0.7 }}> Lv{opt.minLevel}</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingSettings}
+                      onClick={async () => {
+                        setSavingSettings(true)
+                        setError('')
+                        setSuccessMsg('')
+                        try {
+                          await updateClanSettings({
+                            description: editDesc,
+                            announcement: clanLevel >= 2 ? editAnn : undefined,
+                            tag_color: editTagColor,
+                          })
+                          await reloadClan()
+                          setSuccessMsg(ru ? 'Настройки клана сохранены.' : 'Clan settings saved.')
+                        } catch {
+                          setError(ru ? 'Не удалось сохранить настройки клана.' : 'Could not save clan settings.')
+                        } finally {
+                          setSavingSettings(false)
+                        }
+                      }}
+                    >
+                      {savingSettings ? (ru ? 'Сохранение…' : 'Saving…') : (ru ? 'Сохранить настройки' : 'Save settings')}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="split-row" style={{ alignItems: 'center', padding: '12px 16px', background: 'var(--surface-soft)', borderRadius: 6 }}>
@@ -1199,8 +1509,11 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       {filteredClans.map((c) => (
                         <tr key={c.id} style={{ borderBottom: '1px solid var(--line)' }}>
                           <td data-label={t('clan.colClan')} style={{ padding: '10px 10px' }}>
-                            <span style={{ fontWeight: 700, color: 'var(--link)', marginRight: 6 }}>
+                            <span className={`clan-tag-badge clan-tag-${c.tag_color ?? 'default'}`} style={{ marginRight: 6 }}>
                               [{c.tag}]
+                            </span>
+                            <span className="aero-badge" data-tone="ok" style={{ marginRight: 6, fontSize: 10 }}>
+                              {ru ? `Ур.${c.level ?? 1}` : `Lv${c.level ?? 1}`}
                             </span>
                             <span style={{ fontWeight: 600, color: 'var(--text)' }}>{c.name}</span>
                             {c.description && (

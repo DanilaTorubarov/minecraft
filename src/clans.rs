@@ -23,6 +23,92 @@ pub(crate) struct PublicClanView {
     pub(crate) member_count: i64,
     pub(crate) coins: i64,
     pub(crate) created_at: String,
+    #[serde(default = "default_clan_level")]
+    pub(crate) level: i32,
+    #[serde(default)]
+    pub(crate) xp: i64,
+    #[serde(default = "default_clan_tag_color")]
+    pub(crate) tag_color: String,
+    #[serde(default)]
+    pub(crate) announcement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) avatar_url: Option<String>,
+    #[serde(default)]
+    pub(crate) max_members: i64,
+    #[serde(default)]
+    pub(crate) home_cooldown_secs: i64,
+    #[serde(default)]
+    pub(crate) max_homes: i64,
+    #[serde(default)]
+    pub(crate) market_fee_discount_pct: i64,
+    #[serde(default)]
+    pub(crate) quest_bonus_pct: i64,
+    #[serde(default)]
+    pub(crate) next_level_xp: Option<i64>,
+    #[serde(default)]
+    pub(crate) next_level_cost: Option<i64>,
+}
+
+fn default_clan_level() -> i32 { 1 }
+fn default_clan_tag_color() -> String { "default".to_string() }
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClanLevelSpec {
+    pub(crate) level: i32,
+    pub(crate) xp_required: i64,
+    pub(crate) upgrade_cost: i64,
+    pub(crate) max_members: i64,
+    pub(crate) home_cooldown_secs: i64,
+    pub(crate) max_homes: i64,
+    pub(crate) market_fee_discount_pct: i64,
+    pub(crate) quest_bonus_pct: i64,
+}
+
+pub(crate) const CLAN_LEVELS: [ClanLevelSpec; 5] = [
+    ClanLevelSpec { level: 1, xp_required: 0,     upgrade_cost: 0,      max_members: 5,  home_cooldown_secs: 60, max_homes: 1, market_fee_discount_pct: 0,  quest_bonus_pct: 0  },
+    ClanLevelSpec { level: 2, xp_required: 500,   upgrade_cost: 5_000,  max_members: 8,  home_cooldown_secs: 45, max_homes: 1, market_fee_discount_pct: 10, quest_bonus_pct: 5  },
+    ClanLevelSpec { level: 3, xp_required: 1_500, upgrade_cost: 15_000, max_members: 12, home_cooldown_secs: 30, max_homes: 2, market_fee_discount_pct: 15, quest_bonus_pct: 10 },
+    ClanLevelSpec { level: 4, xp_required: 3_500, upgrade_cost: 40_000, max_members: 16, home_cooldown_secs: 20, max_homes: 2, market_fee_discount_pct: 20, quest_bonus_pct: 15 },
+    ClanLevelSpec { level: 5, xp_required: 7_000, upgrade_cost: 80_000, max_members: 24, home_cooldown_secs: 10, max_homes: 3, market_fee_discount_pct: 25, quest_bonus_pct: 20 },
+];
+
+pub(crate) fn clan_level_spec(level: i32) -> ClanLevelSpec {
+    let idx = (level.clamp(1, 5) - 1) as usize;
+    CLAN_LEVELS[idx]
+}
+
+pub(crate) fn next_clan_level_spec(level: i32) -> Option<ClanLevelSpec> {
+    if level < 1 || level >= 5 {
+        None
+    } else {
+        Some(CLAN_LEVELS[level as usize])
+    }
+}
+
+pub(crate) fn is_valid_clan_tag_color_for_level(color: &str, level: i32) -> bool {
+    match color {
+        "default" => true,
+        "aqua" | "green" | "gold" | "blue" => level >= 2,
+        "rose" | "purple" | "amber" => level >= 3,
+        "grad_oasis" | "grad_sunset" | "grad_emerald" => level >= 4,
+        "grad_aurora" | "grad_gold" => level >= 5,
+        _ => false,
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub(crate) struct ClanQuestView {
+    pub(crate) id: String,
+    pub(crate) period_key: String,
+    pub(crate) kind: String,
+    pub(crate) title_en: String,
+    pub(crate) title_ru: String,
+    pub(crate) target: i64,
+    pub(crate) progress: i64,
+    pub(crate) xp_reward: i64,
+    pub(crate) coin_reward: i64,
+    pub(crate) status: String,
+    pub(crate) completed_at: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -107,6 +193,8 @@ pub(crate) struct MyClanResponse {
     pub(crate) bases: Vec<ClanTerritoryBaseView>,
     pub(crate) treasury_logs: Vec<ClanTreasuryLogView>,
     pub(crate) pending_invites: Vec<ClanInviteView>,
+    #[serde(default)]
+    pub(crate) quests: Vec<ClanQuestView>,
 }
 
 pub(crate) async fn list_public_clans(
@@ -115,25 +203,43 @@ pub(crate) async fn list_public_clans(
     let rows = sqlx::query(
         "SELECT c.id::text AS id, c.tag, c.name, c.description, c.leader_uuid, c.leader_username,
                 (SELECT count(*) FROM clan_members WHERE clan_id = c.id) AS member_count,
-                c.coins, c.created_at::text AS created_at
+                c.coins, c.created_at::text AS created_at,
+                c.level, c.xp, c.tag_color, c.announcement, c.avatar_data_url
          FROM clans c
-         ORDER BY c.coins DESC, c.created_at ASC
+         ORDER BY c.level DESC, c.xp DESC, c.coins DESC, c.created_at ASC
          LIMIT 100"
     )
     .fetch_all(&pool)
     .await
     .map_err(|e| internal_error(e))?;
 
-    let clans = rows.into_iter().map(|r| PublicClanView {
-        id: r.get("id"),
-        tag: r.get("tag"),
-        name: r.get("name"),
-        description: r.get("description"),
-        leader_uuid: r.get("leader_uuid"),
-        leader_username: r.get("leader_username"),
-        member_count: r.get("member_count"),
-        coins: r.get("coins"),
-        created_at: r.get("created_at"),
+    let clans = rows.into_iter().map(|r| {
+        let level: i32 = r.get("level");
+        let spec = clan_level_spec(level);
+        let next = next_clan_level_spec(level);
+        PublicClanView {
+            id: r.get("id"),
+            tag: r.get("tag"),
+            name: r.get("name"),
+            description: r.get("description"),
+            leader_uuid: r.get("leader_uuid"),
+            leader_username: r.get("leader_username"),
+            member_count: r.get("member_count"),
+            coins: r.get("coins"),
+            created_at: r.get("created_at"),
+            level,
+            xp: r.get("xp"),
+            tag_color: r.get("tag_color"),
+            announcement: r.get("announcement"),
+            avatar_url: r.get("avatar_data_url"),
+            max_members: spec.max_members,
+            home_cooldown_secs: spec.home_cooldown_secs,
+            max_homes: spec.max_homes,
+            market_fee_discount_pct: spec.market_fee_discount_pct,
+            quest_bonus_pct: spec.quest_bonus_pct,
+            next_level_xp: next.map(|n| n.xp_required),
+            next_level_cost: next.map(|n| n.upgrade_cost),
+        }
     }).collect();
 
     Ok(Json(clans))
@@ -176,13 +282,26 @@ pub(crate) async fn get_my_clan(
         let clan_row = sqlx::query(
             "SELECT id::text AS id, tag, name, description, leader_uuid, leader_username,
                     (SELECT count(*) FROM clan_members WHERE clan_id = clans.id) AS member_count,
-                    coins, home_world, home_x, home_y, home_z, home_yaw, home_pitch, created_at::text AS created_at
+                    coins, home_world, home_x, home_y, home_z, home_yaw, home_pitch, created_at::text AS created_at,
+                    level, xp, tag_color, announcement, avatar_data_url
              FROM clans WHERE id = $1::uuid"
         )
         .bind(&clan_id_str)
         .fetch_one(&pool)
         .await
         .map_err(|e| internal_error(e))?;
+
+        let quests = sync_clan_xp_and_quests(&pool, &clan_id_str).await.unwrap_or_default();
+        // Refresh xp/coins after syncing quests/activity.
+        let (synced_level, synced_xp, synced_coins): (i32, i64, i64) = sqlx::query_as(
+            "SELECT level, xp, coins FROM clans WHERE id = $1::uuid"
+        )
+        .bind(&clan_id_str)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or((clan_row.get("level"), clan_row.get("xp"), clan_row.get("coins")));
+        let spec = clan_level_spec(synced_level);
+        let next = next_clan_level_spec(synced_level);
 
         let clan = PublicClanView {
             id: clan_row.get("id"),
@@ -192,8 +311,20 @@ pub(crate) async fn get_my_clan(
             leader_uuid: clan_row.get("leader_uuid"),
             leader_username: clan_row.get("leader_username"),
             member_count: clan_row.get("member_count"),
-            coins: clan_row.get("coins"),
+            coins: synced_coins,
             created_at: clan_row.get("created_at"),
+            level: synced_level,
+            xp: synced_xp,
+            tag_color: clan_row.get("tag_color"),
+            announcement: clan_row.get("announcement"),
+            avatar_url: clan_row.get("avatar_data_url"),
+            max_members: spec.max_members,
+            home_cooldown_secs: spec.home_cooldown_secs,
+            max_homes: spec.max_homes,
+            market_fee_discount_pct: spec.market_fee_discount_pct,
+            quest_bonus_pct: spec.quest_bonus_pct,
+            next_level_xp: next.map(|n| n.xp_required),
+            next_level_cost: next.map(|n| n.upgrade_cost),
         };
 
         let home: Option<ClanHomeView> = match (
@@ -376,6 +507,7 @@ pub(crate) async fn get_my_clan(
             bases,
             treasury_logs,
             pending_invites: Vec::new(),
+            quests,
         }));
     }
 
@@ -419,6 +551,7 @@ pub(crate) async fn get_my_clan(
         bases: Vec::new(),
         treasury_logs: Vec::new(),
         pending_invites: invites,
+        quests: Vec::new(),
     }))
 }
 
@@ -666,6 +799,19 @@ pub(crate) async fn accept_clan_invite(
         return Err(StatusCode::CONFLICT);
     }
 
+    // Enforce level-based member cap before inserting.
+    let (level, member_count): (i32, i64) = sqlx::query_as(
+        "SELECT c.level, (SELECT count(*) FROM clan_members WHERE clan_id = c.id)::BIGINT
+         FROM clans c WHERE c.id = $1::uuid FOR UPDATE"
+    )
+    .bind(&clan_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if member_count >= clan_level_spec(level).max_members {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
     sqlx::query(
         "INSERT INTO clan_members (clan_id, uuid, username, role)
          VALUES ($1::uuid, $2, $3, 'member')"
@@ -686,6 +832,8 @@ pub(crate) async fn accept_clan_invite(
     tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
+
+
 
 
 pub(crate) async fn decline_clan_invite(
@@ -1039,6 +1187,8 @@ pub(crate) async fn promote_clan_member(
 }
 
 
+
+
 #[derive(serde::Deserialize)]
 pub(crate) struct ClanBankAmountRequest {
     pub(crate) amount: i64,
@@ -1124,6 +1274,8 @@ pub(crate) async fn clan_bank_deposit(
 }
 
 
+
+
 pub(crate) async fn clan_bank_withdraw(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -1201,4 +1353,395 @@ pub(crate) async fn clan_bank_withdraw(
 
     tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
+}
+
+// --- Phase 1: Clan Levels, Hybrid XP, Weekly Quests, Settings & Avatar -------
+
+async fn sync_clan_xp_and_quests(
+    pool: &sqlx::PgPool,
+    clan_id: &str,
+) -> Result<Vec<ClanQuestView>, StatusCode> {
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+
+    let (blocks, mobs, playtime, fish): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(ps.blocks_broken + ps.blocks_placed), 0)::BIGINT,
+                COALESCE(SUM(ps.mobs_killed), 0)::BIGINT,
+                COALESCE(SUM(ps.play_seconds), 0)::BIGINT,
+                COALESCE(SUM(ps.fish_caught), 0)::BIGINT
+         FROM clan_members cm
+         LEFT JOIN player_stats ps ON ps.uuid = cm.uuid
+         WHERE cm.clan_id = $1::uuid"
+    )
+    .bind(clan_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let raw_activity_xp = blocks / 100 + mobs / 10 + playtime / 600 + fish / 3;
+    let prev_snapshot: i64 = sqlx::query_scalar(
+        "SELECT activity_xp_snapshot FROM clans WHERE id = $1::uuid FOR UPDATE"
+    )
+    .bind(clan_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    if raw_activity_xp > prev_snapshot {
+        let delta = raw_activity_xp - prev_snapshot;
+        sqlx::query(
+            "UPDATE clans SET xp = xp + $1, activity_xp_snapshot = $2, updated_at = now()
+             WHERE id = $3::uuid"
+        )
+        .bind(delta)
+        .bind(raw_activity_xp)
+        .bind(clan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    }
+
+    let period_key: String = sqlx::query_scalar("SELECT to_char(now(), 'IYYY-\"W\"IW')")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+    let defs: [(&str, &str, &str, i64, i64, i64, i64); 4] = [
+        ("blocks", "Build & Mine", "Стройка и добыча", 1_000, blocks, 250, 500),
+        ("mobs", "Monster Patrol", "Охота на мобов", 150, mobs, 250, 500),
+        ("playtime", "Active Squad", "Время в игре", 10_800, playtime, 200, 400),
+        ("fish", "Fishing Trip", "Совместная рыбалка", 30, fish, 150, 300),
+    ];
+
+    for (kind, title_en, title_ru, target, current_total, xp_reward, coin_reward) in defs {
+        sqlx::query(
+            "INSERT INTO clan_quests (clan_id, period_key, kind, title_en, title_ru, target, baseline, progress, xp_reward, coin_reward)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, 0, $8, $9)
+             ON CONFLICT (clan_id, period_key, kind) DO NOTHING"
+        )
+        .bind(clan_id)
+        .bind(&period_key)
+        .bind(kind)
+        .bind(title_en)
+        .bind(title_ru)
+        .bind(target)
+        .bind(current_total)
+        .bind(xp_reward)
+        .bind(coin_reward)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+        let row: (String, i64, i64, String, i64, i64) = sqlx::query_as(
+            "SELECT id::text, baseline, target, status, xp_reward, coin_reward
+             FROM clan_quests
+             WHERE clan_id = $1::uuid AND period_key = $2 AND kind = $3
+             FOR UPDATE"
+        )
+        .bind(clan_id)
+        .bind(&period_key)
+        .bind(kind)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+        let (qid, baseline, qtarget, qstatus, qxp, qcoins) = row;
+        if qstatus == "active" {
+            let progress = (current_total - baseline).clamp(0, qtarget);
+            if progress >= qtarget {
+                sqlx::query(
+                    "UPDATE clan_quests SET progress = $1, status = 'completed', completed_at = now() WHERE id = $2::uuid"
+                )
+                .bind(qtarget)
+                .bind(&qid)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| internal_error(e))?;
+
+                let new_balance: i64 = sqlx::query_scalar(
+                    "UPDATE clans SET xp = xp + $1, coins = coins + $2, updated_at = now()
+                     WHERE id = $3::uuid RETURNING coins"
+                )
+                .bind(qxp)
+                .bind(qcoins)
+                .bind(clan_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| internal_error(e))?;
+
+                if qcoins > 0 {
+                    sqlx::query(
+                        "INSERT INTO clan_treasury_log (clan_id, player_uuid, player_username, action, amount, balance_after)
+                         VALUES ($1::uuid, 'system', 'Clan Quest', 'quest_reward', $2, $3)"
+                    )
+                    .bind(clan_id)
+                    .bind(qcoins)
+                    .bind(new_balance)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal_error(e))?;
+                }
+            } else {
+                sqlx::query("UPDATE clan_quests SET progress = $1 WHERE id = $2::uuid")
+                    .bind(progress)
+                    .bind(&qid)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal_error(e))?;
+            }
+        }
+    }
+
+    let qrows = sqlx::query(
+        "SELECT id::text AS id, period_key, kind, title_en, title_ru, target, progress,
+                xp_reward, coin_reward, status, completed_at::text AS completed_at
+         FROM clan_quests
+         WHERE clan_id = $1::uuid AND period_key = $2
+         ORDER BY CASE kind WHEN 'blocks' THEN 1 WHEN 'mobs' THEN 2 WHEN 'playtime' THEN 3 ELSE 4 END"
+    )
+    .bind(clan_id)
+    .bind(&period_key)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    tx.commit().await.map_err(|e| internal_error(e))?;
+
+    Ok(qrows.into_iter().map(|r| ClanQuestView {
+        id: r.get("id"),
+        period_key: r.get("period_key"),
+        kind: r.get("kind"),
+        title_en: r.get("title_en"),
+        title_ru: r.get("title_ru"),
+        target: r.get("target"),
+        progress: r.get("progress"),
+        xp_reward: r.get("xp_reward"),
+        coin_reward: r.get("coin_reward"),
+        status: r.get("status"),
+        completed_at: r.get("completed_at"),
+    }).collect())
+}
+
+pub(crate) async fn upgrade_clan_level(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+    let caller: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, uuid, username, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let (clan_id, caller_uuid, caller_name, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let (level, xp, coins): (i32, i64, i64) = sqlx::query_as(
+        "SELECT level, xp, coins FROM clans WHERE id = $1::uuid FOR UPDATE"
+    )
+    .bind(&clan_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let next = next_clan_level_spec(level).ok_or(StatusCode::CONFLICT)?;
+    if xp < next.xp_required {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if coins < next.upgrade_cost {
+        return Err(StatusCode::PAYMENT_REQUIRED);
+    }
+
+    let new_balance = coins - next.upgrade_cost;
+    sqlx::query(
+        "UPDATE clans SET level = $1, coins = $2, updated_at = now() WHERE id = $3::uuid"
+    )
+    .bind(next.level)
+    .bind(new_balance)
+    .bind(&clan_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    sqlx::query(
+        "INSERT INTO clan_treasury_log (clan_id, player_uuid, player_username, action, amount, balance_after)
+         VALUES ($1::uuid, $2, $3, 'upgrade', $4, $5)"
+    )
+    .bind(&clan_id)
+    .bind(&caller_uuid)
+    .bind(&caller_name)
+    .bind(next.upgrade_cost)
+    .bind(new_balance)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct UpdateClanSettingsRequest {
+    pub(crate) description: Option<String>,
+    pub(crate) announcement: Option<String>,
+    pub(crate) tag_color: Option<String>,
+}
+
+pub(crate) async fn update_clan_settings(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(body): Json<UpdateClanSettingsRequest>,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let caller: Option<(String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let (clan_id, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let (level, cur_desc, cur_ann, cur_color): (i32, String, String, String) = sqlx::query_as(
+        "SELECT level, description, announcement, tag_color FROM clans WHERE id = $1::uuid"
+    )
+    .bind(&clan_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let next_desc = body.description.as_deref().map(str::trim).unwrap_or(&cur_desc);
+    if next_desc.chars().count() > 280 || next_desc.chars().any(|c| (c.is_control() && c != '\n') || c == '§') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let next_ann = body.announcement.as_deref().map(str::trim).unwrap_or(&cur_ann);
+    if next_ann.chars().count() > 280 || next_ann.chars().any(|c| (c.is_control() && c != '\n') || c == '§') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if next_ann != cur_ann && level < 2 && !next_ann.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let next_color = body.tag_color.as_deref().map(str::trim).unwrap_or(&cur_color);
+    if !is_valid_clan_tag_color_for_level(next_color, level) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    sqlx::query(
+        "UPDATE clans SET description = $1, announcement = $2, tag_color = $3, updated_at = now()
+         WHERE id = $4::uuid"
+    )
+    .bind(next_desc)
+    .bind(next_ann)
+    .bind(next_color)
+    .bind(&clan_id)
+    .execute(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(StatusCode::OK)
+}
+
+pub(crate) async fn update_clan_avatar(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(body): Json<AvatarUpdateInput>,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let caller: Option<(String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (clan_id, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let level: i32 = sqlx::query_scalar("SELECT level FROM clans WHERE id = $1::uuid")
+        .bind(&clan_id)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    if level < 3 {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let data_url = validate_avatar_data_url(&body.data_url)?;
+    sqlx::query("UPDATE clans SET avatar_data_url = $1, updated_at = now() WHERE id = $2::uuid")
+        .bind(data_url)
+        .bind(&clan_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    Ok(StatusCode::OK)
+}
+
+pub(crate) async fn delete_clan_avatar(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let caller: Option<(String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (clan_id, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    sqlx::query("UPDATE clans SET avatar_data_url = NULL, updated_at = now() WHERE id = $1::uuid")
+        .bind(&clan_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    Ok(StatusCode::NO_CONTENT)
 }
