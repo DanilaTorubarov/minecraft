@@ -144,6 +144,8 @@ pub struct PendingDmNotification {
     pub message: String,
     #[serde(default)]
     pub report_id: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -488,6 +490,29 @@ impl PanelClient {
         self.post_json(
             format!("{}/internal/discord/notifications/ack", self.base_url),
             &NotificationsAckRequest { dedupe_keys },
+        )
+        .await
+    }
+
+    pub async fn reply_dm(
+        &self,
+        discord_id: &str,
+        conversation_id: &str,
+        text: &str,
+    ) -> Result<(), PanelError> {
+        #[derive(Serialize)]
+        struct DmReplyRequest<'a> {
+            discord_id: &'a str,
+            conversation_id: &'a str,
+            text: &'a str,
+        }
+        self.post_json(
+            format!("{}/internal/discord/dm/reply", self.base_url),
+            &DmReplyRequest {
+                discord_id,
+                conversation_id,
+                text,
+            },
         )
         .await
     }
