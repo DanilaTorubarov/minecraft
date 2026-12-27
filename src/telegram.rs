@@ -1112,6 +1112,39 @@ pub(crate) async fn internal_telegram_notifications_pending(
         });
     }
 
+    // Marketplace sale notifications for linked Telegram sellers
+    let sale_rows = sqlx::query(
+        "SELECT ('market_sold:' || n.id::text) AS dedupe_key,
+                ta.telegram_id,
+                n.title,
+                n.message
+         FROM user_notifications n
+         JOIN telegram_accounts ta ON ta.user_id = n.user_id
+         WHERE n.kind = 'market'
+           AND n.created_at > now() - interval '24 hours'
+           AND NOT EXISTS (
+               SELECT 1 FROM telegram_dm_sent s
+               WHERE s.dedupe_key = 'market_sold:' || n.id::text
+           )
+         ORDER BY n.created_at ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    for r in sale_rows {
+        let title: String = r.try_get("title").map_err(|e| internal_error(e))?;
+        notifications.push(InternalTelegramNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            telegram_id: r.try_get("telegram_id").map_err(|e| internal_error(e))?,
+            kind: "market_sold".to_string(),
+            title: format!("💰 {title}"),
+            message: r.try_get("message").map_err(|e| internal_error(e))?,
+            report_id: None,
+        });
+    }
+
     notifications.truncate(50);
     Ok(Json(InternalTelegramNotificationsPendingResponse {
         notifications,
