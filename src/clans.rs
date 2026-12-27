@@ -935,6 +935,8 @@ pub(crate) async fn accept_clan_invite(
 
 
 
+
+
 pub(crate) async fn decline_clan_invite(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -1288,6 +1290,8 @@ pub(crate) async fn promote_clan_member(
 
 
 
+
+
 #[derive(serde::Deserialize)]
 pub(crate) struct ClanBankAmountRequest {
     pub(crate) amount: i64,
@@ -1375,6 +1379,8 @@ pub(crate) async fn clan_bank_deposit(
 
 
 
+
+
 pub(crate) async fn clan_bank_withdraw(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -1453,6 +1459,8 @@ pub(crate) async fn clan_bank_withdraw(
     tx.commit().await.map_err(|e| internal_error(e))?;
     Ok(StatusCode::OK)
 }
+
+
 
 // --- Phase 1: Clan Levels, Hybrid XP, Weekly Quests, Settings & Avatar -------
 
@@ -1693,6 +1701,8 @@ pub(crate) async fn upgrade_clan_level(
     Ok(StatusCode::OK)
 }
 
+
+
 #[derive(serde::Deserialize)]
 pub(crate) struct UpdateClanSettingsRequest {
     pub(crate) description: Option<String>,
@@ -1915,6 +1925,8 @@ pub(crate) async fn accept_clan_war_request(
     Ok(StatusCode::OK)
 }
 
+
+
 pub(crate) async fn decline_clan_war_request(
     State(pool): State<sqlx::PgPool>,
     SessionUser { user_id }: SessionUser,
@@ -2034,5 +2046,391 @@ pub(crate) async fn internal_record_war_kill(
         .map_err(|e| internal_error(e))?;
 
     tx.commit().await.map_err(|e| internal_error(e))?;
+    Ok(StatusCode::OK)
+}
+
+// --- Phase 3: Clan Chat (/cc + Web + Discord Thread Bridge) w/ Anti-Spam ----
+
+pub(crate) const CLAN_CHAT_MAX_LEN: usize = 256;
+pub(crate) const CLAN_CHAT_MIN_INTERVAL_SECS: i64 = 2;
+pub(crate) const CLAN_CHAT_BURST_LIMIT: i64 = 5;
+pub(crate) const CLAN_CHAT_BURST_WINDOW_SECS: i64 = 10;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub(crate) struct ClanChatMessageView {
+    pub(crate) id: i64,
+    pub(crate) clan_id: String,
+    pub(crate) clan_tag: String,
+    pub(crate) sender_uuid: Option<String>,
+    pub(crate) sender_username: String,
+    pub(crate) source: String,
+    pub(crate) body: String,
+    pub(crate) created_at: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SendClanChatRequest {
+    pub(crate) body: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct InternalSendClanChatRequest {
+    pub(crate) clan_tag: Option<String>,
+    pub(crate) sender_uuid: Option<String>,
+    pub(crate) sender_username: String,
+    pub(crate) source: String,
+    pub(crate) body: String,
+    pub(crate) discord_thread_id: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ClanChatSinceQuery {
+    pub(crate) after_id: Option<i64>,
+    pub(crate) limit: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct DiscordPendingClanChatDto {
+    pub(crate) id: i64,
+    pub(crate) clan_id: String,
+    pub(crate) clan_tag: String,
+    pub(crate) clan_name: String,
+    pub(crate) discord_thread_id: Option<i64>,
+    pub(crate) sender_username: String,
+    pub(crate) source: String,
+    pub(crate) body: String,
+    pub(crate) created_at: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct DiscordAckClanChatRequest {
+    pub(crate) message_ids: Vec<i64>,
+    pub(crate) clan_id: Option<String>,
+    pub(crate) discord_thread_id: Option<i64>,
+}
+
+fn clean_clan_chat_body(raw: &str) -> Result<String, StatusCode> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > CLAN_CHAT_MAX_LEN
+        || trimmed.chars().any(|c| c.is_control() || c == '§')
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn check_clan_chat_spam(
+    pool: &sqlx::PgPool,
+    clan_id: &str,
+    sender_username: &str,
+) -> Result<(), StatusCode> {
+    let recent_2s: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM clan_chat_messages
+            WHERE clan_id = $1::uuid
+              AND lower(sender_username) = lower($2)
+              AND created_at > now() - ($3::bigint * interval '1 second')
+        )"
+    )
+    .bind(clan_id)
+    .bind(sender_username)
+    .bind(CLAN_CHAT_MIN_INTERVAL_SECS)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if recent_2s {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let burst_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::BIGINT FROM clan_chat_messages
+         WHERE clan_id = $1::uuid
+           AND lower(sender_username) = lower($2)
+           AND created_at > now() - ($3::bigint * interval '1 second')"
+    )
+    .bind(clan_id)
+    .bind(sender_username)
+    .bind(CLAN_CHAT_BURST_WINDOW_SECS)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if burst_count >= CLAN_CHAT_BURST_LIMIT {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn get_clan_chat(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<Json<Vec<ClanChatMessageView>>, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let clan_id: Option<String> = sqlx::query_scalar(
+        "SELECT clan_id::text FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let clan_id = clan_id.ok_or(StatusCode::FORBIDDEN)?;
+
+    let rows = sqlx::query(
+        "SELECT m.id, m.clan_id::text AS clan_id, c.tag AS clan_tag, m.sender_uuid,
+                m.sender_username, m.source, m.body, m.created_at::text AS created_at
+         FROM clan_chat_messages m
+         JOIN clans c ON c.id = m.clan_id
+         WHERE m.clan_id = $1::uuid
+         ORDER BY m.id DESC
+         LIMIT 60"
+    )
+    .bind(&clan_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let mut msgs: Vec<ClanChatMessageView> = rows.into_iter().map(|r| ClanChatMessageView {
+        id: r.get("id"),
+        clan_id: r.get("clan_id"),
+        clan_tag: r.get("clan_tag"),
+        sender_uuid: r.get("sender_uuid"),
+        sender_username: r.get("sender_username"),
+        source: r.get("source"),
+        body: r.get("body"),
+        created_at: r.get("created_at"),
+    }).collect();
+    msgs.reverse();
+    Ok(Json(msgs))
+}
+
+pub(crate) async fn send_clan_chat_web(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<SendClanChatRequest>,
+) -> Result<Json<ClanChatMessageView>, StatusCode> {
+    let body = clean_clan_chat_body(&input.body)?;
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if linked.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let member: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT cm.clan_id::text, c.tag, cm.uuid, cm.username
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         WHERE cm.uuid = ANY($1::text[])
+         LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (clan_id, clan_tag, sender_uuid, sender_username) = member.ok_or(StatusCode::FORBIDDEN)?;
+
+    check_clan_chat_spam(&pool, &clan_id, &sender_username).await?;
+
+    let row = sqlx::query(
+        "INSERT INTO clan_chat_messages (clan_id, sender_uuid, sender_username, source, body, discord_synced)
+         VALUES ($1::uuid, $2, $3, 'web', $4, false)
+         RETURNING id, created_at::text AS created_at"
+    )
+    .bind(&clan_id)
+    .bind(&sender_uuid)
+    .bind(&sender_username)
+    .bind(&body)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(Json(ClanChatMessageView {
+        id: row.get("id"),
+        clan_id,
+        clan_tag,
+        sender_uuid: Some(sender_uuid),
+        sender_username,
+        source: "web".to_string(),
+        body,
+        created_at: row.get("created_at"),
+    }))
+}
+
+pub(crate) async fn internal_send_clan_chat(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<InternalSendClanChatRequest>,
+) -> Result<Json<ClanChatMessageView>, StatusCode> {
+    require_service_token(&headers)?;
+    let body = clean_clan_chat_body(&input.body)?;
+    let source = input.source.trim().to_ascii_lowercase();
+    if source != "game" && source != "discord" {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let sender_username = input.sender_username.trim();
+    if sender_username.is_empty() || sender_username.chars().count() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let (clan_id, clan_tag): (String, String) = if let Some(tid) = input.discord_thread_id {
+        sqlx::query_as("SELECT id::text, tag FROM clans WHERE discord_thread_id = $1 LIMIT 1")
+            .bind(tid)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| internal_error(e))?
+            .ok_or(StatusCode::NOT_FOUND)?
+    } else if let Some(uuid) = input.sender_uuid.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sqlx::query_as(
+            "SELECT cm.clan_id::text, c.tag
+             FROM clan_members cm JOIN clans c ON c.id = cm.clan_id
+             WHERE lower(cm.uuid) = lower($1) LIMIT 1"
+        )
+        .bind(uuid)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| internal_error(e))?
+        .ok_or(StatusCode::NOT_FOUND)?
+    } else if let Some(tag) = input.clan_tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sqlx::query_as("SELECT id::text, tag FROM clans WHERE upper(tag) = upper($1) LIMIT 1")
+            .bind(tag)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| internal_error(e))?
+            .ok_or(StatusCode::NOT_FOUND)?
+    } else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+
+    check_clan_chat_spam(&pool, &clan_id, sender_username).await?;
+
+    let discord_synced = source == "discord";
+    let row = sqlx::query(
+        "INSERT INTO clan_chat_messages (clan_id, sender_uuid, sender_username, source, body, discord_synced)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6)
+         RETURNING id, created_at::text AS created_at"
+    )
+    .bind(&clan_id)
+    .bind(input.sender_uuid.as_deref())
+    .bind(sender_username)
+    .bind(&source)
+    .bind(&body)
+    .bind(discord_synced)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(Json(ClanChatMessageView {
+        id: row.get("id"),
+        clan_id,
+        clan_tag,
+        sender_uuid: input.sender_uuid,
+        sender_username: sender_username.to_string(),
+        source,
+        body,
+        created_at: row.get("created_at"),
+    }))
+}
+
+pub(crate) async fn internal_clan_chat_since(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Query(query): Query<ClanChatSinceQuery>,
+) -> Result<Json<Vec<ClanChatMessageView>>, StatusCode> {
+    require_service_token(&headers)?;
+    let after_id = query.after_id.unwrap_or(0).max(0);
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+
+    let rows = sqlx::query(
+        "SELECT m.id, m.clan_id::text AS clan_id, c.tag AS clan_tag, m.sender_uuid,
+                m.sender_username, m.source, m.body, m.created_at::text AS created_at
+         FROM clan_chat_messages m
+         JOIN clans c ON c.id = m.clan_id
+         WHERE m.id > $1 AND m.source <> 'game'
+         ORDER BY m.id ASC
+         LIMIT $2"
+    )
+    .bind(after_id)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(Json(rows.into_iter().map(|r| ClanChatMessageView {
+        id: r.get("id"),
+        clan_id: r.get("clan_id"),
+        clan_tag: r.get("clan_tag"),
+        sender_uuid: r.get("sender_uuid"),
+        sender_username: r.get("sender_username"),
+        source: r.get("source"),
+        body: r.get("body"),
+        created_at: r.get("created_at"),
+    }).collect()))
+}
+
+pub(crate) async fn internal_clan_chat_discord_pending(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<DiscordPendingClanChatDto>>, StatusCode> {
+    require_service_token(&headers)?;
+    let rows = sqlx::query(
+        "SELECT m.id, m.clan_id::text AS clan_id, c.tag AS clan_tag, c.name AS clan_name,
+                c.discord_thread_id, m.sender_username, m.source, m.body, m.created_at::text AS created_at
+         FROM clan_chat_messages m
+         JOIN clans c ON c.id = m.clan_id
+         WHERE m.discord_synced = false
+         ORDER BY m.id ASC
+         LIMIT 50"
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    Ok(Json(rows.into_iter().map(|r| DiscordPendingClanChatDto {
+        id: r.get("id"),
+        clan_id: r.get("clan_id"),
+        clan_tag: r.get("clan_tag"),
+        clan_name: r.get("clan_name"),
+        discord_thread_id: r.get("discord_thread_id"),
+        sender_username: r.get("sender_username"),
+        source: r.get("source"),
+        body: r.get("body"),
+        created_at: r.get("created_at"),
+    }).collect()))
+}
+
+pub(crate) async fn internal_clan_chat_discord_ack(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(body): Json<DiscordAckClanChatRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    if let (Some(cid), Some(tid)) = (body.clan_id.as_deref(), body.discord_thread_id) {
+        sqlx::query("UPDATE clans SET discord_thread_id = $1 WHERE id = $2::uuid")
+            .bind(tid)
+            .bind(cid)
+            .execute(&pool)
+            .await
+            .map_err(|e| internal_error(e))?;
+    }
+    if !body.message_ids.is_empty() {
+        sqlx::query("UPDATE clan_chat_messages SET discord_synced = true WHERE id = ANY($1::bigint[])")
+            .bind(&body.message_ids)
+            .execute(&pool)
+            .await
+            .map_err(|e| internal_error(e))?;
+    }
     Ok(StatusCode::OK)
 }

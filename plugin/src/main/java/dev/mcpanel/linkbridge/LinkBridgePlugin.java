@@ -205,6 +205,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
                 return List.of("link", "email").stream().filter(value -> value.startsWith(prefix)).toList();
             });
         }
+        if (getCommand("cc") != null) {
+            getCommand("cc").setExecutor(this);
+            getCommand("cc").setTabCompleter((sender, command, alias, args) -> List.of());
+        }
         if (getCommand("balance") != null) {
             getCommand("balance").setExecutor(this);
             getCommand("balance").setTabCompleter((sender, command, alias, args) -> List.of());
@@ -591,6 +595,10 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
 
+        if (command.getName().equalsIgnoreCase("cc")) {
+            clans.sendClanChat(player, String.join(" ", args));
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("crack")) {
             if (args.length < 1 || args[0].isBlank()) {
                 hud.notice(player, languages.tr(player,

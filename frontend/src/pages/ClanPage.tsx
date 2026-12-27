@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ApiError,
   acceptClanInvite,
   acceptClanWarRequest,
   createClan,
@@ -8,17 +9,20 @@ import {
   deleteClanAvatar,
   depositClanBank,
   disbandClan,
+  getClanChat,
   getMyClan,
   getPublicClans,
   inviteClanMember,
   kickClanMember,
   leaveClan,
   promoteClanMember,
+  sendClanChatMessage,
   setClanRelation,
   updateClanSettings,
   upgradeClanLevel,
   uploadClanAvatar,
   withdrawClanBank,
+  type ClanChatMessage,
   type MyClanData,
   type PublicClan,
 } from '../lib/api'
@@ -46,7 +50,7 @@ interface Props {
   onOpenProfile?: (identifier: string) => void
 }
 
-type InClanTab = 'roster' | 'progress' | 'treasury' | 'diplomacy' | 'territories' | 'settings'
+type InClanTab = 'roster' | 'chat' | 'progress' | 'treasury' | 'diplomacy' | 'territories' | 'settings'
 type NoClanTab = 'create' | 'invites' | 'browse'
 
 const CLAN_TAG_COLOR_OPTIONS: { id: string; label: string; minLevel: number }[] = [
@@ -84,6 +88,10 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const [editTagColor, setEditTagColor] = useState('default')
   const [editFriendlyFire, setEditFriendlyFire] = useState(false)
   const [warActionBusy, setWarActionBusy] = useState<string | null>(null)
+  const [clanChat, setClanChat] = useState<ClanChatMessage[]>([])
+  const [chatDraft, setChatDraft] = useState('')
+  const [chatSending, setChatSending] = useState(false)
+  const [chatError, setChatError] = useState('')
   const [settingsSeededFor, setSettingsSeededFor] = useState('')
   const clanAvatarInputRef = useRef<HTMLInputElement>(null)
 
@@ -149,6 +157,25 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
       stop()
     }
   }, [visible, t])
+
+  useEffect(() => {
+    if (!visible || !clanData?.in_clan || activeTab !== 'chat') return
+    let active = true
+    const loadChat = async () => {
+      try {
+        const list = await getClanChat()
+        if (active) setClanChat(list)
+      } catch {
+        // Keep last loaded chat messages on transient errors.
+      }
+    }
+    void loadChat()
+    const timer = window.setInterval(loadChat, 4000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [visible, clanData?.in_clan, activeTab])
 
   const reloadClan = async () => {
     const [my, pub] = await Promise.all([getMyClan(), getPublicClans()])
@@ -396,6 +423,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
             {(
               [
                 { id: 'roster', label: t('clan.tab.roster', { count: clanData.members.length }), icon: collabIcon },
+                { id: 'chat', label: ru ? 'Чат' : 'Chat', icon: messengerIcon },
                 { id: 'progress', label: ru ? `Ур. ${clanLevel} и квесты` : `Lv ${clanLevel} & Quests`, icon: globeIcon },
                 { id: 'treasury', label: t('clan.tab.treasury', { coins: formatNumber(locale, clan.coins) }), icon: coinIcon },
                 { id: 'diplomacy', label: t('clan.tab.diplomacy', { count: clanData.allies.length + clanData.wars.length }), icon: firewallIcon },
@@ -1073,6 +1101,100 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   })}
                 </div>
               )}
+            </section>
+          )}
+
+          {/* TAB: CLAN CHAT (/cc + Web + Discord) */}
+          {activeTab === 'chat' && (
+            <section className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="split-row" style={{ alignItems: 'center', gap: 8 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
+                    {ru ? 'Чат клана (/cc)' : 'Clan Chat (/cc)'}
+                  </h2>
+                  <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--muted)' }}>
+                    {ru
+                      ? 'Синхронизация с игрой (/cc) и веткой Discord (кулдаун 5с). Антиспам: 1 сообщ. в 2с, макс. 5 за 10с.'
+                      : 'Synced with in-game /cc and Discord thread (5s slowmode). Anti-spam: 1 msg / 2s, max 5 / 10s.'}
+                  </p>
+                </div>
+              </div>
+
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                minHeight: 180,
+                maxHeight: 320,
+                overflowY: 'auto',
+                padding: 10,
+                borderRadius: 6,
+                border: '1px solid var(--edge)',
+                background: 'var(--surface-soft)',
+              }}>
+                {clanChat.length === 0 ? (
+                  <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                    {ru ? 'Сообщений пока нет. Напишите первым!' : 'No messages yet. Say hello to your clan!'}
+                  </p>
+                ) : clanChat.map((m) => (
+                  <div key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12.5 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong>{displayPlayerName(m.sender_username)}</strong>
+                      <span className="aero-badge" data-tone={m.source === 'game' ? 'ok' : m.source === 'discord' ? 'info' : 'neutral'} style={{ fontSize: 10 }}>
+                        {m.source === 'game' ? (ru ? 'Игра' : 'Game') : m.source === 'discord' ? 'Discord' : (ru ? 'Сайт' : 'Web')}
+                      </span>
+                      <span className="muted" style={{ fontSize: 11 }}>{formatDateTime(locale, m.created_at)}</span>
+                    </div>
+                    <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.body}</div>
+                  </div>
+                ))}
+              </div>
+
+              {chatError && (
+                <div className="note" data-tone="error" role="alert">
+                  <p style={{ margin: 0, fontSize: 12 }}>{chatError}</p>
+                </div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  const trimmed = chatDraft.trim()
+                  if (!trimmed) return
+                  setChatSending(true)
+                  setChatError('')
+                  try {
+                    const sent = await sendClanChatMessage(trimmed)
+                    setClanChat((prev) => [...prev, sent])
+                    setChatDraft('')
+                  } catch (err) {
+                    if (err instanceof ApiError && err.status === 429) {
+                      setChatError(ru
+                        ? 'Слишком быстро! Подождите 2 секунды (макс. 5 сообщений за 10 с).'
+                        : 'Too fast! Wait 2 seconds between messages (max 5 per 10s).')
+                    } else {
+                      setChatError(ru ? 'Не удалось отправить сообщение.' : 'Could not send message.')
+                    }
+                  } finally {
+                    setChatSending(false)
+                  }
+                }}
+                style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+              >
+                <input
+                  type="text"
+                  maxLength={256}
+                  value={chatDraft}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  placeholder={ru ? 'Сообщение в чат клана...' : 'Message clan chat...'}
+                  aria-label={ru ? 'Сообщение в чат клана' : 'Clan chat message'}
+                  style={{ flex: '1 1 220px' }}
+                />
+                <span className="muted" style={{ fontSize: 11 }}>{chatDraft.length}/256</span>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={chatSending || !chatDraft.trim()}>
+                  {chatSending ? (ru ? 'Отправка…' : 'Sending…') : (ru ? 'Отправить' : 'Send')}
+                </button>
+              </form>
             </section>
           )}
 

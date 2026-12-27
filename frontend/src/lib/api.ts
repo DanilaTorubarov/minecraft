@@ -2184,6 +2184,29 @@ export async function declineClanWarRequest(requestId: string): Promise<void> {
   if (!response.ok) throw new ApiError(response.status)
 }
 
+export type ClanChatMessage = {
+  id: number
+  clan_id: string
+  clan_tag: string
+  sender_uuid: string | null
+  sender_username: string
+  source: 'web' | 'game' | 'discord' | string
+  body: string
+  created_at: string
+}
+
+export async function getClanChat(): Promise<ClanChatMessage[]> {
+  const response = await send('GET', '/api/clans/chat')
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ClanChatMessage[]
+}
+
+export async function sendClanChatMessage(body: string): Promise<ClanChatMessage> {
+  const response = await send('POST', '/api/clans/chat', { body })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as ClanChatMessage
+}
+
 export async function uploadClanAvatar(data_url: string): Promise<void> {
   const response = await send('PUT', '/api/clans/avatar', { data_url })
   if (!response.ok) throw new ApiError(response.status)

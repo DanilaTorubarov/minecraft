@@ -118,6 +118,70 @@ final class Clans {
         });
     }
 
+    private final Map<UUID, java.util.Deque<Long>> clanChatTimestamps = new ConcurrentHashMap<>();
+
+    void sendClanChat(Player player, String rawMessage) {
+        UUID uuid = player.getUniqueId();
+        UUID clanId = playerToClanId.get(uuid);
+        ClanCacheEntry clan = clanId != null ? clansById.get(clanId) : null;
+        if (clan == null) {
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§c[Клан] Вы не состоите в клане.",
+                "§c[Clan] You are not in a clan."));
+            return;
+        }
+        String msg = rawMessage.trim().replace("§", "");
+        if (msg.isEmpty()) {
+            plugin.hud.notice(player, plugin.languages.tr(player,
+                "§eИспользование: §f/cc <сообщение>",
+                "§eUsage: §f/cc <message>"));
+            return;
+        }
+        if (msg.length() > 256) {
+            msg = msg.substring(0, 256);
+        }
+        long now = System.currentTimeMillis();
+        var times = clanChatTimestamps.computeIfAbsent(uuid, ignored -> new java.util.ArrayDeque<>());
+        synchronized (times) {
+            while (!times.isEmpty() && now - times.peekFirst() > 10_000L) {
+                times.pollFirst();
+            }
+            if (!times.isEmpty() && now - times.peekLast() < 2_000L) {
+                plugin.hud.notice(player, plugin.languages.tr(player,
+                    "§e[Чат клана] Подождите 2 секунды между сообщениями.",
+                    "§e[Clan Chat] Please wait 2 seconds between messages."));
+                return;
+            }
+            if (times.size() >= 5) {
+                plugin.hud.notice(player, plugin.languages.tr(player,
+                    "§c[Чат клана] Лимит: не более 5 сообщений за 10 секунд.",
+                    "§c[Clan Chat] Rate limit: max 5 messages per 10 seconds."));
+                return;
+            }
+            times.addLast(now);
+        }
+
+        String actorName = player.getName();
+        String safeBody = msg;
+        for (Player online : plugin.getServer().getOnlinePlayers()) {
+            if (clan.members().contains(online.getUniqueId())) {
+                online.sendMessage("§3[Клан · " + clan.tag() + "] §b" + actorName + "§7: §f" + safeBody);
+            }
+        }
+        String jsonBody = new com.google.gson.Gson().toJson(Map.of(
+            "sender_uuid", uuid.toString(),
+            "sender_username", actorName,
+            "source", "game",
+            "body", safeBody
+        ));
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                plugin.post(plugin.internalBase + "/clans/chat", jsonBody, plugin.requestTimeout);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     void syncClans() {
         if (plugin.internalBase == null || plugin.internalBase.isBlank() || plugin.serviceToken == null || plugin.serviceToken.isBlank()) return;
         try {

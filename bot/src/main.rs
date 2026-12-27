@@ -147,6 +147,23 @@ async fn main() {
                         info!("Audit log mirroring disabled (DISCORD_CHANNEL_MOD_LOG_ID unset)");
                     }
 
+                    if let Some(clan_chat_channel_id) = config.channel_clan_chat_id {
+                        let http = Arc::clone(&ctx.http);
+                        let clan_panel = panel.clone();
+                        let guild_id = config.guild_id;
+                        tokio::spawn(async move {
+                            clan_chat_threads_loop(
+                                http,
+                                guild_id,
+                                clan_chat_channel_id,
+                                clan_panel,
+                            )
+                            .await;
+                        });
+                    } else {
+                        info!("Clan chat thread bridge disabled (DISCORD_CHANNEL_CLAN_CHAT_ID unset)");
+                    }
+
                     if let Some(chat_bridge_channel_id) = config.channel_chat_bridge_id {
                         let http = Arc::clone(&ctx.http);
                         let chat_panel = panel.clone();
@@ -1141,6 +1158,106 @@ async fn resolve_audit_thread(
         Err(err) => {
             warn!(error = %err, slug = slug, channel = %log_channel_id, "Failed to create audit log thread");
             None
+        }
+    }
+}
+
+async fn resolve_clan_chat_thread(
+    http: &Arc<serenity::Http>,
+    guild_id: GuildId,
+    parent_channel_id: ChannelId,
+    clan_id: &str,
+    clan_tag: &str,
+    clan_name: &str,
+    existing_thread_id: Option<i64>,
+    panel: &PanelClient,
+    cache: &mut HashMap<String, ChannelId>,
+) -> Option<ChannelId> {
+    if let Some(cached) = cache.get(clan_id) {
+        return Some(*cached);
+    }
+    if let Some(tid) = existing_thread_id.filter(|v| *v > 0) {
+        let ch = ChannelId::new(tid as u64);
+        cache.insert(clan_id.to_string(), ch);
+        return Some(ch);
+    }
+    let thread_name = format!("[{clan_tag}] {clan_name}");
+    if let Ok(active) = guild_id.get_active_threads(http).await
+        && let Some(found) = active
+            .threads
+            .into_iter()
+            .find(|t| t.parent_id == Some(parent_channel_id) && t.name == thread_name)
+    {
+        let _ = panel
+            .ack_clan_chat(vec![], Some(clan_id), Some(found.id.get() as i64))
+            .await;
+        cache.insert(clan_id.to_string(), found.id);
+        return Some(found.id);
+    }
+
+    match parent_channel_id
+        .create_thread(
+            http,
+            CreateThread::new(thread_name)
+                .kind(ChannelType::PublicThread)
+                .rate_limit_per_user(5),
+        )
+        .await
+    {
+        Ok(thread) => {
+            let _ = panel
+                .ack_clan_chat(vec![], Some(clan_id), Some(thread.id.get() as i64))
+                .await;
+            cache.insert(clan_id.to_string(), thread.id);
+            Some(thread.id)
+        }
+        Err(err) => {
+            warn!(error = %err, clan = clan_tag, "Failed to create clan chat thread");
+            None
+        }
+    }
+}
+
+async fn clan_chat_threads_loop(
+    http: Arc<serenity::Http>,
+    guild_id: GuildId,
+    parent_channel_id: ChannelId,
+    panel: PanelClient,
+) {
+    let mut cache: HashMap<String, ChannelId> = HashMap::new();
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        interval.tick().await;
+        let messages = match panel.poll_clan_chat_pending().await {
+            Ok(list) => list,
+            Err(_) => continue,
+        };
+        for msg in messages {
+            let Some(thread_id) = resolve_clan_chat_thread(
+                &http,
+                guild_id,
+                parent_channel_id,
+                &msg.clan_id,
+                &msg.clan_tag,
+                &msg.clan_name,
+                msg.discord_thread_id,
+                &panel,
+                &mut cache,
+            )
+            .await
+            else {
+                continue;
+            };
+            let source_label = if msg.source == "game" { "Game" } else { "Web" };
+            let content = format!(
+                "**[{}]** `{}`: {}",
+                source_label, msg.sender_username, msg.body
+            );
+            if thread_id.say(&http, content).await.is_ok() {
+                let _ = panel
+                    .ack_clan_chat(vec![msg.id], Some(&msg.clan_id), Some(thread_id.get() as i64))
+                    .await;
+            }
         }
     }
 }

@@ -752,3 +752,49 @@ struct NewsAckRequest<'a> {
     channel_id: &'a str,
     message_id: &'a str,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct PendingClanChatMessage {
+    pub id: i64,
+    pub clan_id: String,
+    pub clan_tag: String,
+    pub clan_name: String,
+    pub discord_thread_id: Option<i64>,
+    pub sender_username: String,
+    pub source: String,
+    pub body: String,
+}
+
+#[derive(Serialize)]
+struct AckClanChatRequest<'a> {
+    message_ids: Vec<i64>,
+    clan_id: Option<&'a str>,
+    discord_thread_id: Option<i64>,
+}
+
+impl PanelClient {
+    pub async fn poll_clan_chat_pending(&self) -> Result<Vec<PendingClanChatMessage>, PanelError> {
+        self.get_json(format!(
+            "{}/internal/clans/chat/discord-pending",
+            self.base_url
+        ))
+        .await
+    }
+
+    pub async fn ack_clan_chat(
+        &self,
+        message_ids: Vec<i64>,
+        clan_id: Option<&str>,
+        discord_thread_id: Option<i64>,
+    ) -> Result<(), PanelError> {
+        self.post_json(
+            format!("{}/internal/clans/chat/discord-ack", self.base_url),
+            &AckClanChatRequest {
+                message_ids,
+                clan_id,
+                discord_thread_id,
+            },
+        )
+        .await
+    }
+}

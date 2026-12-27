@@ -187,6 +187,8 @@ async fn two_clans_progression_quests_upgrade_and_customization_flow() -> TestRe
     Ok(())
 }
 
+
+
 #[tokio::test]
 async fn mutual_clan_war_requests_kill_scoreboard_and_friendly_fire() -> TestResult {
     let pool = connect().await?;
@@ -270,5 +272,79 @@ async fn mutual_clan_war_requests_kill_scoreboard_and_friendly_fire() -> TestRes
     delete_player_stats(&pool, &uuid_b).await?;
     delete_user(&pool, &email_a).await?;
     delete_user(&pool, &email_b).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn clan_chat_antispam_and_discord_thread_sync() -> TestResult {
+    let pool = connect().await?;
+    let id = random_ip();
+    let suffix = format!("{:03}", (id.bytes().fold(0u32, |a, b| a.wrapping_add(b as u32)).wrapping_mul(11)) % 900 + 100);
+    let tag = format!("C{suffix}");
+
+    let (email, cookie) = fresh_user(&pool).await?;
+    let uuid = test_uuid(&format!("chat-{id}"));
+    let code = start_code(&pool, &cookie).await?;
+    claim(&pool, &code, &uuid, "ChatLead").await?;
+
+    let _ = send(&pool, "POST", "/api/clans/create", Some(&cookie), Some(serde_json::json!({
+        "tag": tag, "name": format!("ChatClan {suffix}"), "description": "chat test"
+    }))).await?;
+
+    // 1. First web message succeeds
+    let m1 = send(&pool, "POST", "/api/clans/chat", Some(&cookie), Some(serde_json::json!({
+        "body": "Hello clan!"
+    }))).await?;
+    assert_eq!(m1.status(), StatusCode::OK);
+    let m1_json = body_json(m1).await?;
+    let msg_id = m1_json["id"].as_i64().expect("msg id");
+    let clan_id = m1_json["clan_id"].as_str().unwrap().to_string();
+
+    // 2. Immediate second message hits 2s anti-spam cooldown -> 429
+    let m2 = send(&pool, "POST", "/api/clans/chat", Some(&cookie), Some(serde_json::json!({
+        "body": "Spam!"
+    }))).await?;
+    assert_eq!(m2.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 3. Discord pending lists the message, ack saves thread ID & marks synced
+    let pending = body_json(get_internal(&pool, "/internal/clans/chat/discord-pending", Some(&test_service_token()), "127.0.0.1").await?).await?;
+    assert!(pending.as_array().unwrap().iter().any(|m| m["id"] == msg_id));
+    let thread_id: i64 = 9876543210123456;
+    let ack = post_internal(
+        &pool,
+        "/internal/clans/chat/discord-ack",
+        Some(&test_service_token()),
+        serde_json::json!({
+            "message_ids": [msg_id],
+            "clan_id": clan_id,
+            "discord_thread_id": thread_id
+        }),
+        "127.0.0.1",
+    ).await?;
+    assert_eq!(ack.status(), StatusCode::OK);
+
+    // 4. Discord reply into thread forwards back into clan chat
+    let dc_msg = post_internal(
+        &pool,
+        "/internal/clans/chat",
+        Some(&test_service_token()),
+        serde_json::json!({
+            "discord_thread_id": thread_id,
+            "sender_username": "DiscordUser",
+            "source": "discord",
+            "body": "Hi from Discord!"
+        }),
+        "127.0.0.1",
+    ).await?;
+    assert_eq!(dc_msg.status(), StatusCode::OK);
+
+    // 5. Web chat sees both messages
+    let history = body_json(get_with_cookie(&pool, "/api/clans/chat", Some(&cookie)).await?).await?;
+    assert_eq!(history.as_array().map(|a| a.len()), Some(2));
+
+    // Teardown
+    let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie), None).await;
+    delete_player_stats(&pool, &uuid).await?;
+    delete_user(&pool, &email).await?;
     Ok(())
 }
