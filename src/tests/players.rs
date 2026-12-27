@@ -290,6 +290,7 @@ async fn locale_defaults_to_ru_and_syncs_across_web_and_internal() -> TestResult
             "email": &email2,
             "password": "password12345",
             "locale": "en",
+            "consent_accepted": true,
         }),
     ).await?;
     let reg2_status = reg2.status();

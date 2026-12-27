@@ -170,13 +170,13 @@ export const guide: LocaleDict = {
       'Hold the worn item in your hand and type `/services repair`. You will see the price.\nIf it suits you, type `/services repair confirm` within a minute.\nDo not move the item until the repair is finished.',
     'guide.topic.repair.tips':
       'One repair restores a quarter of the durability. You can do up to {repairUnits} a day.\nPrice of one repair: iron {repairIron}, gold {repairGold}, diamond {repairDiamond}, netherite {repairNetherite} coins.\nYou must have {reserve} coins left after paying.',
-    'guide.topic.casino.title': 'Minigames',
+    'guide.topic.casino.title': 'Game Hall (Minigames)',
     'guide.topic.casino.short': 'Lucky Chest, Minesweeper and Minefall',
-    'guide.topic.casino.what': 'Games of chance played with coins from the bank. Bets are from {minBet} to {maxBet} coins.',
+    'guide.topic.casino.what': 'Virtual minigames played with in-game bank coins (no real money). Stakes are from {minBet} to {maxBet} coins.',
     'guide.topic.casino.how':
-      'Put coins into the bank with `/bank`.\nOn the website, open the Minigames window. There is a free demo where you risk nothing.\nIn the game, go to the casino at spawn and type `/casino`, or right-click a slot machine or the table.',
+      'Put virtual coins into the bank with `/bank`.\nOn the website, open the Minigames window. There is a free demo mode where you risk nothing.\nIn the game, visit the Game Hall at spawn or type `/casino` to play.',
     'guide.topic.casino.tips':
-      'At spawn you can play Lucky Chest and Minesweeper. Minefall is only on the website.\nYou can lose your whole bet, so play only with coins you do not need.',
+      'At spawn you can play Lucky Chest and Minesweeper. Minefall is only on the website.\nAll coins are strictly virtual in-game items with no monetary value.',
 
     'guide.topic.clans.title': 'Clans',
     'guide.topic.clans.short': 'Play together with friends',
@@ -238,7 +238,7 @@ export const guide: LocaleDict = {
     'guide.cmd.sell': 'Sell the item in your hand. The price is for one piece; the second number is for the whole stack',
     'guide.cmd.mail': 'Collect parcels and gifts',
     'guide.cmd.services': 'Find out the price of a repair, then confirm it',
-    'guide.cmd.casino': 'Play Lucky Chest or Minesweeper in the casino at spawn',
+    'guide.cmd.casino': 'Open Lucky Chest or Minesweeper in the Game Hall at spawn',
     'guide.cmd.clan_create': 'Create a clan',
     'guide.cmd.clan_invite': 'Invite a player to the clan',
     'guide.cmd.clan_join': 'Accept an invitation',
@@ -419,13 +419,13 @@ export const guide: LocaleDict = {
       'Возьмите повреждённый предмет в руку и введите `/services repair`. Вы увидите цену.\nЕсли она вас устраивает, в течение минуты введите `/services repair confirm`.\nНе перекладывайте предмет, пока починка не закончится.',
     'guide.topic.repair.tips':
       'Одна починка восстанавливает четверть прочности. В день доступно не больше {repairUnits}.\nЦена одной починки: железо — {repairIron}, золото — {repairGold}, алмаз — {repairDiamond}, незерит — {repairNetherite} монет.\nПосле оплаты у вас должно остаться не меньше {reserve} монет.',
-    'guide.topic.casino.title': 'Мини-игры',
+    'guide.topic.casino.title': 'Игровой зал (Мини-игры)',
     'guide.topic.casino.short': '«Сундук удачи», «Сапёр» и «Падающая кирка»',
-    'guide.topic.casino.what': 'Азартные игры на монеты из банка. Ставки — от {minBet} до {maxBet} монет.',
+    'guide.topic.casino.what': 'Развлекательные мини-игры на виртуальные монеты из банка (без реальных денег). Лимиты — от {minBet} до {maxBet} монет.',
     'guide.topic.casino.how':
-      'Положите монеты в банк командой `/bank`.\nНа сайте откройте окно «Мини-игры». Там есть бесплатный демо-режим, в котором вы ничем не рискуете.\nВ игре придите в казино на спавне и введите `/casino` или нажмите правой кнопкой мыши на автомат либо на стол.',
+      'Положите виртуальные монеты в банк командой `/bank`.\nНа сайте откройте окно «Мини-игры». Там есть бесплатный демо-режим.\nВ игре зайдите в Игровой зал на спавне или введите `/casino`.',
     'guide.topic.casino.tips':
-      'На спавне доступны «Сундук удачи» и «Сапёр». «Падающая кирка» есть только на сайте.\nМожно проиграть всю ставку, поэтому играйте только на лишние монеты.',
+      'На спавне доступны «Сундук удачи» и «Сапёр». «Падающая кирка» есть только на сайте.\nВсе монеты являются исключительно внутриигровой валютой и не имеют денежной ценности.',
 
     'guide.topic.clans.title': 'Кланы',
     'guide.topic.clans.short': 'Игра вместе с друзьями',
@@ -487,7 +487,7 @@ export const guide: LocaleDict = {
     'guide.cmd.sell': 'Продать предмет из руки. Первая цена — за одну штуку, вторая — за весь стак',
     'guide.cmd.mail': 'Забрать посылки и подарки',
     'guide.cmd.services': 'Узнать цену починки, а затем подтвердить её',
-    'guide.cmd.casino': 'Сыграть в «Сундук удачи» или «Сапёра» в казино на спавне',
+    'guide.cmd.casino': 'Открыть «Сундук удачи» или «Сапёра» в Игровом зале на спавне',
     'guide.cmd.clan_create': 'Создать клан',
     'guide.cmd.clan_invite': 'Пригласить игрока в клан',
     'guide.cmd.clan_join': 'Принять приглашение в клан',

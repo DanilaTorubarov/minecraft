@@ -9,6 +9,9 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import RegisterPage from './pages/RegisterPage'
 import SecurityPage from './pages/SecurityPage'
 import ConfirmEmailPage from './pages/ConfirmEmailPage'
+import PrivacyPolicyPage from './pages/PrivacyPolicyPage'
+import TermsPage from './pages/TermsPage'
+import AboutPage from './pages/AboutPage'
 
 function App() {
   return (
@@ -20,6 +23,9 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/account/confirm-email" element={<ConfirmEmailPage />} />
+          <Route path="/privacy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/about" element={<AboutPage />} />
           <Route path="/cabinet/security" element={<RequireAuth><SecurityPage /></RequireAuth>} />
           <Route
             path="/cabinet"

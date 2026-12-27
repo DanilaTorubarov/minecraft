@@ -138,7 +138,7 @@ pub(crate) async fn register_request(
     password: &str
 ) -> Result<StatusCode, Box<dyn std::error::Error>> {
     let response = post_json_response(pool, "/api/register", serde_json::json!({
-        "displayed_nickname": displayed_nickname, "login": login, "email": email, "password": password,
+        "displayed_nickname": displayed_nickname, "login": login, "email": email, "password": password, "consent_accepted": true,
     })).await?;
     if response.status() != StatusCode::ACCEPTED { return Ok(response.status()); }
     let body = body_json(response).await?;
@@ -155,7 +155,7 @@ pub(crate) async fn register_request(
 
 pub(crate) async fn pending_signup(pool: &sqlx::PgPool, email: &str, login: &str) -> Result<String, Box<dyn std::error::Error>> {
     let response = post_json_response(pool, "/api/register", serde_json::json!({
-        "displayed_nickname": "Test", "login": login, "email": email, "password": "signup-password",
+        "displayed_nickname": "Test", "login": login, "email": email, "password": "signup-password", "consent_accepted": true,
     })).await?;
     if response.status() != StatusCode::ACCEPTED { return Err(format!("signup returned {}", response.status()).into()); }
     let body = body_json(response).await?;

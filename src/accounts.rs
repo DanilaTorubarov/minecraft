@@ -6,6 +6,9 @@ pub(crate) async fn register_user(
     State(pool): State<sqlx::PgPool>,
     Json(input): Json<Registration>
 ) -> Result<impl IntoResponse, StatusCode> {
+    if !input.consent_accepted {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let email = input.email.trim().to_lowercase();
     let login = input.login.trim().to_lowercase();
     let displayed_nickname = input.displayed_nickname.trim().to_string();
@@ -691,5 +694,61 @@ pub(crate) async fn confirm_email(
     revoke_account_credentials(&mut tx, user_id).await?;
     tx.commit().await.map_err(|e| internal_error(e))?;
     let _ = audit(&pool, "email_confirmed", Some(user_id), None, None).await;
+    Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct DeleteAccountRequest {
+    pub(crate) password: String,
+}
+
+/// Self-service account deletion (152-FZ personal data withdrawal).
+/// Requires current password verification, removes user PII and cascading links/sessions,
+/// and clears the browser session cookie.
+pub(crate) async fn delete_my_account(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<DeleteAccountRequest>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if input.password.is_empty() || input.password.chars().count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let row = sqlx::query("SELECT email, password_hash FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| internal_error(e))?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let email: String = row.try_get("email").map_err(|e| internal_error(e))?;
+    let stored_hash: String = row.try_get("password_hash").map_err(|e| internal_error(e))?;
+    let pw = input.password.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&stored_hash)
+            .ok()
+            .and_then(|parsed| Argon2::default().verify_password(pw.as_bytes(), &parsed).ok())
+            .is_some()
+    })
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    if !verified {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+    sqlx::query("DELETE FROM pending_registrations WHERE email = $1")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+
+    let _ = audit(&pool, "account_deleted", Some(user_id), Some("self_service"), None).await;
     Ok(([(header::SET_COOKIE, cleared_session_cookie())], StatusCode::NO_CONTENT))
 }

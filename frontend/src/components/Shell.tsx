@@ -9,6 +9,8 @@ import SettingsPanes from './SettingsPanes'
 import DesktopWindow from './DesktopWindow'
 import LiveWallpaper from './LiveWallpaper'
 import ClickWaves from './ClickWaves'
+import CookieNotice from './CookieNotice'
+import SiteFooter from './SiteFooter'
 import PlayerApp, { type PlayerTab } from './PlayerApp'
 import PlayerHead from './PlayerHead'
 import JoinGuide from './JoinGuide'
@@ -717,6 +719,7 @@ function Shell() {
     <div className="shell desktop-shell">
       <LiveWallpaper />
       <ClickWaves />
+      <CookieNotice />
       <a className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault()
         openAccount()
@@ -1190,6 +1193,7 @@ function Shell() {
               )}
               {logoutError !== '' && <p className="note" data-tone="error" role="alert">{logoutError}</p>}
               <Outlet context={{ openPlayer, openProfile }} />
+              <SiteFooter />
             </main>
           </div>
         </DesktopWindow>

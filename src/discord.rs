@@ -4,7 +4,22 @@ use crate::*;
 
 pub(crate) const DISCORD_OAUTH_STATE_TTL_SECONDS: i64 = 600;
 
+pub(crate) fn discord_enabled() -> bool {
+    !matches!(
+        std::env::var("DISCORD_ENABLED")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("false" | "0" | "no" | "off")
+    )
+}
+
 pub(crate) fn discord_oauth_config() -> Option<(String, String, String)> {
+    if !discord_enabled() {
+        return None;
+    }
     let client_id = std::env::var("DISCORD_OAUTH_CLIENT_ID")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -37,6 +52,7 @@ pub(crate) struct DiscordAccountView {
 
 #[derive(serde::Serialize)]
 pub(crate) struct DiscordLinkResponse {
+    pub(crate) enabled: bool,
     pub(crate) oauth_enabled: bool,
     pub(crate) account: Option<DiscordAccountView>,
 }
@@ -45,7 +61,8 @@ pub(crate) async fn get_discord_link(
     SessionUser { user_id }: SessionUser,
     State(pool): State<sqlx::PgPool>,
 ) -> Result<Json<DiscordLinkResponse>, StatusCode> {
-    let oauth_enabled = discord_oauth_config().is_some();
+    let enabled = discord_enabled();
+    let oauth_enabled = enabled && discord_oauth_config().is_some();
     let row = sqlx::query(
         "SELECT discord_id, discord_username, linked_at::text AS linked_at
          FROM discord_accounts
@@ -68,6 +85,7 @@ pub(crate) async fn get_discord_link(
     };
 
     Ok(Json(DiscordLinkResponse {
+        enabled,
         oauth_enabled,
         account,
     }))

@@ -34,7 +34,7 @@ async fn registration_resends_are_limited_and_invalidate_the_old_challenge() -> 
     let email = format!("test_{id}@example.com");
     let result: Result<_, Box<dyn std::error::Error>> = async {
         let old = pending_signup(&pool, &email, &id).await?;
-        let early = post_json(&pool, "/api/register", serde_json::json!({"displayed_nickname":"Test", "login":id, "email":email, "password":"signup-password"})).await?;
+        let early = post_json(&pool, "/api/register", serde_json::json!({"displayed_nickname":"Test", "login":id, "email":email, "password":"signup-password", "consent_accepted": true})).await?;
         sqlx::query("UPDATE pending_registrations SET created_at = now() - interval '61 seconds' WHERE email = $1").bind(&email).execute(&pool).await?;
         let new = pending_signup(&pool, &email, &id).await?;
         let invalid = confirm_signup(&pool, &old, "123456").await?;
@@ -47,6 +47,65 @@ async fn registration_resends_are_limited_and_invalidate_the_old_challenge() -> 
     assert_ne!(old, new);
     assert_eq!((invalid, accepted), (StatusCode::BAD_REQUEST, StatusCode::CREATED));
     Ok(())
+}
+
+#[tokio::test]
+async fn registration_requires_explicit_personal_data_consent() -> TestResult {
+    let pool = connect().await?;
+    let id = random_id().to_lowercase();
+    let email = format!("consent_{id}@example.com");
+    let without_flag = post_json(&pool, "/api/register", serde_json::json!({
+        "displayed_nickname": "ConsentUser",
+        "login": &id,
+        "email": &email,
+        "password": "signup-password"
+    })).await?;
+    let false_flag = post_json(&pool, "/api/register", serde_json::json!({
+        "displayed_nickname": "ConsentUser",
+        "login": &id,
+        "email": &email,
+        "password": "signup-password",
+        "consent_accepted": false
+    })).await?;
+    clean_signup(&pool, &email).await?;
+    assert_eq!(without_flag, StatusCode::BAD_REQUEST);
+    assert_eq!(false_flag, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn self_service_account_deletion_removes_user_and_invalidates_session() -> TestResult {
+    let pool = connect().await?;
+    let id = random_id().to_lowercase();
+    let email = format!("delete_{id}@example.com");
+    let password = "delete-me-1234";
+    assert_eq!(register_request(&pool, "DeleteMe", &id, &email, password).await?, StatusCode::CREATED);
+    let cookie = login_cookie(&pool, &email, password).await?;
+
+    let bad = send(&pool, "DELETE", "/api/me", Some(&cookie), Some(serde_json::json!({
+        "password": "wrong-password"
+    }))).await?;
+    assert_eq!(bad.status(), StatusCode::FORBIDDEN);
+
+    let ok = send(&pool, "DELETE", "/api/me", Some(&cookie), Some(serde_json::json!({
+        "password": password
+    }))).await?;
+    assert_eq!(ok.status(), StatusCode::NO_CONTENT);
+
+    let me_after = get_with_cookie(&pool, "/api/me", Some(&cookie)).await?;
+    assert_eq!(me_after.status(), StatusCode::UNAUTHORIZED);
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)")
+        .bind(&email).fetch_one(&pool).await?;
+    assert!(!exists);
+    Ok(())
+}
+
+#[test]
+fn skin_proxy_texture_hash_validator_blocks_injection() {
+    assert!(is_valid_texture_hash("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    assert!(!is_valid_texture_hash("../etc/passwd"));
+    assert!(!is_valid_texture_hash("short"));
+    assert!(!is_valid_texture_hash("0123456789abcdef0123456789abcdef?foo=bar"));
 }
 
 #[tokio::test]

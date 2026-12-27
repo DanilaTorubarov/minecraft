@@ -3,6 +3,102 @@
 use crate::*;
 
 pub(crate) const MAX_SKIN_BYTES: usize = 256 * 1024;
+const SKIN_PROXY_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+const SKIN_PROXY_MAX_ENTRIES: usize = 512;
+
+static SKIN_PROXY_CACHE: std::sync::LazyLock<
+    tokio::sync::RwLock<std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>,
+> = std::sync::LazyLock::new(|| tokio::sync::RwLock::new(std::collections::HashMap::new()));
+
+pub(crate) fn is_valid_texture_hash(hash: &str) -> bool {
+    (32..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+async fn proxy_skin_image(cache_key: String, upstream_url: String) -> Result<Response, StatusCode> {
+    let now = std::time::Instant::now();
+    {
+        let cache = SKIN_PROXY_CACHE.read().await;
+        if let Some((bytes, expires_at)) = cache.get(&cache_key)
+            && *expires_at > now
+        {
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                bytes.clone(),
+            )
+                .into_response());
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .user_agent("OasisAeroPanel/1.0")
+        .build()
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+
+    let resp = client
+        .get(&upstream_url)
+        .send()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if !resp.status().is_success() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let bytes = resp.bytes().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if bytes.is_empty() || bytes.len() > MAX_SKIN_BYTES {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    // Verify PNG magic signature before caching/serving.
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let vec = bytes.to_vec();
+    {
+        let mut cache = SKIN_PROXY_CACHE.write().await;
+        if cache.len() >= SKIN_PROXY_MAX_ENTRIES {
+            cache.retain(|_, (_, exp)| *exp > now);
+            if cache.len() >= SKIN_PROXY_MAX_ENTRIES {
+                cache.clear();
+            }
+        }
+        cache.insert(cache_key, (vec.clone(), now + SKIN_PROXY_TTL));
+    }
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        vec,
+    )
+        .into_response())
+}
+
+pub(crate) async fn proxy_skin_head(Path(hash): Path<String>) -> Result<Response, StatusCode> {
+    let hash = hash.trim().to_ascii_lowercase();
+    if !is_valid_texture_hash(&hash) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    proxy_skin_image(
+        format!("head:{hash}"),
+        format!("https://mc-heads.net/avatar/{hash}/64"),
+    )
+    .await
+}
+
+pub(crate) async fn proxy_skin_texture(Path(hash): Path<String>) -> Result<Response, StatusCode> {
+    let hash = hash.trim().to_ascii_lowercase();
+    if !is_valid_texture_hash(&hash) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    proxy_skin_image(
+        format!("tex:{hash}"),
+        format!("https://textures.minecraft.net/texture/{hash}"),
+    )
+    .await
+}
 
 pub(crate) async fn owns_player(pool: &sqlx::PgPool, user_id: i64, uuid: &str) -> Result<(), StatusCode> {
     if !is_uuid(uuid) { return Err(StatusCode::BAD_REQUEST); }
