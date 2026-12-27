@@ -425,6 +425,26 @@ async fn handle_component(
         return Ok(());
     }
 
+    if let Some(conv_id) = custom_id.strip_prefix("dm:reply:") {
+        let input = CreateInputText::new(
+            InputTextStyle::Paragraph,
+            "Ваш ответ",
+            "body",
+        )
+        .placeholder("Напишите сообщение игроку (придёт на сайт и в игру)...")
+        .required(true)
+        .max_length(256);
+        let modal = CreateModal::new(
+            format!("dm:reply_modal:{conv_id}"),
+            "Ответить на личное сообщение",
+        )
+        .components(vec![CreateActionRow::InputText(input)]);
+        component
+            .create_response(ctx, CreateInteractionResponse::Modal(modal))
+            .await?;
+        return Ok(());
+    }
+
     Ok(())
 }
 
@@ -924,7 +944,7 @@ async fn status_presence_and_board_loop(
 }
 
 async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
-    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
     loop {
         interval.tick().await;
         let items = match panel.pending_notifications().await {
@@ -948,7 +968,7 @@ async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
             let color = match item.kind.as_str() {
                 "breach" => AERO_DANGER,
                 "fuel_low" => AERO_WARN,
-                "parcel" => AERO_CYAN,
+                "parcel" | "dm" => AERO_CYAN,
                 _ => AERO_BLUE,
             };
             let embed = CreateEmbed::new()
@@ -962,6 +982,12 @@ async fn dm_notifications_loop(http: Arc<serenity::Http>, panel: PanelClient) {
                     CreateButton::new(format!("report:user_reply:{rid}"))
                         .label("💬 Ответить")
                         .style(ButtonStyle::Secondary),
+                ])]);
+            } else if let Some(cid) = item.conversation_id.as_deref() {
+                msg_builder = msg_builder.components(vec![CreateActionRow::Buttons(vec![
+                    CreateButton::new(format!("dm:reply:{cid}"))
+                        .label("💬 Ответить")
+                        .style(ButtonStyle::Primary),
                 ])]);
             }
             let send_result = match user_id.create_dm_channel(&http).await {
@@ -1537,6 +1563,36 @@ async fn handle_modal(
             "reporter",
             "✅ Ваш ответ добавлен к репорту — модерация увидит его на сайте, в Discord и Telegram.",
         )
+    } else if let Some(conv_id) = custom_id.strip_prefix("dm:reply_modal:") {
+        let mut body = String::new();
+        for row in &modal.data.components {
+            for comp in &row.components {
+                if let ActionRowComponent::InputText(input) = comp
+                    && input.custom_id == "body"
+                    && let Some(val) = input.value.as_deref()
+                {
+                    body = val.trim().to_string();
+                }
+            }
+        }
+        if body.is_empty() {
+            return Err("Сообщение не может быть пустым.".into());
+        }
+        data.panel
+            .reply_dm(&modal.user.id.to_string(), conv_id, &body)
+            .await
+            .map_err(|e| format!("Не удалось отправить ответ: {e}"))?;
+        modal
+            .create_response(
+                ctx,
+                CreateInteractionResponse::Message(
+                    CreateInteractionResponseMessage::new()
+                        .content("✅ Сообщение отправлено на сайт и в игру.")
+                        .ephemeral(true),
+                ),
+            )
+            .await?;
+        return Ok(());
     } else {
         return Ok(());
     };

@@ -889,6 +889,8 @@ pub(crate) struct InternalDiscordDmNotification {
     pub(crate) title: String,
     pub(crate) message: String,
     pub(crate) report_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) conversation_id: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -945,6 +947,7 @@ pub(crate) async fn internal_discord_notifications_pending(
             title: r.try_get("title").map_err(|e| internal_error(e))?,
             message: msg,
             report_id: None,
+            conversation_id: None,
         });
     }
 
@@ -992,6 +995,7 @@ pub(crate) async fn internal_discord_notifications_pending(
                 "Осталось топлива примерно на **{mins} мин.**\n📍 `{world}` ({x}, {y}, {z})"
             ),
             report_id: None,
+            conversation_id: None,
         });
     }
 
@@ -1051,6 +1055,7 @@ pub(crate) async fn internal_discord_notifications_pending(
             title: "📦 Новая посылка!".to_string(),
             message: parts.join("\n"),
             report_id: None,
+            conversation_id: None,
         });
     }
 
@@ -1103,6 +1108,7 @@ pub(crate) async fn internal_discord_notifications_pending(
             title: "🚨 Статус репорта обновлён".to_string(),
             message: format!("«{subject}»: **{status_ru}**{suffix}"),
             report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
+            conversation_id: None,
         });
     }
 
@@ -1152,6 +1158,54 @@ pub(crate) async fn internal_discord_notifications_pending(
             title: format!("💬 Ответ по репорту «{subject}»"),
             message: format!("**{author_name}** ({src_label}):\n{body}"),
             report_id: r.try_get("report_id").map_err(|e| internal_error(e))?,
+            conversation_id: None,
+        });
+    }
+
+    // 6. Direct messages (website & in-game /tell) to linked Discord recipients
+    let dm_rows = sqlx::query(
+        "SELECT ('dm:' || m.id::text || ':' || p.user_id::text) AS dedupe_key,
+                m.conversation_id::text AS conversation_id,
+                da.discord_id,
+                m.sender_name,
+                m.source,
+                m.text
+         FROM chat_messages m
+         JOIN chat_conversations c ON c.id = m.conversation_id
+         JOIN chat_participants p ON p.conversation_id = c.id
+         JOIN discord_accounts da ON da.user_id = p.user_id
+         WHERE c.kind = 'dm'
+           AND m.created_at > now() - interval '24 hours'
+           AND m.source <> 'discord'
+           AND (m.user_id IS NULL OR p.user_id <> m.user_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM discord_dm_sent s
+               WHERE s.dedupe_key = 'dm:' || m.id::text || ':' || p.user_id::text
+           )
+         ORDER BY m.id ASC
+         LIMIT 25",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    for r in dm_rows {
+        let sender_name: String = r.try_get("sender_name").map_err(|e| internal_error(e))?;
+        let source: String = r.try_get("source").map_err(|e| internal_error(e))?;
+        let text: String = r.try_get("text").map_err(|e| internal_error(e))?;
+        let src_label = match source.as_str() {
+            "game" => "Игра",
+            "telegram" => "Telegram",
+            _ => "Сайт",
+        };
+        notifications.push(InternalDiscordDmNotification {
+            dedupe_key: r.try_get("dedupe_key").map_err(|e| internal_error(e))?,
+            discord_id: r.try_get("discord_id").map_err(|e| internal_error(e))?,
+            kind: "dm".to_string(),
+            title: format!("✉️ Личное сообщение от {sender_name}"),
+            message: format!("*{src_label}*\n{text}"),
+            report_id: None,
+            conversation_id: r.try_get("conversation_id").map_err(|e| internal_error(e))?,
         });
     }
 
@@ -1159,6 +1213,69 @@ pub(crate) async fn internal_discord_notifications_pending(
     Ok(Json(InternalDiscordNotificationsPendingResponse {
         notifications,
     }))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct InternalDiscordDmReplyRequest {
+    pub(crate) discord_id: String,
+    pub(crate) conversation_id: String,
+    pub(crate) text: String,
+}
+
+/// Relays a player's reply from a Discord DM modal back into their website/in-game DM conversation.
+pub(crate) async fn internal_discord_dm_reply(
+    headers: HeaderMap,
+    State(pool): State<sqlx::PgPool>,
+    Json(input): Json<InternalDiscordDmReplyRequest>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let text = valid_chat_text(&input.text).ok_or(StatusCode::BAD_REQUEST)?;
+    if !is_uuid(&input.conversation_id) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let user_id: i64 = sqlx::query_scalar(
+        "SELECT user_id FROM discord_accounts WHERE discord_id = $1 LIMIT 1",
+    )
+    .bind(input.discord_id.trim())
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?
+    .ok_or(StatusCode::FORBIDDEN)?;
+
+    if user_is_chat_restricted(&pool, user_id).await? {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let Some(kind) = chat_membership(&pool, &input.conversation_id, user_id).await? else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    if kind != "dm" {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let (sender_name, sender_uuid) = resolve_chat_sender(&pool, user_id).await?;
+
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+    sqlx::query(
+        "INSERT INTO chat_messages
+             (sender_name, sender_uuid, user_id, text, source, broadcasted_in_game, conversation_id)
+         VALUES ($1, $2, $3, $4, 'discord', false, $5::uuid)",
+    )
+    .bind(&sender_name)
+    .bind(&sender_uuid)
+    .bind(user_id)
+    .bind(text)
+    .bind(&input.conversation_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    sqlx::query("UPDATE chat_conversations SET updated_at = now() WHERE id = $1::uuid")
+        .bind(&input.conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+
+    note_conversation(&pool, &input.conversation_id).await?;
+    Ok(StatusCode::CREATED)
 }
 
 #[derive(serde::Deserialize)]

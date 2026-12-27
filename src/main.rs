@@ -248,6 +248,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/internal/discord/audit/ack", post(internal_discord_audit_ack))
         .route("/internal/discord/notifications/pending", get(internal_discord_notifications_pending))
         .route("/internal/discord/notifications/ack", post(internal_discord_notifications_ack))
+        .route("/internal/discord/dm/reply", post(internal_discord_dm_reply))
         .route("/internal/discord/kv/{key}", get(internal_discord_kv_get).post(internal_discord_kv_set))
         .route("/internal/discord/chat/poll", get(internal_discord_chat_poll))
         .route("/internal/discord/chat/ack", post(internal_discord_chat_ack))
