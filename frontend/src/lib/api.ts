@@ -1231,11 +1231,13 @@ export async function searchChatUsers(query: string): Promise<ChatUserSearchResu
 
 export type LeaderboardEntry = {
   rank: number
+  user_id?: number
   uuid: string
   username: string
   value: number
   formatted: string
   skin_hash: string | null
+  linked_count?: number
 }
 
 export type LeaderboardResponse = {
