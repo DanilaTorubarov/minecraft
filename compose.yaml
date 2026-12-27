@@ -145,6 +145,7 @@ services:
       EULA: "TRUE"
       TYPE: PURPUR
       VERSION: ${MC_VERSION:-26.4.1}
+      PURPUR_BUILD: ${PURPUR_BUILD:-2669}
       # Paper-supported European mirror; avoid stalled NA mirror library downloads.
       PAPER_DEFAULT_CENTRAL_REPOSITORY: https://maven-central-eu.storage-download.googleapis.com/maven2
       # Avoid stalled HTTP/2 artifact transfers in mc-image-helper.
