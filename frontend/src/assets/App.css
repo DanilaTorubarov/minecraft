@@ -5936,6 +5936,50 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
   .slot-reels { padding-inline: 0; gap: 2px; }
 }
 
+/* Profile avatar image & inline profile editor */
+.acct-avatar {
+  overflow: hidden;
+}
+.acct-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.acct-profile-bio {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.acct-profile-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.acct-profile-edit textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 62px;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--content-solid);
+  color: var(--ink);
+}
+.acct-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
 /* Capability fallbacks and user preferences. */
 @media (prefers-reduced-motion: reduce), (forced-colors: active) { .cursor-click-waves { display: none; } }
 

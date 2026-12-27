@@ -13,6 +13,8 @@ export type Me = {
   is_full_admin?: boolean
   bank_coins?: number
   locale?: Locale
+  avatar_url?: string | null
+  bio?: string
 }
 
 export type LinkedAccount = {
@@ -2372,5 +2374,22 @@ export async function unlinkMyStaffCharacter(): Promise<void> {
 
 export async function adminRevokeStaffCharacter(userId: number): Promise<void> {
   const response = await send('DELETE', `/api/admin/security/users/${userId}/staff-character`)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function updateMyProfile(payload: { displayed_nickname: string; bio: string }): Promise<Me> {
+  const response = await send('PATCH', '/api/me/profile', payload)
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as Me
+}
+
+export async function uploadMyAvatar(data_url: string): Promise<Me> {
+  const response = await send('PUT', '/api/me/avatar', { data_url })
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as Me
+}
+
+export async function deleteMyAvatar(): Promise<void> {
+  const response = await send('DELETE', '/api/me/avatar')
   if (!response.ok) throw new ApiError(response.status)
 }
