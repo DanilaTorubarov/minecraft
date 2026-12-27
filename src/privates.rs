@@ -352,7 +352,7 @@ pub(crate) async fn list_private_blocks(
             return Err(StatusCode::BAD_REQUEST);
         }
         sqlx::query(
-            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.uuid=$1 ORDER BY p.block_index ASC",
+            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members, p.clan_can_build, p.clan_can_containers FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.uuid=$1 ORDER BY p.block_index ASC",
         )
         .bind(target_uuid)
         .fetch_all(&pool)
@@ -360,14 +360,14 @@ pub(crate) async fn list_private_blocks(
         .map_err(|e| market_db(e))?
     } else if query.all {
         sqlx::query(
-            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid ORDER BY p.uuid, p.block_index ASC",
+            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members, p.clan_can_build, p.clan_can_containers FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid ORDER BY p.uuid, p.block_index ASC",
         )
         .fetch_all(&pool)
         .await
         .map_err(|e| market_db(e))?
     } else {
         sqlx::query(
-            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.placed=true ORDER BY p.uuid, p.block_index ASC",
+            "SELECT p.id::text AS id, p.uuid, coalesce(s.username, p.uuid) AS username, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members, p.clan_can_build, p.clan_can_containers FROM private_blocks p LEFT JOIN player_stats s ON s.uuid = p.uuid WHERE p.placed=true ORDER BY p.uuid, p.block_index ASC",
         )
         .fetch_all(&pool)
         .await
@@ -419,6 +419,8 @@ pub(crate) async fn list_private_blocks(
             "tier_3_seconds": r.get::<i64, _>("tier_3_seconds"),
             "tier_4_seconds": r.get::<i64, _>("tier_4_seconds"),
             "members": r.get::<serde_json::Value, _>("members"),
+            "clan_can_build": r.get::<bool, _>("clan_can_build"),
+            "clan_can_containers": r.get::<bool, _>("clan_can_containers"),
             "cluster_primary_index": cluster_primary_index,
             "cluster_core_count": cluster_core_count,
             "effective_fuel_seconds": effective_fuel_seconds,
@@ -813,7 +815,7 @@ pub(crate) async fn get_player_privates(
     }
 
     let rows = sqlx::query(
-        "SELECT p.id::text AS id, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members, p.updated_at::text AS updated_at FROM private_blocks p WHERE p.uuid=$1 ORDER BY p.block_index ASC",
+        "SELECT p.id::text AS id, p.block_index, p.world, p.x, p.y, p.z, p.placed, p.radius, p.fuel_seconds, p.fuel_tier, p.tier_1_seconds, p.tier_2_seconds, p.tier_3_seconds, p.tier_4_seconds, p.members, p.clan_can_build, p.clan_can_containers, p.updated_at::text AS updated_at FROM private_blocks p WHERE p.uuid=$1 ORDER BY p.block_index ASC",
     )
     .bind(&uuid)
     .fetch_all(&pool)
@@ -863,6 +865,8 @@ pub(crate) async fn get_player_privates(
             "tier_4_seconds": r.get::<i64, _>("tier_4_seconds"),
             "members": members_val,
             "member_profiles": member_profiles,
+            "clan_can_build": r.get::<bool, _>("clan_can_build"),
+            "clan_can_containers": r.get::<bool, _>("clan_can_containers"),
             "cluster_primary_index": cluster_primary_index,
             "cluster_core_count": cluster_core_count,
             "effective_fuel_seconds": effective_fuel_seconds,
@@ -992,6 +996,55 @@ pub(crate) async fn update_player_private_members(
     Ok(Json(serde_json::json!({
         "members": members,
         "member_profiles": profiles,
+    })))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct PrivateClanAccessInput {
+    pub(crate) clan_can_build: bool,
+    pub(crate) clan_can_containers: bool,
+}
+
+pub(crate) async fn update_player_private_clan_access(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path((uuid, block_index)): Path<(String, i32)>,
+    Json(body): Json<PrivateClanAccessInput>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let uuid = uuid.trim().to_ascii_lowercase();
+    if !is_uuid(&uuid) || !(1..=3).contains(&block_index) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM minecraft_accounts WHERE user_id=$1 AND uuid=$2)",
+    )
+    .bind(user_id)
+    .bind(&uuid)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| market_db(e))?;
+    if !owned {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let updated = sqlx::query(
+        "UPDATE private_blocks SET clan_can_build=$1, clan_can_containers=$2, updated_at=now()
+         WHERE uuid=$3 AND block_index=$4",
+    )
+    .bind(body.clan_can_build)
+    .bind(body.clan_can_containers)
+    .bind(&uuid)
+    .bind(block_index)
+    .execute(&pool)
+    .await
+    .map_err(|e| market_db(e))?;
+    if updated.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    Ok(Json(serde_json::json!({
+        "clan_can_build": body.clan_can_build,
+        "clan_can_containers": body.clan_can_containers,
     })))
 }
 

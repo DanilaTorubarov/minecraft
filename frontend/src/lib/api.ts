@@ -627,6 +627,8 @@ export interface PrivateBlockView {
   tier_4_seconds?: number
   members: string[]
   member_profiles?: { uuid: string; username: string }[]
+  clan_can_build?: boolean
+  clan_can_containers?: boolean
   cluster_primary_index?: number
   cluster_core_count?: number
   effective_fuel_seconds?: number
@@ -638,6 +640,8 @@ export interface PrivateBlockView {
 export interface UpdatePrivateMembersResult {
   members: string[]
   member_profiles: { uuid: string; username: string }[]
+  clan_can_build?: boolean
+  clan_can_containers?: boolean
 }
 
 export interface DepositFuelResult {
@@ -704,6 +708,20 @@ export async function updatePrivateMembers(
   )
   if (!response.ok) throw new ApiError(response.status)
   return (await response.json()) as UpdatePrivateMembersResult
+}
+
+export async function updatePrivateClanAccess(
+  uuid: string,
+  blockIndex: number,
+  input: { clan_can_build: boolean; clan_can_containers: boolean },
+): Promise<{ clan_can_build: boolean; clan_can_containers: boolean }> {
+  const response = await send(
+    'PATCH',
+    `/api/players/${encodeURIComponent(uuid)}/privates/${blockIndex}/clan-access`,
+    input,
+  )
+  if (!response.ok) throw new ApiError(response.status)
+  return (await response.json()) as { clan_can_build: boolean; clan_can_containers: boolean }
 }
 export async function getPlayerSkin(uuid: string): Promise<SkinView> {
   const response = await send('GET', `/api/players/${encodeURIComponent(uuid)}/skin`)
@@ -1972,6 +1990,7 @@ export type ClanMember = {
   is_online: boolean
   status?: string
   status_label?: string
+  avatar_url?: string | null
 }
 
 export type ClanInvite = {

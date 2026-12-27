@@ -514,8 +514,16 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                       <tr key={m.uuid}>
                         <td data-label={t('clan.colMember')}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <span className="aero-avatar-chip" aria-hidden="true">
-                              {displayPlayerName(m.username).slice(0, 2).toUpperCase()}
+                            <span className="aero-avatar-chip" aria-hidden="true" style={{ overflow: 'hidden' }}>
+                              {m.avatar_url ? (
+                                <img
+                                  src={m.avatar_url}
+                                  alt=""
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                />
+                              ) : (
+                                displayPlayerName(m.username).slice(0, 2).toUpperCase()
+                              )}
                             </span>
                             <div>
                               {onOpenProfile ? (

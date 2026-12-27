@@ -32,6 +32,8 @@ public final class PlacedPrivateBlock {
     public volatile long pendingBurnT2 = 0L;
     public volatile long pendingBurnT3 = 0L;
     public volatile long pendingBurnT4 = 0L;
+    public volatile boolean clanCanBuild = false;
+    public volatile boolean clanCanContainers = false;
     public List<UUID> members = new CopyOnWriteArrayList<>();
 
     public PlacedPrivateBlock(String id, UUID ownerUuid, String ownerName, int blockIndex,

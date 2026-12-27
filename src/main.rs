@@ -335,6 +335,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates/{block_index}/fuel", post(deposit_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/withdraw", post(withdraw_player_private_fuel))
         .route("/api/players/{uuid}/privates/{block_index}/members", post(update_player_private_members))
+        .route("/api/players/{uuid}/privates/{block_index}/clan-access", axum::routing::patch(update_player_private_clan_access))
         .route("/api/admin/accounts", get(admin_get_accounts))
         .route("/api/admin/casino/pool", get(admin_get_casino_pool))
         .route("/api/admin/inventories", get(admin_list_inventories))

@@ -3,6 +3,7 @@ import {
   ApiError,
   depositPrivateFuel,
   withdrawPrivateFuel,
+  updatePrivateClanAccess,
   updatePrivateMembers,
   getPlayerInventory,
   getPlayerPrivates,
@@ -75,6 +76,45 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [memberInputs, setMemberInputs] = useState<Record<number, string>>({})
   const [memberBusyKey, setMemberBusyKey] = useState<string | null>(null)
+  const [clanAccessBusy, setClanAccessBusy] = useState<number | null>(null)
+
+  const handleClanAccessToggle = async (
+    blockIndex: number,
+    nextBuild: boolean,
+    nextContainers: boolean,
+  ) => {
+    setActionError('')
+    setActionMessage('')
+    setClanAccessBusy(blockIndex)
+    try {
+      const res = await updatePrivateClanAccess(uuid, blockIndex, {
+        clan_can_build: nextBuild,
+        clan_can_containers: nextContainers,
+      })
+      setBlocks((prev) =>
+        prev
+          ? prev.map((b) =>
+              b.block_index === blockIndex
+                ? { ...b, clan_can_build: res.clan_can_build, clan_can_containers: res.clan_can_containers }
+                : b,
+            )
+          : prev,
+      )
+      setActionMessage(
+        locale === 'en'
+          ? 'Clan access settings updated.'
+          : 'Права соклановцев для привата обновлены.',
+      )
+    } catch {
+      setActionError(
+        locale === 'en'
+          ? 'Could not update clan access settings.'
+          : 'Не удалось обновить права соклановцев.',
+      )
+    } finally {
+      setClanAccessBusy(null)
+    }
+  }
 
   const handleMemberAction = async (blockIndex: number, action: 'add' | 'remove', target: string) => {
     const trimmed = target.trim()
@@ -653,6 +693,33 @@ export default function PrivatesPage({ uuid, username, visible, onOpenMarketplac
 
                   {isPlaced && (
                     <>
+                      <dt>{locale === 'en' ? 'Clanmates access' : 'Доступ соклановцев'}</dt>
+                      <dd style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(block.clan_can_build)}
+                            disabled={clanAccessBusy === index}
+                            onChange={(e) => {
+                              const nextBuild = e.target.checked
+                              const nextContainers = nextBuild ? true : Boolean(block.clan_can_containers)
+                              void handleClanAccessToggle(index, nextBuild, nextContainers)
+                            }}
+                          />
+                          <span>{locale === 'en' ? 'Allow clanmates to build & break' : 'Разрешить соклановцам строить и ломать'}</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(block.clan_can_containers || block.clan_can_build)}
+                            disabled={clanAccessBusy === index || Boolean(block.clan_can_build)}
+                            onChange={(e) => {
+                              void handleClanAccessToggle(index, Boolean(block.clan_can_build), e.target.checked)
+                            }}
+                          />
+                          <span>{locale === 'en' ? 'Allow clanmates to open chests & containers' : 'Разрешить соклановцам открывать сундуки'}</span>
+                        </label>
+                      </dd>
                       <dt style={{ color: 'var(--muted)' }}>{t('privates.fastTravelLabel')}</dt>
                       <dd style={{ margin: 0 }}>
                         {isActive ? (

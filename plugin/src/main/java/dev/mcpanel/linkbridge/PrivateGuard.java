@@ -681,7 +681,10 @@ final class PrivateGuard implements Listener {
         String typeName = type.name();
         if (PrivateRules.isProtectedInteractable(typeName)) {
             PlacedPrivateBlock pb = plugin.privateBlocks.getProtectingBlock(block.getLocation());
-            if (pb != null && !plugin.clans.canAccessZone(player.getUniqueId(), pb)) {
+            boolean allowed = PrivateRules.canOpenInRaid(typeName)
+                    ? plugin.clans.canAccessContainers(player.getUniqueId(), pb)
+                    : plugin.clans.canAccessZone(player.getUniqueId(), pb);
+            if (pb != null && !allowed) {
                 boolean underRaid = plugin.activeBreaches.containsKey(pb.id);
                 if (!PrivateRules.canStrangerInteract(typeName, underRaid)) {
                     event.setCancelled(true);

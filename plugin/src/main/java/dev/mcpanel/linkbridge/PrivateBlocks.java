@@ -527,10 +527,14 @@ final class PrivateBlocks {
 
                             if (!placed) continue;
 
+                            boolean clanCanBuild = obj.has("clan_can_build") && !obj.get("clan_can_build").isJsonNull() && obj.get("clan_can_build").getAsBoolean();
+                            boolean clanCanContainers = obj.has("clan_can_containers") && !obj.get("clan_can_containers").isJsonNull() && obj.get("clan_can_containers").getAsBoolean();
                             String key = world + ":" + x + ":" + y + ":" + z;
                             seenPlacedKeys.add(key);
                             PlacedPrivateBlock existing = plugin.placedPrivateBlocks.get(key);
                             if (existing != null) {
+                                existing.clanCanBuild = clanCanBuild;
+                                existing.clanCanContainers = clanCanContainers;
                                 Long snapGen = genSnapshot.get(key);
                                 if (snapGen != null && existing.mutationGen.get() == snapGen.longValue()) {
                                     existing.tier1Seconds = Math.max(0L, t1 - existing.pendingBurnT1);
@@ -547,6 +551,8 @@ final class PrivateBlocks {
                                     id, ownerUuid, ownerName, blockIndex, world, x, y, z, true, radius,
                                     fuelSeconds, fuelTier, t1, t2, t3, t4, members
                                 );
+                                pb.clanCanBuild = clanCanBuild;
+                                pb.clanCanContainers = clanCanContainers;
                                 plugin.placedPrivateBlocks.put(key, pb);
                             }
                             loaded++;

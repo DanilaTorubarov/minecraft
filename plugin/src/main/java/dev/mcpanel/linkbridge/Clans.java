@@ -36,9 +36,7 @@ final class Clans {
         return c1 != null && c1.equals(c2);
     }
 
-    public boolean canAccessZone(UUID playerUuid, PlacedPrivateBlock pb) {
-        if (pb == null) return true;
-        PlacedPrivateBlock primary = pb.effectivePrimary();
+    private boolean isDirectZoneMember(UUID playerUuid, PlacedPrivateBlock primary) {
         if (PrivateRules.canAccess(playerUuid, primary.ownerUuid, primary.members)) return true;
         for (PlacedPrivateBlock cand : plugin.placedPrivateBlocks.values()) {
             if (cand.placed && cand.effectivePrimary() == primary
@@ -46,7 +44,22 @@ final class Clans {
                 return true;
             }
         }
-        return isSameClan(playerUuid, primary.ownerUuid);
+        return false;
+    }
+
+    public boolean canAccessZone(UUID playerUuid, PlacedPrivateBlock pb) {
+        if (pb == null) return true;
+        PlacedPrivateBlock primary = pb.effectivePrimary();
+        if (isDirectZoneMember(playerUuid, primary)) return true;
+        return primary.clanCanBuild && isSameClan(playerUuid, primary.ownerUuid);
+    }
+
+    public boolean canAccessContainers(UUID playerUuid, PlacedPrivateBlock pb) {
+        if (pb == null) return true;
+        PlacedPrivateBlock primary = pb.effectivePrimary();
+        if (isDirectZoneMember(playerUuid, primary)) return true;
+        return (primary.clanCanContainers || primary.clanCanBuild)
+                && isSameClan(playerUuid, primary.ownerUuid);
     }
 
     void syncClans() {

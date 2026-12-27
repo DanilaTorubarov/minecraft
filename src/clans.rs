@@ -122,6 +122,8 @@ pub(crate) struct ClanMemberView {
     pub(crate) status: String,
     #[serde(default)]
     pub(crate) status_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) avatar_url: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -373,25 +375,34 @@ pub(crate) async fn get_my_clan(
             member_uuids.push(u);
         }
 
-        let user_links: Vec<(String, i64)> = sqlx::query_as::<_, (String, i64)>(
-            "SELECT uuid, user_id FROM minecraft_accounts WHERE uuid = ANY($1)"
+        let user_links: Vec<(String, i64, Option<String>)> = sqlx::query_as::<_, (String, i64, Option<String>)>(
+            "SELECT ma.uuid, ma.user_id, u.avatar_data_url
+             FROM minecraft_accounts ma
+             JOIN users u ON u.id = ma.user_id
+             WHERE ma.uuid = ANY($1)"
         )
         .bind(&member_uuids)
         .fetch_all(&pool)
         .await
         .unwrap_or_default();
         let mut user_link_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        for (u, uid) in user_links {
-            user_link_map.insert(u.to_lowercase(), uid);
+        let mut avatar_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for (u, uid, av) in user_links {
+            let key = u.to_lowercase();
+            user_link_map.insert(key.clone(), uid);
+            if let Some(url) = av {
+                avatar_map.insert(key, url);
+            }
         }
 
         let mut members = Vec::with_capacity(member_rows.len());
         for mr in member_rows {
             let u: String = mr.get("uuid");
-            let (is_online, status, status_label) = if let Some((is_sleeping, st)) = online_map.get(&u.to_lowercase()) {
+            let u_lower = u.to_lowercase();
+            let (is_online, status, status_label) = if let Some((is_sleeping, st)) = online_map.get(&u_lower) {
                 let label = if *is_sleeping { "Sleeping in Bed".to_string() } else { "In Game".to_string() };
                 (true, st.clone(), label)
-            } else if let Some(uid) = user_link_map.get(&u.to_lowercase()) {
+            } else if let Some(uid) = user_link_map.get(&u_lower) {
                 if is_user_web_online(*uid).await {
                     (true, "online_web".to_string(), "Online on Web".to_string())
                 } else {
@@ -408,6 +419,7 @@ pub(crate) async fn get_my_clan(
                 joined_at: mr.get("joined_at"),
                 status,
                 status_label,
+                avatar_url: avatar_map.get(&u_lower).cloned(),
             });
         }
 
