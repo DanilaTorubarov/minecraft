@@ -364,6 +364,7 @@ public final class LinkBridgePlugin extends JavaPlugin implements CommandExecuto
         getServer().getPluginManager().registerEvents(statistics, this);
         getServer().getPluginManager().registerEvents(pvpCombat, this);
         getServer().getPluginManager().registerEvents(staffMode, this);
+        getServer().getPluginManager().registerEvents(new EndPortalGuard(this), this);
         getServer().getScheduler().runTaskTimerAsynchronously(this, this::syncSkins, 40L, 100L);
         getServer().getScheduler().runTaskTimerAsynchronously(this, clans::syncClans, 50L, 200L);
 
