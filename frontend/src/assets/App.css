@@ -361,7 +361,7 @@ html, body { max-width: 100%; overflow-x: clip; }
 }
 .inv-search-input {
   width: 100%; min-height: 34px; padding: 5px 10px 5px 32px;
-  border-radius: 8px; border: 1px solid var(--frame);
+  border-radius: var(--radius-control); border: 1px solid var(--frame);
   background: var(--field); color: var(--text); font-size: 13px;
   box-shadow: inset 0 1px 3px rgb(12 52 78 / 8%);
 }
@@ -4348,8 +4348,8 @@ html[data-low-performance='true'] .notification-dropdown { animation: none !impo
 .window-body :where(input, select, textarea):focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; }
 .window-body :where(input, select, textarea):disabled { opacity: .6; }
 option { color: var(--text); background: var(--surface); }
-/* A Mac search field is the one rounded field. */
-.window-body .toolbar-search { flex: 1 1 170px; max-width: 340px; padding-inline: 14px; border-radius: 99px; }
+/* Search fields share the same crisp radius as chat and form inputs. */
+.window-body .toolbar-search { flex: 1 1 170px; max-width: 340px; padding-inline: 10px; border-radius: var(--radius-control); }
 
 /* Segmented controls: joined, one pressed segment. They switch views and filter lists. */
 .segmented,
