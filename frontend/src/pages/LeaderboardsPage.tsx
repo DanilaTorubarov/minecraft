@@ -8,6 +8,8 @@ import { formatDistance } from '../lib/statsFormat'
 import { useI18n } from '../lib/useI18n'
 import SortHeader from '../components/SortHeader'
 import WindowToolbar from '../components/WindowToolbar'
+import SearchSuggest, { HighlightedText } from '../components/SearchSuggest'
+import { rankFuzzyMatches } from '../lib/fuzzySearch'
 
 const CATEGORY_IDS = ['balance', 'playtime', 'kills', 'mining', 'placed', 'distance', 'advancements'] as const
 
@@ -148,16 +150,29 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
 
   const filteredEntries = useMemo(() => {
     if (!singleData?.entries) return []
-    const q = search.trim().toLowerCase()
+    const q = search.trim()
+    if (q) {
+      return rankFuzzyMatches(q, singleData.entries, (e) => displayPlayerName(e.username))
+    }
     const direction = sort.descending ? -1 : 1
     return singleData.entries
-      .filter((e) => !q || e.username.toLowerCase().includes(q))
+      .slice()
       .sort((a, b) => direction * (
         sort.key === 'name'
           ? displayPlayerName(a.username).localeCompare(displayPlayerName(b.username))
           : sort.key === 'score' ? a.value - b.value || b.rank - a.rank : a.rank - b.rank
       ))
   }, [singleData, search, sort])
+
+  const leaderboardSuggestions = useMemo(
+    () =>
+      (singleData?.entries ?? []).map((e) => ({
+        id: e.uuid,
+        label: displayPlayerName(e.username),
+        meta: `#${e.rank}`,
+      })),
+    [singleData],
+  )
 
   const sortBy = (key: 'rank' | 'name' | 'score') =>
     setSort((current) => ({ key, descending: current.key === key ? !current.descending : key === 'score' }))
@@ -294,7 +309,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                                     <span className={`table-avatar ${getAvatarRankClass(entry.rank)}`}>
                                       <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                                     </span>
-                                    <span className="player-name">{displayPlayerName(entry.username)}</span>
+                                    <span className="player-name"><HighlightedText text={displayPlayerName(entry.username)} query={search} /></span>
                                     {isMe && <span className="aero-badge" data-tone="info">{t('lb.you')}</span>}
                                   </div>
                                 </td>
@@ -341,13 +356,20 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                 </span>
               </div>
               <div className="field lb-search">
-                <input
-                  type="search"
-                  placeholder={t('lb.searchPlaceholder', { label: activeCategoryMeta?.label ?? '' })}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  aria-label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
-                />
+                <SearchSuggest
+                  query={search}
+                  items={leaderboardSuggestions}
+                  label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
+                  onSelect={(item) => setSearch(item.label)}
+                >
+                  <input
+                    type="search"
+                    placeholder={t('lb.searchPlaceholder', { label: activeCategoryMeta?.label ?? '' })}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    aria-label={t('lb.searchAria', { label: activeCategoryMeta?.label ?? '' })}
+                  />
+                </SearchSuggest>
                 {search && (
                   <button
                     type="button"
@@ -427,7 +449,7 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                               <span className={`table-avatar ${getAvatarRankClass(entry.rank)}`}>
                                 <PlayerHead username={entry.username} textureHash={entry.skin_hash} />
                               </span>
-                              <span className="player-name">{displayPlayerName(entry.username)}</span>
+                              <span className="player-name"><HighlightedText text={displayPlayerName(entry.username)} query={search} /></span>
                               {isMe && <span className="aero-badge" data-tone="info">{t('lb.you')}</span>}
                             </div>
                           </td>

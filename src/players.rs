@@ -586,6 +586,57 @@ pub(crate) async fn resolve_player_presence(
     }
 }
 
+fn search_fuzzy_score(raw_query: &str, raw_candidate: &str) -> i64 {
+    let q = raw_query.trim().to_lowercase();
+    let q = q.trim_start_matches('.');
+    let c = raw_candidate.trim().to_lowercase();
+    let c = c.trim_start_matches('.');
+    if q.is_empty() {
+        return 1;
+    }
+    if c.is_empty() {
+        return 0;
+    }
+    if c == q {
+        return 10_000;
+    }
+    if c.starts_with(q) {
+        return 8_000 - (c.chars().count().saturating_sub(q.chars().count())).min(500) as i64;
+    }
+    if let Some(byte_pos) = c.find(q) {
+        let char_pos = c[..byte_pos].chars().count();
+        let len_diff = c.chars().count().saturating_sub(q.chars().count());
+        return 6_000 - (char_pos * 8 + len_diff).min(500) as i64;
+    }
+
+    let qc: Vec<char> = q.chars().collect();
+    let cc: Vec<char> = c.chars().collect();
+    let m = qc.len();
+    let n = cc.len();
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for i in 0..=m {
+        dp[i][0] = i;
+    }
+    for j in 0..=n {
+        dp[0][j] = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(qc[i - 1] != cc[j - 1]);
+            let mut val = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && qc[i - 1] == cc[j - 2] && qc[i - 2] == cc[j - 1] {
+                val = val.min(dp[i - 2][j - 2] + 1);
+            }
+            dp[i][j] = val;
+        }
+    }
+    let dist = dp[m][n];
+    let sim = (1.0 - (dist as f64) / (m.max(n).max(1) as f64)).max(0.0);
+    ((sim * 2_000.0) as i64).max(1) - (n.min(100) as i64)
+}
+
 pub(crate) async fn search_players(
     State(pool): State<sqlx::PgPool>,
     Query(query): Query<PlayerSearchQuery>,
@@ -596,7 +647,7 @@ pub(crate) async fn search_players(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let rows = sqlx::query(
+    let mut rows = sqlx::query(
         "WITH known_players AS (
              SELECT COALESCE(ps.uuid, ma.uuid) AS uuid,
                     COALESCE(ps.username, ma.username) AS username,
@@ -629,6 +680,47 @@ pub(crate) async fn search_players(
     .fetch_all(&pool)
     .await
     .map_err(|e| internal_error(e))?;
+
+    // Typo-tolerant fallback: when a non-empty query finds no exact/substring match,
+    // return the closest known players so the search never shows an empty dead end.
+    if rows.is_empty() && !q.is_empty() {
+        let mut candidates = sqlx::query(
+            "WITH known_players AS (
+                 SELECT COALESCE(ps.uuid, ma.uuid) AS uuid,
+                        COALESCE(ps.username, ma.username) AS username,
+                        COALESCE(ps.coins, 0) AS coins,
+                        COALESCE(ps.play_seconds, 0) AS play_seconds,
+                        ps.last_seen_at,
+                        ma.user_id AS linked_user_id
+                 FROM player_stats ps
+                 FULL OUTER JOIN minecraft_accounts ma ON ma.uuid = ps.uuid
+             )
+             SELECT kp.uuid,
+                    kp.username,
+                    kp.coins,
+                    kp.play_seconds,
+                    kp.linked_user_id,
+                    sk.texture_hash AS skin_hash,
+                    c.tag AS clan_tag
+             FROM known_players kp
+             LEFT JOIN player_skins sk ON sk.uuid = kp.uuid
+             LEFT JOIN clan_members cm ON cm.uuid = kp.uuid
+             LEFT JOIN clans c ON c.id = cm.clan_id
+             ORDER BY kp.last_seen_at DESC NULLS LAST, kp.play_seconds DESC, kp.username ASC
+             LIMIT 500"
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+        candidates.sort_by(|a, b| {
+            let ua: String = a.try_get("username").unwrap_or_default();
+            let ub: String = b.try_get("username").unwrap_or_default();
+            search_fuzzy_score(&q, &ub).cmp(&search_fuzzy_score(&q, &ua))
+        });
+        candidates.truncate(limit as usize);
+        rows = candidates;
+    }
 
     let online_players = {
         let admin_state = GLOBAL_ADMIN_STATE.read().await;

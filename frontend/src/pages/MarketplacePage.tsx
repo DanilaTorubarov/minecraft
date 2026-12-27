@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
   buyMarketListing,
@@ -32,6 +32,7 @@ import { invalidateServerData } from '../lib/serverData'
 import { playSound } from '../lib/sounds'
 import { useI18n } from '../lib/useI18n'
 import WindowToolbar from '../components/WindowToolbar'
+import SearchSuggest from '../components/SearchSuggest'
 import { pollLive } from '../lib/live'
 
 const CATEGORY_OPTIONS: { id: MarketCategory; key: string }[] = [
@@ -61,6 +62,23 @@ export default function MarketplacePage({
   const [loadError, setLoadError] = useState('')
   const [version, setVersion] = useState(0)
   const [search, setSearch] = useState(initialSearch?.query ?? '')
+  const marketSuggestions = useMemo(() => {
+    const seen = new Set<string>()
+    const items: { id: string; label: string; meta?: string }[] = []
+    for (const listing of market?.listings ?? []) {
+      const seller = displayPlayerName(listing.seller)
+      if (!seen.has(`s:${seller.toLowerCase()}`)) {
+        seen.add(`s:${seller.toLowerCase()}`)
+        items.push({ id: `s:${seller}`, label: seller, meta: locale === 'en' ? 'Player' : 'Игрок' })
+      }
+      const itemLabel = itemName(listing.item, locale)
+      if (!seen.has(`i:${itemLabel.toLowerCase()}`)) {
+        seen.add(`i:${itemLabel.toLowerCase()}`)
+        items.push({ id: `i:${itemLabel}`, label: itemLabel, meta: locale === 'en' ? 'Item' : 'Предмет' })
+      }
+    }
+    return items
+  }, [market, locale])
   const [cursors, setCursors] = useState<string[]>([])
   const cursor = cursors.at(-1)
   const [viewMode, setViewMode] = useState<'all' | 'mine' | 'analytics' | 'history'>('all')
@@ -261,15 +279,25 @@ export default function MarketplacePage({
 
     {(viewMode === 'all' || viewMode === 'mine') && (
       <div className="scope-bar">
-        <input
-          type="search"
-          className="toolbar-search"
-          value={search}
-          maxLength={128}
-          onChange={(event) => { setSearch(event.target.value); setCursors([]) }}
-          placeholder={t('market.searchPlaceholder')}
-          aria-label={t('market.searchLabel')}
-        />
+        <SearchSuggest
+          query={search}
+          items={marketSuggestions}
+          label={t('market.searchLabel')}
+          onSelect={(item) => {
+            setSearch(item.label)
+            setCursors([])
+          }}
+        >
+          <input
+            type="search"
+            className="toolbar-search"
+            value={search}
+            maxLength={128}
+            onChange={(event) => { setSearch(event.target.value); setCursors([]) }}
+            placeholder={t('market.searchPlaceholder')}
+            aria-label={t('market.searchLabel')}
+          />
+        </SearchSuggest>
         <div className="segmented" role="group" aria-label={t('market.title')}>
           {CATEGORY_OPTIONS.map((opt) => (
             <button
