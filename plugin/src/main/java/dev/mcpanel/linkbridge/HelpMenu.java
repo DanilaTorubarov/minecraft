@@ -202,6 +202,7 @@ final class HelpMenu {
                 "/ps add <player> — let a friend use your private",
                 "/ps claim — get a lost core back for free",
                 "One crystal of level 1/2/3/4 lasts " + fuel + " h. A private stores up to " + fuelMax + " h of each level.",
+                "Clanmates do not have access by default — toggle build/chests per private on the website.",
                 "!Without fuel, only the 3×3 blocks around the core are protected."
             ) : List.of(
                 "Ядро привата не даёт другим ломать ваш дом и открывать сундуки.",
@@ -212,6 +213,7 @@ final class HelpMenu {
                 "/ps add <игрок> — разрешить другу пользоваться приватом",
                 "/ps claim — бесплатно вернуть потерянное ядро",
                 "Один кристалл 1/2/3/4 уровня — это " + fuel + " ч. Запас — до " + fuelMax + " ч каждого уровня.",
+                "По умолчанию соклановцы не имеют доступа — включите стройку/сундуки для каждого привата на сайте.",
                 "!Без топлива под защитой только 3×3 блока вокруг ядра.");
             case "mine" -> en ? List.of(
                 "The mine is a separate world with fuel crystals for your core.",
@@ -266,23 +268,27 @@ final class HelpMenu {
                 "После рейда разрушенные блоки вернутся на место, а вещи из сундуков — нет.",
                 "!Владелец получит предупреждение сразу, как только вы установите заряд.");
             case "clans" -> en ? List.of(
-                "A clan has a tag, a home and shared money.",
+                "A clan has levels 1–5, weekly quests, a tag, a home, a treasury and synced chat.",
                 "/clan create <tag> <name> — create a clan",
                 "/clan invite <player> — invite a friend",
                 "/clan join <tag> — accept an invitation",
                 "/clan home — go to the clan home",
                 "/clan bank — see the shared money",
+                "/cc <message> — clan chat (synced with website & Discord)",
                 "/clan help — all clan commands",
-                "!Clan members can open chests in your private. Invite only people you trust."
+                "Wars require mutual acceptance. Friendly fire is off by default (toggle on the website).",
+                "!Clanmates cannot access your privates by default — allow it per private on the website."
             ) : List.of(
-                "У клана есть свой тег, дом и общая казна.",
+                "У клана есть уровни 1–5, еженедельные квесты, тег, дом, казна и общий чат.",
                 "/clan create <тег> <название> — создать клан (латинскими буквами)",
                 "/clan invite <игрок> — пригласить друга",
                 "/clan join <тег> — принять приглашение",
                 "/clan home — в дом клана",
                 "/clan bank — посмотреть казну",
+                "/cc <сообщение> — чат клана (связь с сайтом и Discord)",
                 "/clan help — все команды клана",
-                "!Участники клана могут открывать сундуки в вашем привате. Приглашайте только тех, кому доверяете.");
+                "Войны начинаются только по обоюдному согласию. Урон по своим выключен по умолчанию (настраивается на сайте).",
+                "!По умолчанию соклановцы не имеют доступа к вашим приватам — включите его для каждого привата на сайте.");
             case "chat" -> en ? List.of(
                 "The public chat is shared with the website, Discord and Telegram.",
                 "/tell <player> <message> — write to one player, also on the website",

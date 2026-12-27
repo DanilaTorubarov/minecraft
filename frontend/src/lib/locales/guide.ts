@@ -126,7 +126,7 @@ export const guide: LocaleDict = {
     'guide.topic.privates.how':
       'Buy a core with `/ps buy`: the first costs {core1} coins, the second {core2}, the third {core3}.\nPlace it in the middle of your base and right-click it to put in fuel crystals from the mine.\nType `/ps border` to see the edges of your zone.\nAdd a friend with `/ps add <player>` while standing in your private.\nTeleport home with `/home` for {travel} coins. The core must have fuel.',
     'guide.topic.privates.tips':
-      'When the fuel runs out, only the 3×3 blocks around the core stay protected. A core stores up to {fuelMax} hours of each crystal level.\nA better crystal makes the zone larger: one core gives from {zoneMinBlocks} blocks. Three cores placed together give up to {zoneMaxBlocks}.\nFar from the centre, beyond the edge of the website map, zones are smaller.\nMembers of your clan can also build and open chests in your private.\nIf you lose a core, `/ps claim` returns it for free.',
+      'When the fuel runs out, only the 3×3 blocks around the core stay protected. A core stores up to {fuelMax} hours of each crystal level.\nA better crystal makes the zone larger: one core gives from {zoneMinBlocks} blocks. Three cores placed together give up to {zoneMaxBlocks}.\nFar from the centre, beyond the edge of the website map, zones are smaller.\nClanmates cannot build or open chests in your private by default. You can allow this separately for each private on the website.\nIf you lose a core, `/ps claim` returns it for free.',
     'guide.topic.mine.title': 'Mine and fuel',
     'guide.topic.mine.short': 'Where to get crystals for a private',
     'guide.topic.mine.what': 'The mine is a separate world full of fuel crystals. A visit lasts {mineMinutes} minutes, and you can go again {mineCooldown} hours after entering.',
@@ -180,11 +180,11 @@ export const guide: LocaleDict = {
 
     'guide.topic.clans.title': 'Clans',
     'guide.topic.clans.short': 'Play together with friends',
-    'guide.topic.clans.what': 'A clan is a team with its own tag, home and shared money. Clan members can use each other’s privates.',
+    'guide.topic.clans.what': 'A clan is a team with its own tag, home, treasury, level (1–5), weekly quests, war scoreboard and synced clan chat.',
     'guide.topic.clans.how':
-      'Create a clan: `/clan create <tag> <name>`. The tag is 2 to 6 Latin letters or digits.\nInvite a friend with `/clan invite <player>`. Your friend joins with `/clan join <tag>`.\nStand where the clan should gather and type `/clan sethome`. Then everyone can use `/clan home`.\nPut coins into the shared treasury: `/clan bank deposit <amount>`.',
+      'Create a clan: `/clan create <tag> <name>`. The tag is 2 to 6 Latin letters or digits.\nInvite a friend with `/clan invite <player>`. Your friend joins with `/clan join <tag>`.\nStand where the clan should gather and type `/clan sethome`. Then everyone can use `/clan home`.\nPut coins into the shared treasury: `/clan bank deposit <amount>`.\nWrite to clanmates with `/cc <message>` (or in Clans → Chat on the website): messages sync between the game, the website and your clan’s Discord thread.',
     'guide.topic.clans.tips':
-      'Invite only people you trust: they will be able to open chests in your private.\nThe leader and officers invite players, set the home, take coins from the treasury and choose allies and enemies.\nAll of this can also be done on the website in the Clans window.',
+      'Clanmates do NOT get automatic access to your privates: enable build or chest access per private on the website.\nClans progress from level 1 to 5 via XP and weekly quests, unlocking more member slots, announcements, tag colors/gradients and a clan avatar (level 3+).\nFriendly fire between clanmates is off by default and can be toggled in Clans → Settings.\nClan wars require mutual confirmation (send/accept a war request in Diplomacy). Kills during an active war count on the scoreboard and grant +10 XP.\nClan chat has anti-spam: 1 message every 2 seconds (max 5 in 10 s) in game/web, and 5-second slowmode in Discord.',
     'guide.topic.chat.title': 'Chat',
     'guide.topic.chat.short': 'Talk from the game, the website, Discord and Telegram',
     'guide.topic.chat.what': 'The public chat is shared by the game, the website, Discord and Telegram: a message sent in one place is seen in all of them.',
@@ -247,7 +247,8 @@ export const guide: LocaleDict = {
     'guide.cmd.clan_home': 'Go to the clan home',
     'guide.cmd.clan_bank': 'See the treasury, put coins in or take them out',
     'guide.cmd.clan_info': 'See members, allies and enemies',
-    'guide.cmd.clan_relation': 'Declare another clan an ally, an enemy or neutral',
+    'guide.cmd.clan_relation': 'Set an ally, neutral or send a mutual war request',
+    'guide.cmd.clan_chat': 'Write to clan chat (synced with website and Discord)',
     'guide.cmd.tell': 'Send a private message',
     'guide.cmd.r': 'Answer the last private message',
     'guide.cmd.sb': 'Hide or show the panel on the right of the screen',
@@ -374,7 +375,7 @@ export const guide: LocaleDict = {
     'guide.topic.privates.how':
       'Купите ядро командой `/ps buy`: первое стоит {core1} монет, второе — {core2}, третье — {core3}.\nПоставьте его в центре базы, нажмите на него правой кнопкой мыши и положите внутрь кристаллы из шахты.\nВведите `/ps border`, чтобы увидеть границы привата.\nЧтобы добавить друга, встаньте в своём привате и введите `/ps add <игрок>`.\nВернуться домой можно командой `/home` за {travel} монет. В ядре должно быть топливо.',
     'guide.topic.privates.tips':
-      'Когда топливо закончится, под защитой останутся только 3×3 блока вокруг ядра. Ядро хранит запас до {fuelMax} часов для каждого уровня кристаллов.\nЧем лучше кристалл, тем больше приват: одно ядро защищает от {zoneMinBlocks} блоков. Три ядра, поставленные рядом, — до {zoneMaxBlocks}.\nДалеко от центра, за краем карты на сайте, приваты меньше.\nУчастники вашего клана тоже могут строить и открывать сундуки в вашем привате.\nЕсли ядро потерялось, команда `/ps claim` вернёт его бесплатно.',
+      'Когда топливо закончится, под защитой останутся только 3×3 блока вокруг ядра. Ядро хранит запас до {fuelMax} часов для каждого уровня кристаллов.\nЧем лучше кристалл, тем больше приват: одно ядро защищает от {zoneMinBlocks} блоков. Три ядра, поставленные рядом, — до {zoneMaxBlocks}.\nДалеко от центра, за краем карты на сайте, приваты меньше.\nПо умолчанию соклановцы не могут строить и открывать сундуки в вашем привате. Это можно включить отдельно для каждого привата на сайте.\nЕсли ядро потерялось, команда `/ps claim` вернёт его бесплатно.',
     'guide.topic.mine.title': 'Шахта и топливо',
     'guide.topic.mine.short': 'Где взять кристаллы для привата',
     'guide.topic.mine.what': 'Шахта — это отдельный мир с топливными кристаллами. Вылазка длится {mineMinutes} минут, а следующая доступна через {mineCooldown} часа после входа.',
@@ -428,11 +429,11 @@ export const guide: LocaleDict = {
 
     'guide.topic.clans.title': 'Кланы',
     'guide.topic.clans.short': 'Игра вместе с друзьями',
-    'guide.topic.clans.what': 'Клан — это команда со своим тегом, домом и общей казной. Участники клана могут пользоваться приватами друг друга.',
+    'guide.topic.clans.what': 'Клан — это команда со своим тегом, домом, казной, уровнями (1–5), еженедельными квестами, счётом войн и общим клановым чатом.',
     'guide.topic.clans.how':
-      'Создайте клан: `/clan create <тег> <название>`. Тег — от 2 до 6 латинских букв или цифр, название тоже пишется латиницей.\nПригласите друга командой `/clan invite <игрок>`. Чтобы вступить, он введёт `/clan join <тег>`.\nВстаньте там, где клан будет собираться, и введите `/clan sethome`. После этого всем будет доступна команда `/clan home`.\nПоложите монеты в общую казну: `/clan bank deposit <сумма>`.',
+      'Создайте клан: `/clan create <тег> <название>`. Тег — от 2 до 6 латинских букв или цифр, название тоже пишется латиницей.\nПригласите друга командой `/clan invite <игрок>`. Чтобы вступить, он введёт `/clan join <тег>`.\nВстаньте там, где клан будет собираться, и введите `/clan sethome`. После этого всем будет доступна команда `/clan home`.\nПоложите монеты в общую казну: `/clan bank deposit <сумма>`.\nПишите соклановцам командой `/cc <сообщение>` (или в «Кланы → Чат» на сайте): сообщения синхронизируются между игрой, сайтом и веткой клана в Discord.',
     'guide.topic.clans.tips':
-      'Приглашайте только тех, кому доверяете: они смогут открывать сундуки в вашем привате.\nЛидер и офицеры приглашают игроков, назначают дом клана, берут монеты из казны и выбирают союзников и врагов.\nВсё это можно делать и на сайте, в окне «Кланы».',
+      'Соклановцы НЕ получают автоматический доступ к вашим приватам: строительство и сундуки включаются отдельно для каждого привата на сайте.\nУровни 1–5 качаются через опыт и еженедельные квесты — открываются места для участников, объявления, цвета/градиенты тега и аватар клана (с 3-го уровня).\nУрон по соклановцам (friendly fire) выключен по умолчанию и переключается в «Кланы → Управление».\nВойна начинается только по обоюдному согласию (отправить/принять заявку в «Дипломатии»). Убийства во время войны идут в счёт и дают +10 опыта.\nВ чате клана работает антиспам: 1 сообщение раз в 2 секунды (макс. 5 за 10 с) в игре и на сайте, и задержка 5 секунд в Discord.',
     'guide.topic.chat.title': 'Чат',
     'guide.topic.chat.short': 'Общение в игре, на сайте, в Discord и Telegram',
     'guide.topic.chat.what': 'Общий чат един для игры, сайта, Discord и Telegram: сообщение, отправленное в одном месте, видно везде.',
@@ -495,7 +496,8 @@ export const guide: LocaleDict = {
     'guide.cmd.clan_home': 'Перенестись в дом клана',
     'guide.cmd.clan_bank': 'Посмотреть казну, положить или забрать монеты',
     'guide.cmd.clan_info': 'Посмотреть участников, союзников и врагов',
-    'guide.cmd.clan_relation': 'Объявить другой клан союзником, врагом или нейтральным',
+    'guide.cmd.clan_relation': 'Союз, нейтралитет или заявка на взаимную войну',
+    'guide.cmd.clan_chat': 'Написать в чат клана (связь с сайтом и Discord)',
     'guide.cmd.tell': 'Отправить личное сообщение',
     'guide.cmd.r': 'Ответить на последнее личное сообщение',
     'guide.cmd.sb': 'Скрыть или показать панель справа',

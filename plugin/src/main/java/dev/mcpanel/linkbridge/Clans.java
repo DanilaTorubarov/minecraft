@@ -268,8 +268,10 @@ final class Clans {
                 player.sendMessage("§e/clan home §7- Teleport to your clan home");
                 player.sendMessage("§e/clan bank [deposit|withdraw <amount>] §7- Clan treasury");
                 player.sendMessage("§e/clan info [tag] §7- View clan members, allies and status");
-                player.sendMessage("§e/clan ally|enemy|neutral <tag> §7- Set diplomatic relations");
+                player.sendMessage("§e/clan ally|war|neutral <tag> §7- Relations (wars require mutual consent)");
+                player.sendMessage("§e/cc <message> §7- Clan chat (synced with website & Discord, 2s cooldown)");
                 player.sendMessage("§e/clan disband §7- Disband your clan (Leader only)");
+                player.sendMessage("§7Levels 1–5, quests, tag colors, avatar & friendly fire: website → Clans.");
             } else {
                 player.sendMessage("§6§l==== [Команды кланов] ====");
                 player.sendMessage("§e/clan create <тег> <название> §7— Создать новый клан");
@@ -280,8 +282,10 @@ final class Clans {
                 player.sendMessage("§e/clan home §7— Телепортироваться на базу клана");
                 player.sendMessage("§e/clan bank [deposit|withdraw <сумма>] §7— Казна клана");
                 player.sendMessage("§e/clan info [тег] §7— Участники, союзники и статус клана");
-                player.sendMessage("§e/clan ally|enemy|neutral <тег> §7— Дипломатические отношения");
+                player.sendMessage("§e/clan ally|war|neutral <тег> §7— Отношения (войны — по обоюдному согласию)");
+                player.sendMessage("§e/cc <сообщение> §7— Чат клана (связь с сайтом и Discord, задержка 2 с)");
                 player.sendMessage("§e/clan disband §7— Распустить клан (только лидер)");
+                player.sendMessage("§7Уровни 1–5, квесты, цвета тега, аватар и friendly fire: сайт → «Кланы».");
             }
             return;
         }
