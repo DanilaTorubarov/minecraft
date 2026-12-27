@@ -7,7 +7,7 @@ async fn registration_mailbox_budget_rejects_without_leaving_a_pending_account()
     let email = format!("test_{id}@example.com");
     let result: Result<_, Box<dyn std::error::Error>> = async {
         for _ in 0..5 { ip_limit_exceeded(&pool, "register_email", 5, 3600, &hash_token(&email)).await?; }
-        let status = post_json(&pool, "/api/register", serde_json::json!({"displayed_nickname":"Test", "login":id, "email":email, "password":"signup-password"})).await?;
+        let status = post_json(&pool, "/api/register", serde_json::json!({"displayed_nickname":"Test", "login":id, "email":email, "password":"signup-password", "consent_accepted": true})).await?;
         let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_registrations WHERE email = $1").bind(&email).fetch_one(&pool).await?;
         Ok((status, pending))
     }.await;

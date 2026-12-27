@@ -20,10 +20,12 @@ pub(crate) async fn is_session_elevated(headers: &HeaderMap) -> bool {
 }
 
 pub(crate) fn is_owner_login(login: &str) -> bool {
-    let raw = std::env::var("ADMIN_OWNER_LOGINS")
+    let Some(raw) = std::env::var("ADMIN_OWNER_LOGINS")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "danila_teenager".to_owned());
+    else {
+        return false;
+    };
     let candidate = login.trim();
     if candidate.is_empty() {
         return false;

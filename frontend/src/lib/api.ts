@@ -129,6 +129,7 @@ export type Registration = {
   email: string
   password: string
   locale?: Locale
+  consent_accepted: boolean
 }
 
 /**
@@ -211,6 +212,11 @@ export async function register(input: Registration): Promise<RegistrationChallen
   })
   if (response.status !== 202) throw new ApiError(response.status)
   return await response.json() as RegistrationChallenge
+}
+
+export async function deleteMyAccount(password: string): Promise<void> {
+  const response = await send('DELETE', '/api/me', { password })
+  if (!response.ok) throw new ApiError(response.status)
 }
 
 export async function confirmRegistration(challenge: string, code: string): Promise<void> {
@@ -333,6 +339,7 @@ export type DiscordAccount = {
 }
 
 export type DiscordLinkStatus = {
+  enabled?: boolean
   oauth_enabled: boolean
   account: DiscordAccount | null
 }
@@ -986,7 +993,7 @@ export type AdminCasinoPool = {
 }
 
 export async function getAdminCasinoPool(): Promise<AdminCasinoPool> {
-  const response = await send('GET', '/api/admin/casino/pool')
+  const response = await send('GET', '/api/admin/minigames/pool')
   if (!response.ok) throw new ApiError(response.status)
   return await response.json() as AdminCasinoPool
 }

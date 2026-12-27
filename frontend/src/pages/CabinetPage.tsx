@@ -1,10 +1,11 @@
 import firewallOnIcon from '../assets/icons/vista-firewall-on.webp'
 import firewallOffIcon from '../assets/icons/vista-firewall-off.webp'
 import { useEffect, useRef, useState } from 'react'
-import { useOutletContext } from 'react-router'
+import { useNavigate, useOutletContext } from 'react-router'
 import {
   ApiError,
   confirmMcPasswordReset,
+  deleteMyAccount,
   deleteMyAvatar,
   formatCountdown,
   formatDate,
@@ -60,7 +61,8 @@ function TelegramGlyph() {
 }
 
 function CabinetPage() {
-  const { user, refresh: refreshAuth } = useAuth()
+  const { user, refresh: refreshAuth, signOut } = useAuth()
+  const navigate = useNavigate()
   const outlet = useOutletContext<{ openPlayer?: (uuid?: string) => void } | null>()
   const { locale, t } = useI18n()
   const accountLimit = useGameRules()?.max_linked_accounts
@@ -107,6 +109,10 @@ function CabinetPage() {
     return null
   })
   const [discordBusy, setDiscordBusy] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [telegram, setTelegram] = useState<TelegramLinkStatus | null>(null)
   const [telegramCode, setTelegramCode] = useState<TelegramLinkCode | null>(null)
   const [telegramCopied, setTelegramCopied] = useState(false)
@@ -731,9 +737,9 @@ function CabinetPage() {
             {!canLinkMore && <p className="note">{t('cabinet.limitReachedNote')}</p>}
 
             {/* Compact Side-by-Side Discord & Telegram Integrations */}
-            {(discord !== null || telegram !== null) && (
+            {((discord !== null && discord.enabled !== false) || telegram !== null) && (
               <div className="acct-integrations-grid">
-                {discord !== null && (
+                {discord !== null && discord.enabled !== false && (
                   <section className="acct-integration-card">
                     <div className="acct-integration-body">
                       <div className="acct-card-head">
@@ -1060,7 +1066,7 @@ function CabinetPage() {
                     {linked ? `${accounts.length}/${(accountLimit ?? UNKNOWN)}` : (ru ? 'Нет' : 'Off')}
                   </span>
                 </div>
-                {discord !== null && (
+                {discord !== null && discord.enabled !== false && (
                   <div className="acct-check-row">
                     <span>Discord</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: discord.account ? 'var(--success)' : 'var(--muted)' }}>
@@ -1088,11 +1094,128 @@ function CabinetPage() {
                 compact
               />
             )}
+
+            <section className="aero-card acct-danger-card" aria-label={ru ? 'Удаление аккаунта' : 'Delete account'}>
+              <div className="split-row" style={{ alignItems: 'center', gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <h2 style={{ margin: 0, fontSize: 13.5, color: 'var(--danger)' }}>
+                    {ru ? 'Удаление аккаунта' : 'Delete account'}
+                  </h2>
+                  <p className="muted" style={{ margin: '3px 0 0', fontSize: 12 }}>
+                    {ru
+                      ? 'Отозвать согласие на обработку ПДн и безвозвратно удалить аккаунт, почту, сессии и привязки.'
+                      : 'Withdraw personal data consent and permanently delete your account, email, sessions, and links.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ color: 'var(--danger)', flexShrink: 0 }}
+                  onClick={() => {
+                    setDeletePassword('')
+                    setDeleteError('')
+                    setDeleteOpen(true)
+                  }}
+                >
+                  {ru ? 'Удалить аккаунт' : 'Delete account'}
+                </button>
+              </div>
+            </section>
           </div>
         </div>
       ) : loadError === '' ? (
         <p className="loading">{t('cabinet.loadingAccounts')}</p>
       ) : null}
+
+      {deleteOpen && (
+        <div role="dialog" aria-modal="true" className="aero-modal-backdrop">
+          <div className="aero-modal">
+            <div className="split-row" style={{ alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--danger)' }}>
+                {ru ? 'Удалить аккаунт навсегда?' : 'Permanently delete account?'}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label={ru ? 'Закрыть' : 'Close'}
+                disabled={deleteBusy}
+                onClick={() => setDeleteOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5 }}>
+              {ru
+                ? 'Это действие необратимо: будут удалены ваш e-mail, логин, профиль, активные сессии и привязки Minecraft/Discord/Telegram. Введите текущий пароль для подтверждения.'
+                : 'This cannot be undone: your email, login, profile, sessions, and Minecraft/Discord/Telegram links will be permanently erased. Enter your current password to confirm.'}
+            </p>
+            {deleteError && (
+              <p className="note" data-tone="error" role="alert" style={{ margin: 0 }}>
+                {deleteError}
+              </p>
+            )}
+            <form
+              onSubmit={async (event) => {
+                event.preventDefault()
+                if (!deletePassword) return
+                setDeleteBusy(true)
+                setDeleteError('')
+                try {
+                  await deleteMyAccount(deletePassword)
+                  playSound('close')
+                  try { await signOut() } catch { /* session already cleared */ }
+                  navigate('/login', { replace: true })
+                } catch (err) {
+                  if (err instanceof ApiError && err.status === 403) {
+                    setDeleteError(ru ? 'Неверный пароль.' : 'Incorrect password.')
+                  } else {
+                    setDeleteError(ru ? 'Не удалось удалить аккаунт. Попробуйте позже.' : 'Could not delete account. Try again.')
+                  }
+                } finally {
+                  setDeleteBusy(false)
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <div className="field">
+                <label htmlFor="delete-account-password">
+                  {ru ? 'Текущий пароль' : 'Current password'}
+                </label>
+                <input
+                  id="delete-account-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  disabled={deleteBusy}
+                  required
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
+                  disabled={deleteBusy}
+                  onClick={() => setDeleteOpen(false)}
+                >
+                  {ru ? 'Отмена' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm"
+                  style={{ flex: 1, color: 'var(--danger)', fontWeight: 700 }}
+                  disabled={deleteBusy || !deletePassword}
+                >
+                  {deleteBusy
+                    ? (ru ? 'Удаление…' : 'Deleting…')
+                    : (ru ? 'Удалить навсегда' : 'Delete permanently')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

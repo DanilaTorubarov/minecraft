@@ -117,6 +117,7 @@ pub struct AuditEvent {
     pub user_id: Option<i64>,
     pub user_login: Option<String>,
     pub detail: Option<String>,
+    #[allow(dead_code)]
     pub ip: Option<String>,
     #[serde(default)]
     pub category: String,

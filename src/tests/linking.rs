@@ -453,7 +453,7 @@ async fn sending_a_code_never_needs_a_second_connection_and_cleans_up_on_failure
     connect().await?; // migrations
     let email = format!("test_{}@example.com", random_id().to_lowercase());
     let login = random_id().to_lowercase();
-    let body = serde_json::json!({"email":email,"login":login,"displayed_nickname":"Mail","password":"password1"});
+    let body = serde_json::json!({"email":email,"login":login,"displayed_nickname":"Mail","password":"password1","consent_accepted":true});
     let status = send(&pool, "POST", "/api/register", None, Some(body)).await?.status();
     let stored: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_registrations WHERE email=$1)").bind(&email).fetch_one(&pool).await?;
 

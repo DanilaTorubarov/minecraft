@@ -5034,6 +5034,126 @@ button.inv-bubble:not(.slot-bubble):hover { border-color: var(--focus); box-shad
 .guide-done { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; cursor: pointer; }
 .guide-page > .toolbar-search { justify-self: start; width: 100%; }
 
+/* Legal footer, 16+ rating badge, consent checkbox, legal documents & cookie notice */
+.site-legal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.site-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.site-legal-links a {
+  color: var(--link);
+  text-decoration: none;
+  font-weight: 600;
+}
+.site-legal-links a:hover { text-decoration: underline; }
+.site-age-badge {
+  font-weight: 700;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--group);
+}
+.legal-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 780px;
+}
+.legal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.legal-section h2 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.legal-section p,
+.legal-section li {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.legal-section ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.consent-checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  cursor: pointer;
+}
+.consent-checkbox-label input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  flex: 0 0 auto;
+}
+.consent-checkbox-label a {
+  color: var(--link);
+  font-weight: 600;
+}
+.cookie-notice-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  z-index: 9990;
+  width: min(92vw, 620px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-edge);
+  background: var(--content-glass);
+  backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--gloss), var(--shadow);
+  color: var(--text);
+}
+.cookie-notice-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  min-width: 0;
+}
+.cookie-notice-text code {
+  color: var(--link);
+  font-weight: 600;
+}
+.cookie-notice-text a {
+  color: var(--link);
+  font-weight: 600;
+}
+
 /* ==========================================================================
    Responsive rules. Always last, widest first, so a narrow layout never loses
    to the desktop rule it overrides. Windows respond to their own width

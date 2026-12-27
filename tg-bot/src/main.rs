@@ -2372,7 +2372,8 @@ fn audit_line(ev: &panel::AuditEvent) -> String {
     };
     let time = ev.at.get(5..19).unwrap_or(&ev.at);
     let mut line = format!("{mark} <code>{}</code> <b>{}</b>", escape_html(time), escape_html(&ev.event));
-    for part in [ev.user_login.as_deref(), ev.detail.as_deref(), ev.ip.as_deref()].into_iter().flatten() {
+    // Raw user IP addresses are intentionally omitted from outgoing Telegram logs (152-FZ).
+    for part in [ev.user_login.as_deref(), ev.detail.as_deref()].into_iter().flatten() {
         let part: String = part.trim().chars().take(400).collect();
         if !part.is_empty() {
             line.push_str(" · ");
@@ -2804,5 +2805,13 @@ mod tests {
         assert!(messages.len() > 1);
         assert!(messages.iter().all(|m| m.chars().count() <= 4096));
         assert_eq!(messages.join("\n"), lines.join("\n"));
+    }
+
+    #[test]
+    fn telegram_audit_line_omits_raw_user_ip() {
+        let mut ev = event("login");
+        ev.ip = Some("198.51.100.77".into());
+        let line = audit_line(&ev);
+        assert!(!line.contains("198.51.100.77"), "{line}");
     }
 }

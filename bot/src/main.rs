@@ -1057,9 +1057,7 @@ fn format_audit_plain_text(ev: &AuditEvent) -> String {
     if let Some(detail) = ev.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(detail.replace('\n', " "));
     }
-    if let Some(ip) = ev.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(format!("ip: `{ip}`"));
-    }
+    // Raw user IP addresses are intentionally omitted from outgoing Discord logs (152-FZ).
     shorten(&parts.join(" · "), 1900)
 }
 
@@ -2002,5 +2000,13 @@ mod tests {
         let long = "ж".repeat(400);
         let out = sanitize_clan_chat_body(&long).unwrap();
         assert_eq!(out.chars().count(), 256);
+    }
+
+    #[test]
+    fn discord_audit_line_omits_raw_user_ip() {
+        let mut ev = event(10, "auth", "login_ok");
+        ev.ip = Some("203.0.113.42".into());
+        let line = format_audit_plain_text(&ev);
+        assert!(!line.contains("203.0.113.42"));
     }
 }

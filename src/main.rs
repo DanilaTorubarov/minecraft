@@ -103,7 +103,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("0.0.0.0:8080").await?;
     let pool = connect().await?;
     if std::env::var("ADMIN_OWNER_LOGINS").map_or(true, |v| v.trim().is_empty()) {
-        eprintln!("[warning] ADMIN_OWNER_LOGINS is not set; the built-in owner login is used");
+        eprintln!("[warning] ADMIN_OWNER_LOGINS is not set; super-admin elevation is disabled");
+    }
+    let public_url = std::env::var("PUBLIC_SITE_URL").unwrap_or_default();
+    let is_prod_origin = !public_url.trim().is_empty()
+        && !public_url.contains("localhost")
+        && !public_url.contains("127.0.0.1");
+    if is_prod_origin {
+        for var in ["LINK_SERVICE_TOKEN", "ADMIN_OWNER_LOGINS", "ADMIN_ELEVATION_HASH"] {
+            if std::env::var(var).map_or(true, |v| v.trim().is_empty()) {
+                eprintln!("[warning] production startup check: {var} is not configured");
+            }
+        }
+        if std::env::var("SMTP_HOST").ok().as_deref() == Some("mailpit") {
+            eprintln!("[warning] production startup check: SMTP_HOST is still set to mailpit");
+        }
     }
     tokio::spawn(skin_signing_worker(pool.clone()));
     tokio::spawn(economy_worker(pool.clone()));
@@ -179,6 +193,8 @@ struct Registration {
     password: String,
     #[serde(default)]
     locale: Option<String>,
+    #[serde(default)]
+    consent_accepted: bool,
 }
 
 fn parse_locale_strict(raw: &str) -> Option<&'static str> {
@@ -223,10 +239,12 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/password-reset/confirm", post(confirm_password_reset).layer(
             middleware::from_fn_with_state(pool.clone(), rate_limit_login_ip)))
         .route("/api/logout", post(logout_user))
-        .route("/api/me", get(current_user))
+        .route("/api/me", get(current_user).delete(delete_my_account))
         .route("/api/me/locale", post(update_my_locale))
         .route("/api/me/profile", axum::routing::patch(update_my_profile))
         .route("/api/me/avatar", put(update_my_avatar).delete(delete_my_avatar))
+        .route("/api/skins/head/{hash}", get(proxy_skin_head))
+        .route("/api/skins/texture/{hash}", get(proxy_skin_texture))
         .route("/api/security", get(account_security))
         .route("/api/security/password", post(change_password).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/security/email", post(request_email_confirmation).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
@@ -338,6 +356,7 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/players/{uuid}/privates/{block_index}/clan-access", axum::routing::patch(update_player_private_clan_access))
         .route("/api/admin/accounts", get(admin_get_accounts))
         .route("/api/admin/casino/pool", get(admin_get_casino_pool))
+        .route("/api/admin/minigames/pool", get(admin_get_casino_pool))
         .route("/api/admin/inventories", get(admin_list_inventories))
         .route("/api/admin/players/{identifier}/inventory", get(admin_get_player_inventory))
         .route("/api/admin/balance", post(admin_adjust_balance))

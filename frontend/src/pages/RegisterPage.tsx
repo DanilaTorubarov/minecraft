@@ -27,6 +27,7 @@ function RegisterPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [consentAccepted, setConsentAccepted] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -76,7 +77,14 @@ function RegisterPage() {
     setError('')
     setBusy(true)
     try {
-      const result = await register({ displayed_nickname: displayedNickname, login, email, password, locale })
+      const result = await register({
+        displayed_nickname: displayedNickname,
+        login,
+        email,
+        password,
+        locale,
+        consent_accepted: consentAccepted,
+      })
       const sentAt = Date.now()
       setChallenge(result)
       setCode('')
@@ -117,6 +125,12 @@ function RegisterPage() {
     const found = validateFields()
     setErrors(found)
     if (Object.keys(found).length > 0) {
+      return
+    }
+    if (!consentAccepted) {
+      setError(locale === 'en'
+        ? 'Please confirm consent to personal data processing to register.'
+        : 'Подтвердите согласие на обработку персональных данных для регистрации.')
       return
     }
 
@@ -256,8 +270,34 @@ function RegisterPage() {
           )}
         </div>
 
+        <div className="field consent-field">
+          <label className="consent-checkbox-label" htmlFor="register-consent">
+            <input
+              id="register-consent"
+              type="checkbox"
+              checked={consentAccepted}
+              onChange={(event) => setConsentAccepted(event.target.checked)}
+              required
+            />
+            <span>
+              {locale === 'en' ? (
+                <>
+                  I agree to the <Link to="/privacy">Privacy Policy</Link> (personal data processing) and{' '}
+                  <Link to="/terms">Terms of Service</Link> (16+).
+                </>
+              ) : (
+                <>
+                  Я даю согласие на обработку персональных данных в соответствии с{' '}
+                  <Link to="/privacy">Политикой обработки ПДн</Link> и принимаю{' '}
+                  <Link to="/terms">Пользовательское соглашение</Link> (16+).
+                </>
+              )}
+            </span>
+          </label>
+        </div>
+
         <div className="btn-row">
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-primary" disabled={busy || !consentAccepted}>
             {busy ? t('auth.sendingCodeBtn') : t('auth.sendCodeBtn')}
           </button>
         </div>

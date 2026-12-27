@@ -1,4 +1,5 @@
-/** Resolve player head thumbnail URL, falling back to bundled official Steve head when missing or unloaded. */
+/** Resolve player head thumbnail URL via our own backend proxy (keeps client IPs off third-party hosts),
+ * falling back to bundled official Steve head when missing or unloaded. */
 export function playerHeadSrc(
   textureHash: string | null | undefined,
   failedHash: string | null | undefined,
@@ -8,10 +9,10 @@ export function playerHeadSrc(
   if (!trimmed || failedHash === trimmed) {
     return fallbackSrc
   }
-  return `https://mc-heads.net/avatar/${trimmed}/64`
+  return `/api/skins/head/${encodeURIComponent(trimmed)}`
 }
 
-/** Resolve full skin texture URL, falling back to bundled official Steve skin when none is reported yet. */
+/** Resolve full skin texture URL via our own backend proxy, falling back to bundled official Steve skin. */
 export function playerSkinSrc(
   textureHash: string | null | undefined,
   fallbackSrc: string,
@@ -20,5 +21,5 @@ export function playerSkinSrc(
   if (!trimmed) {
     return fallbackSrc
   }
-  return `https://textures.minecraft.net/texture/${trimmed}`
+  return `/api/skins/texture/${encodeURIComponent(trimmed)}`
 }

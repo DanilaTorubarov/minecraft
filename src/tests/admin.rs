@@ -196,11 +196,13 @@ async fn admin_panel_balance_management() -> TestResult {
 }
 
 #[test]
-fn owner_login_allowlist_restricts_full_admin_to_danila_teenager() {
-    assert!(is_owner_login("danila_teenager"));
-    assert!(is_owner_login("Danila_Teenager"));
-    assert!(!is_owner_login("cyclicoff"));
-    assert!(!is_owner_login("CyclicOFF"));
+fn owner_login_allowlist_defaults_to_empty_when_unset() {
+    // Without ADMIN_OWNER_LOGINS set in the environment, no hardcoded owner login is granted.
+    if std::env::var("ADMIN_OWNER_LOGINS").map_or(true, |v| v.trim().is_empty()) {
+        assert!(!is_owner_login("danila_teenager"));
+        assert!(!is_owner_login("Danila_Teenager"));
+        assert!(!is_owner_login("cyclicoff"));
+    }
     assert!(!is_owner_login(""));
 }
 
