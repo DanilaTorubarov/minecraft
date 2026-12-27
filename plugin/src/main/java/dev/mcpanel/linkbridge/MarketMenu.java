@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Sound;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -204,6 +207,10 @@ final class MarketMenu implements Listener {
         }
         if (args.length == 0) {
             openMarket(player, 1, "");
+            return;
+        }
+        if (args[0].equalsIgnoreCase("sell")) {
+            sellCommand(player, java.util.Arrays.copyOfRange(args, 1, args.length));
             return;
         }
         if (args[0].equalsIgnoreCase("search") || args[0].equalsIgnoreCase("find")) {
@@ -423,19 +430,21 @@ final class MarketMenu implements Listener {
                     }
                     inv.setItem(49, info);
 
-                    // Slot 50: How to sell
-                    ItemStack sellInfo = new ItemStack(Material.CHEST);
+                    // Slot 50: Sell item button
+                    ItemStack sellInfo = new ItemStack(Material.GOLD_INGOT);
                     ItemMeta sellMeta = sellInfo.getItemMeta();
                     if (sellMeta != null) {
-                        sellMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§aHow to Sell Items" : "§aКак выставить предмет"));
+                        sellMeta.displayName(net.kyori.adventure.text.Component.text(en ? "§a§lSell Item" : "§a§lПродать предмет"));
                         sellMeta.lore(en
                             ? List.of(
-                                net.kyori.adventure.text.Component.text("§7Hold an item in hand and type:"),
-                                net.kyori.adventure.text.Component.text("§e/sell <price> [stack price]")
+                                net.kyori.adventure.text.Component.text("§7Hold an item in your main hand"),
+                                net.kyori.adventure.text.Component.text("§7and click to prepare §e/ah sell <price>§7."),
+                                net.kyori.adventure.text.Component.text("§8Also works: /sell <price> [stack price]")
                             )
                             : List.of(
-                                net.kyori.adventure.text.Component.text("§7Возьмите предмет в руку и введите:"),
-                                net.kyori.adventure.text.Component.text("§e/sell <цена за шт.> [цена за стак]")
+                                net.kyori.adventure.text.Component.text("§7Возьмите предмет в основную руку"),
+                                net.kyori.adventure.text.Component.text("§7и нажмите, чтобы ввести §e/ah sell <цена>§7."),
+                                net.kyori.adventure.text.Component.text("§8Также работает: /sell <цена> [цена за стак]")
                             ));
                         sellInfo.setItemMeta(sellMeta);
                     }
@@ -576,6 +585,34 @@ final class MarketMenu implements Listener {
             } else {
                 openMarket(player, holder.getPage(), "");
             }
+            return;
+        }
+        if (slot == 50) {
+            player.closeInventory();
+            try {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.1f);
+            } catch (Exception ignored) {}
+            boolean en = plugin.languages.isEnglish(player);
+            ItemStack held = player.getInventory().getItemInMainHand();
+            if (held.isEmpty() || held.getType() == Material.AIR) {
+                plugin.hud.notice(player, en
+                    ? "[Market] Hold the item you want to sell in your main hand first."
+                    : "§e[Маркет] Сначала возьмите предмет на продажу в основную руку.");
+            }
+            player.sendMessage(
+                Component.text(en ? "[Market] " : "[Маркет] ", NamedTextColor.AQUA)
+                    .append(Component.text(
+                        en ? "Click to enter " : "Нажмите, чтобы ввести ",
+                        NamedTextColor.GRAY
+                    ))
+                    .append(
+                        Component.text(
+                            en ? "/ah sell <price> [stack price]" : "/ah sell <цена> [цена за стак]",
+                            NamedTextColor.YELLOW,
+                            TextDecoration.UNDERLINED
+                        ).clickEvent(ClickEvent.suggestCommand("/ah sell "))
+                    )
+            );
             return;
         }
 
