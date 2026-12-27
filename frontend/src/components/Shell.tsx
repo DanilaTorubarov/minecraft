@@ -9,7 +9,7 @@ import SettingsPanes from './SettingsPanes'
 import DesktopWindow from './DesktopWindow'
 import LiveWallpaper from './LiveWallpaper'
 import ClickWaves from './ClickWaves'
-import PlayerApp from './PlayerApp'
+import PlayerApp, { type PlayerTab } from './PlayerApp'
 import PlayerHead from './PlayerHead'
 import JoinGuide from './JoinGuide'
 import { useStatistics } from '../lib/useStatistics'
@@ -46,7 +46,7 @@ import LeaderboardsPage from '../pages/LeaderboardsPage'
 import ReportsPage from '../pages/ReportsPage'
 import NewsPage from '../pages/NewsPage'
 import stickyNotesIcon from '../assets/icons/vista-sticky-notes.webp'
-import PlayerProfilePage from '../pages/PlayerProfilePage'
+import PlayerProfilePage, { type PlayerProfileTab } from '../pages/PlayerProfilePage'
 import GuidePage from '../pages/GuidePage'
 import TroutWindow from './TroutWindow'
 import { dismissOnboardingBanner, readOnboardingState, writeOnboardingState } from '../lib/onboarding'
@@ -154,6 +154,8 @@ function Shell() {
   const [activations, setActivations] = useState<Record<DesktopWindowId, number>>(INITIAL_ACTIVATIONS)
   const marketDock = useRef<HTMLButtonElement>(null)
   const [inventoryLaunch, setInventoryLaunch] = useState<{ uuid: string; activation: number } | null>(null)
+  const [playerTab, setPlayerTab] = useState<PlayerTab>('profile')
+  const [playerProfileTab, setPlayerProfileTab] = useState<PlayerProfileTab>('overview')
   const [profileTarget, setProfileTarget] = useState<{ identifier: string; activation: number } | null>(null)
   const [chatLaunch, setChatLaunch] = useState<{ id: string; activation: number } | null>(null)
   const [marketSearchLaunch, setMarketSearchLaunch] = useState<{ query: string; activation: number } | null>(null)
@@ -372,7 +374,7 @@ function Shell() {
 
   function openMarket() { openWindow('market') }
   function hideMarket() { hideWindow('market', marketDock) }
-  function openInventory(uuid: string) { openPlayer(uuid); setInventoryLaunch((current) => ({ uuid, activation: (current?.activation ?? 0) + 1 })) }
+  function openInventory(uuid: string) { setPlayerTab('inventory'); openPlayer(uuid); setInventoryLaunch((current) => ({ uuid, activation: (current?.activation ?? 0) + 1 })) }
 
   function openAccount() { openWindow('account') }
   function openSettings() { openWindow('settings') }
@@ -1240,6 +1242,10 @@ function Shell() {
           {user === null ? <div className="workspace stats-workspace"><main className="main"><div className="note"><p>{t('shell.playerLoginPrompt')}</p><button className="btn" onClick={() => { navigate('/login'); openAccount() }}>{t('account.login')}</button></div></main></div>
             : selectedPlayer ? statsAccounts.map((account) => <div key={`${user.id}-${account.uuid}`} className="player-account-content" hidden={account.uuid !== selectedPlayer.uuid}>
               <PlayerApp inventoryLaunch={inventoryLaunch?.uuid === account.uuid ? inventoryLaunch.activation : 0} account={account} stats={stats} loadError={loadError} onRetry={retry} onSelectAccount={openPlayer} open={playerOpen && account.uuid === selectedPlayer.uuid}
+                page={playerTab}
+                onSelectPage={setPlayerTab}
+                profileTab={playerProfileTab}
+                onProfileTabChange={setPlayerProfileTab}
                 onGoToAccount={() => { navigate('/cabinet', { replace: true }); openAccount() }}
                 onOpenMarketplace={openMarket}
                 onOpenMarketplaceSeller={openMarketplaceSeller}
