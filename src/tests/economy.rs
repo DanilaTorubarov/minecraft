@@ -1983,3 +1983,36 @@ async fn a_balance_edit_never_overwrites_coins_earned_meanwhile() -> TestResult 
     assert_eq!(coins_of(&pool, &uuid).await?, 1600);
     drop_budget_pool(admin, pool, schema).await
 }
+
+#[tokio::test]
+async fn newcomer_bootstrap_scales_daily_budget_by_eligible_newcomers() -> TestResult {
+    let (admin, pool, schema) = isolated_budget_pool().await?;
+    // Simulate a freshly launched server (active_ema = 0) with 4 eligible newcomers from yesterday.
+    sqlx::query("DELETE FROM economy_allowances WHERE day = current_date").execute(&pool).await?;
+    sqlx::query("DELETE FROM economy_budgets WHERE day = current_date").execute(&pool).await?;
+    sqlx::query("DELETE FROM economy_reviews WHERE day = current_date").execute(&pool).await?;
+    sqlx::query("UPDATE economy_policy SET active_ema = 0, money_ema = 0, issuance_budget = 0 WHERE singleton")
+        .execute(&pool).await?;
+
+    for i in 0..4 {
+        let uuid = test_uuid(&format!("boot-newcomer-{i}-{}", random_ip()));
+        sqlx::query("INSERT INTO economy_players(uuid, starter_granted_at) VALUES($1, now() - interval '1 day')")
+            .bind(&uuid).execute(&pool).await?;
+        sqlx::query("INSERT INTO economy_activity(uuid, day, active_seconds) VALUES($1, current_date - 1, 600)")
+            .bind(&uuid).execute(&pool).await?;
+    }
+
+    review_economy(&pool).await.map_err(|s| format!("review_economy returned {s}"))?;
+
+    let (budget, eligible): (i64, i64) = sqlx::query_as("SELECT budget, eligible FROM economy_budgets WHERE day = current_date")
+        .fetch_one(&pool).await?;
+    assert_eq!(eligible, 4);
+    assert_eq!(budget, 4 * ECONOMY_NEWCOMER_MIN_ALLOWANCE);
+
+    let allowances: Vec<i64> = sqlx::query_scalar("SELECT allowance FROM economy_allowances WHERE day = current_date")
+        .fetch_all(&pool).await?;
+    assert_eq!(allowances.len(), 4);
+    assert!(allowances.iter().all(|&a| a == ECONOMY_NEWCOMER_MIN_ALLOWANCE));
+
+    drop_budget_pool(admin, pool, schema).await
+}

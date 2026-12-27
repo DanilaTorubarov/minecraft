@@ -499,7 +499,9 @@ pub(crate) async fn review_economy_tx(
             / 7)
         .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
     let automation = std::env::var("ECONOMY_AUTOMATION").as_deref() != Ok("false");
-    let budget = if automation {
+    let newcomers: Vec<bool> = cohort.iter().map(|r| r.get("newcomer")).collect();
+    let newcomer_count = newcomers.iter().filter(|&&n| n).count() as i64;
+    let raw_budget = if automation {
         daily_issuance_budget(
             next,
             burn_ema,
@@ -513,10 +515,17 @@ pub(crate) async fn review_economy_tx(
             .get::<i64, _>("issuance_budget")
             .min(cohort.len() as i64 * ECONOMY_MAX_ALLOWANCE)
     };
+    // On a freshly launched server (active_ema == 0), fund the daily pool for every
+    // eligible newcomer's guaranteed minimum allowance instead of leaving budget at 0.
+    let newcomer_floor = newcomer_count.saturating_mul(ECONOMY_NEWCOMER_MIN_ALLOWANCE);
+    let budget = if next.active_ema == 0 {
+        raw_budget.max(newcomer_floor)
+    } else {
+        raw_budget
+    };
     let inserted=sqlx::query("INSERT INTO economy_budgets(day,budget,eligible,previous_grants,burn_ema) VALUES(current_date,$1,$2,$3,$4) ON CONFLICT DO NOTHING")
         .bind(budget).bind(cohort.len() as i64).bind(grants).bind(burn_ema).execute(&mut **tx).await.map_err(|e| market_db(e))?.rows_affected();
     if inserted > 0 {
-        let newcomers: Vec<bool> = cohort.iter().map(|r| r.get("newcomer")).collect();
         let rotation: i64 =
             sqlx::query_scalar("SELECT (extract(epoch FROM current_date)/86400)::bigint")
                 .fetch_one(&mut **tx)
