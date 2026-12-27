@@ -47,6 +47,32 @@ pub(crate) struct PublicClanView {
     pub(crate) next_level_xp: Option<i64>,
     #[serde(default)]
     pub(crate) next_level_cost: Option<i64>,
+    #[serde(default)]
+    pub(crate) friendly_fire: bool,
+    #[serde(default)]
+    pub(crate) war_kills: i32,
+    #[serde(default)]
+    pub(crate) war_deaths: i32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub(crate) struct ClanWarRequestView {
+    pub(crate) id: String,
+    pub(crate) direction: String, // "incoming" | "outgoing"
+    pub(crate) other_clan_id: String,
+    pub(crate) other_clan_tag: String,
+    pub(crate) other_clan_name: String,
+    pub(crate) created_at: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub(crate) struct ClanWarKillView {
+    pub(crate) id: i64,
+    pub(crate) killer_clan_tag: String,
+    pub(crate) victim_clan_tag: String,
+    pub(crate) killer_username: String,
+    pub(crate) victim_username: String,
+    pub(crate) created_at: String,
 }
 
 fn default_clan_level() -> i32 { 1 }
@@ -197,6 +223,10 @@ pub(crate) struct MyClanResponse {
     pub(crate) pending_invites: Vec<ClanInviteView>,
     #[serde(default)]
     pub(crate) quests: Vec<ClanQuestView>,
+    #[serde(default)]
+    pub(crate) war_requests: Vec<ClanWarRequestView>,
+    #[serde(default)]
+    pub(crate) war_kills_log: Vec<ClanWarKillView>,
 }
 
 pub(crate) async fn list_public_clans(
@@ -206,7 +236,8 @@ pub(crate) async fn list_public_clans(
         "SELECT c.id::text AS id, c.tag, c.name, c.description, c.leader_uuid, c.leader_username,
                 (SELECT count(*) FROM clan_members WHERE clan_id = c.id) AS member_count,
                 c.coins, c.created_at::text AS created_at,
-                c.level, c.xp, c.tag_color, c.announcement, c.avatar_data_url
+                c.level, c.xp, c.tag_color, c.announcement, c.avatar_data_url,
+                c.friendly_fire, c.war_kills, c.war_deaths
          FROM clans c
          ORDER BY c.level DESC, c.xp DESC, c.coins DESC, c.created_at ASC
          LIMIT 100"
@@ -241,6 +272,9 @@ pub(crate) async fn list_public_clans(
             quest_bonus_pct: spec.quest_bonus_pct,
             next_level_xp: next.map(|n| n.xp_required),
             next_level_cost: next.map(|n| n.upgrade_cost),
+            friendly_fire: r.get("friendly_fire"),
+            war_kills: r.get("war_kills"),
+            war_deaths: r.get("war_deaths"),
         }
     }).collect();
 
@@ -285,7 +319,8 @@ pub(crate) async fn get_my_clan(
             "SELECT id::text AS id, tag, name, description, leader_uuid, leader_username,
                     (SELECT count(*) FROM clan_members WHERE clan_id = clans.id) AS member_count,
                     coins, home_world, home_x, home_y, home_z, home_yaw, home_pitch, created_at::text AS created_at,
-                    level, xp, tag_color, announcement, avatar_data_url
+                    level, xp, tag_color, announcement, avatar_data_url,
+                    friendly_fire, war_kills, war_deaths
              FROM clans WHERE id = $1::uuid"
         )
         .bind(&clan_id_str)
@@ -327,6 +362,9 @@ pub(crate) async fn get_my_clan(
             quest_bonus_pct: spec.quest_bonus_pct,
             next_level_xp: next.map(|n| n.xp_required),
             next_level_cost: next.map(|n| n.upgrade_cost),
+            friendly_fire: clan_row.get("friendly_fire"),
+            war_kills: clan_row.get("war_kills"),
+            war_deaths: clan_row.get("war_deaths"),
         };
 
         let home: Option<ClanHomeView> = match (
@@ -506,6 +544,51 @@ pub(crate) async fn get_my_clan(
             created_at: r.get("created_at"),
         }).collect();
 
+        let wr_rows = sqlx::query(
+            "SELECT wr.id::text AS id,
+                    CASE WHEN wr.target_clan_id = $1::uuid THEN 'incoming' ELSE 'outgoing' END AS direction,
+                    CASE WHEN wr.target_clan_id = $1::uuid THEN wr.challenger_clan_id::text ELSE wr.target_clan_id::text END AS other_clan_id,
+                    c.tag AS other_clan_tag, c.name AS other_clan_name, wr.created_at::text AS created_at
+             FROM clan_war_requests wr
+             JOIN clans c ON c.id = CASE WHEN wr.target_clan_id = $1::uuid THEN wr.challenger_clan_id ELSE wr.target_clan_id END
+             WHERE (wr.target_clan_id = $1::uuid OR wr.challenger_clan_id = $1::uuid) AND wr.status = 'pending'
+             ORDER BY wr.created_at DESC"
+        )
+        .bind(&clan_id_str)
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+        let war_requests = wr_rows.into_iter().map(|r| ClanWarRequestView {
+            id: r.get("id"),
+            direction: r.get("direction"),
+            other_clan_id: r.get("other_clan_id"),
+            other_clan_tag: r.get("other_clan_tag"),
+            other_clan_name: r.get("other_clan_name"),
+            created_at: r.get("created_at"),
+        }).collect();
+
+        let wk_rows = sqlx::query(
+            "SELECT wk.id, kc.tag AS killer_clan_tag, vc.tag AS victim_clan_tag,
+                    wk.killer_username, wk.victim_username, wk.created_at::text AS created_at
+             FROM clan_war_kills wk
+             JOIN clans kc ON kc.id = wk.killer_clan_id
+             JOIN clans vc ON vc.id = wk.victim_clan_id
+             WHERE wk.killer_clan_id = $1::uuid OR wk.victim_clan_id = $1::uuid
+             ORDER BY wk.id DESC LIMIT 25"
+        )
+        .bind(&clan_id_str)
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+        let war_kills_log = wk_rows.into_iter().map(|r| ClanWarKillView {
+            id: r.get("id"),
+            killer_clan_tag: r.get("killer_clan_tag"),
+            victim_clan_tag: r.get("victim_clan_tag"),
+            killer_username: r.get("killer_username"),
+            victim_username: r.get("victim_username"),
+            created_at: r.get("created_at"),
+        }).collect();
+
         return Ok(Json(MyClanResponse {
             in_clan: true,
             clan: Some(clan),
@@ -520,6 +603,8 @@ pub(crate) async fn get_my_clan(
             treasury_logs,
             pending_invites: Vec::new(),
             quests,
+            war_requests,
+            war_kills_log,
         }));
     }
 
@@ -564,6 +649,8 @@ pub(crate) async fn get_my_clan(
         treasury_logs: Vec::new(),
         pending_invites: invites,
         quests: Vec::new(),
+        war_requests: Vec::new(),
+        war_kills_log: Vec::new(),
     }))
 }
 
@@ -1611,6 +1698,7 @@ pub(crate) struct UpdateClanSettingsRequest {
     pub(crate) description: Option<String>,
     pub(crate) announcement: Option<String>,
     pub(crate) tag_color: Option<String>,
+    pub(crate) friendly_fire: Option<bool>,
 }
 
 pub(crate) async fn update_clan_settings(
@@ -1642,8 +1730,8 @@ pub(crate) async fn update_clan_settings(
         return Err(StatusCode::FORBIDDEN);
     }
 
-    let (level, cur_desc, cur_ann, cur_color): (i32, String, String, String) = sqlx::query_as(
-        "SELECT level, description, announcement, tag_color FROM clans WHERE id = $1::uuid"
+    let (level, cur_desc, cur_ann, cur_color, cur_ff): (i32, String, String, String, bool) = sqlx::query_as(
+        "SELECT level, description, announcement, tag_color, friendly_fire FROM clans WHERE id = $1::uuid"
     )
     .bind(&clan_id)
     .fetch_one(&pool)
@@ -1666,13 +1754,16 @@ pub(crate) async fn update_clan_settings(
         return Err(StatusCode::FORBIDDEN);
     }
 
+    let next_ff = body.friendly_fire.unwrap_or(cur_ff);
+
     sqlx::query(
-        "UPDATE clans SET description = $1, announcement = $2, tag_color = $3, updated_at = now()
-         WHERE id = $4::uuid"
+        "UPDATE clans SET description = $1, announcement = $2, tag_color = $3, friendly_fire = $4, updated_at = now()
+         WHERE id = $5::uuid"
     )
     .bind(next_desc)
     .bind(next_ann)
     .bind(next_color)
+    .bind(next_ff)
     .bind(&clan_id)
     .execute(&pool)
     .await
@@ -1756,4 +1847,192 @@ pub(crate) async fn delete_clan_avatar(
         .await
         .map_err(|e| internal_error(e))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Phase 2: Mutual War Requests & War Kill Log -----------------------------
+
+pub(crate) async fn accept_clan_war_request(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(request_id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let caller: Option<(String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (my_clan_id, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+    let req: Option<(String, String)> = sqlx::query_as(
+        "SELECT challenger_clan_id::text, target_clan_id::text
+         FROM clan_war_requests
+         WHERE id = $1::uuid AND status = 'pending' FOR UPDATE"
+    )
+    .bind(&request_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (challenger_id, target_id) = req.ok_or(StatusCode::NOT_FOUND)?;
+    if target_id != my_clan_id {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let (c1, c2) = if challenger_id < target_id {
+        (&challenger_id, &target_id)
+    } else {
+        (&target_id, &challenger_id)
+    };
+    sqlx::query("UPDATE clan_war_requests SET status = 'accepted' WHERE id = $1::uuid")
+        .bind(&request_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    sqlx::query(
+        "INSERT INTO clan_relations (clan_id_1, clan_id_2, status, initiated_by)
+         VALUES ($1::uuid, $2::uuid, 'war', $3::uuid)
+         ON CONFLICT (clan_id_1, clan_id_2) DO UPDATE SET status = 'war', initiated_by = EXCLUDED.initiated_by"
+    )
+    .bind(c1)
+    .bind(c2)
+    .bind(&challenger_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    Ok(StatusCode::OK)
+}
+
+pub(crate) async fn decline_clan_war_request(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+    Path(request_id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT uuid FROM minecraft_accounts WHERE user_id = $1"
+    )
+    .bind(user_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let caller: Option<(String, String)> = sqlx::query_as(
+        "SELECT clan_id::text, role FROM clan_members WHERE uuid = ANY($1::text[]) LIMIT 1"
+    )
+    .bind(&linked)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let (my_clan_id, role) = caller.ok_or(StatusCode::FORBIDDEN)?;
+    if role != "leader" && role != "officer" {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let updated = sqlx::query(
+        "UPDATE clan_war_requests SET status = 'declined'
+         WHERE id = $1::uuid AND status = 'pending' AND (target_clan_id = $2::uuid OR challenger_clan_id = $2::uuid)"
+    )
+    .bind(&request_id)
+    .bind(&my_clan_id)
+    .execute(&pool)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if updated.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct InternalWarKillInput {
+    pub(crate) killer_uuid: String,
+    pub(crate) killer_username: String,
+    pub(crate) victim_uuid: String,
+    pub(crate) victim_username: String,
+}
+
+pub(crate) async fn internal_record_war_kill(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    Json(body): Json<InternalWarKillInput>,
+) -> Result<StatusCode, StatusCode> {
+    require_service_token(&headers)?;
+    let killer_uuid = body.killer_uuid.trim().to_ascii_lowercase();
+    let victim_uuid = body.victim_uuid.trim().to_ascii_lowercase();
+    if !is_uuid(&killer_uuid) || !is_uuid(&victim_uuid) || killer_uuid == victim_uuid {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+    let killer_clan: Option<String> = sqlx::query_scalar(
+        "SELECT clan_id::text FROM clan_members WHERE lower(uuid) = $1 LIMIT 1"
+    )
+    .bind(&killer_uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    let victim_clan: Option<String> = sqlx::query_scalar(
+        "SELECT clan_id::text FROM clan_members WHERE lower(uuid) = $1 LIMIT 1"
+    )
+    .bind(&victim_uuid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    let (kc, vc) = match (killer_clan, victim_clan) {
+        (Some(k), Some(v)) if k != v => (k, v),
+        _ => return Ok(StatusCode::NO_CONTENT),
+    };
+
+    let (c1, c2) = if kc < vc { (&kc, &vc) } else { (&vc, &kc) };
+    let at_war: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM clan_relations WHERE clan_id_1 = $1::uuid AND clan_id_2 = $2::uuid AND status = 'war')"
+    )
+    .bind(c1)
+    .bind(c2)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+    if !at_war {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+
+    sqlx::query(
+        "INSERT INTO clan_war_kills (killer_clan_id, victim_clan_id, killer_uuid, killer_username, victim_uuid, victim_username)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)"
+    )
+    .bind(&kc)
+    .bind(&vc)
+    .bind(&killer_uuid)
+    .bind(body.killer_username.trim())
+    .bind(&victim_uuid)
+    .bind(body.victim_username.trim())
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal_error(e))?;
+
+    sqlx::query("UPDATE clans SET war_kills = war_kills + 1, xp = xp + 10, updated_at = now() WHERE id = $1::uuid")
+        .bind(&kc)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+    sqlx::query("UPDATE clans SET war_deaths = war_deaths + 1, updated_at = now() WHERE id = $1::uuid")
+        .bind(&vc)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+    tx.commit().await.map_err(|e| internal_error(e))?;
+    Ok(StatusCode::OK)
 }

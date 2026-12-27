@@ -62,6 +62,62 @@ final class Clans {
                 && isSameClan(playerUuid, primary.ownerUuid);
     }
 
+    public boolean isFriendlyFireBlocked(UUID attacker, UUID victim) {
+        if (attacker == null || victim == null || attacker.equals(victim)) return false;
+        UUID c1Id = playerToClanId.get(attacker);
+        UUID c2Id = playerToClanId.get(victim);
+        if (c1Id == null || c2Id == null) return false;
+        ClanCacheEntry c1 = clansById.get(c1Id);
+        ClanCacheEntry c2 = clansById.get(c2Id);
+        if (c1 == null || c2 == null) return false;
+        if (c1Id.equals(c2Id)) {
+            return !c1.friendlyFire();
+        }
+        boolean allied = c1.allies().contains(c2.tag()) || c2.allies().contains(c1.tag());
+        return allied && !c1.friendlyFire() && !c2.friendlyFire();
+    }
+
+    public boolean areClansAtWar(UUID a, UUID b) {
+        if (a == null || b == null || a.equals(b)) return false;
+        UUID c1Id = playerToClanId.get(a);
+        UUID c2Id = playerToClanId.get(b);
+        if (c1Id == null || c2Id == null || c1Id.equals(c2Id)) return false;
+        ClanCacheEntry c1 = clansById.get(c1Id);
+        ClanCacheEntry c2 = clansById.get(c2Id);
+        if (c1 == null || c2 == null) return false;
+        return c1.wars().contains(c2.tag()) || c2.wars().contains(c1.tag());
+    }
+
+    void recordWarKillAsync(Player killer, Player victim) {
+        if (killer == null || victim == null) return;
+        UUID kId = killer.getUniqueId();
+        UUID vId = victim.getUniqueId();
+        if (!areClansAtWar(kId, vId)) return;
+        ClanCacheEntry kc = clansById.get(playerToClanId.get(kId));
+        ClanCacheEntry vc = clansById.get(playerToClanId.get(vId));
+        if (kc == null || vc == null) return;
+
+        String kName = killer.getName();
+        String vName = victim.getName();
+        for (Player online : plugin.getServer().getOnlinePlayers()) {
+            UUID oid = online.getUniqueId();
+            if (kc.members().contains(oid) || vc.members().contains(oid)) {
+                online.sendMessage(plugin.languages.tr(online,
+                    "§c[Война] §e[" + kc.tag() + "] " + kName + " §7убил §e[" + vc.tag() + "] " + vName + " §a(+10 XP)",
+                    "§c[War] §e[" + kc.tag() + "] " + kName + " §7eliminated §e[" + vc.tag() + "] " + vName + " §a(+10 XP)"));
+            }
+        }
+        String payload = String.format(Locale.ROOT,
+            "{\"killer_uuid\":\"%s\",\"killer_username\":\"%s\",\"victim_uuid\":\"%s\",\"victim_username\":\"%s\"}",
+            kId, kName, vId, vName);
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                plugin.post(plugin.internalBase + "/clans/war-kill", payload, plugin.requestTimeout);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     void syncClans() {
         if (plugin.internalBase == null || plugin.internalBase.isBlank() || plugin.serviceToken == null || plugin.serviceToken.isBlank()) return;
         try {
@@ -114,9 +170,10 @@ final class Clans {
                     if (c.has("wars")) {
                         for (var w : c.getAsJsonArray("wars")) wars.add(w.getAsString());
                     }
+                    boolean friendlyFire = c.has("friendly_fire") && !c.get("friendly_fire").isJsonNull() && c.get("friendly_fire").getAsBoolean();
 
                     ClanCacheEntry entry = new ClanCacheEntry(
-                        clanId, tag, name, leaderUuid, coins, home, members, allies, truces, wars
+                        clanId, tag, name, leaderUuid, coins, home, members, allies, truces, wars, friendlyFire
                     );
                     newClans.put(clanId, entry);
                     newTagToId.put(tag.toUpperCase(Locale.ROOT), clanId);

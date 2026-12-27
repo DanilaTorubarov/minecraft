@@ -210,6 +210,32 @@ final class PvpCombat implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onClanFriendlyFire(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim) || !plugin.isAuthenticated(victim)) {
+            return;
+        }
+        Player attacker = resolvePlayerAttacker(event.getDamager());
+        if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId()) || !plugin.isAuthenticated(attacker)) {
+            return;
+        }
+        if (plugin.clans.isFriendlyFireBlocked(attacker.getUniqueId(), victim.getUniqueId())) {
+            event.setCancelled(true);
+            plugin.hud.notice(attacker, plugin.languages.tr(attacker,
+                "§b[Клан] §7Огонь по соклановцам и союзникам выключен.",
+                "§b[Clan] §7Friendly fire with clanmates & allies is disabled."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onClanWarDeath(org.bukkit.event.entity.PlayerDeathEvent event) {
+        Player victim = event.getEntity();
+        Player killer = victim.getKiller();
+        if (killer != null && !killer.getUniqueId().equals(victim.getUniqueId())) {
+            plugin.clans.recordWarKillAsync(killer, victim);
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPvpDamage(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player victim) || !plugin.isAuthenticated(victim)) {

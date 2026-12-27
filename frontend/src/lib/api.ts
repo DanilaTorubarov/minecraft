@@ -1980,6 +1980,27 @@ export type PublicClan = {
   quest_bonus_pct?: number
   next_level_xp?: number | null
   next_level_cost?: number | null
+  friendly_fire?: boolean
+  war_kills?: number
+  war_deaths?: number
+}
+
+export type ClanWarRequest = {
+  id: string
+  direction: 'incoming' | 'outgoing'
+  other_clan_id: string
+  other_clan_tag: string
+  other_clan_name: string
+  created_at: string
+}
+
+export type ClanWarKill = {
+  id: number
+  killer_clan_tag: string
+  victim_clan_tag: string
+  killer_username: string
+  victim_username: string
+  created_at: string
 }
 
 export type ClanMember = {
@@ -2057,6 +2078,8 @@ export type MyClanData = {
   treasury_logs: ClanTreasuryLog[]
   pending_invites: ClanInvite[]
   quests?: ClanQuest[]
+  war_requests?: ClanWarRequest[]
+  war_kills_log?: ClanWarKill[]
 }
 
 export async function getPublicClans(): Promise<PublicClan[]> {
@@ -2145,8 +2168,19 @@ export async function updateClanSettings(input: {
   description?: string
   announcement?: string
   tag_color?: string
+  friendly_fire?: boolean
 }): Promise<void> {
   const response = await send('PATCH', '/api/clans/settings', input)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function acceptClanWarRequest(requestId: string): Promise<void> {
+  const response = await send('POST', `/api/clans/war/${encodeURIComponent(requestId)}/accept`)
+  if (!response.ok) throw new ApiError(response.status)
+}
+
+export async function declineClanWarRequest(requestId: string): Promise<void> {
+  const response = await send('POST', `/api/clans/war/${encodeURIComponent(requestId)}/decline`)
   if (!response.ok) throw new ApiError(response.status)
 }
 

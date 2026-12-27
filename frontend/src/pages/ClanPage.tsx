@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   acceptClanInvite,
+  acceptClanWarRequest,
   createClan,
   declineClanInvite,
+  declineClanWarRequest,
   deleteClanAvatar,
   depositClanBank,
   disbandClan,
@@ -80,6 +82,8 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const [editDesc, setEditDesc] = useState('')
   const [editAnn, setEditAnn] = useState('')
   const [editTagColor, setEditTagColor] = useState('default')
+  const [editFriendlyFire, setEditFriendlyFire] = useState(false)
+  const [warActionBusy, setWarActionBusy] = useState<string | null>(null)
   const [settingsSeededFor, setSettingsSeededFor] = useState('')
   const clanAvatarInputRef = useRef<HTMLInputElement>(null)
 
@@ -353,12 +357,13 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
   const nextXp = clan?.next_level_xp ?? null
   const nextCost = clan?.next_level_cost ?? null
   const canUpgrade = Boolean(clan && isOfficerOrLeader && nextXp !== null && nextCost !== null && clanXp >= nextXp && clan.coins >= nextCost)
-  const settingsSeedKey = clan ? `${clan.id}:${clan.description}:${clan.announcement ?? ''}:${clan.tag_color ?? 'default'}` : ''
+  const settingsSeedKey = clan ? `${clan.id}:${clan.description}:${clan.announcement ?? ''}:${clan.tag_color ?? 'default'}:${Boolean(clan.friendly_fire)}` : ''
   if (settingsSeedKey && settingsSeedKey !== settingsSeededFor && activeTab !== 'settings') {
     setSettingsSeededFor(settingsSeedKey)
     setEditDesc(clan?.description ?? '')
     setEditAnn(clan?.announcement ?? '')
     setEditTagColor(clan?.tag_color ?? 'default')
+    setEditFriendlyFire(Boolean(clan?.friendly_fire))
   }
 
   // Filtered public clans
@@ -767,6 +772,107 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                   </button>
                 )}
               </div>
+
+              {/* War Scoreboard & Friendly Fire Summary */}
+              <div className="clan-perk-grid">
+                <div className="clan-perk-tile">
+                  <strong>{clan.war_kills ?? 0}</strong>
+                  <span>{ru ? 'Убийств в войнах' : 'War kills'}</span>
+                </div>
+                <div className="clan-perk-tile">
+                  <strong>{clan.war_deaths ?? 0}</strong>
+                  <span>{ru ? 'Смертей в войнах' : 'War deaths'}</span>
+                </div>
+                <div className="clan-perk-tile">
+                  <strong>{clan.friendly_fire ? (ru ? 'Вкл' : 'On') : (ru ? 'Выкл' : 'Off')}</strong>
+                  <span>{ru ? 'Огонь по своим' : 'Friendly fire'}</span>
+                </div>
+              </div>
+
+              {/* Pending Mutual War Challenges */}
+              {(clanData.war_requests ?? []).length > 0 && (
+                <section className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    {ru ? 'Запросы на войну (по обоюдному согласию)' : 'Pending war requests (mutual opt-in)'}
+                  </strong>
+                  {(clanData.war_requests ?? []).map((wr) => (
+                    <div key={wr.id} className="split-row" style={{ alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 13 }}>
+                        <strong>[{wr.other_clan_tag}]</strong> {wr.other_clan_name}{' '}
+                        <span className="aero-badge" data-tone={wr.direction === 'incoming' ? 'warn' : 'info'}>
+                          {wr.direction === 'incoming'
+                            ? (ru ? 'Входящий вызов' : 'Incoming')
+                            : (ru ? 'Ожидает ответа' : 'Outgoing')}
+                        </span>
+                      </span>
+                      {isOfficerOrLeader && (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {wr.direction === 'incoming' && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              disabled={warActionBusy === wr.id}
+                              onClick={async () => {
+                                setWarActionBusy(wr.id)
+                                try {
+                                  await acceptClanWarRequest(wr.id)
+                                  await reloadClan()
+                                  setSuccessMsg(ru ? `Война с [${wr.other_clan_tag}] началась!` : `War with [${wr.other_clan_tag}] started!`)
+                                } catch {
+                                  setError(ru ? 'Не удалось принять вызов.' : 'Could not accept war request.')
+                                } finally {
+                                  setWarActionBusy(null)
+                                }
+                              }}
+                            >
+                              {ru ? 'Принять' : 'Accept'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={warActionBusy === wr.id}
+                            onClick={async () => {
+                              setWarActionBusy(wr.id)
+                              try {
+                                await declineClanWarRequest(wr.id)
+                                await reloadClan()
+                              } catch {
+                                setError(ru ? 'Не удалось отменить запрос.' : 'Could not decline war request.')
+                              } finally {
+                                setWarActionBusy(null)
+                              }
+                            }}
+                          >
+                            {wr.direction === 'incoming' ? (ru ? 'Отклонить' : 'Decline') : (ru ? 'Отменить' : 'Cancel')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              {/* War Kill Scoreboard Log */}
+              {(clanData.war_kills_log ?? []).length > 0 && (
+                <section className="aero-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    {ru ? 'Журнал убийств в войнах' : 'Recent war kills'}
+                  </strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {(clanData.war_kills_log ?? []).map((wk) => (
+                      <div key={wk.id} className="split-row" style={{ fontSize: 12.5 }}>
+                        <span>
+                          <strong>[{wk.killer_clan_tag}] {displayPlayerName(wk.killer_username)}</strong>
+                          {' → '}
+                          [{wk.victim_clan_tag}] {displayPlayerName(wk.victim_username)}
+                        </span>
+                        <span className="muted">{formatDateTime(locale, wk.created_at)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {/* Allies Row */}
               <section
@@ -1206,6 +1312,19 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                     </div>
                   </div>
 
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={editFriendlyFire}
+                      onChange={(e) => setEditFriendlyFire(e.target.checked)}
+                    />
+                    <span>
+                      {ru
+                        ? 'Разрешить огонь по соклановцам и союзникам (Friendly Fire)'
+                        : 'Allow friendly fire between clanmates & allies'}
+                    </span>
+                  </label>
+
                   <div>
                     <button
                       type="button"
@@ -1220,6 +1339,7 @@ export default function ClanPage({ visible, onOpenMap, onOpenProfile }: Props) {
                             description: editDesc,
                             announcement: clanLevel >= 2 ? editAnn : undefined,
                             tag_color: editTagColor,
+                            friendly_fire: editFriendlyFire,
                           })
                           await reloadClan()
                           setSuccessMsg(ru ? 'Настройки клана сохранены.' : 'Clan settings saved.')

@@ -186,3 +186,89 @@ async fn two_clans_progression_quests_upgrade_and_customization_flow() -> TestRe
     delete_user(&pool, &email_b).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn mutual_clan_war_requests_kill_scoreboard_and_friendly_fire() -> TestResult {
+    let pool = connect().await?;
+    let id = random_ip();
+    let suffix = format!("{:03}", (id.bytes().fold(0u32, |a, b| a.wrapping_add(b as u32)).wrapping_mul(7)) % 900 + 100);
+    let tag_a = format!("W{suffix}");
+    let tag_b = format!("X{suffix}");
+
+    let (email_a, cookie_a) = fresh_user(&pool).await?;
+    let (email_b, cookie_b) = fresh_user(&pool).await?;
+    let uuid_a = test_uuid(&format!("war-a-{id}"));
+    let uuid_b = test_uuid(&format!("war-b-{id}"));
+
+    let code_a = start_code(&pool, &cookie_a).await?;
+    claim(&pool, &code_a, &uuid_a, "WarLeadA").await?;
+    let code_b = start_code(&pool, &cookie_b).await?;
+    claim(&pool, &code_b, &uuid_b, "WarLeadB").await?;
+
+    let _ = send(&pool, "POST", "/api/clans/create", Some(&cookie_a), Some(serde_json::json!({
+        "tag": tag_a, "name": format!("WarA {suffix}"), "description": "war test a"
+    }))).await?;
+    let _ = send(&pool, "POST", "/api/clans/create", Some(&cookie_b), Some(serde_json::json!({
+        "tag": tag_b, "name": format!("WarB {suffix}"), "description": "war test b"
+    }))).await?;
+
+    // 1. Default friendly_fire is false; toggle true for clan A
+    let my_a0 = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
+    assert_eq!(my_a0["clan"]["friendly_fire"], false);
+    let ff_ok = send(&pool, "PATCH", "/api/clans/settings", Some(&cookie_a), Some(serde_json::json!({ "friendly_fire": true }))).await?;
+    assert_eq!(ff_ok.status(), StatusCode::OK);
+    let my_a1 = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
+    assert_eq!(my_a1["clan"]["friendly_fire"], true);
+
+    // 2. Clan A declares war on B -> 202 pending mutual opt-in (NOT active yet)
+    let req_war = send(&pool, "POST", "/api/clans/relation", Some(&cookie_a), Some(serde_json::json!({
+        "target_tag": tag_b, "status": "war"
+    }))).await?;
+    assert_eq!(req_war.status(), StatusCode::ACCEPTED);
+
+    let my_b_pending = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_b)).await?).await?;
+    let reqs = my_b_pending["war_requests"].as_array().expect("war_requests");
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0]["direction"], "incoming");
+    let req_id = reqs[0]["id"].as_str().unwrap().to_string();
+
+    // Challenger cannot accept its own request (403)
+    let self_acc = send(&pool, "POST", &format!("/api/clans/war/{req_id}/accept"), Some(&cookie_a), None).await?;
+    assert_eq!(self_acc.status(), StatusCode::FORBIDDEN);
+
+    // Target accepts -> war becomes active
+    let acc = send(&pool, "POST", &format!("/api/clans/war/{req_id}/accept"), Some(&cookie_b), None).await?;
+    assert_eq!(acc.status(), StatusCode::OK);
+
+    // 3. Record war kill via internal plugin endpoint
+    let xp_before = my_a1["clan"]["xp"].as_i64().unwrap_or(0);
+    let kill_res = post_internal(
+        &pool,
+        "/internal/clans/war-kill",
+        Some(&test_service_token()),
+        serde_json::json!({
+            "killer_uuid": uuid_a,
+            "killer_username": "WarLeadA",
+            "victim_uuid": uuid_b,
+            "victim_username": "WarLeadB"
+        }),
+        "127.0.0.1",
+    ).await?;
+    assert_eq!(kill_res.status(), StatusCode::OK);
+
+    let my_a_after = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_a)).await?).await?;
+    let my_b_after = body_json(get_with_cookie(&pool, "/api/clans/my", Some(&cookie_b)).await?).await?;
+    assert_eq!(my_a_after["clan"]["war_kills"], 1);
+    assert_eq!(my_b_after["clan"]["war_deaths"], 1);
+    assert!(my_a_after["clan"]["xp"].as_i64().unwrap_or(0) >= xp_before + 10);
+    assert_eq!(my_a_after["war_kills_log"].as_array().map(|a| a.len()), Some(1));
+
+    // Teardown
+    let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie_a), None).await;
+    let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie_b), None).await;
+    delete_player_stats(&pool, &uuid_a).await?;
+    delete_player_stats(&pool, &uuid_b).await?;
+    delete_user(&pool, &email_a).await?;
+    delete_user(&pool, &email_b).await?;
+    Ok(())
+}

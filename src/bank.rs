@@ -489,6 +489,62 @@ pub(crate) async fn set_clan_relation(
             .execute(&pool)
             .await
             .map_err(|e| internal_error(e))?;
+        sqlx::query(
+            "DELETE FROM clan_war_requests
+             WHERE (challenger_clan_id = $1::uuid AND target_clan_id = $2::uuid)
+                OR (challenger_clan_id = $2::uuid AND target_clan_id = $1::uuid)"
+        )
+        .bind(&my_clan_id)
+        .bind(&target_clan_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    } else if status == "war" {
+        // Mutual opt-in: if the target clan already challenged us, accept and activate the war!
+        let reverse_pending: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM clan_war_requests
+             WHERE challenger_clan_id = $1::uuid AND target_clan_id = $2::uuid AND status = 'pending'"
+        )
+        .bind(&target_clan_id)
+        .bind(&my_clan_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+
+        if let Some(req_id) = reverse_pending {
+            let mut tx = pool.begin().await.map_err(|e| internal_error(e))?;
+            sqlx::query("UPDATE clan_war_requests SET status = 'accepted' WHERE id = $1::uuid")
+                .bind(&req_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| internal_error(e))?;
+            sqlx::query(
+                "INSERT INTO clan_relations (clan_id_1, clan_id_2, status, initiated_by)
+                 VALUES ($1::uuid, $2::uuid, 'war', $3::uuid)
+                 ON CONFLICT (clan_id_1, clan_id_2) DO UPDATE SET status = 'war', initiated_by = EXCLUDED.initiated_by"
+            )
+            .bind(c1)
+            .bind(c2)
+            .bind(&target_clan_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal_error(e))?;
+            tx.commit().await.map_err(|e| internal_error(e))?;
+            return Ok(StatusCode::OK);
+        }
+
+        sqlx::query(
+            "INSERT INTO clan_war_requests (challenger_clan_id, target_clan_id, status, created_at)
+             VALUES ($1::uuid, $2::uuid, 'pending', now())
+             ON CONFLICT (challenger_clan_id, target_clan_id)
+             DO UPDATE SET status = 'pending', created_at = now()"
+        )
+        .bind(&my_clan_id)
+        .bind(&target_clan_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+        return Ok(StatusCode::ACCEPTED);
     } else {
         sqlx::query(
             "INSERT INTO clan_relations (clan_id_1, clan_id_2, status, initiated_by)
@@ -499,6 +555,16 @@ pub(crate) async fn set_clan_relation(
         .bind(c2)
         .bind(&status)
         .bind(&my_clan_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+        sqlx::query(
+            "DELETE FROM clan_war_requests
+             WHERE (challenger_clan_id = $1::uuid AND target_clan_id = $2::uuid)
+                OR (challenger_clan_id = $2::uuid AND target_clan_id = $1::uuid)"
+        )
+        .bind(&my_clan_id)
+        .bind(&target_clan_id)
         .execute(&pool)
         .await
         .map_err(|e| internal_error(e))?;
@@ -515,6 +581,7 @@ pub(crate) struct InternalClanSyncDto {
     pub(crate) name: String,
     pub(crate) leader_uuid: String,
     pub(crate) coins: i64,
+    pub(crate) friendly_fire: bool,
     pub(crate) home: Option<ClanHomeView>,
     pub(crate) members: Vec<InternalClanMemberDto>,
     pub(crate) allies: Vec<String>,
@@ -536,7 +603,7 @@ pub(crate) async fn internal_clans_sync(
     require_service_token(&headers)?;
 
     let clan_rows = sqlx::query(
-        "SELECT id::text AS id, tag, name, leader_uuid, coins,
+        "SELECT id::text AS id, tag, name, leader_uuid, coins, friendly_fire,
                 home_world, home_x, home_y, home_z, home_yaw, home_pitch
          FROM clans
          ORDER BY id ASC"
@@ -627,6 +694,7 @@ pub(crate) async fn internal_clans_sync(
             name: r.get("name"),
             leader_uuid: r.get("leader_uuid"),
             coins: r.get("coins"),
+            friendly_fire: r.get("friendly_fire"),
             home,
             members: members_by_clan.remove(&id).unwrap_or_default(),
             allies: allies_map.remove(&id).unwrap_or_default(),
