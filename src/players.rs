@@ -262,11 +262,15 @@ pub(crate) struct LeaderboardsQuery {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct LeaderboardEntry {
     pub rank: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
     pub uuid: String,
     pub username: String,
     pub value: i64,
     pub formatted: String,
     pub skin_hash: Option<String>,
+    #[serde(default)]
+    pub linked_count: i64,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -321,62 +325,167 @@ pub(crate) async fn get_leaderboards(
 ) -> Result<impl IntoResponse, StatusCode> {
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
     let cat_input = query.category.as_deref().unwrap_or("balance").to_lowercase();
-    let (cat_key, cat_label, sql) = match cat_input.as_str() {
+    let (cat_key, cat_label, sql): (&str, &str, &'static str) = match cat_input.as_str() {
         "playtime" | "time" => (
             "playtime",
             "Play Time",
-            "SELECT ps.uuid, ps.username, ps.play_seconds AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.play_seconds DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.play_seconds), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         "kills" | "mobs" => (
             "kills",
             "Mob Slayers",
-            "SELECT ps.uuid, ps.username, ps.mobs_killed AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.mobs_killed DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.mobs_killed), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         "mining" | "blocks" | "broken" => (
             "mining",
             "Master Miners",
-            "SELECT ps.uuid, ps.username, ps.blocks_broken AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.blocks_broken DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.blocks_broken), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         "placed" | "building" => (
             "placed",
             "Builders",
-            "SELECT ps.uuid, ps.username, ps.blocks_placed AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.blocks_placed DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.blocks_placed), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         "distance" | "travel" => (
             "distance",
             "Adventurers",
-            "SELECT ps.uuid, ps.username, ps.distance_cm AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.distance_cm DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.distance_cm), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         "advancements" | "achievements" => (
             "advancements",
             "Achievements",
-            "SELECT ps.uuid, ps.username, ps.advancements AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.advancements DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        COALESCE(SUM(ps.advancements), 0)::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
         _ => (
             "balance",
             "Wealth",
-            "SELECT ps.uuid, ps.username, ps.coins AS score, sk.texture_hash \
-             FROM player_stats ps \
-             LEFT JOIN player_skins sk ON sk.uuid = ps.uuid \
-             ORDER BY ps.coins DESC, ps.username ASC LIMIT $1",
+            "WITH user_agg AS ( \
+                 SELECT u.id AS user_id, u.login_displayed AS username, u.bank_coins, \
+                        COUNT(ma.uuid)::BIGINT AS linked_count, \
+                        (u.bank_coins + COALESCE(SUM(ps.coins), 0))::BIGINT AS score \
+                 FROM users u \
+                 LEFT JOIN minecraft_accounts ma ON ma.user_id = u.id \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 GROUP BY u.id, u.login_displayed, u.bank_coins \
+             ), primary_mc AS ( \
+                 SELECT DISTINCT ON (ma.user_id) ma.user_id, ma.uuid, sk.texture_hash \
+                 FROM minecraft_accounts ma \
+                 LEFT JOIN player_stats ps ON ps.uuid = ma.uuid \
+                 LEFT JOIN player_skins sk ON sk.uuid = ma.uuid \
+                 ORDER BY ma.user_id, COALESCE(ps.play_seconds, 0) DESC, ma.linked_at ASC, ma.uuid ASC \
+             ) \
+             SELECT ua.user_id, COALESCE(pm.uuid, '') AS uuid, ua.username, ua.score, pm.texture_hash, ua.linked_count \
+             FROM user_agg ua LEFT JOIN primary_mc pm ON pm.user_id = ua.user_id \
+             WHERE ua.linked_count > 0 OR ua.bank_coins > 0 \
+             ORDER BY ua.score DESC, ua.username ASC LIMIT $1",
         ),
     };
 
@@ -388,10 +497,12 @@ pub(crate) async fn get_leaderboards(
 
     let mut entries = Vec::with_capacity(rows.len());
     for (idx, row) in rows.into_iter().enumerate() {
+        let user_id: i64 = row.try_get("user_id").map_err(|e| internal_error(e))?;
         let uuid: String = row.try_get("uuid").map_err(|e| internal_error(e))?;
         let username: String = row.try_get("username").map_err(|e| internal_error(e))?;
         let score: i64 = row.try_get("score").map_err(|e| internal_error(e))?;
         let skin_hash: Option<String> = row.try_get("texture_hash").ok().flatten();
+        let linked_count: i64 = row.try_get("linked_count").unwrap_or(0);
 
         let formatted = match cat_key {
             "playtime" => format_leaderboard_playtime(score),
@@ -405,11 +516,13 @@ pub(crate) async fn get_leaderboards(
 
         entries.push(LeaderboardEntry {
             rank: (idx + 1) as i64,
+            user_id: Some(user_id),
             uuid,
             username,
             value: score,
             formatted,
             skin_hash,
+            linked_count,
         });
     }
 

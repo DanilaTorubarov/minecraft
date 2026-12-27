@@ -1287,7 +1287,7 @@ function Shell() {
           <ClanPage visible={clanOpen} onOpenMap={openMap} onOpenProfile={openProfile} />
         </DesktopWindow>
         <DesktopWindow id="leaderboards-window" title={t('app.leaderboards')} icon={bookIcon} kind="leaderboards" open={leaderboardsOpen} activation={activations.leaderboards} active={active === 'leaderboards'} zIndex={10 + Math.max(0, openWindows.indexOf('leaderboards'))} onFocus={() => focusWindow('leaderboards')} onClose={hideLeaderboards} onMinimize={hideLeaderboards}>
-          <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} onOpenProfile={openProfile} linkedUuids={statsAccounts.map((a) => a.uuid)} />
+          <LeaderboardsPage visible={leaderboardsOpen} onOpenPlayer={(uuid) => openPlayer(uuid)} onOpenProfile={openProfile} linkedUuids={statsAccounts.map((a) => a.uuid)} currentUserId={user?.id ?? null} />
         </DesktopWindow>
         <DesktopWindow id="profile-window" title={t('app.profile')} icon={collabIcon} kind="profile" open={profileOpen} activation={activations.profile} active={active === 'profile'} zIndex={10 + Math.max(0, openWindows.indexOf('profile'))} onFocus={() => focusWindow('profile')} onClose={hideProfile} onMinimize={hideProfile}>
           <PlayerProfilePage

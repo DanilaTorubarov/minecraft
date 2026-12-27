@@ -58,9 +58,10 @@ type Props = {
   onOpenPlayer?: (uuid?: string) => void
   onOpenProfile?: (identifier: string) => void
   linkedUuids?: string[]
+  currentUserId?: number | null
 }
 
-export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile, linkedUuids = [] }: Props) {
+export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile, linkedUuids = [], currentUserId = null }: Props) {
   const { locale, t } = useI18n()
   const [activeCategory, setActiveCategory] = useState<string>('all')
   const [singleData, setSingleData] = useState<LeaderboardResponse | null>(null)
@@ -142,7 +143,10 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
     setReloadKey((k) => k + 1)
   }
 
-  const isUserAccount = (uuid: string) => linkedUuids.includes(uuid)
+  const isUserEntry = (entry: { user_id?: number; uuid: string }) =>
+    currentUserId != null && entry.user_id != null
+      ? entry.user_id === currentUserId
+      : Boolean(entry.uuid) && linkedUuids.includes(entry.uuid)
 
   const activeCategoryMeta = categories.find((c) => c.id === activeCategory)
 
@@ -260,16 +264,16 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                           </tr>
                         ) : (
                           entries.map((entry) => {
-                            const isMe = isUserAccount(entry.uuid)
-                            const openHandler = onOpenProfile
+                            const isMe = isUserEntry(entry)
+                            const openHandler = entry.uuid && onOpenProfile
                               ? () => onOpenProfile(entry.uuid)
-                              : isMe && onOpenPlayer
+                              : isMe && entry.uuid && onOpenPlayer
                                 ? () => onOpenPlayer(entry.uuid)
                                 : undefined
                             const canOpen = Boolean(openHandler)
                             return (
                               <tr
-                                key={entry.uuid}
+                                key={entry.user_id ?? entry.uuid}
                                 className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
                                 onClick={openHandler}
                                 role={canOpen ? 'button' : undefined}
@@ -393,16 +397,16 @@ export default function LeaderboardsPage({ visible, onOpenPlayer, onOpenProfile,
                   </thead>
                   <tbody>
                     {filteredEntries.map((entry) => {
-                      const isMe = isUserAccount(entry.uuid)
-                      const openHandler = onOpenProfile
+                      const isMe = isUserEntry(entry)
+                      const openHandler = entry.uuid && onOpenProfile
                         ? () => onOpenProfile(entry.uuid)
-                        : isMe && onOpenPlayer
+                        : isMe && entry.uuid && onOpenPlayer
                           ? () => onOpenPlayer(entry.uuid)
                           : undefined
                       const canOpen = Boolean(openHandler)
                       return (
                         <tr
-                          key={entry.uuid}
+                          key={entry.user_id ?? entry.uuid}
                           className={`lb-row ${isMe ? 'lb-row-me' : ''} ${canOpen ? 'lb-row-clickable' : ''}`}
                           onClick={openHandler}
                           role={canOpen ? 'button' : undefined}
