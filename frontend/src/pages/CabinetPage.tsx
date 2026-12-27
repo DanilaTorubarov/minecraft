@@ -5,6 +5,7 @@ import { useOutletContext } from 'react-router'
 import {
   ApiError,
   confirmMcPasswordReset,
+  deleteMyAvatar,
   formatCountdown,
   formatDate,
   getDiscordLink,
@@ -18,6 +19,8 @@ import {
   unlink,
   unlinkDiscord,
   unlinkTelegram,
+  updateMyProfile,
+  uploadMyAvatar,
   type DiscordLinkStatus,
   type LinkCode,
   type LinkedAccount,
@@ -57,7 +60,7 @@ function TelegramGlyph() {
 }
 
 function CabinetPage() {
-  const { user } = useAuth()
+  const { user, refresh: refreshAuth } = useAuth()
   const outlet = useOutletContext<{ openPlayer?: (uuid?: string) => void } | null>()
   const { locale, t } = useI18n()
   const accountLimit = useGameRules()?.max_linked_accounts
@@ -78,6 +81,13 @@ function CabinetPage() {
   const [issuing, setIssuing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [editNickname, setEditNickname] = useState('')
+  const [editBio, setEditBio] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [profileNotice, setProfileNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
   const [linking, setLinking] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const [mcResetTarget, setMcResetTarget] = useState<string | null>(null)
@@ -878,12 +888,159 @@ function CabinetPage() {
           <div className="acct-side">
             <aside className="acct-card acct-profile-card">
               <div className="acct-profile-hero">
-                <div className="acct-avatar" aria-hidden="true">{initials}</div>
+                <div className="acct-avatar" aria-hidden="true">
+                  {user.avatar_url ? (
+                    <img src={user.avatar_url} alt="" className="acct-avatar-img" />
+                  ) : (
+                    initials
+                  )}
+                </div>
                 <div style={{ minWidth: 0 }}>
                   <div className="acct-profile-name">{user.displayed_nickname}</div>
                   <div className="acct-profile-handle">@{user.login_displayed}</div>
                 </div>
               </div>
+
+              {user.bio && !editingProfile && (
+                <p className="acct-profile-bio">{user.bio}</p>
+              )}
+
+              <div className="acct-avatar-actions">
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  hidden
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!file) return
+                    setAvatarBusy(true)
+                    setProfileNotice(null)
+                    try {
+                      const bmp = await createImageBitmap(file)
+                      const size = 192
+                      const canvas = document.createElement('canvas')
+                      canvas.width = size
+                      canvas.height = size
+                      const ctx = canvas.getContext('2d')
+                      if (!ctx) throw new Error('canvas')
+                      const side = Math.min(bmp.width, bmp.height)
+                      const sx = (bmp.width - side) / 2
+                      const sy = (bmp.height - side) / 2
+                      ctx.drawImage(bmp, sx, sy, side, side, 0, 0, size, size)
+                      bmp.close()
+                      const dataUrl = canvas.toDataURL('image/webp', 0.86)
+                      await uploadMyAvatar(dataUrl.startsWith('data:image/webp;base64,') ? dataUrl : canvas.toDataURL('image/png'))
+                      await refreshAuth()
+                      setProfileNotice({ tone: 'ok', text: ru ? 'Аватар обновлён.' : 'Avatar updated.' })
+                    } catch {
+                      setProfileNotice({ tone: 'error', text: ru ? 'Не удалось загрузить аватар (PNG, JPEG или WebP).' : 'Could not upload avatar (PNG, JPEG, or WebP).' })
+                    } finally {
+                      setAvatarBusy(false)
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={avatarBusy}
+                  onClick={() => avatarInputRef.current?.click()}
+                >
+                  {avatarBusy ? (ru ? 'Загрузка…' : 'Uploading…') : (ru ? 'Аватар' : 'Avatar')}
+                </button>
+                {user.avatar_url && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    disabled={avatarBusy}
+                    onClick={async () => {
+                      setAvatarBusy(true)
+                      setProfileNotice(null)
+                      try {
+                        await deleteMyAvatar()
+                        await refreshAuth()
+                        setProfileNotice({ tone: 'ok', text: ru ? 'Аватар удалён.' : 'Avatar removed.' })
+                      } catch {
+                        setProfileNotice({ tone: 'error', text: ru ? 'Не удалось удалить аватар.' : 'Could not remove avatar.' })
+                      } finally {
+                        setAvatarBusy(false)
+                      }
+                    }}
+                  >
+                    {ru ? 'Убрать' : 'Remove'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setProfileNotice(null)
+                    if (!editingProfile) {
+                      setEditNickname(user.displayed_nickname)
+                      setEditBio(user.bio ?? '')
+                    }
+                    setEditingProfile((v) => !v)
+                  }}
+                >
+                  {editingProfile ? (ru ? 'Закрыть' : 'Close') : (ru ? 'Редактировать' : 'Edit profile')}
+                </button>
+              </div>
+
+              {editingProfile && (
+                <form
+                  className="acct-profile-edit"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    setProfileSaving(true)
+                    setProfileNotice(null)
+                    try {
+                      await updateMyProfile({ displayed_nickname: editNickname, bio: editBio })
+                      await refreshAuth()
+                      setEditingProfile(false)
+                      setProfileNotice({ tone: 'ok', text: ru ? 'Профиль сохранён.' : 'Profile saved.' })
+                    } catch {
+                      setProfileNotice({ tone: 'error', text: ru ? 'Проверьте ник (1–32 символа) и описание (до 280 символов).' : 'Check nickname (1–32 chars) and bio (up to 280 chars).' })
+                    } finally {
+                      setProfileSaving(false)
+                    }
+                  }}
+                >
+                  <label className="field">
+                    <span>{ru ? 'Отображаемое имя' : 'Display name'}</span>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      required
+                      value={editNickname}
+                      onChange={(e) => setEditNickname(e.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{ru ? 'О себе' : 'Bio'} ({editBio.length}/280)</span>
+                    <textarea
+                      maxLength={280}
+                      value={editBio}
+                      onChange={(e) => setEditBio(e.target.value)}
+                      placeholder={ru ? 'Коротко о себе…' : 'A short bio…'}
+                    />
+                  </label>
+                  <div className="acct-avatar-actions">
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={profileSaving}>
+                      {profileSaving ? (ru ? 'Сохранение…' : 'Saving…') : (ru ? 'Сохранить' : 'Save')}
+                    </button>
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => setEditingProfile(false)}>
+                      {ru ? 'Отмена' : 'Cancel'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {profileNotice && (
+                <div className="note" data-tone={profileNotice.tone} role={profileNotice.tone === 'error' ? 'alert' : 'status'}>
+                  <p style={{ margin: 0, fontSize: 12 }}>{profileNotice.text}</p>
+                </div>
+              )}
 
               <dl className="acct-dl">
                 <div className="acct-dl-row">

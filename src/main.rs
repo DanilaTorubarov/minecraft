@@ -225,6 +225,8 @@ fn app(pool: sqlx::PgPool) -> Router {
         .route("/api/logout", post(logout_user))
         .route("/api/me", get(current_user))
         .route("/api/me/locale", post(update_my_locale))
+        .route("/api/me/profile", axum::routing::patch(update_my_profile))
+        .route("/api/me/avatar", put(update_my_avatar).delete(delete_my_avatar))
         .route("/api/security", get(account_security))
         .route("/api/security/password", post(change_password).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))
         .route("/api/security/email", post(request_email_confirmation).layer(middleware::from_fn_with_state(pool.clone(), rate_limit_security_ip)))

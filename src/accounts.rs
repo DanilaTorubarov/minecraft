@@ -516,6 +516,20 @@ pub(crate) struct Me {
     pub(crate) is_full_admin: bool,
     pub(crate) bank_coins: i64,
     pub(crate) locale: String,
+    pub(crate) avatar_url: Option<String>,
+    pub(crate) bio: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ProfileUpdateInput {
+    pub(crate) displayed_nickname: String,
+    #[serde(default)]
+    pub(crate) bio: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct AvatarUpdateInput {
+    pub(crate) data_url: String,
 }
 
 #[derive(serde::Deserialize)]

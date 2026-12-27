@@ -8,7 +8,7 @@ pub(crate) async fn current_user(
     SessionUser { user_id }: SessionUser
 ) -> Result<Json<Me>, StatusCode> {
     let row = sqlx
-        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, is_moderator, login, bank_coins, locale FROM users WHERE id = $1")
+        ::query("SELECT id, displayed_nickname, email, login_displayed, is_admin, is_moderator, login, bank_coins, locale, avatar_data_url, bio FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&pool).await
         .map_err(|e| internal_error(e))?
@@ -22,6 +22,8 @@ pub(crate) async fn current_user(
     let is_full_admin = is_admin && owner_eligible && is_session_elevated(&headers).await;
     let bank_coins: i64 = row.try_get("bank_coins").unwrap_or(0);
     let locale = normalize_locale(row.try_get::<Option<String>, _>("locale").unwrap_or(None).as_deref()).to_owned();
+    let avatar_url: Option<String> = row.try_get("avatar_data_url").unwrap_or(None);
+    let bio: String = row.try_get("bio").unwrap_or_default();
     Ok(
         Json(Me {
             id: row.try_get("id").map_err(|e| internal_error(e))?,
@@ -35,6 +37,8 @@ pub(crate) async fn current_user(
             is_full_admin,
             bank_coins,
             locale,
+            avatar_url,
+            bio,
         })
     )
 }
@@ -47,6 +51,102 @@ pub(crate) async fn update_my_locale(
     let locale = parse_locale_strict(&input.locale).ok_or(StatusCode::BAD_REQUEST)?;
     sqlx::query("UPDATE users SET locale = $1 WHERE id = $2")
         .bind(locale)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+const MAX_AVATAR_BYTES: usize = 256 * 1024;
+
+fn validate_avatar_data_url(raw: &str) -> Result<String, StatusCode> {
+    use base64::Engine;
+    let trimmed = raw.trim();
+    let (prefix, b64, kind) = if let Some(rest) = trimmed.strip_prefix("data:image/png;base64,") {
+        ("data:image/png;base64,", rest, "png")
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/jpeg;base64,") {
+        ("data:image/jpeg;base64,", rest, "jpeg")
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/webp;base64,") {
+        ("data:image/webp;base64,", rest, "webp")
+    } else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+
+    if b64.is_empty() || b64.len() > (MAX_AVATAR_BYTES * 4) / 3 + 64 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    if bytes.is_empty() || bytes.len() > MAX_AVATAR_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    let magic_ok = match kind {
+        "png" => bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n",
+        "jpeg" => bytes.len() >= 3 && &bytes[..3] == b"\xFF\xD8\xFF",
+        "webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    };
+    if !magic_ok {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    Ok(format!("{prefix}{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
+pub(crate) async fn update_my_profile(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<ProfileUpdateInput>,
+) -> Result<Json<Me>, StatusCode> {
+    let nickname = input.displayed_nickname.trim();
+    if nickname.is_empty()
+        || nickname.chars().count() > 32
+        || nickname.chars().any(|ch| ch.is_control() || ch == '§')
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let bio = input.bio.trim();
+    if bio.chars().count() > 280
+        || bio.chars().any(|ch| (ch.is_control() && ch != '\n') || ch == '§')
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query("UPDATE users SET displayed_nickname = $1, bio = $2 WHERE id = $3")
+        .bind(nickname)
+        .bind(bio)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    current_user(State(pool), headers, SessionUser { user_id }).await
+}
+
+pub(crate) async fn update_my_avatar(
+    State(pool): State<sqlx::PgPool>,
+    headers: HeaderMap,
+    SessionUser { user_id }: SessionUser,
+    Json(input): Json<AvatarUpdateInput>,
+) -> Result<Json<Me>, StatusCode> {
+    let data_url = validate_avatar_data_url(&input.data_url)?;
+    sqlx::query("UPDATE users SET avatar_data_url = $1 WHERE id = $2")
+        .bind(data_url)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .map_err(|e| internal_error(e))?;
+    current_user(State(pool), headers, SessionUser { user_id }).await
+}
+
+pub(crate) async fn delete_my_avatar(
+    State(pool): State<sqlx::PgPool>,
+    SessionUser { user_id }: SessionUser,
+) -> Result<StatusCode, StatusCode> {
+    sqlx::query("UPDATE users SET avatar_data_url = NULL WHERE id = $1")
         .bind(user_id)
         .execute(&pool)
         .await
