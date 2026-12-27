@@ -148,6 +148,7 @@ async fn main() {
                     }
 
                     if let Some(clan_chat_channel_id) = config.channel_clan_chat_id {
+                        let bot_user_id = ready.user.id;
                         let http = Arc::clone(&ctx.http);
                         let clan_panel = panel.clone();
                         let guild_id = config.guild_id;
@@ -157,6 +158,18 @@ async fn main() {
                                 guild_id,
                                 clan_chat_channel_id,
                                 clan_panel,
+                            )
+                            .await;
+                        });
+                        let http_sync = Arc::clone(&ctx.http);
+                        let sync_panel = panel.clone();
+                        tokio::spawn(async move {
+                            sync_clan_chat_members_loop(
+                                http_sync,
+                                guild_id,
+                                clan_chat_channel_id,
+                                bot_user_id,
+                                sync_panel,
                             )
                             .await;
                         });
@@ -1163,6 +1176,67 @@ async fn resolve_audit_thread(
     }
 }
 
+fn diff_thread_members(
+    current: &HashSet<UserId>,
+    desired: &HashSet<UserId>,
+    bot_user_id: UserId,
+) -> (Vec<UserId>, Vec<UserId>) {
+    let mut to_add: Vec<UserId> = desired
+        .iter()
+        .copied()
+        .filter(|uid| *uid != bot_user_id && !current.contains(uid))
+        .collect();
+    let mut to_remove: Vec<UserId> = current
+        .iter()
+        .copied()
+        .filter(|uid| *uid != bot_user_id && !desired.contains(uid))
+        .collect();
+    to_add.sort_by_key(|u| u.get());
+    to_remove.sort_by_key(|u| u.get());
+    (to_add, to_remove)
+}
+
+async fn archive_and_lock_thread(http: &Arc<serenity::Http>, thread_id: ChannelId) {
+    if let Err(err) = thread_id
+        .edit_thread(http, EditThread::new().archived(true).locked(true))
+        .await
+    {
+        warn!(error = %err, thread = %thread_id, "Failed to archive/lock old clan chat thread");
+    }
+}
+
+async fn create_private_clan_thread(
+    http: &Arc<serenity::Http>,
+    parent_channel_id: ChannelId,
+    clan_id: &str,
+    clan_tag: &str,
+    clan_name: &str,
+    panel: &PanelClient,
+) -> Option<ChannelId> {
+    let thread_name = format!("[{clan_tag}] {clan_name}");
+    match parent_channel_id
+        .create_thread(
+            http,
+            CreateThread::new(thread_name)
+                .kind(ChannelType::PrivateThread)
+                .invitable(false)
+                .rate_limit_per_user(5),
+        )
+        .await
+    {
+        Ok(thread) => {
+            let _ = panel
+                .ack_clan_chat(vec![], Some(clan_id), Some(thread.id.get() as i64))
+                .await;
+            Some(thread.id)
+        }
+        Err(err) => {
+            warn!(error = %err, clan = clan_tag, "Failed to create private clan chat thread");
+            None
+        }
+    }
+}
+
 async fn resolve_clan_chat_thread(
     http: &Arc<serenity::Http>,
     guild_id: GuildId,
@@ -1174,20 +1248,27 @@ async fn resolve_clan_chat_thread(
     panel: &PanelClient,
     cache: &mut HashMap<String, ChannelId>,
 ) -> Option<ChannelId> {
-    if let Some(cached) = cache.get(clan_id) {
-        return Some(*cached);
-    }
     if let Some(tid) = existing_thread_id.filter(|v| *v > 0) {
         let ch = ChannelId::new(tid as u64);
-        cache.insert(clan_id.to_string(), ch);
-        return Some(ch);
+        if cache.get(clan_id) == Some(&ch) {
+            return Some(ch);
+        }
+        // Check if an existing thread is a legacy PublicThread; if so, archive/lock it and replace with PrivateThread.
+        if let Ok(serenity::Channel::Guild(gc)) = ch.to_channel(http).await {
+            if gc.kind == ChannelType::PrivateThread {
+                cache.insert(clan_id.to_string(), ch);
+                return Some(ch);
+            }
+            archive_and_lock_thread(http, ch).await;
+        }
     }
     let thread_name = format!("[{clan_tag}] {clan_name}");
     if let Ok(active) = guild_id.get_active_threads(http).await
-        && let Some(found) = active
-            .threads
-            .into_iter()
-            .find(|t| t.parent_id == Some(parent_channel_id) && t.name == thread_name)
+        && let Some(found) = active.threads.into_iter().find(|t| {
+            t.parent_id == Some(parent_channel_id)
+                && t.kind == ChannelType::PrivateThread
+                && t.name == thread_name
+        })
     {
         let _ = panel
             .ack_clan_chat(vec![], Some(clan_id), Some(found.id.get() as i64))
@@ -1196,25 +1277,130 @@ async fn resolve_clan_chat_thread(
         return Some(found.id);
     }
 
-    match parent_channel_id
-        .create_thread(
-            http,
-            CreateThread::new(thread_name)
-                .kind(ChannelType::PublicThread)
-                .rate_limit_per_user(5),
-        )
-        .await
-    {
-        Ok(thread) => {
-            let _ = panel
-                .ack_clan_chat(vec![], Some(clan_id), Some(thread.id.get() as i64))
-                .await;
-            cache.insert(clan_id.to_string(), thread.id);
-            Some(thread.id)
+    let created = create_private_clan_thread(
+        http,
+        parent_channel_id,
+        clan_id,
+        clan_tag,
+        clan_name,
+        panel,
+    )
+    .await?;
+    cache.insert(clan_id.to_string(), created);
+    Some(created)
+}
+
+async fn sync_clan_chat_members_loop(
+    http: Arc<serenity::Http>,
+    guild_id: GuildId,
+    parent_channel_id: ChannelId,
+    bot_user_id: UserId,
+    panel: PanelClient,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        interval.tick().await;
+        let roster = match panel.clan_chat_roster().await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(error = %err, "Failed to fetch clan Discord roster");
+                continue;
+            }
+        };
+
+        let active_threads = match guild_id.get_active_threads(&http).await {
+            Ok(res) => res
+                .threads
+                .into_iter()
+                .filter(|t| t.parent_id == Some(parent_channel_id))
+                .collect::<Vec<_>>(),
+            Err(err) => {
+                warn!(error = %err, "Failed to list active clan threads");
+                continue;
+            }
+        };
+        let thread_kinds: HashMap<ChannelId, ChannelType> =
+            active_threads.iter().map(|t| (t.id, t.kind)).collect();
+        let mut valid_threads: HashSet<ChannelId> = HashSet::new();
+
+        for clan in roster {
+            let desired: HashSet<UserId> = clan
+                .member_discord_ids
+                .iter()
+                .filter_map(|raw| raw.trim().parse::<u64>().ok())
+                .map(UserId::new)
+                .collect();
+
+            if clan.discord_thread_id.is_none() && desired.is_empty() {
+                continue;
+            }
+
+            let mut thread_id: Option<ChannelId> = None;
+            if let Some(tid) = clan.discord_thread_id.filter(|v| *v > 0) {
+                let ch = ChannelId::new(tid as u64);
+                let kind = match thread_kinds.get(&ch).copied() {
+                    Some(k) => Some(k),
+                    None => match ch.to_channel(&http).await {
+                        Ok(serenity::Channel::Guild(gc)) => Some(gc.kind),
+                        _ => None,
+                    },
+                };
+                match kind {
+                    Some(ChannelType::PrivateThread) => thread_id = Some(ch),
+                    Some(_) => {
+                        archive_and_lock_thread(&http, ch).await;
+                    }
+                    None => {}
+                }
+            }
+
+            let Some(tid) = (match thread_id {
+                Some(existing) => Some(existing),
+                None if !desired.is_empty() => {
+                    create_private_clan_thread(
+                        &http,
+                        parent_channel_id,
+                        &clan.clan_id,
+                        &clan.clan_tag,
+                        &clan.clan_name,
+                        &panel,
+                    )
+                    .await
+                }
+                None => None,
+            }) else {
+                continue;
+            };
+
+            valid_threads.insert(tid);
+
+            let current: HashSet<UserId> = match tid.get_thread_members(&http).await {
+                Ok(members) => members.into_iter().map(|m| m.user_id).collect(),
+                Err(err) => {
+                    warn!(error = %err, thread = %tid, clan = %clan.clan_tag, "Failed to read clan thread members");
+                    continue;
+                }
+            };
+
+            let (to_add, to_remove) = diff_thread_members(&current, &desired, bot_user_id);
+            for uid in to_add {
+                if let Err(err) = tid.add_thread_member(&http, uid).await {
+                    warn!(error = %err, thread = %tid, user = %uid, clan = %clan.clan_tag, "Failed to add clan member to private thread");
+                }
+            }
+            for uid in to_remove {
+                if let Err(err) = tid.remove_thread_member(&http, uid).await {
+                    warn!(error = %err, thread = %tid, user = %uid, clan = %clan.clan_tag, "Failed to remove departed member from private thread");
+                }
+            }
         }
-        Err(err) => {
-            warn!(error = %err, clan = clan_tag, "Failed to create clan chat thread");
-            None
+
+        // Archive and lock any active thread under the clan chat channel that no longer
+        // belongs to an active clan (disbanded clans or old public threads).
+        for thread in active_threads {
+            if !valid_threads.contains(&thread.id) {
+                archive_and_lock_thread(&http, thread.id).await;
+            }
         }
     }
 }
@@ -2002,5 +2188,15 @@ mod tests {
         let long = "ж".repeat(400);
         let out = sanitize_clan_chat_body(&long).unwrap();
         assert_eq!(out.chars().count(), 256);
+    }
+
+    #[test]
+    fn thread_member_diff_adds_new_and_removes_departed_but_keeps_bot() {
+        let bot = UserId::new(999);
+        let current = HashSet::from([bot, UserId::new(10), UserId::new(20)]);
+        let desired = HashSet::from([UserId::new(20), UserId::new(30)]);
+        let (to_add, to_remove) = diff_thread_members(&current, &desired, bot);
+        assert_eq!(to_add, vec![UserId::new(30)]);
+        assert_eq!(to_remove, vec![UserId::new(10)]);
     }
 }

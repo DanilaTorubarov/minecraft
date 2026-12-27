@@ -765,6 +765,15 @@ pub struct PendingClanChatMessage {
     pub body: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ClanDiscordRoster {
+    pub clan_id: String,
+    pub clan_tag: String,
+    pub clan_name: String,
+    pub discord_thread_id: Option<i64>,
+    pub member_discord_ids: Vec<String>,
+}
+
 #[derive(Serialize)]
 struct AckClanChatRequest<'a> {
     message_ids: Vec<i64>,
@@ -784,6 +793,14 @@ impl PanelClient {
     pub async fn poll_clan_chat_pending(&self) -> Result<Vec<PendingClanChatMessage>, PanelError> {
         self.get_json(format!(
             "{}/internal/clans/chat/discord-pending",
+            self.base_url
+        ))
+        .await
+    }
+
+    pub async fn clan_chat_roster(&self) -> Result<Vec<ClanDiscordRoster>, PanelError> {
+        self.get_json(format!(
+            "{}/internal/clans/chat/discord-roster",
             self.base_url
         ))
         .await

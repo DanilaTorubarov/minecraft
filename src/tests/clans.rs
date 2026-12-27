@@ -342,8 +342,46 @@ async fn clan_chat_antispam_and_discord_thread_sync() -> TestResult {
     let history = body_json(get_with_cookie(&pool, "/api/clans/chat", Some(&cookie)).await?).await?;
     assert_eq!(history.as_array().map(|a| a.len()), Some(2));
 
+    // 6. Discord roster exposes linked clan member's discord_id and drops it after disband
+    let uid_row: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&pool)
+        .await?;
+    let fake_discord_id = format!("999{}", suffix);
+    sqlx::query(
+        "INSERT INTO discord_accounts (user_id, discord_id, discord_username)
+         VALUES ($1, $2, 'ChatLeadDC')
+         ON CONFLICT (user_id) DO UPDATE SET discord_id = EXCLUDED.discord_id"
+    )
+    .bind(uid_row)
+    .bind(&fake_discord_id)
+    .execute(&pool)
+    .await?;
+
+    let roster = body_json(
+        get_internal(&pool, "/internal/clans/chat/discord-roster", Some(&test_service_token()), "127.0.0.1").await?
+    ).await?;
+    let entry = roster
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["clan_id"] == clan_id)
+        .expect("clan in discord roster");
+    assert_eq!(entry["discord_thread_id"], thread_id);
+    assert!(
+        entry["member_discord_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == &fake_discord_id)
+    );
+
     // Teardown
     let _ = send(&pool, "POST", "/api/clans/disband", Some(&cookie), None).await;
+    let roster_after = body_json(
+        get_internal(&pool, "/internal/clans/chat/discord-roster", Some(&test_service_token()), "127.0.0.1").await?
+    ).await?;
+    assert!(!roster_after.as_array().unwrap().iter().any(|c| c["clan_id"] == clan_id));
     delete_player_stats(&pool, &uuid).await?;
     delete_user(&pool, &email).await?;
     Ok(())
