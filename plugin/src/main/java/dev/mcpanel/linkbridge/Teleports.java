@@ -118,6 +118,10 @@ final class Teleports {
                     Long until = plugin.shrekPortalCooldowns.get(player.getUniqueId());
                     if (until == null || now >= until) {
                         plugin.shrekPortalCooldowns.put(player.getUniqueId(), now + 4000L);
+                        if (!checkCombatAndCooldown(player, plugin.rtpCooldownUntil, LinkBridgePlugin.RTP_COOLDOWN_MS, "RTP")) {
+                            continue;
+                        }
+                        plugin.rtpCooldownUntil.put(player.getUniqueId(), now + LinkBridgePlugin.RTP_COOLDOWN_MS);
                         player.playSound(loc, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.7f);
                         player.addPotionEffect(new org.bukkit.potion.PotionEffect(
                                 org.bukkit.potion.PotionEffectType.BLINDNESS, 20, 0, false, false, false));
