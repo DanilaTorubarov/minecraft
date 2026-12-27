@@ -121,7 +121,10 @@ final class Teleports {
                         player.playSound(loc, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.7f);
                         player.addPotionEffect(new org.bukkit.potion.PotionEffect(
                                 org.bukkit.potion.PotionEffectType.BLINDNESS, 20, 0, false, false, false));
-                        player.sendTitle("§a§lШРЕК ПРОГЛОТИЛ!", "§cТелепортация в дальние земли...", 5, 25, 10);
+                        player.sendTitle(
+                                plugin.languages.tr(player, "§a§lШРЕК ПРОГЛОТИЛ!", "§a§lSHREK SWALLOWED YOU!"),
+                                plugin.languages.tr(player, "§cТелепортация в дальние земли...", "§cTeleporting to far lands..."),
+                                5, 25, 10);
                         teleportRandomFar(player, overworld, 8);
                     }
                 }
