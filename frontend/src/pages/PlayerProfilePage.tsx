@@ -35,12 +35,15 @@ import SortHeader from '../components/SortHeader'
 import WindowToolbar from '../components/WindowToolbar'
 
 const PROFILE_TABS = ['overview', 'stats', 'badges', 'advancements'] as const
+export type PlayerProfileTab = (typeof PROFILE_TABS)[number]
 
 interface Props {
   visible: boolean
   embedded?: boolean
   target: { identifier: string; activation: number } | null
   linkedAccounts: StatsAccount[]
+  profileTab?: PlayerProfileTab
+  onProfileTabChange?: (tab: PlayerProfileTab) => void
   onSelectTarget: (identifier: string) => void
   onClearTarget: () => void
   onOpenChatConversation: (conversationId: string) => void
@@ -55,6 +58,8 @@ export default function PlayerProfilePage({
   embedded = false,
   target,
   linkedAccounts,
+  profileTab: controlledProfileTab,
+  onProfileTabChange,
   onSelectTarget,
   onClearTarget,
   onOpenChatConversation,
@@ -68,7 +73,9 @@ export default function PlayerProfilePage({
   const [query, setQuery] = useState('')
   const [directoryFilter, setDirectoryFilter] = useState<'all' | 'online' | 'game'>('all')
   const [directorySort, setDirectorySort] = useState<'online' | 'playtime' | 'name'>('online')
-  const [profileTab, setProfileTab] = useState<(typeof PROFILE_TABS)[number]>('overview')
+  const [internalProfileTab, setInternalProfileTab] = useState<PlayerProfileTab>('overview')
+  const profileTab = controlledProfileTab ?? internalProfileTab
+  const setProfileTab = onProfileTabChange ?? setInternalProfileTab
   const [directoryState, setDirectoryState] = useState<{
     loaded: boolean
     players: PlayerSearchEntry[]

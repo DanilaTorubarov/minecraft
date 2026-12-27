@@ -9,8 +9,10 @@ import InventoryPage from '../pages/InventoryPage'
 import SkinPage from '../pages/SkinPage'
 import PrivatesPage from '../pages/PrivatesPage'
 import MailPage from '../pages/MailPage'
-import PlayerProfilePage from '../pages/PlayerProfilePage'
+import PlayerProfilePage, { type PlayerProfileTab } from '../pages/PlayerProfilePage'
 import type { MapFocusTarget } from '../lib/mapViews'
+
+export type PlayerTab = 'statistics' | 'profile' | 'inventory' | 'privates' | 'mail' | 'skin'
 
 type Props = {
   account: StatsAccount
@@ -21,6 +23,10 @@ type Props = {
   onGoToAccount: () => void
   open: boolean
   inventoryLaunch?: number
+  page?: PlayerTab
+  onSelectPage?: (page: PlayerTab) => void
+  profileTab?: PlayerProfileTab
+  onProfileTabChange?: (tab: PlayerProfileTab) => void
   onOpenMarketplace?: () => void
   onOpenMarketplaceSeller?: (username: string) => void
   onOpenChatConversation?: (conversationId: string) => void
@@ -36,6 +42,10 @@ export default function PlayerApp({
   onGoToAccount,
   open,
   inventoryLaunch = 0,
+  page: controlledPage,
+  onSelectPage,
+  profileTab,
+  onProfileTabChange,
   onOpenMarketplace,
   onOpenMarketplaceSeller,
   onOpenChatConversation,
@@ -46,12 +56,19 @@ export default function PlayerApp({
   const { presence } = usePresence(open)
   const accPresence = presence?.accounts.find((a) => a.uuid.toLowerCase() === account.uuid.toLowerCase())
   const [seenLaunch, setSeenLaunch] = useState(inventoryLaunch)
-  const [page, setPage] = useState<'statistics' | 'profile' | 'inventory' | 'privates' | 'mail' | 'skin'>(inventoryLaunch > 0 ? 'inventory' : 'statistics')
-  const [profileVisited, setProfileVisited] = useState(false)
-  const [inventoryVisited, setInventoryVisited] = useState(inventoryLaunch > 0)
-  const [skinVisited, setSkinVisited] = useState(false)
-  const [privatesVisited, setPrivatesVisited] = useState(false)
-  const [mailVisited, setMailVisited] = useState(false)
+  const [internalPage, setInternalPage] = useState<PlayerTab>(inventoryLaunch > 0 ? 'inventory' : 'statistics')
+  const page = controlledPage ?? internalPage
+  const setPage = onSelectPage ?? setInternalPage
+  const [profileVisited, setProfileVisited] = useState(page === 'profile')
+  const [inventoryVisited, setInventoryVisited] = useState(inventoryLaunch > 0 || page === 'inventory')
+  const [skinVisited, setSkinVisited] = useState(page === 'skin')
+  const [privatesVisited, setPrivatesVisited] = useState(page === 'privates')
+  const [mailVisited, setMailVisited] = useState(page === 'mail')
+  if (page === 'profile' && !profileVisited) setProfileVisited(true)
+  if (page === 'inventory' && !inventoryVisited) setInventoryVisited(true)
+  if (page === 'skin' && !skinVisited) setSkinVisited(true)
+  if (page === 'privates' && !privatesVisited) setPrivatesVisited(true)
+  if (page === 'mail' && !mailVisited) setMailVisited(true)
   if (inventoryLaunch !== seenLaunch) {
     setSeenLaunch(inventoryLaunch)
     if (inventoryLaunch > 0) { setPage('inventory'); setInventoryVisited(true) }
@@ -90,6 +107,8 @@ export default function PlayerApp({
             visible={open && page === 'profile'}
             target={{ identifier: account.uuid, activation: 1 }}
             linkedAccounts={stats?.accounts ?? []}
+            profileTab={profileTab}
+            onProfileTabChange={onProfileTabChange}
             onSelectTarget={() => {}}
             onClearTarget={() => {}}
             onOpenChatConversation={onOpenChatConversation ?? (() => {})}
